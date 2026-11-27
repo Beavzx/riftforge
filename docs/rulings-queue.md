@@ -120,3 +120,12 @@ official sources (card text > official FAQ/rulings > Core Rules 1.5 > tournament
 
 ## Status (rounds 2-3)
 - 2026-11-25 RULINGS: Round 2 and Round 3 verdicts are in docs/rulings.md; engine follow-ups R-10..R-16 in docs/dsl-requests.md.
+
+## From FIX (2026-11-27)
+- rad-145-167 Lady of Clockwork: when the chosen gear **stops** being a unit (Lady chooses another gear), what happens to
+  equipment attached to it while it was a unit? Detach (mirroring "a non-unit that becomes a unit detaches", CR 143.5 /
+  435.1.h), or stay attached and follow the top-most card's location (CR 434.4)? Today it stays attached and does NOT
+  follow when the ex-unit later equips itself elsewhere, which breaks the "attached but at host location" invariant
+  (fuzz d09ae46bc6 recurred, `tools/fuzz.ts --seed 7`, game 906: Soul Sword left at base attached to Doran's Shield,
+  which had equipped itself to Experimental Hexplate at a battlefield). Not reachable in the training decks (none has
+  a gear-to-unit effect). Needs a ruling before a fix.

@@ -129,3 +129,11 @@ official sources (card text > official FAQ/rulings > Core Rules 1.5 > tournament
   (fuzz d09ae46bc6 recurred, `tools/fuzz.ts --seed 7`, game 906: Soul Sword left at base attached to Doran's Shield,
   which had equipped itself to Experimental Hexplate at a battlefield). Not reachable in the training decks (none has
   a gear-to-unit effect). Needs a ruling before a fix.
+- (card audit of the training decks, 2026-11-27) sfd-145 Switcheroo: "swap the Mights … this turn" is implemented as ±delta
+  modifiers from the current Might (context.ts swapMight), not a set-Might effect: Might from Assault/Shield during combat
+  is baked into the swap for the rest of the turn, and later changes stack on the delta. Needs a layer ruling.
+- sfd-057 Irelia, Fervent: +1 [S] at every Awaken ready, since Awaken readies count as "you ready" (R-3, rulings.md:79).
+  Consistent with that decision; confirm it for "When you … ready me" specifically.
+- Quick-Draw (builtin.ts quickDraw): "attach it to a unit you control" is picked on resolution (ctx.chooseCards), but
+  rules-spec.md:816 / keywords.md call it a target, like Edge of Night's identical text (batch-B2.ts:810). No effect in the
+  training decks (needs Irelia + Long Sword on one side). Make it a chain-time target when convenient.

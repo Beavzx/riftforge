@@ -637,6 +637,27 @@ test('Evelynn, Entrancing: played from face down on your turn, may move an enemy
   assert.equal(loc(g, e), 0);
 });
 
+test('Evelynn, Entrancing: the enemy unit is chosen as the trigger goes on the chain, so its Deflect is charged (AUDIT 2026-11-27)', () => {
+  let g = game();
+  setController(g, 0, 0);
+  put(g, 0, 't-u1', 0);
+  const ev = put(g, 0, 'unl-141-219', 0);
+  g.objects[ev].zone = 'facedown'; g.objects[ev].faceDown = true; g.objects[ev].hiddenTurn = 0;
+  g.turn = 3;
+  const e = put(g, 1, 'ven-043-166', 'base');
+  g.objects[e].empowered = 1;          // Steel Paws, Empowered: Deflect (choosing it costs [A])
+  runes(g, 0, 1);
+  const before = g.players[0].runesInPlay.length;
+  g = play(g, 0, ev);
+  g = passChain(g);
+  g = answer(g, 'chooseTargets', e);
+  assert.equal(g.pending?.kind, 'optional', 'the Deflect cost is offered (CR 405.2: a trigger\'s Deflect cost may be declined)');
+  g = answer(g, 'optional', 'yes');
+  assert.equal(g.players[0].runesInPlay.length, before - 1, 'Deflect paid by recycling a rune');
+  g = passChain(g);
+  assert.equal(loc(g, e), 0);
+});
+
 test('Tideturner: played from hiding, may still swap with a unit you control at another location', () => {
   let g = game();
   setController(g, 0, 0);

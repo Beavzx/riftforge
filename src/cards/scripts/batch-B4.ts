@@ -771,15 +771,18 @@ card('unl-137-219', 'When I attack, you may pay [1] to move an enemy unit here t
 ]);
 
 // Evelynn, Entrancing
+// AUDIT 2026-11-27: the enemy unit is a target chosen as the trigger goes on the chain (CR 355.5 / 403.2, docs/rulings.md
+// general timing rule), like Tideturner: before, it was picked on resolution with ctx.choose, so Deflect was never charged
+// and the trigger had no target to counter. Always played from hiding, so its "at a different location" can never meet
+// the Hidden "here" restriction: chosen freely (anyLocation) (CR 811.1.d); the fallback only covers items made without it.
+const evelynnSpec = T.upTo(1, T.unit(F.enemy, notHere, { prompt: 'You may move an enemy unit at a different location to my battlefield', hint: 'harm', anyLocation: true }));
 card('unl-141-219', '[Hidden]\n[Backline]\nWhen you play me from face down on your turn, you may move an enemy unit at a different location to my battlefield.', [
-  // always played from hiding: the card's "at a different location" overrides the "here" restriction (CR 811.1.d), so the
-  // unit is chosen on resolution with that restriction lifted
   when('play', (ev, ctx) => ev.obj === ctx.self && !!ev.fromHidden && ctx.isMyTurn(), ctx => {
     const l = myBf(ctx);
     if (l === null) return;
-    const t = chooseIgnoringHidden(ctx, T.upTo(1, T.unit(F.enemy, notHere, { prompt: 'You may move an enemy unit at a different location to my battlefield', hint: 'harm' })))[0];
+    const t = ctx.target(0) ?? (ctx.data.hiddenHere !== undefined ? chooseIgnoringHidden(ctx, evelynnSpec)[0] : undefined);
     if (t) ctx.move(t, l);
-  }, { text: 'You may move an enemy unit to my battlefield' }),
+  }, { targets: [evelynnSpec], mayChoose: true, text: 'You may move an enemy unit to my battlefield' }),
 ]);
 
 // Vex, Apathetic

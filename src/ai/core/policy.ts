@@ -42,7 +42,7 @@ export function fastPolicy(g: GameState, pl: PlayerId): Action | null {
   return legal.find(x => x.type === 'pass' || x.type === 'endTurn') ?? legal[0] ?? null;
 }
 
-/** Weaponmaster (CR 821): take the best *unattached* Equipment, or none (never move one off a unit for [C] again). */
+/** Weaponmaster (CR 821): take the best *unattached* Equipment, or none (moving one off another unit only shifts it). */
 function fixAttachChoice(g: GameState, pl: PlayerId, a: Action | null): Action | null {
   const d = g.pending;
   if (!a || !d || !d.inStep || d.player !== pl || d.kind !== 'chooseTargets' || (d.min ?? 1) !== 0 || !/Weaponmaster/i.test(d.prompt)) return a;

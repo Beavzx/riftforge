@@ -251,11 +251,11 @@ test('Gearhead: each attached Equipment gives double its base Might bonus', () =
   assert.equal(m(g, gh), 3 + 6);
 });
 
-test('Ornn: +1 Might for each friendly gear; Weaponmaster may equip (an Equip cost without [A] is paid in full, R-10)', () => {
+test('Ornn: +1 Might for each friendly gear; Weaponmaster may equip (Equip [C] becomes free, RJ#10503)', () => {
   let g = game();
-  mana(g, 0, 6, 'Order');                        // [6] for Ornn, an Order rune for B.F. Sword's [C]
+  mana(g, 0, 6, 'Order');                        // [6] for Ornn; B.F. Sword's Equip [C] is removed by Weaponmaster
   put(g, 0, 'ogn-098-298', 'base');
-  const sw = put(g, 0, 'sfd-161-221', 'base');   // Equip [C]: no [A] to remove -> paid in full (CR 821.1.c.3)
+  const sw = put(g, 0, 'sfd-161-221', 'base');   // Equip [C] minus one power = free (CR 821.1.c.3, RJ#10503)
   put(g, 1, 'ogn-098-298', 'base');
   let o: ObjId;
   [g, o] = playNew(g, 0, 'sfd-085-221');
@@ -264,6 +264,7 @@ test('Ornn: +1 Might for each friendly gear; Weaponmaster may equip (an Equip co
   g = run(g, sw);
   assert.equal(g.objects[sw].attachedTo, o);
   assert.equal(m(g, o), 4 + 2 + 3, 'base 4, two friendly gear, B.F. Sword');
+  assert.equal(g.players[0].runesInPlay.length, 7, 'the Order rune was not recycled: Equip [C] was free');
   assert.equal(kwVal(g, o, 'Deflect'), 2);
 });
 

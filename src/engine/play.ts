@@ -1094,17 +1094,16 @@ export function tokenEntersReady(g: GameState, p: PlayerId, id: ObjId, dest: Des
 
 /**
  * The Equip cost of `gear` as if Equip were activated choosing `unit` (CR 821.1.c.2): printed/granted Equip cost with 'equip'
- * cost modifiers. `minusA` (Weaponmaster, CR 821.1.c.3): one [A] less if the cost contains [A]; otherwise paid in full.
+ * cost modifiers. `minusA` (Weaponmaster, CR 821.1.c.3): one power symbol less ([A], [C] or a domain); energy is never reduced.
  */
 export function equipCostFor(g: GameState, p: PlayerId, gear: ObjId, unit: ObjId, opts: { minusA?: boolean } = {}): ResolvedCost | null {
   const spec = keywordCost(g, gear, 'Equip');
   if (!spec) return null;
   const probe: ChainItem = { id: 'probe', kind: 'ability', source: gear, controller: p, targets: [[unit]], choices: { probe: true, equipTarget: unit }, pending: true, abilityIndex: 900 };
   const base = resolveCost(spec, chars(g, gear).domains);
-  if (opts.minusA) {
-    const i = (spec.power ?? []).indexOf('A');
-    if (i >= 0) { const k = base.power.indexOf('any'); if (k >= 0) base.power.splice(k, 1); }
-  }
+  // CR 821.1.c.3: the [A] Weaponmaster removes is one power of any domain, so [A], [C] and domain symbols are all reduced
+  // (RJ#10503: Equip [C] becomes free). Energy is not power: Equip [1] is paid in full, [1][C] drops the [C] only.
+  if (opts.minusA && base.power.length) { const k = base.power.indexOf('any'); base.power.splice(k >= 0 ? k : 0, 1); }
   return applyMods(base, costMods(g, p, gear, 'equip', probe));
 }
 

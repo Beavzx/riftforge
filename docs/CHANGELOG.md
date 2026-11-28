@@ -1158,3 +1158,21 @@ installed on simulation-server, and the RJ#906 todo). `tools/fuzz.ts --games 150
     plays 3 at once (~53% CPU each, ~4.3 cores in total vs 0.85 single-process). The launcher's step-6,000 eval was
     stopped (it would have taken an estimated 5–8 h); step 12,500 was evaluated by hand with the new code and recorded
     with `riftzero.elo.record_eval` (tmux window `eval`, log `runs/epyc-1/logs/eval-manual.log`).
+
+## 2026-11-28 — Weaponmaster reduces [C] Equip costs too (RJ#10503 reversed; branch fix/engine-bugs)
+
+- CR 821.1.c.3's [A] is one power of any domain, not only the [A] symbol. Written out in words, the rule says: "If the
+  chosen card's Equip cost does not contain 1 power of any domain, it can still be paid, but will not be reduced".
+  A verified Rift Judge answer agrees: 2 power → 1, exactly 1 power → free. RJ#10503 had been overruled (ruling R-10).
+  Jonathon reversed it, so the RJ answer now stands.
+- `equipCostFor(..., { minusA })` (src/engine/play.ts) now removes one power symbol: [A] first, otherwise a [C] or
+  domain symbol. Energy is never reduced. The effect on Equip costs (43 Equipment):
+  - Equip [C] and Equip [A] become free: Soul Sword, Doran's Shield, Trinity Force, B.F. Sword and the rest.
+  - Equip [1] is paid in full: Protector's Shield and Nazuman Ntofo.
+  - Equip [1][C] costs [1]: Shady Spectacles, Svellsongur, Blighted Battleaxe and Skyfall of Areion.
+- Tests: RJ#10503 (tests/riftjudge/r10401.test.ts) now checks the [A], [C], [1] and [1][C] cases by counting the runes
+  recycled and exhausted. Ornn (tests/cards/B2/equipment.test.ts) now asserts that the [C] rune is not recycled.
+  Docs updated: riftjudge/DECISIONS.md, rules-decisions.md #35, rulings.md.
+- Self-play changes only at the next restart Jonathon chooses. The heuristic AIs' "never move an attached Equipment"
+  rule (src/ai/core/policy.ts, src/ai/legacy/search.ts) still holds as a heuristic: moving one is now free, but it
+  still just takes the Equipment from another unit.

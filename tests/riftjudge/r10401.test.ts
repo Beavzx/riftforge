@@ -1210,20 +1210,28 @@ test('RJ#10502 Vi, Peacekeeper\'s attack stun chooses its target, so it cannot s
   assert.ok(!g.objects[b].stunned, 'not stunned');
 });
 
-test('RJ#10503 Weaponmaster may move an Equipment off another unit, paying its Equip cost minus [A]: [A] → free; a cost without [A] is not reduced (CR 821.1.c.3)', () => {
-  const run = (gear: string) => {
+test('RJ#10503 Weaponmaster may move an Equipment off another unit, paying its Equip cost minus one power (CR 821.1.c.3): [A] or [C] → free; [1] paid in full; [1][C] → [1]', () => {
+  const spend = (gear: string, take: boolean) => {
     const g0 = S0(); fundAll(g0, P0);
     const other = put(g0, P0, 'V(2)', BF_A); control(g0, BF_A, P0);
     const tf = put(g0, P0, gear, 'base'); attachNow(g0, tf, other);
     const lu = hand(g0, P0, 'Lucian, Merciless');
     let g = play(g0, P0, lu);
-    const afterPlay = g.players[P0].runesInPlay.length;
-    g = drive(g, gg => { const d = gg.pending!; if (d.kind === 'chooseCards' || d.kind === 'chooseTargets') return d.options!.some(o => o.id === tf) ? [tf] : undefined; return undefined; }).g;
-    assert.equal(g.objects[tf].attachedTo, lu, `${gear} moved to Lucian`);
-    return afterPlay - g.players[P0].runesInPlay.length;
+    const pl0 = g0.players[P0];
+    const runes0 = pl0.runesInPlay.length, ready0 = pl0.runesInPlay.filter(r => !g0.objects[r].exhausted).length;
+    g = drive(g, gg => { const d = gg.pending!; if (d.kind === 'chooseCards' || d.kind === 'chooseTargets') return d.options!.some(o => o.id === tf) ? (take ? [tf] : []) : undefined; return undefined; }).g;
+    assert.equal(g.objects[tf].attachedTo, take ? lu : other, `${gear} ${take ? 'moved to Lucian' : 'stays'}`);
+    const pl = g.players[P0];
+    const recycled = runes0 - pl.runesInPlay.length;
+    const exhausted = ready0 - recycled - pl.runesInPlay.filter(r => !g.objects[r].exhausted).length;
+    return { power: recycled, energy: exhausted };
   };
-  assert.equal(run('Forgefire Cape'), 0, 'Equip [A] minus [A] = free');
-  assert.equal(run('Trinity Force'), 1, 'Equip [C] (no [A]) is paid in full');
+  // the Equip payment = what the play spends with the Equipment taken, minus Lucian alone
+  const run = (gear: string) => { const a = spend(gear, true), b = spend(gear, false); return { power: a.power - b.power, energy: a.energy - b.energy }; };
+  assert.deepEqual(run('Forgefire Cape'), { power: 0, energy: 0 }, 'Equip [A] minus [A] = free');
+  assert.deepEqual(run('Trinity Force'), { power: 0, energy: 0 }, 'Equip [C] minus [A] = free (the [A] is one power of any domain)');
+  assert.deepEqual(run("Protector's Shield"), { power: 0, energy: 1 }, 'Equip [1]: energy is not power, paid in full');
+  assert.deepEqual(run('Svellsongur'), { power: 0, energy: 1 }, 'Equip [1][C]: the [C] is removed, the [1] is paid');
 });
 
 

@@ -136,7 +136,7 @@ Backline and CR 467.2.c (/rules/backline/, /rules/step-2-the-combat-damage-step/
 
 | Card | Question | Verdict | Source | Change |
 |---|---|---|---|---|
-| Weaponmaster (engine) | no [A] → [C] removed | NEEDS-ENGINE | CR 821.1.c.2-c.6 | R-10 |
+| Weaponmaster (engine) | no [A] → [C] removed | CONFIRMED (2026-11-28; R-10's "[A] only" reversed) | CR 821.1.c.3 ([A] = one power of any domain), RJ#10503 | R-10 |
 | rad-069 Zero Point Inflection | own play doesn't count; one trigger per draw instruction | FIXED | OGN-FAQ Darius ("Triggers are checked right after the event, while Darius is on the board"); "1 or more cards" = one event batch | its own play now draws 2; per-instruction behaviour confirmed |
 | rad-146 The Ball / sfd-049 Aphelios | mode on resolution | NEEDS-ENGINE | CR 403.2 | R-1 |
 | sfd-078 Temporal Portal | Repeat offered after the play, not in Make Choices | NEEDS-ENGINE | CR 355.1.a (optional additional costs are chosen in Make Choices) | B8-18 (`grantRepeat`) |

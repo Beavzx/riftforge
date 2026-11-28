@@ -722,7 +722,7 @@ Card audit of the 20 Bologna meta lists (159 distinct cards; Azir lists first). 
   is already attached, so every new Sand Soldier pulls the B.F. Sword off the last one and pays its [C] again. Suggest: prefer
   unattached Equipment, else none. (b) min-0 "any number"/"up to" choices with hint `neutral` are answered with the minimum
   (Azir's "move any number of your token units here" moved none; Azir's hint is now `help`). src/ai wraps (a) in `fastPolicy`.
-- **MA-5 RULING to re-check: Weaponmaster vs Equip [C].** — **decided: kept per CR 821.1.c.3** (DECISIONS "10503 re-check", principle 20) — The engine follows CR 821.1.c.3 literally ("If the chosen card's Equip
+- **MA-5 RULING to re-check: Weaponmaster vs Equip [C].** — **decided: kept per CR 821.1.c.3** (DECISIONS "10503 re-check", principle 20); **reversed 2026-11-28: [C] is reduced too (fix/engine-bugs)** — The engine follows CR 821.1.c.3 literally ("If the chosen card's Equip
   cost does not contain [A], it can still be paid, but will not be reduced"; [A] = rainbow power, CR 135.2.e.5), so single-domain
   Equip [C] (26 of 43 Equipment, every Equipment in the Azir lists) is paid in full (docs/riftjudge/DECISIONS.md 10503). Community
   play disagrees: RiftJudge #10503 says the cost is reduced by "[A] (1 power)" and is free when it was exactly one power; the

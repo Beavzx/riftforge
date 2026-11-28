@@ -1428,3 +1428,22 @@ and Ancient Henge, fixed above. Four were doubtful. Jonathon took these recommen
   - The page script ran under Node with a DOM stub against that JSON, an empty run and a stale-guard variant, at
     1300 px and 306 px, with Details open and closed: no errors, no NaN or undefined.
   - Headless Firefox screenshots (desktop and phone) checked by eye.
+
+## 2026-11-28 (late): epyc-1 deploy of the engine fixes and two measurement changes
+
+- The step-49,000 eval showed today's training changes are working:
+
+  | Opponent | Step 45,875 | Step 49,000 |
+  |---|---|---|
+  | SearchAI | 2–38 | 7–33 |
+  | previous best | 19–21 | 28–12 (+143 Elo) |
+  | rules bot | 12–28 | 16–24 |
+
+  Training games vs the bot rose from 18% to ~29%. No training settings change.
+- Deployed at the restart: branch fix/engine-bugs (Evelynn, Weaponmaster [C], Ancient Henge, Volibear, power-reduction
+  order, Blade of the Exile). The schema is unchanged, so training resumes from the checkpoint.
+- Measurement only:
+  - `eval.gamesByOpponent: { bot: 120 }` (tools/train-eval.ts; the dashboard's "Next eval" tile counts per opponent).
+  - `train.holdoutFreeze` + `holdoutKeep: 16384`: the unseen-games set fills once (runs/epyc-1/holdout/, ~5-6 h), then
+    stays fixed and reloads on restart, so the value-loss readings are comparable. Test:
+    test_frozen_holdout_fills_once_then_never_changes_and_reloads.

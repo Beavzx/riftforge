@@ -273,16 +273,17 @@ def eval_schedule(rd: Path, cfg: dict, evals: list[dict], metrics: list[dict]) -
         if now - last_t > 3 * 3600:      # no game finished for 3 h: killed or hung, not running
             continue
         opps, games = start.get("opponents") or [], int(start.get("games") or 0)
+        per = {o: int((start.get("gamesByOpponent") or {}).get(o, games)) for o in opps}
         done = [r for r in rows if r.get("game")]
         by_opp = {o: sum(1 for r in done if r.get("opp") == o) for o in opps}
         cost = _opp_cost(rd, step)
         w = {o: cost.get(o, 1.0) for o in opps}
-        total_w = sum(w[o] * games for o in opps)
+        total_w = sum(w[o] * per[o] for o in opps)
         done_w = sum(w[o] * by_opp[o] for o in opps)
         elapsed = now - start["t"]
         eta = elapsed * (total_w - done_w) / done_w if done_w > 0 else None
         out["running"] = {"step": step, "started": start["t"], "elapsed": elapsed, "done": len(done),
-                          "total": games * len(opps), "byOpponent": by_opp, "gamesPerOpponent": games,
+                          "total": sum(per.values()), "byOpponent": by_opp, "gamesPerOpponent": games, "gamesByOpponent": per,
                           "eta": eta, "weighted": bool(cost)}
         break
     last_step = max(steps_seen) if steps_seen else 0

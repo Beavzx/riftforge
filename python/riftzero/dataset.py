@@ -7,6 +7,7 @@ Record:      u32 recBytes | u32 obsBytes | RFO1 frame | f32 z | f32 q | u32 nA |
 from __future__ import annotations
 
 import os
+import shutil
 import zlib
 import queue
 import struct
@@ -65,16 +66,31 @@ class ReplayWindow:
     """
 
     def __init__(self, shard_dir: str | Path, capacity: int, schema_hash: int | None = None, seed: int = 0,
-                 preseen: set[str] | None = None, holdout_every: int = 0, holdout_keep: int = 4096):
+                 preseen: set[str] | None = None, holdout_every: int = 0, holdout_keep: int = 4096,
+                 frozen_dir: str | Path | None = None):
         """`preseen`: shard names already counted before a resume — loaded into the window but not counted again.
         `holdout_every` N > 0: one new shard file in N (by a hash of its name) never enters the window; its newest
         `holdout_keep` positions are kept in `held` to measure loss on games the net was not trained on. Whole files are
         held out, not single positions: positions of one game share z, so a held-out position whose game is in the
-        window would let a memorising value head look good."""
+        window would let a memorising value head look good.
+
+        `frozen_dir`: freeze the held-out set so every reading is on the same games. Held-out files are copied there
+        until `holdout_keep` positions are collected; then a FROZEN marker is written and `held` never changes again
+        (held-out files are still kept out of training). On a restart the set is reloaded from that directory."""
         self.preseen = set(preseen or ())
         self.holdout_every = int(holdout_every)
         self.held: deque[Record] = deque(maxlen=int(holdout_keep))
         self.held_files = 0
+        self.frozen_dir = Path(frozen_dir) if frozen_dir else None
+        self.frozen = False
+        if self.frozen_dir and self.frozen_dir.exists():
+            for p in sorted(self.frozen_dir.glob("*.rfs"), key=lambda q: q.name):
+                try:
+                    self.held.extend(read_shard(p, schema_hash))
+                    self.held_files += 1
+                except ValueError as e:
+                    print(f"[dataset] frozen held-out file {p.name} skipped: {e}", flush=True)
+            self.frozen = (self.frozen_dir / "FROZEN").exists()
         self.dir = Path(shard_dir)
         self.capacity = capacity
         self.schema_hash = schema_hash
@@ -103,14 +119,27 @@ class ReplayWindow:
                 print(f"[dataset] skipping {p.name}: {e}", flush=True)
                 continue
             if self.is_holdout(p.name):
-                self.held.extend(recs)
-                self.held_files += 1
+                if not self.frozen:
+                    self._add_held(p, recs)
                 continue
             self._push(recs)
             if p.name not in self.preseen:
                 n += len(recs)
         self.total_positions += n
         return n
+
+    def _add_held(self, p: Path, recs: list[Record]) -> None:
+        self.held.extend(recs)
+        self.held_files += 1
+        if not self.frozen_dir:
+            return
+        self.frozen_dir.mkdir(parents=True, exist_ok=True)
+        # names sort in arrival order on reload: a zero-padded counter, then the original name
+        shutil.copyfile(p, self.frozen_dir / f"{self.held_files:05d}-{p.name}")
+        if len(self.held) >= (self.held.maxlen or 0):
+            (self.frozen_dir / "FROZEN").write_text(f"{len(self.held)} positions from {self.held_files} files\n")
+            self.frozen = True
+            print(f"[dataset] held-out set frozen: {len(self.held)} positions from {self.held_files} files", flush=True)
 
     def is_holdout(self, name: str) -> bool:
         """Held-out file? Only files new to this trainer process (not `preseen`): older ones may have been trained on."""

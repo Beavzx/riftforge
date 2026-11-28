@@ -166,7 +166,9 @@ def main(argv=None):
         print("[train] wrote initial checkpoint step 0 (latest + best)", flush=True)
 
     window = ReplayWindow(run_dir / "shards", int(tc["replayPositions"]), schema.schema_hash, seed=int(cfg["run"]["seed"]),
-                          preseen=set(state.get("seen_shards", [])), holdout_every=int(tc.get("holdoutEvery", 0)))
+                          preseen=set(state.get("seen_shards", [])), holdout_every=int(tc.get("holdoutEvery", 0)),
+                          holdout_keep=int(tc.get("holdoutKeep", 4096)),
+                          frozen_dir=(run_dir / "holdout") if tc.get("holdoutFreeze") else None)
     window.total_positions = int(state.get("positions_seen", 0))
     pre = Prefetcher(window, int(tc["batchSize"]), schema.max_entities, min_len=int(tc["minPositions"]))
     guard = BadStepGuard(int(tc.get("maxBadSteps", 10)))

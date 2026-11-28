@@ -147,6 +147,30 @@ def test_replay_window_holds_out_whole_files_never_trained_on(tmp_path):
     assert len(w2) == 5 * len(names) and len(w2.held) == 0
 
 
+def test_frozen_holdout_fills_once_then_never_changes_and_reloads(tmp_path):
+    import zlib
+    d = tmp_path / "shards"; d.mkdir()
+    fz = tmp_path / "holdout"
+    names = [f"w{i:03d}-1-00000.rfs" for i in range(80)]
+    held_names = [nm for nm in names if zlib.crc32(nm.encode()) % 4 == 0]
+    assert len(held_names) >= 6
+    for nm in names[:40]:
+        _write_shard(d / nm, 5, 1.0)
+    w = ReplayWindow(d, 10_000, 7, holdout_every=4, holdout_keep=15, frozen_dir=fz)
+    w.refresh()
+    assert w.frozen and len(w.held) == 15 and (fz / "FROZEN").exists()
+    first = [r.z for r in w.held]
+    kept = sorted(p.name for p in fz.glob("*.rfs"))
+    for nm in names[40:]:                                   # later held-out files: still kept out of training, set unchanged
+        _write_shard(d / nm, 5, -1.0)
+    n_before = len(w)
+    w.refresh()
+    assert [r.z for r in w.held] == first and sorted(p.name for p in fz.glob("*.rfs")) == kept
+    assert len(w) - n_before == 5 * sum(1 for nm in names[40:] if nm not in held_names)
+    w2 = ReplayWindow(d, 10_000, 7, holdout_every=4, holdout_keep=15, frozen_dir=fz, preseen=set(names))   # restart
+    assert w2.frozen and [r.z for r in w2.held] == first
+
+
 def test_opponent_weights_resolution(tmp_path):
     from riftzero.config import opponent_weights
     assert opponent_weights(None) == {"self": 1.0, "best": 0.0, "bot": 0.0, "searchai": 0.0}

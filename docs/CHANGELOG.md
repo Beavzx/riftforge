@@ -1213,3 +1213,218 @@ and Ancient Henge, fixed above. Four were doubtful. Jonathon took these recommen
   and now the easier symbol is left. The fuzzer found one new soft signature, `2b3f08cc25`: Atakhan's optional "kill a
   friendly unit" discount is listed as playable, then rolled back ("cannot pay 10 O O O"). It fails the same way on `main`,
   so it is not from these changes. Search and self-play already mask rollbacks. Open.
+- Dashboard: "Eval running" / "Next eval" tile. `tools/train-eval.ts` appends progress lines to
+  `runs/<name>/eval/progress-<step>.jsonl` (start, one per finished game from every shard, done). The tile shows games
+  done per opponent with an ETA from the measured pace, weighted by each opponent's measured seconds per game in the
+  previous eval (best games cost about twice the others); otherwise the next eval's step (newest evaluated or pinned
+  step from `ckpt/eval_step.txt` + every) and when the trainer reaches it at its last-hour step rate, plus how long the
+  last eval took. Test: python/tests/test_dashboard.py.
+
+## 2026-11-28 — epyc-1: GPU out-of-memory stopped the run (trainer and inference hardening)
+- 00:50: inference server 47003 failed `cublasCreate(handle)` with `CUBLAS_STATUS_ALLOC_FAILED`. `is_oom` only matched
+  "out of memory", so the batches weren't split and retried: ~3,600 self-play games and 10 of the step-18,500 eval
+  games ended as errors within 40 s, and then it recovered. Errored games write no positions.
+- 03:33: during the step-24,500 eval the trainer hit a CUDA OOM (256 MB, with 189 MB free; 4 servers at 1.25–1.35 GB
+  each against a 1.15 GB `memoryFraction` cap) and exited. The launcher stopped the run, which stayed down until 10:03.
+- Cause of the over-cap memory: the servers ran `backend.infer` on asyncio's default thread pool, which adds a thread
+  whenever a reload holds the idle one. Every thread that runs a CUDA matmul creates its own cuBLAS handle and
+  workspace, which the caching allocator's cap doesn't count.
+- Fixes:
+  - `infer_server.py`: all GPU forwards run on one dedicated thread (one cuBLAS handle per server), and `is_oom` also
+    matches `STATUS_ALLOC_FAILED`.
+  - `train.py`: an OOM in forward/backward skips the batch (no optimizer step, gradients cleared, cache emptied
+    outside the except block, back-off of 2 s × the number in a row); it stops only after 30 in a row.
+  - Tested with injected OOMs on a scratch copy of the run (real model on the GPU, real shards); new test
+    `test_is_oom_covers_cublas_handle_allocation_failure`.
+- Step-24,500 eval lost. On resume the launcher evaluates the newest checkpoint (27,956) straight away.
+
+## 2026-11-28 — Trainer: held-out loss, config wins on resume, reuse rebase
+- Why: on epyc-1 the value head memorises games. Value MSE is 0.435 on positions already trained on but 0.80 on fresh
+  games (checkpoint 38,000, 4,000 positions each). The logged training loss (0.40) gave a far rosier picture.
+- `train.holdoutEvery` (default 50): one new shard file in N, chosen by a hash of its name, never enters the replay
+  window. Whole files are held out, since positions of one game share z. Files from before a resume are never held
+  out. At each checkpoint the trainer scores the newest 4,096 held-out positions and logs `held_v_mse`,
+  `held_v_corr` and `held_pi_ce`. The dashboard's value and policy charts draw them as a second, "held-out games"
+  line.
+- On resume, `train.lr` and `train.weightDecay` from the config override the checkpoint's optimizer state (they used to
+  be silently ignored).
+- `maxSampleReuse` changes apply going forward: the budget counts from where the setting changed (`state.reuse_s0`).
+  Lowering 4 → 2 used to leave the trainer idle until positions caught up (~13 h on epyc-1). The logged `reuse` is
+  the governed ratio.
+- Tested on a scratch copy of epyc-1, on CPU: both change messages printed, held-out scoring ran each checkpoint, and
+  the warmup lr followed the new base lr. New test `test_replay_window_holds_out_whole_files_never_trained_on`;
+  python suite 30 passed.
+
+## 2026-11-28 — epyc-1: maxSampleReuse 4 → 1.5 (offline A/B), checkpoints every 250 steps
+- Offline A/B: fresh medium nets trained on the same 162k epyc-1 positions, scored on 49k positions from 150 newer
+  shard files the nets never saw. Held-out value MSE against the number of passes over the data (current settings):
+  0.701 at 0.8 passes, **0.663 at 1.6**, 0.690 at 2.0, 0.742 at 3.2, 0.772 at 4.0. At 4.0 the train/held-out gap
+  (0.422 / 0.772) reproduces the live run's (0.435 / 0.80).
+  - Weight decay 0.03 changed nothing (0.772 at 4.0).
+  - The small model reached the same best (0.666) with a worse policy (held-out CE 1.29–1.30 vs 1.27–1.28).
+  - Script `~/perf/vexp/vexp.py`.
+- `maxSampleReuse` 4 → 1.5. To keep ~16 min per self-play net and ~3 h between evals, `ckptEverySteps` 500 → 250
+  (evals every 3,000 steps).
+- Restarted 16:42 at step 44,532 ("maxSampleReuse ? -> 1.5: reuse budget restarts from here").
+## 2026-11-28 — Self-play opponent pool: fixed opponents mixed into training games (branch feat/opponent-pool)
+- Why: on epyc-1 the eval score against the rules bot fell 40% → 27.5% → 17.5% while the net kept beating its own
+  previous checkpoints. That is self-play forgetting (AlphaStar: naive self-play gets a high Elo but a low minimum win
+  rate against other opponents; a league fixed it).
+- Config `selfplay.opponents` (resolved.json `opponents`): `weights` over `self`, `best`, `bot`, `searchai`, plus
+  `searchAiOptions` (SearchAI options, same shape as `eval.searchAi`). Weights are normalised; a missing `self` takes
+  what the others leave of 1.0 (`--set selfplay.opponents.weights.bot=0.1` = 10% bot games). Unknown kinds,
+  negative weights or a zero total are rejected (`config.py opponent_weights`, mirrored by `config.ts
+  opponentWeights`). The launch log and each worker log print the mix. **Default: self only, unchanged behaviour.**
+  `config/*.yaml` carry it as a commented-out example; the live epyc-1 config is not changed.
+- `src/ai/selfplay/opponents.ts`: per game the worker draws the kind from its seeded rng (`drawOpponent`; with one
+  weighted kind nothing is drawn, so the rng stream and every game are exactly as before), and for a fixed opponent
+  the net's seat (random). `playTrainingGame` is now the worker's game:
+  - `best`: `SearchAgent` on inference slot 1 (`best.pt`; latest until the first eval) with the self-play search
+    config, root noise and playout-cap randomisation (new `SearchAgent` option `playoutCap`; without it a
+    non-recording agent searched every decision with `fullSims`), recording nothing.
+  - `bot`: `EngineBotAgent` over the engine's `chooseAction`; `searchai`: `EngineBotAgent` over
+    `new SearchAI({ seed: <game seed>, ...searchAiOptions })`, both as in tools/train-eval.ts.
+  - Only the net's decisions are recorded; `assignOutcome` scores each position from its actor, which is always the
+    net, so z is from the net's side. Caps, forced moves and rollback masking are playGame's, unchanged.
+- Worker stats: games vs fixed opponents count in games / positions / timeouts / errors (new counter `vsFixed`) but
+  not in `seat0Wins` / `seat1Wins` / `draws` / `matchups`, which stay self-play only (the deck win-rate chart and
+  matrix say "both sides the same net"). Each such game appends
+  `{t (Unix s), opp, seat, result: win|loss|draw|timeout|error, turns, ms}` to `workers/wNNN-opponents.jsonl`;
+  error log lines name the opponent.
+- `status.py opponent_stats` (read backwards from each file's end, stopping at 24 h) → `scripts/status.sh` lines and
+  a dashboard panel "Training games vs fixed opponents": per opponent, last 6 h and last 24 h, win rate (draws and
+  timeouts count half, like the eval score; errors left out) with a 95% Wilson range (dot + range bar on a 0–100%
+  axis, 50% line), W-L-D, games, timeouts, errors and turns per game, plus the configured shares. `elo.py` got the
+  shared `wilson()` (elo_interval now uses it; same numbers).
+- `tools/perf-golden.ts` self-play traces now run through `drawOpponent` + `playTrainingGame` with the default
+  config, so the golden hashes pin "no opponents = old behaviour": baseline recorded on eaeee8f, then
+  `tools/perf-golden.sh check`: **OK: all 664 hashes match**.
+- Tests: `tests/ai/selfplay/opponents.test.ts` (weights rules; `{self: 1}` draws no random number and plays
+  byte-identical positions to the old SearchAgent + playGame + assignOutcome path; draws deterministic per seed and
+  matching the weights; bot / searchai / best games record only the net's positions with z of the right sign and
+  replay identically from the same seed; netResult). Python: `test_opponent_stats_windows_score_and_interval`,
+  `test_collect_includes_opponents`, `test_opponent_weights_resolution`. tests/ai/selfplay 24/24, python 33 passed.
+  End to end: mock smoke (`riftzero.smoke --backend mock`) with weights 25/25/25/25 in a scratch run dir: all
+  checks passed, 59 games of which 45 vs fixed opponents, 0 errors, status and dashboard show them.
+- Cost (CPU only: engine + search + encoding, uniform in-process evaluator, epyc-1 search 96/24 sims, same deals per
+  kind, 12 games each, one process per kind; the uniform net loses fast to the engine bots, so those games are short):
+
+  | opponent | CPU s / game | turns | net positions / game | CPU s / position |
+  |---|---|---|---|---|
+  | self | 55.7 | 19.3 | 30.6 | 1.82 |
+  | best | 55.5 | 19.3 | 13.6 | 4.08 |
+  | bot | 14.8 | 11.8 | 7.8 | 1.88 |
+  | searchai (default options) | 16.5 | 11.8 | 7.4 | 2.22 |
+
+  A bot decision is nearly free and SearchAI's adds about 20% per position; a `best` game costs a self-play game but
+  yields under half the positions (2.2× per position), plus GPU work on slot 1. The 85/5/5/5 mix costs about 3% more
+  CPU per position than pure self-play. (best and self ran identical games here: with a uniform evaluator the slot
+  doesn't matter and both draw the rng in the same order.)
+
+## 2026-11-28 — RiftAtlas public-replay collector (branch feat/riftatlas-collector)
+- Why: the RiftAtlas operator agreed, by email to Jonathon on 2026-11-28, to a low-rate script on his own account
+  that collects new public replays every few hours for personal practice-partner training. The conditions are that
+  names stay stripped, nothing is redistributed, and the request rate stays conservative. The quote and how each
+  condition is met are in `docs/data-sources.md`, together with Riot's rule against publishing or retaining
+  metagame-defining data.
+- `tools/riftatlas/collect.py` (stdlib only).
+  - **Requests per run:** one `publicReplays:list` (`sort: "new"`), then at most 20 new public replays
+    (`--max`). Requests are at least 5 s apart (default 8 s). A run refuses to start within 2 h of the last one,
+    and a lock prevents overlapping runs.
+  - **Errors and back-off:** the first 401/403/429/5xx, network error or unexpected status stops the run.
+    429/5xx/network errors set a back-off of 6 h, doubling to 48 h, or the server's `Retry-After` if longer.
+  - **Credentials:** a 10-minute JWT in `~/.config/riftatlas/token`, or a session cookie in
+    `~/.config/riftatlas/session` that mints a fresh JWT with one `POST https://auth.riftatlas.com/api/auth/token`
+    per run. Both files must be mode 600. Neither the cookie nor the token is ever logged.
+  - **Output:** anonymised node-graph replays, gzipped, in `~/riftatlas-replays/replays/<id>.json.gz` (mode 700/600;
+    a data dir inside the repo is refused), plus `state.json` with collected, skipped and failed ids and a
+    name-free outcome per replay.
+  - **Runner:** `scripts/riftatlas-collect.sh`. The doc has a systemd user timer and a cron line for every 4 h;
+    neither is installed.
+- `tools/riftatlas/anonymise.py` works on the node graph (`[type, body]` nodes, `{"r": i}` references).
+  - **Names:** display names become `P0`/`P1` by seat in player objects, name fields, log text and every other
+    free-text string, as whole names, case-insensitively.
+  - **Ids:** `plr_` ids become `seat0`/`seat1` everywhere, including keys and embedded ids; any other `plr_` id
+    becomes `anon<N>`.
+  - **Dropped:** `viewerPlayerId` (replaced by `perspectiveSeat`), `identity`, board settings, comments, views,
+    share links, and email/avatar/profile/account fields.
+  - **Protected:** card names, decklist lines and enum fields, so a player called "Stupefy", "Kai" or "base"
+    leaves the cards and zones alone.
+  - **Verification:** `verify()` re-parses the bytes to be written and refuses them if any original id, any
+    `plr_` string, a name outside a protected card name (also URL-encoded), or a dropped key survives.
+  - **Outcome:** `extract_outcome()` takes `gameOutcome.winnerPlayerIds` first, then a unique score ≥ 8, then the
+    other side of a final concession. A concession is not always a loss: in two samples the winner leaves after
+    reaching 8.
+  - **Size:** 22–57 KB gzipped per replay.
+- Endpoints and auth were read from the site's JS bundle; no API request was made while building this:
+  - list: `POST https://data.riftatlas-workers.com/rpc/publicReplays:list`, `text/plain` body
+    `{"args":{...},"token":JWT}`, returning an array with no cursor;
+  - replay: `GET https://data.riftatlas-workers.com/api/public-replays/<id>?locale=en` with a Bearer token and
+    `accept: application/vnd.riftatlas.replay+json;version=2`;
+  - the JWT comes from RiftAtlas's own auth service and keeps the Clerk issuer (RS256, aud `riftatlas`, 600 s).
+- Replay frames contain both players' hands and deck order. Training use must go through the acting player's view
+  (see the doc).
+- `.gitignore`: `riftatlas-replays/`, `replays-incoming/`, `riftatlas-replay-*.json`, `*.riftatlas.json*`.
+- Tests: `python/tests/test_riftatlas.py`, 39 tests.
+  - Decoding is checked against the reference decode. Anonymisation of the five samples (kept outside the repo,
+    skipped when absent) and of a synthetic replay with the awkward names is checked by an independent leak check.
+  - The verifier's catches are tampered in deliberately. Outcomes, including the fallbacks, are checked.
+  - The collector's skip/cap/spacing, 429/5xx/401/403/network back-off, 404/202, permissions, expiry, the
+    session-cookie refresh and the in-repo refusal run against a fake HTTP layer.
+- First live run (2026-11-28, supervised, 3 runs, 10 requests in total): minting a token from the session cookie works;
+  the list and the replay fetch need the page's `Origin` (403 `origin_required` without it); replays are served
+  by `realtime.riftatlas-workers.com` (the data host answers 404). `publicReplays:list` "new" returns 50 entries.
+  First replay saved: 142 frames, 36 KB gzipped; a scan found no `plr_` ids, no viewer id and no email addresses.
+
+## 2026-11-28 — Dashboard tidy: honest numbers first (branch feat/dashboard-tidy)
+- Why: the value head memorises games, so the training value loss (~0.40, and lower again since the 0.75 z + 0.25 q
+  target) flattered the net. The held-out loss is the honest number. The Elo against "best" zig-zags because "best"
+  moves with every eval. Near-term progress is judged by the win rate against the rules bot.
+- **Tiles.**
+  - The hero tile is now **Win rate vs rules bot**: the training games against the bot over the last 24 h (rate,
+    95% Wilson range, W-L-D, n, plus the last 6 h) next to the latest eval against the bot (score, W-L-D, 95%
+    range, previous eval).
+  - Elo vs SearchAI is now a normal tile.
+  - **Value loss, unseen games** replaces the training value-loss tile: the newest `held_v_mse` with its
+    correlation, the step, the previous measurement, "floor ≈ 0.67", and the smoothed training loss for contrast.
+    When `train.valueTargetQ` > 0 (read from the run's config.json), the tile and the value chart's caption say
+    the training loss is against the blended target from step N, so it can't be compared across that step. N is
+    the newest events.jsonl line whose label says "value target".
+  - New **Health (thermal guard)** tile, from `~/thermal-guard.log`; the path can be changed with `--thermal-log`.
+    It shows DDR5 / CPU / NVMe °C, coloured against the guard's limits (80 / 90 / 78 °C, amber within 5 °C).
+    It says "guard running" while the newest line is under 3 minutes old; otherwise it warns "thermal guard not
+    running / sensors stale", which also goes in the banner while the run is running. The guard's WARNING and
+    LIMIT CROSSED lines show too. With no log, the tile says "No thermal guard log".
+- **Charts.**
+  - The Elo chart shows only the fixed opponents (bot, SearchAI).
+  - The new strip **Beats previous checkpoint?** plots each eval's score against "best" as a win % with its 95%
+    range (a dot with a range bar, not joined by a line) and a 50% line. The tooltip names the checkpoint it
+    played (`best_step` from elo.csv).
+  - The value chart has a reference line at 0.67, "floor (outcome randomness)". Its lines are now named "unseen
+    games" and "training", with a legend that says which one is honest. The 0.9 day-1 target is gone.
+  - Each chart has a one-line "How to read this" caption.
+- **Change markers.** `runs/<name>/events.jsonl` holds lines of `{t, step, label, kind: change|incident}`. Each line
+  becomes a numbered dashed marker on the step charts (Elo, beats-previous, value and policy loss, entropy).
+  Incidents are red. Labels are cut to fit, and the full text is in the tooltip. The eval charts widen their step
+  axis to show changes made since the last eval. A new "Changes" table lists all the lines. A missing or empty file
+  means no markers. The format and an append one-liner are in TRAINING.md (section 4).
+- **Layout.**
+  - The training games vs fixed opponents panel now comes right under the Elo chart.
+  - The self-play deck win rates and the matchup matrix are in a collapsed "Details" section at the bottom. Its
+    chart is redrawn when it's opened, because it has no width while closed.
+  - The tile grid is a 2-row hero plus 4 × 2 tiles.
+- **Server.** `dashboard.py` adds `read_events`, `read_health`, `value_summary`, `bot_summary` and per-eval `scoreLo`
+  / `scoreHi` / `bestStep`. The new /api/data keys are `events`, `health`, `valueSummary` and `botSummary`. The page
+  still has no external assets.
+- **Tests.** `python/tests/test_dashboard.py` adds four tests:
+  - events: sorting, tolerance of bad lines, unknown kind
+  - health: fresh, stale guard, stale sensors with the guard's WARNING, levels, blank or 0 sensors, missing file
+  - held-out tile data, including valueTargetQ and the step it started
+  - bot hero data and the previous-checkpoint score ranges
+
+  Python suite: 75 passed, 1 skipped.
+- **Render check.**
+  - Served from the live epyc-1 run on 127.0.0.1:8077; /api/data had every new field.
+  - The page script ran under Node with a DOM stub against that JSON, an empty run and a stale-guard variant, at
+    1300 px and 306 px, with Details open and closed: no errors, no NaN or undefined.
+  - Headless Firefox screenshots (desktop and phone) checked by eye.

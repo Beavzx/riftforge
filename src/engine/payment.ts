@@ -20,6 +20,17 @@ export function resolvePower(syms: PowerSym[] | undefined, cardDomains: Domain[]
   return (syms ?? []).map(s => (s === 'A' ? 'any' : s === 'C' ? (doms.length ? [...doms] : 'any') : [s]));
 }
 
+/**
+ * Which power symbol a one-power reduction removes: the hardest to pay, i.e. the one allowing the fewest domains ([Fury] before
+ * a multi-domain [C], any domain symbol before [A]). Leaving the easier symbol is never worse for the payer; no CR text picks
+ * one (decided 2026-11-28; was: an [A] first). -1 if there is no power.
+ */
+export function hardestPowerIndex(power: PowerReq[]): number {
+  let best = -1, bestN = Infinity;
+  for (let i = 0; i < power.length; i++) { const p = power[i]; const n = p === 'any' ? Infinity : p.length; if (best < 0 || n < bestN) { best = i; bestN = n; } }
+  return best;
+}
+
 export function resolveCost(c: CostSpec | null | undefined, cardDomains: Domain[]): ResolvedCost {
   return { energy: c?.energy ?? 0, power: resolvePower(c?.power, cardDomains), exhaustSelf: c?.exhaustSelf, extra: c?.extra ?? [] };
 }

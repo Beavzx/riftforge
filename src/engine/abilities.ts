@@ -14,6 +14,8 @@ export interface ExtraCost {
   label: string;
   /** a cost that only affects the source itself (kill/banish/recycle this): the auto-payer may use such Add abilities */
   self?: boolean;
+  /** an "[A] or …" cost (Blade of the Exile's Equip): a reduction of one power ([A] less, Weaponmaster) makes it free */
+  orPower?: boolean;
   canPay: (ctx: Ctx) => boolean;
   /** Perform the cost (may ask choices). Return false if the player could not/would not pay. */
   pay: (ctx: Ctx) => boolean | void;

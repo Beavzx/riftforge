@@ -3264,13 +3264,13 @@ const voliDraws = (g: GameState, f: (g: GameState) => GameState): number => {
   return g.players[1].hand.length - h;
 };
 
-test('RJ#8279 (MISMATCH-RJ in part) Volibear, Imposing: "an opponent moves" = the opponent moves their own unit(s) (CR 412.4, RJ#2574): their move draws; my Charm on their unit (RJ: draws) or their Charm on my unit does not', () => {
+test('RJ#8279 / RJ#8448 Volibear, Imposing: "an opponent moves" = enemy units move, whoever moves them (decided 2026-11-28, Vegas 2026 RQ sheet): their move draws; my Charm on their unit draws; their Charm on my unit does not', () => {
   let g = S0(); put(g, P1, 'Volibear, Imposing', BF_B); control(g, BF_B, P1);
   const a = put(g, P0, 'V(1)', 'base');
   assert.equal(voliDraws(g, x => move(x, P0, [a], BF_A)), 1, 'opponent moves their unit');
   g = S0({ tp: P1 }); fundAll(g, P1, 3); put(g, P1, 'Volibear, Imposing', BF_B); control(g, BF_B, P1);
   const b = put(g, P0, 'V(1)', 'base');
-  assert.equal(voliDraws(g, x => play(x, P1, hand(x, P1, 'Charm'), { targets: [[b]], locations: [BF_A] })), 0, 'my Charm moves an enemy unit: I am responsible, no draw (RJ said draw)');
+  assert.equal(voliDraws(g, x => play(x, P1, hand(x, P1, 'Charm'), { targets: [[b]], locations: [BF_A] })), 1, 'my Charm moves an enemy unit: draws (RJ#8279, RJ#8448)');
   g = S0(); fundAll(g, P0, 3); put(g, P1, 'Volibear, Imposing', BF_B); control(g, BF_B, P1);
   const c = put(g, P1, 'V(1)', 'base');
   assert.equal(voliDraws(g, x => play(x, P0, hand(x, P0, 'Charm'), { targets: [[c]], locations: [BF_A] })), 0, 'opponent Charms my unit: no draw (RJ agrees)');

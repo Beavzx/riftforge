@@ -1188,3 +1188,28 @@ installed on simulation-server, and the RJ#906 todo). `tools/fuzz.ts --games 150
   the old engine).
 - Ancient Henge is not in any training or meta deck, so self-play isn't affected.
 - Docs: rules-decisions #77; #26 (Temporary) is marked superseded by #40, which the engine already follows.
+
+## 2026-11-28: rulings audit follow-ups (branch fix/engine-bugs)
+
+Four reviewers re-checked the 277 rulings that overrule Rift Judge or rest on a house reading (DECISIONS.md, its
+principles, rules-decisions.md, rulings.md, plus a code sweep for literal cost-symbol matching). Two were wrong: Weaponmaster
+and Ancient Henge, fixed above. Four were doubtful. Jonathon took these recommendations:
+- **Volibear, Imposing (ogn-158), RJ#8279/#8448, principle 19:** "when an opponent moves" now means enemy units moving,
+  whoever moves them. My Charm on their unit draws; their Charm on my unit still doesn't. Tests RJ#8279 (fails on the old
+  script) and RJ#8279b.
+- **Power reductions remove the hardest symbol** (rules-decisions #81): domain, then multi-domain [C], then [A]. Before,
+  an [A] was removed first, so with a Deflect tax the [C] was left to pay. This affects `applyMods`, cost-mode `power`
+  reductions and Weaponmaster. Test: tests/rules/payment.test.ts.
+- **Blade of the Exile** (rad-150): its Equip cost "[A] or exhaust a friendly unit" is free with Weaponmaster
+  (`ExtraCost.orPower`). Test: RJ#10503.
+- **Heimerdinger + Seal "Add [C]"** (RJ#13153) is kept as Mind (CR 135.2.e.6: the domain of the card with the ability).
+- **Queued for a ruling** (docs/rulings-queue.md): Ravenborn Tome + Mystic Reversal (RJ#1393), and row 552's pre-Radiance
+  reasoning. Facebreaker (RJ#3003 vs #3021/#40) is also queued: the earlier "survivor is stunned" recommendation missed
+  RJ#40, so it is unchanged. A patch for the other reading is saved.
+- None of these cards are in the four training decks. The reduction order can change any play with both an [A] and a [C]
+  left to pay after a discount.
+- Verification: tsc clean (apart from the missing `sharp` module), and the full suite passes apart from the UI tests that
+  need a browser. RJ#12455's expected payment changed from "1 F" to "1 A": the discount still covers the Deflect surcharge,
+  and now the easier symbol is left. The fuzzer found one new soft signature, `2b3f08cc25`: Atakhan's optional "kill a
+  friendly unit" discount is listed as playable, then rolled back ("cannot pay 10 O O O"). It fails the same way on `main`,
+  so it is not from these changes. Search and self-play already mask rollbacks. Open.

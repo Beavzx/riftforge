@@ -47,7 +47,7 @@ export function killFriendlyPermanent(label = 'Kill a friendly unit or gear', o:
 /** "[A] or exhaust a friendly unit" (Blade of the Exile Equip cost): the payer chooses which. */
 export function anyPowerOrExhaustFriendly() {
   const readyUnits = (ctx: Ctx) => ctx.friendlyUnits(u => ctx.ctrl(u) === ctx.controller && !ctx.isExhausted(u));
-  return pay.custom('[A] or exhaust a friendly unit',
+  const x = pay.custom('[A] or exhaust a friendly unit',
     ctx => ctx.canPay(cost('[A]')) || readyUnits(ctx).length > 0,
     ctx => {
       const opts: { id: string; label: string }[] = [];
@@ -61,6 +61,8 @@ export function anyPowerOrExhaustFriendly() {
       ctx.exhaust(u);
       return true;
     });
+  x.orPower = true;   // a one-power reduction (Weaponmaster, CR 821.1.c.3) makes it free
+  return x;
 }
 
 // ---------------------------------------------------------------------------------------------

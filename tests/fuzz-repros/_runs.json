@@ -2487,5 +2487,56 @@
     ]
    }
   ]
+ },
+ {
+  "date": "2026-11-28T22:49:50.491Z",
+  "seed": 121800,
+  "games": 801,
+  "workers": 2,
+  "seconds": 480,
+  "steps": 111881,
+  "turns": 15476,
+  "ended": 789,
+  "newRepros": 1,
+  "stats": {
+   "probesIllegal": 386432,
+   "probesLegal": 16151,
+   "enumChecks": 7796,
+   "jsonChecks": 6669,
+   "viewChecks": 17385,
+   "rollbacks": 169
+  },
+  "signatures": [
+   {
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 12,
+    "cards": [
+     "Frozen Fortress"
+    ],
+    "seeds": [
+     121872,
+     121967,
+     122083,
+     122153,
+     122256
+    ]
+   },
+   {
+    "hash": "2b3f08cc25",
+    "sig": "legal-rollback|listed playCard rolled back: cannot pay N O O O|",
+    "kind": "legal-rollback",
+    "soft": true,
+    "games": 1,
+    "cards": [
+     "Atakhan"
+    ],
+    "seeds": [
+     121972
+    ]
+   }
+  ]
  }
 ]

@@ -184,9 +184,12 @@ card('ogn-155-298', '[Deflect]\nWhen I conquer, draw 1 or channel 1 rune exhaust
 
 // Volibear, Imposing: one trigger per opponent move (a group of units moved together counts once)
 card('ogn-158-298', '[Shield 3]\n[Tank]\nWhen an opponent moves to a battlefield other than mine, draw 1.', [
-  // RJ#8279 / #2574 (DECISIONS, house): "other than mine" needs him at a battlefield — in base he doesn't draw
-  when('move', (ev, ctx) => typeof ev.to === 'number' && typeof ctx.loc(ctx.self) === 'number' && ev.to !== ctx.loc(ctx.self) && typeof ev.player === 'number'
-    && ctx.isOpponent(ev.player as PlayerId) && !!ctx.obj(ev.obj as ObjId) && ctx.ctrl(ev.obj as ObjId) === ev.player && firstOfMoveBatch(ctx, ev),
+  // RJ#8279 / #2574 (DECISIONS, house): "other than mine" needs him at a battlefield — in base he doesn't draw.
+  // "An opponent moves" = one or more enemy units move, whoever moves them (decided 2026-11-28: RJ#8279, RJ#8448 and the
+  // Head-Judge-approved Vegas 2026 RQ quick-rules sheet; was "the opponent performs the move", CR 412). My Charm on their
+  // unit draws; their Charm on my unit doesn't (it isn't an enemy unit).
+  when('move', (ev, ctx) => typeof ev.to === 'number' && typeof ctx.loc(ctx.self) === 'number' && ev.to !== ctx.loc(ctx.self)
+    && !!ctx.obj(ev.obj as ObjId) && ctx.isOpponent(ctx.ctrl(ev.obj as ObjId)) && firstOfMoveBatch(ctx, ev),
   E.draw(1), { text: 'An opponent moved to a battlefield other than mine: draw 1' }),
 ]);
 

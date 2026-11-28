@@ -1232,6 +1232,7 @@ test('RJ#10503 Weaponmaster may move an Equipment off another unit, paying its E
   assert.deepEqual(run('Trinity Force'), { power: 0, energy: 0 }, 'Equip [C] minus [A] = free (the [A] is one power of any domain)');
   assert.deepEqual(run("Protector's Shield"), { power: 0, energy: 1 }, 'Equip [1]: energy is not power, paid in full');
   assert.deepEqual(run('Svellsongur'), { power: 0, energy: 1 }, 'Equip [1][C]: the [C] is removed, the [1] is paid');
+  assert.deepEqual(run('Blade of the Exile'), { power: 0, energy: 0 }, 'Equip "[A] or exhaust a friendly unit": free (the [A] option is reduced to nothing)');
 });
 
 

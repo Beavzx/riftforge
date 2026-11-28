@@ -10,7 +10,7 @@ import { ask, chooseOptions, chooseOne, chooseNumber, askYesNo, Rollback, regist
 import { moveToZone, setLocation, facedownAt, locOf, isBattlefieldCard, type Loc } from './state.ts';
 import { emit, abilityKey, oncePerTurnOk, markUsed } from './events.ts';
 import { candidatesFor, deflectCost, emitTargeted, legalTarget, chooseGroup } from './targets.ts';
-import { resolveCost, addCosts, autoPay, canAfford, validatePlan, executePayment, choosePayment, canPayNonResource, payNonResource, costLabel, abilityPurpose, type ResolvedCost, type Purpose } from './payment.ts';
+import { resolveCost, hardestPowerIndex, addCosts, autoPay, canAfford, validatePlan, executePayment, choosePayment, canPayNonResource, payNonResource, costLabel, abilityPurpose, type ResolvedCost, type Purpose } from './payment.ts';
 import { maybeContest, unitsAtLoc, exhaust, empower as doEmpower, attach as doAttach, canEnterBattlefield, toTrash } from './actions.ts';
 import { ruleApplies, ruleSum, ruleCosts } from './rules.ts';
 import { addResources as addResourcesFn, recycle as recycleFn } from './actions.ts';
@@ -268,8 +268,9 @@ export function applyMods(c: ResolvedCost, mods0: ModHit[]): ResolvedCost {
   for (const m of mods) {
     if (m.e < 0) r.energy = Math.max(Math.min(r.energy, m.min ?? 0), r.energy + m.e);   // "to a minimum of N" never raises a cost
     for (let i = 0; i < -m.pw; i++) {
-      const k = r.power.indexOf('any');
-      if (k >= 0) r.power.splice(k, 1); else if (r.power.length) r.power.pop();
+      const k = hardestPowerIndex(r.power);
+      if (k >= 0) r.power.splice(k, 1);
+      else if (r.extra?.some(x => x.orPower)) r.extra = r.extra.filter(x => !x.orPower);   // "[A] or …" reduced by a power: free
     }
   }
   return r;
@@ -602,7 +603,7 @@ function effectBaseCost(g: GameState, p: PlayerId, opt: PlayOption, mode: Effect
   if (mode === 'noEnergy') return { ...full, energy: 0 };
   if (typeof mode === 'object' && 'reduce' in mode) {
     const r: ResolvedCost = { ...full, energy: Math.max(0, full.energy - mode.reduce), power: [...full.power] };
-    for (let i = 0; i < (mode.power ?? 0) && r.power.length; i++) { const k = r.power.indexOf('any'); r.power.splice(k >= 0 ? k : 0, 1); }
+    for (let i = 0; i < (mode.power ?? 0) && r.power.length; i++) r.power.splice(hardestPowerIndex(r.power), 1);
     return r;
   }
   return full;
@@ -1103,7 +1104,10 @@ export function equipCostFor(g: GameState, p: PlayerId, gear: ObjId, unit: ObjId
   const base = resolveCost(spec, chars(g, gear).domains);
   // CR 821.1.c.3: the [A] Weaponmaster removes is one power of any domain, so [A], [C] and domain symbols are all reduced
   // (RJ#10503: Equip [C] becomes free). Energy is not power: Equip [1] is paid in full, [1][C] drops the [C] only.
-  if (opts.minusA && base.power.length) { const k = base.power.indexOf('any'); base.power.splice(k >= 0 ? k : 0, 1); }
+  if (opts.minusA) {
+    if (base.power.length) base.power.splice(hardestPowerIndex(base.power), 1);
+    else if (base.extra?.some(x => x.orPower)) base.extra = base.extra.filter(x => !x.orPower);   // Blade of the Exile: "[A] or …" → free
+  }
   return applyMods(base, costMods(g, p, gear, 'equip', probe));
 }
 

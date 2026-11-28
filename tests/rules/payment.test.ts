@@ -129,3 +129,17 @@ test('Deflect: choosing an enemy unit with Deflect 2 costs 2 more power; unaffor
   assert.equal(h.players[0].runesInPlay.length, before - 2, 'two runes recycled for the Deflect tax');
   void d; void yes; void no; void resolveAll; void setController;
 });
+
+// 2026-11-28 (rulings audit): a one-power reduction removes the hardest symbol to pay, never an [A] before a domain symbol
+test('one-power reductions remove the hardest symbol: a domain before a multi-domain [C] before [A]; "[A] or …" extras become free', async () => {
+  const { applyMods } = await import('../../src/engine/play.ts');
+  const { hardestPowerIndex } = await import('../../src/engine/payment.ts');
+  const cut = (power: (string[] | 'any')[]) => applyMods({ energy: 2, power: power as never }, [{ e: 0, pw: -1 } as never]).power;
+  assert.deepEqual(cut(['any', ['Fury']]), ['any'], 'Deflect [A] + [C]: the [C] goes, the easier [A] stays');
+  assert.deepEqual(cut([['Fury', 'Chaos'], ['Fury']]), [['Fury', 'Chaos']], 'single-domain before multi-domain');
+  assert.deepEqual(cut(['any']), [], '[A] alone');
+  assert.equal(hardestPowerIndex([]), -1);
+  const orA = { label: '[A] or exhaust a friendly unit', orPower: true, canPay: () => true, pay: () => true };
+  const r = applyMods({ energy: 0, power: [], extra: [orA] }, [{ e: 0, pw: -1 } as never]);
+  assert.deepEqual(r.extra, [], '"[A] or …" reduced by one power is free');
+});

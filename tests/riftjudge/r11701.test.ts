@@ -6202,7 +6202,7 @@ test('RJ#12452 Rengar, Trophy Hunter can be ambushed in response to the opponent
   assert.ok(!canPlayNow(g, P0, r, BF_B), 'not to a battlefield without units (the Sprite doesn\'t exist yet)');
 });
 
-test('RJ#12455 empowered Applied Researchers\' [1][A] discount also covers a Deflect surcharge: Hextech Ray ([1][F]) on a Deflect unit pays [1][F], not [1][F][A]', () => {
+test('RJ#12455 empowered Applied Researchers\' [1][A] discount also covers a Deflect surcharge: Hextech Ray ([1][F]) on a Deflect unit pays [1] and one power, not [1][F][A]', () => {
   const run = (emp: boolean) => {
     let g = S0(); setRunes(g, P0, 6, 'fury');
     const ar = put(g, P0, 'Applied Researchers', 'base'); if (emp) { g.objects[ar].empowered = 1; g.timestamp++; }
@@ -6211,7 +6211,9 @@ test('RJ#12455 empowered Applied Researchers\' [1][A] discount also covers a Def
     return g.log.filter(l => /^P0 pays/.test(l.text)).map(l => l.text);
   };
   assert.deepEqual(run(false), ['P0 pays 1 F A'], 'Deflect adds one power');
-  assert.deepEqual(run(true), ['P0 pays 1 F'], 'discount removes the Deflect power; energy stays at the minimum [1]');
+  // the discount removes one of the two power symbols, so one is left to pay; since decision #81 (2026-11-28) it removes the
+  // harder [F] and leaves the Deflect [A], which is never worse for the payer (RJ's point: the surcharge is covered)
+  assert.deepEqual(run(true), ['P0 pays 1 A'], 'discount covers the Deflect power; energy stays at the minimum [1]');
 });
 
 test('RJ#12457 / RJ#12458 empowered Mel doesn\'t add -1 to Nine-Tailed Fox (it doesn\'t choose); it does to Ahri, Inquisitive\'s -2 (chooses an enemy unit): -3', () => {

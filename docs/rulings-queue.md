@@ -137,3 +137,15 @@ official sources (card text > official FAQ/rulings > Core Rules 1.5 > tournament
 - Quick-Draw (builtin.ts quickDraw): "attach it to a unit you control" is picked on resolution (ctx.chooseCards), but
   rules-spec.md:816 / keywords.md call it a target, like Edge of Night's identical text (batch-B2.ts:810). No effect in the
   training decks (needs Irelia + Long Sword on one side). Make it a chain-time target when convenient.
+
+## From the 2026-11-28 rulings audit (needs an official answer or a judge)
+- ogn-032 Ravenborn Tome + Mystic Reversal (RJ#1393, DECISIONS principle 2): does "the next spell you play" get the Tome's
+  bonus when that spell is then stolen and resolved by the opponent? The engine keeps the bonus (4 damage). The Vendetta FAQ
+  doesn't answer it (it covers Legion, Battering Ram and Ravenbloom Student), and verified RJ answers are split (#1393 no
+  bonus, #7521 "likely kept"). Also fix principle 2's wording: Ravenbloom Student checks the controller at resolution
+  (FINDINGS RJ#11755/#11710), as the engine already does.
+- ogn-220 Facebreaker with one target gone (RJ#3003 vs RJ#3021/RJ#40): verified RJ answers favour "nothing is stunned"
+  (#40, #3021) over "the survivor is stunned" (#3003); CR 355.11.b.1's maximal-subset rule points the other way. Engine keeps
+  "nothing is stunned"; a ready patch for the other reading is at ~/riftforge-patches/facebreaker-rj3003.patch (outside the repo).
+- Row 552 (Add abilities and priority/focus): the reasoning cites the pre-Radiance CR 337.2/429 wording; Radiance rule 430
+  rewrote Add abilities. The outcome matched RJ, but recheck the reasoning against CR 1.5.

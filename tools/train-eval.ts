@@ -44,15 +44,19 @@ async function main() {
   const runDir = arg('run'); if (!runDir) throw new Error('--run required');
   const cfg = loadResolved(runDir);
   const step = Number(arg('step', '0'));
-  const games = Number(arg('games', String(cfg.eval.gamesPerOpponent)));
   const opponents = (arg('opponents') ?? cfg.eval.opponents.join(',')).split(',').filter(Boolean);
+  // games per opponent: --games (all opponents) > eval.gamesByOpponent[opp] > eval.gamesPerOpponent. Bot games are cheap,
+  // so the bot can get more of them for a tighter score (epyc-1: 120 bot, 40 for the others)
+  const byOpp = (cfg.eval as { gamesByOpponent?: Record<string, number> }).gamesByOpponent ?? {};
+  const gamesFor = (opp: string) => Number(arg('games') ?? byOpp[opp] ?? cfg.eval.gamesPerOpponent);
+  const games = Math.max(...opponents.map(gamesFor));   // deals are drawn for the largest count; each opponent plays its first gamesFor(opp)
   const conc = Number(arg('concurrent', String((cfg.eval as { concurrentGames?: number }).concurrentGames ?? 4)));
   // Lanes in one process share one CPU core (the engine and SearchAI are synchronous). By default the games are split
   // over `procs` child processes (one per concurrent game), each playing its share of the deals; this parent merges.
   const shard = arg('shard') === undefined ? null : Number(arg('shard'));
   const shards = Number(arg('shards', '1'));
   const procs = Math.max(1, Math.min(Number(arg('procs', String(conc))), Math.ceil(games / 2)));
-  if (shard === null) progress(runDir, step, { start: true, games, opponents, procs });
+  if (shard === null) progress(runDir, step, { start: true, games, gamesByOpponent: Object.fromEntries(opponents.map(o => [o, gamesFor(o)])), opponents, procs });
   if (shard === null && procs > 1) return runSharded(runDir, cfg, step, games, opponents, conc, procs);
   const ev: Evaluator = arg('backend') === 'inproc' ? new UniformEvaluator() : await InferenceClient.connect({ host: cfg.servers.host, port: Number(arg('port', String(cfg.servers.ports[0]))), clientId: 9999 });
   const picker = new DeckPicker(cfg.decks);
@@ -68,7 +72,7 @@ async function main() {
     const r: MatchResult = { opponent: opp, games: 0, wins: 0, losses: 0, draws: 0, errors: 0, score: 0, avgTurns: 0, sec: 0, timeouts: 0, byMatchup: {} };
     let next = 0, turns = 0;
     // a shard plays whole pairs (k, k^1): both seat orders of a deal stay together
-    const todo = [...Array(games).keys()].filter(k => shard === null || Math.floor(k / 2) % shards === shard);
+    const todo = [...Array(gamesFor(opp)).keys()].filter(k => shard === null || Math.floor(k / 2) % shards === shard);
     const lane = async () => {
       while (next < todo.length) {
         const k = todo[next++];
@@ -123,7 +127,7 @@ async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, 
   const ports = cfg.servers.ports;
   const t0 = performance.now();
   const codes = await Promise.all(Array.from({ length: procs }, (_, i) => new Promise<number>(resolve => {
-    const a = ['--run', runDir, '--step', String(step), '--games', String(games), '--opponents', opponents.join(','),
+    const a = ['--run', runDir, '--step', String(step), ...(arg('games') ? ['--games', arg('games')!] : []), '--opponents', opponents.join(','),
       '--concurrent', String(lanes), '--shard', String(i), '--shards', String(procs), '--port', String(ports[i % ports.length]),
       '--out', join(tmp, `${i}.json`), ...(arg('backend') ? ['--backend', arg('backend')!] : [])];
     const c = spawn(process.execPath, [...process.execArgv, process.argv[1], ...a], { stdio: 'inherit' });

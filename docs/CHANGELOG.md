@@ -1176,3 +1176,15 @@ installed on simulation-server, and the RJ#906 todo). `tools/fuzz.ts --games 150
 - Self-play changes only at the next restart Jonathon chooses. The heuristic AIs' "never move an attached Equipment"
   rule (src/ai/core/policy.ts, src/ai/legacy/search.ts) still holds as a heuristic: moving one is now free, but it
   still just takes the Equipment from another unit.
+
+## 2026-11-28: Ancient Henge's converted [A] pays [C] and domain power too (decision #77; branch fix/engine-bugs)
+
+- Found in the rulings audit that followed the Weaponmaster reversal (same kind of mistake: a literal match on the [A] symbol).
+- The bug was in the auto-payer and plan validation (src/engine/payment.ts `withConverter` / `validatePlan`). They let Henge's
+  n [A] replace only [A] symbols, so a play whose [C] or domain symbol could be paid only through Henge was refused as
+  unaffordable. Executing a payment was already right: pool [A] pays any domain (#18).
+- `convertedCosts` now tries each distinct choice of n power symbols. The order is fixed, so play stays deterministic. It runs
+  only when nothing pays without the converter. Test: tests/riftjudge/r6501.test.ts "RJ#7770 (decision #77)" (fails on
+  the old engine).
+- Ancient Henge is not in any training or meta deck, so self-play isn't affected.
+- Docs: rules-decisions #77; #26 (Temporary) is marked superseded by #40, which the engine already follows.

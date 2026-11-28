@@ -9,6 +9,7 @@ import {
 } from '../conformance/harness.ts';
 import { touch, attachNow } from '../../src/engine/testkit.ts';
 import { moveToZone } from '../../src/engine/state.ts';
+import { autoPay, canAfford, validatePlan } from '../../src/engine/payment.ts';
 import { readFileSync } from 'node:fs';
 import type { CardDef } from '../../src/engine/types.ts';
 import { createGame, getLegalActions } from '../../src/engine/index.ts';
@@ -6277,6 +6278,18 @@ test('RJ#7770 Ancient Henge ("Pay any amount of Energy to [Add] that much [A]", 
   g = choose(g, '5');
   g = settle(g);
   assert.equal(zone(g, e), 'trash', '5 damage');
+});
+
+test('RJ#7770 (decision #77) Ancient Henge\'s [A] can pay a [C] or domain symbol, not only an [A] (CR 135.2.e.5.b): a Fury cost with only Chaos runes is payable through Henge', () => {
+  const g = S0();
+  setRunes(g, P0, 2, 'chaos');
+  const cost = { energy: 1, power: [['Fury']] } as Parameters<typeof canAfford>[2];
+  assert.equal(canAfford(g, P0, cost, 'unit'), false, 'no Fury rune, no Henge: not payable');
+  put(g, P0, 'Ancient Henge', 'base');
+  const r = autoPay(g, P0, cost, 'unit');
+  assert.ok(r, 'payable: 2 Energy, 1 of it to Henge for [A], which pays the [Fury]');
+  assert.deepEqual((r!.plan.other as { convert?: { n: number } }).convert?.n, 1);
+  assert.equal(validatePlan(g, P0, cost, 'unit', r!.plan), null, 'the same plan validates as a manual payment');
 });
 
 test('RJ#7773 Dune Drake\'s "if there is a ready enemy unit here" is checked on resolution (not an intervening "if"): the attack trigger is chained either way; +2 only with a ready enemy', () => {

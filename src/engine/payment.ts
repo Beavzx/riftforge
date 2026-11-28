@@ -237,11 +237,25 @@ function converters(g: GameState, p: PlayerId, exclude?: ObjId): { key: string; 
   return out;
 }
 
-/** The cost left once a converter turned n Energy into n [A]: n more Energy, n fewer [A] symbols. */
-function convertedCost(cost: ResolvedCost, n: number): ResolvedCost {
-  const power = [...cost.power];
-  for (let k = 0; k < n; k++) { const i = power.lastIndexOf('any'); if (i >= 0) power.splice(i, 1); }
-  return { ...cost, energy: cost.energy + n, power };
+/**
+ * The costs left once a converter turned n Energy into n [A]: n more Energy and n fewer power symbols. Pool [A] pays power of
+ * any domain (CR 135.2.e.5.b, decision #18), so it may stand in for [A], [C] or a domain symbol: one candidate per distinct
+ * choice of n symbols, in a fixed order (deterministic).
+ */
+function convertedCosts(cost: ResolvedCost, n: number): ResolvedCost[] {
+  const out: ResolvedCost[] = [], seen = new Set<string>(), m = cost.power.length;
+  const pick = (from: number, chosen: number[]) => {
+    if (out.length >= 32) return;                       // power costs have a handful of symbols; a guard, not a rule
+    if (chosen.length === n) {
+      const power = cost.power.filter((_, i) => !chosen.includes(i));
+      const key = power.map(x => (x === 'any' ? 'any' : [...x].sort().join('/'))).sort().join(',');
+      if (!seen.has(key)) { seen.add(key); out.push({ ...cost, energy: cost.energy + n, power }); }
+      return;
+    }
+    for (let i = from; i < m; i++) pick(i + 1, [...chosen, i]);
+  };
+  pick(0, []);
+  return out;
 }
 
 /**
@@ -249,13 +263,15 @@ function convertedCost(cost: ResolvedCost, n: number): ResolvedCost {
  * Henge): pay n Energy to it for n universal power, the least n that works. The plan records it as `other.convert` {key, n}.
  */
 function withConverter(g: GameState, p: PlayerId, cost: ResolvedCost, purpose: Purpose, opts: { exclude?: ObjId; excludeRunes?: ObjId[] }): PlanResult | null {
-  const na = cost.power.filter(x => x === 'any').length;
+  const na = cost.power.length;
   if (na === 0) return null;
   const cv = converters(g, p, opts.exclude);
   if (!cv.length) return null;
   for (let n = 1; n <= na; n++) {
-    const r = autoPayPlain(g, p, convertedCost(cost, n), purpose, { ...opts, exclude: opts.exclude });
-    if (r) return { ...r, plan: { ...r.plan, other: { ...(r.plan.other ?? {}), convert: { key: cv[0].key, n } } } };
+    for (const c of convertedCosts(cost, n)) {
+      const r = autoPayPlain(g, p, c, purpose, { ...opts, exclude: opts.exclude });
+      if (r) return { ...r, plan: { ...r.plan, other: { ...(r.plan.other ?? {}), convert: { key: cv[0].key, n } } } };
+    }
   }
   return null;
 }
@@ -310,9 +326,11 @@ export function validatePlan(g: GameState, p: PlayerId, cost: ResolvedCost, purp
   const cv = plan.other?.convert as { key: string; n: number } | undefined;
   if (cv) {
     if (!converters(g, p, opts.exclude).some(c => c.key === cv.key)) return 'converter not usable';
-    if (!(cv.n > 0) || cv.n > cost.power.filter(x => x === 'any').length) return 'bad converter amount';
+    if (!(cv.n > 0) || cv.n > cost.power.length) return 'bad converter amount';
     const { convert: _c, ...rest } = plan.other as Record<string, unknown>;
-    return validatePlan(g, p, convertedCost(cost, cv.n), purpose, { ...plan, other: rest }, opts);
+    let err: string | null = 'bad converter amount';
+    for (const c of convertedCosts(cost, cv.n)) { err = validatePlan(g, p, c, purpose, { ...plan, other: rest }, opts); if (err === null) return null; }
+    return err;
   }
   const pl = g.players[p];
   const ex = new Set(plan.exhaust), rc = new Set(plan.recycle);

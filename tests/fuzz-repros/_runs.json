@@ -2449,5 +2449,43 @@
     ]
    }
   ]
+ },
+ {
+  "date": "2026-11-28T22:36:00.374Z",
+  "seed": 849018,
+  "games": 815,
+  "workers": 2,
+  "seconds": 481,
+  "steps": 114816,
+  "turns": 15949,
+  "ended": 806,
+  "newRepros": 0,
+  "stats": {
+   "probesIllegal": 399634,
+   "probesLegal": 16861,
+   "enumChecks": 8163,
+   "jsonChecks": 6839,
+   "viewChecks": 17835,
+   "rollbacks": 164
+  },
+  "signatures": [
+   {
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 9,
+    "cards": [
+     "Vaults of Helia"
+    ],
+    "seeds": [
+     849040,
+     849101,
+     849213,
+     849339,
+     849440
+    ]
+   }
+  ]
  }
 ]

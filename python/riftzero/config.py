@@ -36,7 +36,7 @@ DEFAULTS: dict = {
               "replayPositions": 400000, "maxSampleReuse": 4.0, "ckptEverySteps": 1000, "keepCheckpoints": 20,
               "logEverySteps": 50, "ampDtype": "bf16", "compile": False, "keepShardFiles": 2000, "holdoutEvery": 50, "holdoutKeep": 4096, "holdoutFreeze": False, "holdoutAfterPositions": 0, "valueTargetQ": 0.0,
               "allowCpu": False, "maxBadSteps": 10},
-    "eval": {"everyCheckpoints": 5, "gamesPerOpponent": 20, "opponents": ["best", "searchai", "bot"], "concurrentGames": 4,
+    "eval": {"everyCheckpoints": 5, "gamesPerOpponent": 20, "opponents": ["best", "searchai", "bot"], "concurrentGames": 4, "dealSeed": None,
              "gating": {"enabled": False, "threshold": 0.55}, "searchAi": {}},
 }
 
@@ -135,7 +135,8 @@ def resolve(cfg: dict) -> dict:
         "env": cfg["env"], "target": cfg["target"],
         "eval": {"gamesPerOpponent": int(cfg["eval"]["gamesPerOpponent"]), "opponents": list(cfg["eval"]["opponents"]),
                  "gamesByOpponent": {str(k): int(v) for k, v in (cfg["eval"].get("gamesByOpponent") or {}).items()},
-                 "concurrentGames": int(cfg["eval"]["concurrentGames"]), "searchAiOptions": cfg["eval"].get("searchAi") or {}},
+                 "concurrentGames": int(cfg["eval"]["concurrentGames"]), "searchAiOptions": cfg["eval"].get("searchAi") or {},
+                 **({"dealSeed": int(cfg["eval"]["dealSeed"])} if cfg["eval"].get("dealSeed") is not None else {})},
         "opponents": {"weights": opponent_weights(opp.get("weights")), "searchAiOptions": opp.get("searchAiOptions") or {}},
     }
 

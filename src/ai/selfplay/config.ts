@@ -83,7 +83,9 @@ export interface ResolvedConfig {
   /** hideRuneActions / autoPassOwnChain: self-play move filters (docs/ai/selfplay-action-filters.md); absent = off */
   env: { kind: 'engine' | 'factored'; hideRuneActions?: boolean; autoPassOwnChain?: boolean };
   target: { pointsShaping: number };
-  eval: { gamesPerOpponent: number; opponents: ('best' | 'searchai' | 'bot')[]; searchAiOptions?: Record<string, unknown> };
+  eval: { gamesPerOpponent: number; opponents: ('best' | 'searchai' | 'bot')[]; searchAiOptions?: Record<string, unknown>;
+    /** set: every eval plays the same deals (seeded by this, not by the step), so checkpoints compare deal by deal */
+    dealSeed?: number };
   /** fixed opponents mixed into self-play; absent in runs started before it existed (= pure self-play) */
   opponents?: OpponentsConfig;
 }

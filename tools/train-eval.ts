@@ -39,6 +39,8 @@ export interface MatchResult {
   timeouts: number;
   /** "<net's deck> vs <opponent's deck>" → [wins, losses, draws] from the net's side */
   byMatchup: Record<string, [number, number, number]>;
+  /** every game: deal index k (the net is in seat k % 2), result from the net's side, turns */
+  perGame?: { k: number; result: 'W' | 'L' | 'D' | 'E'; turns: number }[];
 }
 
 async function main() {
@@ -63,7 +65,9 @@ async function main() {
   if (shard === null && procs > 1) return runSharded(runDir, cfg, step, games, opponents, conc, procs);
   const ev: Evaluator = arg('backend') === 'inproc' ? new UniformEvaluator() : await InferenceClient.connect({ host: cfg.servers.host, port: Number(arg('port', String(cfg.servers.ports[0]))), clientId: 9999 });
   const picker = new DeckPicker(cfg.decks);
-  const rng = makeRng(cfg.seed * 31 + step);
+  // eval.dealSeed set: the same deals at every step (paired comparison between checkpoints); otherwise seeded by step
+  const dealKey = cfg.eval.dealSeed ?? step;
+  const rng = makeRng(cfg.seed * 31 + dealKey);
   const results: MatchResult[] = [];
   // --slot best: play the best-slot weights instead of the pinned eval.pt (a side experiment that must not depend on
   // the launcher re-pinning eval.pt mid-run)
@@ -72,11 +76,11 @@ async function main() {
   const mineSearch = arg('mine-sims') ? { ...cfg.evalSearch, fullSims: Number(arg('mine-sims')) } : cfg.evalSearch;
   const caps = { ...cfg.caps, maxTurns: maxTurnsAt(cfg.caps, step) };
   // drawn before any agent uses rng, so the deals are the same for every opponent and reproducible per step
-  const deals = pairedDeals(picker, rng, games, 1_000_000 + step * 1000);
+  const deals = pairedDeals(picker, rng, games, 1_000_000 + dealKey * 1000);
 
   for (const opp of opponents) {
     const t0 = performance.now();
-    const r: MatchResult = { opponent: opp, games: 0, wins: 0, losses: 0, draws: 0, errors: 0, score: 0, avgTurns: 0, sec: 0, timeouts: 0, byMatchup: {} };
+    const r: MatchResult = { opponent: opp, games: 0, wins: 0, losses: 0, draws: 0, errors: 0, score: 0, avgTurns: 0, sec: 0, timeouts: 0, byMatchup: {}, perGame: [] };
     let next = 0, turns = 0;
     // a shard plays whole pairs (k, k^1): both seat orders of a deal stay together
     const todo = [...Array(gamesFor(opp)).keys()].filter(k => shard === null || Math.floor(k / 2) % shards === shard);
@@ -103,6 +107,7 @@ async function main() {
         const g = await playGame({ env, agents, decks: deal.decks, seed: deal.seed, firstPlayer: deal.firstPlayer, caps });
         r.games++; turns += g.turns;
         progress(runDir, step, { game: true, opp, k, shard: shard ?? 0, status: g.status });
+        r.perGame!.push({ k, turns: g.turns, result: g.status === 'error' ? 'E' : g.winner === null ? 'D' : g.winner === nnSeat ? 'W' : 'L' });
         if (g.status === 'error') { r.errors++; continue; }
         if (g.status === 'timeout') r.timeouts++;
         const key = `${deal.decks[nnSeat].name} vs ${deal.decks[1 - nnSeat].name}`;
@@ -151,13 +156,15 @@ async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, 
   const parts = codes.map((_, i) => JSON.parse(readFileSync(join(tmp, `${i}.json`), 'utf8')) as { results: (MatchResult & { turnsSum: number })[] });
   const results: MatchResult[] = opponents.map(opp => {
     const rs = parts.map(p => p.results.find(x => x.opponent === opp)!);
-    const r: MatchResult = { opponent: opp, games: 0, wins: 0, losses: 0, draws: 0, errors: 0, score: 0, avgTurns: 0, sec: 0, timeouts: 0, byMatchup: {} };
+    const r: MatchResult = { opponent: opp, games: 0, wins: 0, losses: 0, draws: 0, errors: 0, score: 0, avgTurns: 0, sec: 0, timeouts: 0, byMatchup: {}, perGame: [] };
     let turns = 0;
     for (const x of rs) {
+      r.perGame!.push(...(x.perGame ?? []));
       r.games += x.games; r.wins += x.wins; r.losses += x.losses; r.draws += x.draws; r.errors += x.errors; r.timeouts += x.timeouts;
       turns += x.turnsSum; r.sec = Math.max(r.sec, x.sec);
       for (const [k, v] of Object.entries(x.byMatchup)) { const m = (r.byMatchup[k] ??= [0, 0, 0]); m[0] += v[0]; m[1] += v[1]; m[2] += v[2]; }
     }
+    r.perGame!.sort((a, b) => a.k - b.k);
     const played = r.wins + r.losses + r.draws;
     r.score = played ? (r.wins + 0.5 * r.draws) / played : 0;
     r.avgTurns = r.games ? turns / r.games : 0;

@@ -204,3 +204,12 @@ def test_replay_window_ring_buffer(tmp_path):
     for _ in range(20):
         big.sample(1024)
     assert (time.perf_counter() - t) / 20 < 0.01, "sampling should be O(batch), not O(buffer)"
+
+
+def test_eval_deal_seed_reaches_resolved_config():
+    """eval.dealSeed (fixed eval deals, review 2026-11-29) is passed to the Node eval; absent means seeded by step."""
+    from riftzero.config import load_config, resolve
+    cfg = load_config(ROOT / "config" / "train-epyc-2.yaml")
+    assert "dealSeed" not in resolve(load_config(ROOT / "config" / "train.yaml"))["eval"]
+    cfg["eval"]["dealSeed"] = 3
+    assert resolve(cfg)["eval"]["dealSeed"] == 3

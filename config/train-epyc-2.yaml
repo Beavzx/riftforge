@@ -45,7 +45,7 @@ env:
 
 search:
   algorithm: gumbel
-  fullSims: 160         # 2026-11-29 step ~7,200: was 96. Test (192 vs 96 sims: 60-40) says more search gives better targets; evals stay at 96 (evalSearch) so scores stay comparable. Costs ~28% of games/h; revert if the next two evals and held-out value do not improve
+  fullSims: 96          # 160 from step 7,235 to ~9,600 (2026-11-29 13:43-19:xx), reverted: the effect (1-3 points) is below what evals detect, its search values predicted results no better, and it cost 29% of games/h (Fable review 2026-11-29)
   fastSims: 24
   fullProb: 0.25
   maxConsidered: 16
@@ -98,4 +98,5 @@ eval:
   gamesByOpponent: { bot: 120, searchai: 80, best: 20 }   # SearchAI is now the yardstick that matters (65% at step 3,000): 80 games → ±11 points, not ±15; best 20 (non-regression check). Same eval time. Takes effect at the next restart (2026-11-29)
   opponents: [searchai, best, bot]
   concurrentGames: 8
+  dealSeed: 1           # every eval plays the same deals (paired comparison between checkpoints; per-game results in step-*.json). From 2026-11-29 ~19:30
   gating: { enabled: false, threshold: 0.55 }

@@ -1550,3 +1550,15 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
   games): rules bot 111–9 (92.5%), SearchAI 47–33 (58.75%, ±11), 13–7 against step 6,000. Held-out (frozen, 16,333
   positions) corr 0.61; by stage 0.36 / 0.49 / 0.62 / 0.74. After the restart: 78.6k positions/h (was 110.8k, −29%),
   ~460 steps/h.
+- **Fable status review** (reports/Fable review status and plans 2026-11-29.md, not in git). Main points, checked:
+  the training games against SearchAI (~185/h, `workers/w*-opponents.jsonl`) rose 33% → 43% over epyc-2
+  (+6.9 Elo/h, z 4.7), so the "plateau" was eval noise: evals step 3,000–7,235 pool to 62% ± 7 and fit either. Eval
+  deals were seeded by the step, so every eval drew a different matchup mix. The cScale test-retest could not fail
+  (signal and noise both scale with cScale), so cScale is untested, not settled. `fastNoise: false` at 24 sims was
+  never tested (the 8-vs-24 test was the 8-sim, no-noise variant).
+- `tools/opp-trend.py`: win rate of the training games against SearchAI / bot / best per time bin, with a logistic
+  trend (Elo/h, z), overall and `--since` a change. The main progress measure from now on; evals are the check.
+- Eval: `eval.dealSeed` set means every eval plays the same deals (paired comparison between checkpoints); each
+  step-*.json now also has `perGame` (deal index, result from the net's side, turns). Test in test_review_fixes.py.
+- **epyc-2 restart (~19:30, step ~9,600)**: `search.fullSims` back to 96 (the 160 test could not give an answer: a 1–3
+  point effect against ±11 per eval, its search values predicted results no better, −29% games/h), `eval.dealSeed: 1`.

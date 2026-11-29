@@ -230,13 +230,12 @@ test('Dark Child: at the end of your turn, ready up to 2 runes', () => {
   const theirs = g.players[1].runesInPlay[0];
   g.objects[theirs].exhausted = true;
   g = endTurn(g);
-  // targets chosen as the trigger goes on the chain; any player's runes (RJ#239 DECIDED: no "your")
-  expectPending(g, 'chooseTargets', /Ready up to 2 runes/);
-  assert.ok(optIds(g).includes(theirs), "an opponent's rune is offered");
-  const mine = optIds(g).filter(id => id !== theirs).slice(0, 2);
-  g = choose(g, ...mine);
+  // targets chosen as the trigger goes on the chain; any player's runes are legal (RJ#239), but readying an opponent's rune
+  // only helps them: user 2026-11-28 — your own exhausted runes are readied without a decision, the opponent's never
+  assert.ok(g.log.some(l => /\(auto\) Ready up to 2 runes/.test(l.text)), 'no decision');
   g = resolveAll(g);
   assert.equal(readyCount(g, 0), 2);
+  void theirs;
 });
 
 test('Wuju Bladesman: a friendly unit defending alone gets +2', () => {

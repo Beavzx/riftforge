@@ -21,7 +21,7 @@ import { planFor } from './plans/index.ts';
 import type { DeckPlan } from './plans/types.ts';
 import { makeCtx } from './core/ctx.ts';
 import { stateSig } from './core/hash.ts';
-import { planTurn, PLANNER_DEFAULTS, describe, type PlannerOpts, type PlanStep } from './core/planner.ts';
+import { planTurnSteps, PLANNER_DEFAULTS, describe, type PlannerOpts, type PlanStep } from './core/planner.ts';
 import { improvePayment, fastPolicy, mulliganChoice, inStepCandidates, quickInStep, settle, actingCard, cost, keyOf, isMana, type Budget } from './core/policy.ts';
 
 export { fastPolicy };
@@ -92,14 +92,31 @@ export class SearchAI {
   }
 
   choose(state: GameState, p: PlayerId): Action | null {
+    return drain(this.chooseSteps(state, p));
+  }
+
+  /** BOT-UPGRADE: `choose` as a generator that yields between search expansions (time slicing). `deadline`
+   *  (performance.now() ms) ends the searches early with the best answer found so far (timing-dependent). */
+  *chooseSteps(state: GameState, p: PlayerId, deadline?: number): Generator<void, Action | null> {
     const d = state.pending;
     if (!d || d.player !== p || state.winner !== null) return null;
     const t0 = performance.now();
     this.stats.decisions++;
-    if (this.o.legacyEval) setEvalOverride((g, q) => legacyEvaluate(g, q));
-    try { return this.decide(state, p, d); }
-    finally { this.stats.ms += performance.now() - t0; if (this.o.legacyEval) setEvalOverride(null); }
+    this.deadline = deadline;
+    try {
+      if (this.o.legacyEval) setEvalOverride((g, q) => legacyEvaluate(g, q));
+      // the eval override is global: restore it around every yield (another AI may run between slices)
+      const it = this.decide(state, p, d);
+      for (;;) {
+        const r = it.next();
+        if (r.done) return r.value;
+        if (this.o.legacyEval) setEvalOverride(null);
+        yield;
+        if (this.o.legacyEval) setEvalOverride((g, q) => legacyEvaluate(g, q));
+      }
+    } finally { this.stats.ms += performance.now() - t0; if (this.o.legacyEval) setEvalOverride(null); this.deadline = undefined; }
   }
+  private deadline: number | undefined;
 
   private plan(g: GameState, p: PlayerId): DeckPlan | null { return this.o.usePlans ? planFor(g, p) : null; }
 
@@ -122,7 +139,7 @@ export class SearchAI {
     return null;
   }
 
-  private decide(g: GameState, p: PlayerId, d: Decision): Action | null {
+  private *decide(g: GameState, p: PlayerId, d: Decision): Generator<void, Action | null> {
     const all = getLegalActions(g, p).filter(a => a.type !== 'cancel');
     if (all.length === 0) return null;
     // never re-pick an action the engine just undone (the state is unchanged, so a deterministic pick would loop)
@@ -145,9 +162,12 @@ export class SearchAI {
       const k = (d.kind === 'chooseTargets' || d.kind === 'chooseCards') && (d.hint === 'harm' || d.hint === 'help') ? Math.min(2, this.o.inStepCandidates) : this.o.inStepCandidates;
       const cands = inStepCandidates(g, d, legal, k, plan, ctx);
       if (cands.length <= 1) return cands[0] ?? quickInStep(g, p, plan, ctx) ?? legal[0];
-      return this.searchSimple(g, p, d, cands, plan, null);
+      // BOT-UPGRADE: a state rebuilt from a view has no replay unit, so in-step answers can't be simulated on it:
+      // take the best-ranked candidate (src/ai/view-ai.ts rebuilds the unit when it can)
+      if (!g.ex.unit) return cands[0];
+      return yield* this.searchSimple(g, p, d, cands, plan, null);
     }
-    if (d.kind === 'mainAction') return this.mainDecision(g, p, legal, plan);
+    if (d.kind === 'mainAction') return yield* this.mainDecision(g, p, legal, plan);
     // chain / showdown response windows
     const f = this.follow(g, p);
     if (f) return f;
@@ -168,12 +188,12 @@ export class SearchAI {
     rest = rest.filter(a => { const k = a.type === 'playCard' ? `${g.objects[a.obj]?.cardId}|${a.destination ?? ''}` : keyOf(a); if (seen.has(k)) return false; seen.add(k); return true; });
     if (!rest.length) return pass ?? legal[0];
     const cands = [...(pass ? [pass] : []), ...rest.slice(0, Math.max(1, this.o.responseCandidates - (pass ? 1 : 0)))];
-    return this.searchSimple(g, p, d, cands, plan, pass);
+    return yield* this.searchSimple(g, p, d, cands, plan, pass);
   }
 
   // ------------------------------------------------------------ main phase: turn plans
 
-  private mainDecision(g: GameState, p: PlayerId, legal: Action[], plan: DeckPlan | null): Action | null {
+  private *mainDecision(g: GameState, p: PlayerId, legal: Action[], plan: DeckPlan | null): Generator<void, Action | null> {
     const f = this.follow(g, p);
     if (f) return f;
     if (legal.length === 1) return legal[0];
@@ -186,8 +206,8 @@ export class SearchAI {
     const t0 = performance.now();
     let det: GameState;
     try { det = determinize(g, p, this.rng); } catch { this.stats.errors++; return fastPolicy(g, p); }
-    const budget: Budget = { nodes };
-    const tp = planTurn(det, p, plan, this.w, budget, po, () => determinize(g, p, this.rng));
+    const budget: Budget = { nodes, deadline: this.deadline };
+    const tp = yield* planTurnSteps(det, p, plan, this.w, budget, po, () => determinize(g, p, this.rng));
     const used = nodes - budget.nodes;
     this.turnSpent.nodes += used;
     this.stats.nodes += used; this.stats.searched++; this.stats.plans!++;
@@ -203,7 +223,7 @@ export class SearchAI {
 
   // ------------------------------------------------------------ responses / in-step: 1-ply + settle
 
-  private searchSimple(g: GameState, p: PlayerId, d: Decision, cands: Action[], plan: DeckPlan | null, tieBreak: Action | null): Action | null {
+  private *searchSimple(g: GameState, p: PlayerId, d: Decision, cands: Action[], plan: DeckPlan | null, tieBreak: Action | null): Generator<void, Action | null> {
     this.stats.searched++;
     const t0 = performance.now();
     const budget: Budget = { nodes: this.o.maxNodes };
@@ -211,8 +231,9 @@ export class SearchAI {
     try { det = determinize(g, p, this.rng); } catch { this.stats.errors++; return fastPolicy(g, p); }
     const scores: { a: Action; v: number }[] = [];
     for (const a of cands) {
-      if (budget.nodes <= 0 || (this.o.maxMs && performance.now() - t0 > this.o.maxMs)) { scores.push({ a, v: -1e9 }); continue; }
+      if (budget.nodes <= 0 || (this.o.maxMs && performance.now() - t0 > this.o.maxMs) || (this.deadline !== undefined && scores.length && performance.now() > this.deadline)) { scores.push({ a, v: -1e9 }); continue; }
       scores.push({ a, v: this.scoreOne(det, a, p, plan, budget) + (tieBreak && keyOf(a) === keyOf(tieBreak) ? 0.05 : 0) });
+      yield;
     }
     let best: Action | null = null, bestV = -Infinity;
     for (const s of scores) if (s.v > bestV) { bestV = s.v; best = s.a; }
@@ -240,6 +261,11 @@ export class SearchAI {
     const v = evaluate(st.g, p, this.w, { plan });
     return v >= WIN ? WIN : v;
   }
+}
+
+/** Run a step generator to completion. */
+export function drain<T>(it: Generator<unknown, T>): T {
+  for (;;) { const r = it.next(); if (r.done) return r.value; }
 }
 
 /** Convenience: a stateless-looking policy function. */

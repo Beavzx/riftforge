@@ -96,3 +96,17 @@ test('redacted views survive the wire and hide the opponent hand', () => {
   for (const id of u.state.players[1].hand) assert.notEqual(u.state.objects[id].cardId, 'hidden');
   assert.ok(JSON.stringify(wire).length < 200_000);
 });
+
+// user 2026-11-28: "fix the deck list import it doesn't register legends properly since it uses like void burrower instead of
+// reksai void burrower" — deck sites list a legend as "Champion, Title"; the card data names it by its title only
+test('deck import: legends listed as "Rek\'Sai, Void Burrower" / "Rek\'Sai - Void Burrower" resolve to the legend; export round-trips', () => {
+  const L = db.list.find(c => c.type === 'Legend' && c.name === 'Void Burrower')!;
+  assert.ok(L, 'Void Burrower legend in the data');
+  for (const line of ["1 Rek'Sai, Void Burrower", "Rek'Sai - Void Burrower", "1x Rek’Sai, Void Burrower", 'Reksai Void Burrower', '1 Void Burrower']) {
+    const r = parseDeckText(`Legend:\n${line}\n`, db);
+    assert.equal(r.deck.legend, L.id, `${line}: ${r.errors.join('; ')}`);
+  }
+  const txt = deckToText({ legend: L.id, champion: '', main: [], runes: [], battlefields: [] }, db);
+  assert.match(txt, /1 Rek'Sai, Void Burrower/);
+  assert.equal(parseDeckText(txt, db).deck.legend, L.id);
+});

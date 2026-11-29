@@ -230,9 +230,15 @@ export class Ctx {
   }
   chooseNumber(min: number, max: number, prompt = 'Choose a number'): number { return askNumber(this.g, this.controller, prompt, min, max, this.self); }
   /** pick cards from an explicit list (hand, revealed cards, trash...) — not targeting */
-  chooseCards(ids: ObjId[], min: number, max: number, prompt: string, chooser: PlayerId = this.controller): ObjId[] {
-    if (ids.length === 0) return [];
-    return chooseOptions(this.g, chooser, 'chooseCards', prompt, ids.map(id => ({ id, label: this.labelOf(id), objIds: [id] })), Math.min(min, ids.length), Math.min(max, ids.length), { source: this.self });
+  /**
+   * LOOK-FIX: when `ids` are cards being looked at / revealed, the decision shows every looked-at card (data.seen, see
+   * engine/looks.ts); `why` explains why a looked-at card isn't among `ids` ("Energy cost 4 > 3"). With nothing to
+   * choose, the look is marked "none could be chosen" (its end-of-look summary says so).
+   */
+  chooseCards(ids: ObjId[], min: number, max: number, prompt: string, chooser: PlayerId = this.controller, why?: (id: ObjId) => string | undefined): ObjId[] {
+    if (ids.length === 0) { if (this.g.ex.looks?.length) markNoneFn(this.g, chooser, this.self || null); return []; }
+    const seenWhy = why && this.g.ex.looks?.length ? seenReasonsFn(this.g, chooser, ids, why) : undefined;
+    return chooseOptions(this.g, chooser, 'chooseCards', prompt, ids.map(id => ({ id, label: this.labelOf(id), objIds: [id] })), Math.min(min, ids.length), Math.min(max, ids.length), { source: this.self, ...(seenWhy ? { data: { seenWhy } } : {}) });
   }
   chooseOpponent(prompt = 'Choose an opponent'): PlayerId {
     const opps = this.opponents();
@@ -344,6 +350,7 @@ export class Ctx {
   /** Put a card into one of its owner's zones (not a game action like kill/discard/burn: no events except leaveBoard). */
   toZone(id: ObjId, zone: 'trash' | 'hand' | 'banishment' | 'championZone' | 'legendZone' | 'setAside' | 'mainDeckTop' | 'mainDeckBottom'): boolean {
     if (!this.g.objects[id]) return false;
+    this.detachLeaving(id);
     if (zone === 'trash') return A.toTrash(this.g, id);
     if (zone === 'mainDeckTop' || zone === 'mainDeckBottom') return import_moveToZone(this.g, id, 'mainDeck', { position: zone === 'mainDeckTop' ? 'top' : 'bottom' });
     return import_moveToZone(this.g, id, zone);
@@ -399,10 +406,17 @@ export class Ctx {
   reveal(ids: ObjId[]) { A.reveal(this.g, ids); }
   toHand(id: ObjId) {
     const o = this.g.objects[id]; if (!o) return;
+    this.detachLeaving(id);
     import_moveToZone(this.g, id, 'hand');
   }
+  /** A permanent leaving the board by a raw zone move: its attachments end (CR 434.4 / 435.4.b; rules-decisions #23). Fuzz d09ae46bc6
+   *  recurrence (ENGINE-10): Keeper's Verdict put an equipped unit into the deck and the gear stayed attached. */
+  private detachLeaving(id: ObjId) {
+    const o = this.g.objects[id];
+    if (o && (o.zone === 'base' || o.zone === 'battlefield')) A.detachAll(this.g, id);
+  }
   /** put a card on the top/bottom of its owner's deck */
-  toDeck(id: ObjId, position: 'top' | 'bottom' = 'top') { import_moveToZone(this.g, id, 'mainDeck', { position }); }
+  toDeck(id: ObjId, position: 'top' | 'bottom' = 'top') { if (!this.g.objects[id]) return; this.detachLeaving(id); import_moveToZone(this.g, id, 'mainDeck', { position }); }
   counter(itemId: string): boolean { return counterItem(this.g, itemId, this.controller); }
   attach(gear: ObjId, unit: ObjId): boolean { return A.attach(this.g, gear, unit); }
   detach(gear: ObjId) { A.detach(this.g, gear); }
@@ -707,6 +721,7 @@ import { remakeChoices as remakeChoicesFn } from './chain.ts';
 import { emit as emitFn, activateTriggers as activateTriggersFn } from './events.ts';
 import { applyReplacements as applyReplacementsFn, bonusDamageFor as bonusDamageForFn } from './replace.ts';
 import { emitTargeted as emitTargetedFn } from './targets.ts';
+import { markNone as markNoneFn, seenReasons as seenReasonsFn } from './looks.ts';
 
 /** the split amount declared on the item's target spec (T.unit({split: N})) */
 function specAmount(ctx: Ctx): number | undefined {

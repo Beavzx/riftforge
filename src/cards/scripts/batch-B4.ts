@@ -185,8 +185,10 @@ card('ogn-155-298', '[Deflect]\nWhen I conquer, draw 1 or channel 1 rune exhaust
 // Volibear, Imposing: one trigger per opponent move (a group of units moved together counts once)
 card('ogn-158-298', '[Shield 3]\n[Tank]\nWhen an opponent moves to a battlefield other than mine, draw 1.', [
   // RJ#8279 / #2574 (DECISIONS, house): "other than mine" needs him at a battlefield — in base he doesn't draw
-  when('move', (ev, ctx) => typeof ev.to === 'number' && typeof ctx.loc(ctx.self) === 'number' && ev.to !== ctx.loc(ctx.self) && typeof ev.player === 'number'
-    && ctx.isOpponent(ev.player as PlayerId) && !!ctx.obj(ev.obj as ObjId) && ctx.ctrl(ev.obj as ObjId) === ev.player && firstOfMoveBatch(ctx, ev),
+  // Review 2026-11-28 (user: "go with the recommendations"; Head Judge–approved regional rules sheet + two Rift Judge answers): an
+  // opponent's unit moving counts as that opponent moving even when MY effect moves it (Charm), so Volibear draws.
+  when('move', (ev, ctx) => typeof ev.to === 'number' && typeof ctx.loc(ctx.self) === 'number' && ev.to !== ctx.loc(ctx.self)
+    && !!ctx.obj(ev.obj as ObjId) && ctx.isOpponent(ctx.ctrl(ev.obj as ObjId)) && firstOfMoveBatch(ctx, ev),
   E.draw(1), { text: 'An opponent moved to a battlefield other than mine: draw 1' }),
 ]);
 
@@ -699,9 +701,14 @@ card('unl-076-219', 'I have +1 [S] for each of your units with [Temporary] at my
 // Call to Battle
 card('unl-101-219', 'Move a unit you control to a battlefield you control. Then, choose an opponent. They move a unit they control to the same battlefield.', [
   spell(ctx => {
-    const t = ctx.target(0), d = ctx.destination(1);
-    if (!t || typeof d !== 'number') return;
-    if (ctx.canMoveTo(t, d)) ctx.move(t, d);
+    const t = ctx.target(0);
+    // DECISIONS #13331: "the same battlefield" is the destination chosen when played (CR 355.4), not information from the unit —
+    // if my unit is an illegal target (Gusted), only my move is skipped; the opponent still moves one there (CR 359.3.e.14). The
+    // destination group's filter needs the unit, so without it the chosen battlefield is read raw (still one I control).
+    const raw = ctx.item?.targets[1]?.[0];
+    const d = t ? ctx.destination(1) : raw === undefined ? null : ctx.destOf(raw);
+    if (typeof d !== 'number' || !ctx.controls(d)) return;
+    if (t && ctx.canMoveTo(t, d)) ctx.move(t, d);
     const opp = ctx.chooseOpponent();
     const them = ctx.as(opp);
     const u = them.chooseCards(them.units(x => them.ctrl(x) === opp && canMoveTo(them, x, d)), 1, 1, `Call to Battle: move a unit you control to ${ctx.name(ctx.bfCard(d))}`)[0];

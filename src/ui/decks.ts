@@ -3,8 +3,10 @@ import type { CardId, DeckList } from '../engine/types';
 import type { CardDb, CardRec } from './cards';
 import { store } from './dom';
 import { decodeDeckCode, looksLikeDeckCode } from './deckcode';
+import { TOURNAMENT_ROWS, TOURNAMENT_EVENT } from './tournament-decks.gen';
 
-export interface SavedDeck { id: string; name: string; deck: DeckList; updated: number; starter?: boolean; printings?: Record<CardId, string> }
+/** starter: built-in and read-only (edits make a copy). BOT-DECKS: tournament decks are built-in too (starter + tournament). */
+export interface SavedDeck { id: string; name: string; deck: DeckList; updated: number; starter?: boolean; tournament?: boolean; printings?: Record<CardId, string> }
 export interface ParseResult { deck: DeckList; errors: string[]; warnings: string[]; name?: string; printings?: Record<CardId, string> }
 
 type Section = 'legend' | 'champion' | 'main' | 'runes' | 'battlefields' | 'sideboard' | null;
@@ -55,6 +57,15 @@ export function resolveCard(db: CardDb, query: string): CardRec | undefined {
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
   const nq = norm(stripped);
   for (const c of db.list) if (norm(c.name) === nq || norm(`${c.name}${c.subtitle ?? ''}`) === nq) return c;
+  // user 2026-11-28: legends are listed as "Champion, Title" (e.g. "Rek'Sai, Void Burrower") but the card data names a legend by
+  // its title only ("Void Burrower", tagged Rek'Sai): match "Tag, Title" / "Tag - Title" / "Tag Title" against legends too
+  for (const c of db.list) if (c.type === 'Legend' && c.tags.some(t => norm(`${t}${c.name}`) === nq || norm(`${c.name}${t}`) === nq)) return c;
+  const parts = stripped.split(/\s*[,:|]\s*|\s+-\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    const title = norm(parts.slice(1).join(' ')), champ = norm(parts[0]);
+    const hit = db.list.find(c => c.type === 'Legend' && norm(c.name) === title && (c.tags.some(t => norm(t) === champ) || !champ));
+    if (hit) return hit;
+  }
   return undefined;
 }
 const pickPrimary = (a: CardRec[]) => a.find(c => c.type !== 'Token') ?? a[0];
@@ -154,7 +165,8 @@ export function inferChampion(deck: DeckList, db: CardDb, warnings: string[] = [
 }
 
 export function deckToText(deck: DeckList, db: CardDb, name?: string): string {
-  const nm = (id: CardId) => { const c = db.byId[id]; return c ? (c.subtitle ? `${c.name}, ${c.subtitle}` : c.name) : id; };
+  // legends export as "Champion, Title" (how deck sites list them; the import reads both forms)
+  const nm = (id: CardId) => { const c = db.byId[id]; if (!c) return id; if (c.type === 'Legend' && !c.subtitle && c.tags[0]) return `${c.tags[0]}, ${c.name}`; return c.subtitle ? `${c.name}, ${c.subtitle}` : c.name; };
   const group = (ids: CardId[]) => {
     const m = new Map<CardId, number>(); for (const id of ids) m.set(id, (m.get(id) ?? 0) + 1);
     return [...m].map(([id, n]) => `${n} ${nm(id)}`);
@@ -170,7 +182,7 @@ export function deckToText(deck: DeckList, db: CardDb, name?: string): string {
 // ---- storage ----
 const KEY = 'riftforge.decks.v1';
 export function loadDecks(): SavedDeck[] { const d = store.get<SavedDeck[]>(KEY, []); return Array.isArray(d) ? d.filter(x => x && x.deck) : []; }
-export function saveDecks(d: SavedDeck[]): boolean { return store.set(KEY, d.filter(x => !x.starter)); }
+export function saveDecks(d: SavedDeck[]): boolean { return store.set(KEY, d.filter(x => !x.starter && !x.tournament)); }
 
 // ---- starters ----
 const STARTER_LEGENDS: { legend: string; name: string; bfOffset: number }[] = [
@@ -245,4 +257,37 @@ export function starterDecks(db: CardDb, mainSize = 39): SavedDeck[] {
 export function deckSummary(deck: DeckList, db: CardDb): string {
   const L = db.byId[deck.legend]; const C = db.byId[deck.champion];
   return `${L?.name ?? 'No legend'} · ${C?.name ?? 'no champion'} · ${deck.main.length + (deck.champion ? 1 : 0)} main · ${deck.runes.length} runes · ${deck.battlefields.length} bf`;
+}
+
+// ---- BOT-DECKS: tournament decks (the lists the search AI's plans were built and tested with) ----
+const unrle = (sec: string): CardId[] => sec.split(' ').filter(Boolean).flatMap(t => { const m = /^(.+)\*(\d+)$/.exec(t); return m ? Array(+m[2]).fill(m[1]) : [t]; });
+
+/** The 20 Demacia League Bologna lists (data/meta-decks, bundled via src/ui/tournament-decks.gen.ts), read-only. */
+export function tournamentDecks(): SavedDeck[] {
+  // user 2026-11-28: one deck per legend — the highest placing (rows are in placing order)
+  const seen = new Set<string>();
+  return allTournamentDecks().filter(d => { if (seen.has(d.deck.legend)) return false; seen.add(d.deck.legend); return true; });
+}
+/** Every packed tournament list (20), in placing order. */
+export function allTournamentDecks(): SavedDeck[] {
+  const best = [...TOURNAMENT_ROWS].sort((a, b) => a.n - b.n);
+  return best.map(r => {
+    const [legend, champion, main, runes, battlefields, sideboard] = r.d.split('|');
+    const deck: DeckList = { legend, champion, main: unrle(main), runes: unrle(runes), battlefields: unrle(battlefields), sideboard: unrle(sideboard ?? '') };
+    const printings = r.pr ? Object.fromEntries(r.pr.split(' ').map(x => x.split('=') as [CardId, string])) : undefined;
+    const short = r.ln.split(',')[0].trim();
+    return { id: `tournament-bologna-${String(r.n).padStart(2, '0')}`, name: `${TOURNAMENT_EVENT.replace(/^Demacia League /, '')} #${r.n} — ${short} (${r.pl})`,
+      deck, printings, updated: 0, starter: true, tournament: true };
+  });
+}
+
+/** Bot's-deck choice meaning "a random tournament deck with an AI plan, chosen per game". */
+export const RANDOM_TOURNAMENT = 'random-tournament';
+/** Resolve a bot's-deck choice against the (legal) decks: a specific deck id, or RANDOM_TOURNAMENT — one of the tournament
+ *  decks whose legend has an AI plan (any tournament deck if none has; any deck as a last resort). */
+export function pickBotDeck(choice: string, decks: SavedDeck[], hasPlan: (d: SavedDeck) => boolean, rnd: () => number = Math.random): SavedDeck | undefined {
+  if (choice !== RANDOM_TOURNAMENT) { const d = decks.find(x => x.id === choice); if (d) return d; }
+  const t = decks.filter(d => d.tournament);
+  const pool = t.filter(hasPlan).length ? t.filter(hasPlan) : t.length ? t : decks;
+  return pool[Math.floor(rnd() * pool.length) % Math.max(1, pool.length)];
 }

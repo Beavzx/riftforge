@@ -196,8 +196,20 @@ function planWith(g: GameState, p: PlayerId, cost: ResolvedCost, purpose: Purpos
   const ready = runes.filter(r => !g.objects[r].exhausted);
   // runes exhausted for energy: the recycled ones first, then the most expendable domain (a later [A] recycles exhausted runes
   // first, #19 — so the domain the hand needs stays ready and in play)
-  const readyPref = [...ready].sort((a, b) => Number(recycleIds.includes(b)) - Number(recycleIds.includes(a)) || expendable(a, b));
-  for (const r of readyPref) { if (need <= 0) break; exhaustIds.push(r); need--; }
+  // User 2026-11-28: "if someone doesn't pre-tap a rune for energy just pick the one with the highest amount" — exhaust from the
+  // domain with the most ready runes first (ties: the hand-need order above), so the scarce domains stay ready
+  // (greedy: each pick re-counts what is still ready)
+  const left = [...ready].sort((a, b) => Number(recycleIds.includes(b)) - Number(recycleIds.includes(a)) || expendable(a, b));
+  const leftCount = (d: Domain | 'any') => left.filter(r => runeDomain(r) === d).length;
+  while (need > 0 && left.length) {
+    let bi = 0;
+    for (let i = 1; i < left.length; i++) {
+      const a = left[i], b = left[bi];
+      const rc = Number(recycleIds.includes(a)) - Number(recycleIds.includes(b));
+      if (rc > 0 || (rc === 0 && leftCount(runeDomain(a)) > leftCount(runeDomain(b)))) bi = i;
+    }
+    exhaustIds.push(left.splice(bi, 1)[0]); need--;
+  }
   if (need > 0) return null;
   // a ready rune the plan recycles is exhausted first: its [1] goes to the pool (which lasts through the phase, CR 316.1) instead
   // of being lost with the rune — never worse, since the rune leaves play anyway (rules-decisions #65). Manual plans unchanged.
@@ -229,11 +241,25 @@ function converters(g: GameState, p: PlayerId, exclude?: ObjId): { key: string; 
   return out;
 }
 
-/** The cost left once a converter turned n Energy into n [A]: n more Energy, n fewer [A] symbols. */
-function convertedCost(cost: ResolvedCost, n: number): ResolvedCost {
-  const power = [...cost.power];
-  for (let k = 0; k < n; k++) { const i = power.lastIndexOf('any'); if (i >= 0) power.splice(i, 1); }
-  return { ...cost, energy: cost.energy + n, power };
+/**
+ * The costs left once a converter turned n Energy into n [A]: n more Energy and n fewer power symbols. [A] pays ANY power symbol —
+ * an [A] symbol, a [C] (the card's domain) or a named domain (review 2026-11-28, Ancient Henge: it used to cover [A] symbols only)
+ * — so each way of choosing which n symbols the [A] covers is a candidate (costs carry a handful of symbols at most).
+ */
+function convertedCosts(cost: ResolvedCost, n: number): ResolvedCost[] {
+  const out: ResolvedCost[] = [], seen = new Set<string>();
+  const idx = cost.power.map((_, i) => i);
+  const pick = (start: number, left: number, chosen: number[]) => {
+    if (left === 0) {
+      const power = cost.power.filter((_, i) => !chosen.includes(i));
+      const key = JSON.stringify(power); if (seen.has(key)) return; seen.add(key);
+      out.push({ ...cost, energy: cost.energy + n, power }); return;
+    }
+    for (let i = start; i < idx.length; i++) pick(i + 1, left - 1, [...chosen, i]);
+  };
+  if (n <= cost.power.length) pick(0, n, []);
+  // the most specific symbols first: covering a named domain with [A] helps more than covering an [A] symbol
+  return out.sort((a, b) => b.power.filter(x => x === 'any').length - a.power.filter(x => x === 'any').length);
 }
 
 /**
@@ -241,12 +267,12 @@ function convertedCost(cost: ResolvedCost, n: number): ResolvedCost {
  * Henge): pay n Energy to it for n universal power, the least n that works. The plan records it as `other.convert` {key, n}.
  */
 function withConverter(g: GameState, p: PlayerId, cost: ResolvedCost, purpose: Purpose, opts: { exclude?: ObjId; excludeRunes?: ObjId[] }): PlanResult | null {
-  const na = cost.power.filter(x => x === 'any').length;
+  const na = cost.power.length;
   if (na === 0) return null;
   const cv = converters(g, p, opts.exclude);
   if (!cv.length) return null;
-  for (let n = 1; n <= na; n++) {
-    const r = autoPayPlain(g, p, convertedCost(cost, n), purpose, { ...opts, exclude: opts.exclude });
+  for (let n = 1; n <= na; n++) for (const cc of convertedCosts(cost, n)) {
+    const r = autoPayPlain(g, p, cc, purpose, { ...opts, exclude: opts.exclude });
     if (r) return { ...r, plan: { ...r.plan, other: { ...(r.plan.other ?? {}), convert: { key: cv[0].key, n } } } };
   }
   return null;
@@ -292,7 +318,15 @@ function autoPayPlain(g: GameState, p: PlayerId, cost: ResolvedCost, purpose: Pu
   return null;
 }
 
+/** AUTO-PASS (engine/autopass.ts): while set, canAfford answers true — "would this be legal if resources were no object?" probes.
+ *  Only ever set inside a synchronous, read-only scope (assumingAffordable) and always restored. */
+let assumeAffordable = false;
+export function assumingAffordable<T>(f: () => T): T {
+  const prev = assumeAffordable; assumeAffordable = true;
+  try { return f(); } finally { assumeAffordable = prev; }
+}
 export function canAfford(g: GameState, p: PlayerId, cost: ResolvedCost, purpose: Purpose, opts: { exclude?: ObjId; excludeRunes?: ObjId[] } = {}): boolean {
+  if (assumeAffordable) return true;
   return autoPay(g, p, cost, purpose, opts) !== null;
 }
 
@@ -302,9 +336,11 @@ export function validatePlan(g: GameState, p: PlayerId, cost: ResolvedCost, purp
   const cv = plan.other?.convert as { key: string; n: number } | undefined;
   if (cv) {
     if (!converters(g, p, opts.exclude).some(c => c.key === cv.key)) return 'converter not usable';
-    if (!(cv.n > 0) || cv.n > cost.power.filter(x => x === 'any').length) return 'bad converter amount';
+    if (!(cv.n > 0) || cv.n > cost.power.length) return 'bad converter amount';
     const { convert: _c, ...rest } = plan.other as Record<string, unknown>;
-    return validatePlan(g, p, convertedCost(cost, cv.n), purpose, { ...plan, other: rest }, opts);
+    let err: string | null = 'bad converter amount';
+    for (const cc of convertedCosts(cost, cv.n)) { err = validatePlan(g, p, cc, purpose, { ...plan, other: rest }, opts); if (!err) return null; }
+    return err;
   }
   const pl = g.players[p];
   const ex = new Set(plan.exhaust), rc = new Set(plan.recycle);
@@ -379,7 +415,12 @@ export function choosePayment(g: GameState, p: PlayerId, cost: ResolvedCost, pur
 export function executePayment(g: GameState, p: PlayerId, cost: ResolvedCost, purpose: Purpose, plan: PaymentPlan): void {
   payingState = g;
   const pl = g.players[p];
+  // user 2026-11-28: a detailed payment line — what was spent, from where, and what is left floating
+  const poolE0 = pl.pool.energy, poolP0 = Object.values(pl.pool.power).reduce((a: number, n) => a + (n ?? 0), 0);
+  const runeName = (r: ObjId) => { const d = g.cards[g.objects[r]?.cardId]?.domains[0]; return d && d !== 'Colorless' ? d : 'Colorless'; };
+  const tapped = plan.exhaust.filter(r => !plan.recycle.includes(r)).map(runeName), recycled = plan.recycle.map(runeName);
   const keys = ((plan.other?.abilities as string[] | undefined) ?? []);
+  const addNames = keys.map(k => cardName(g, k.split(':')[0]));
   // a manual plan may leave out which domain a multi-domain [C] Add makes: take the one the match needs (F-6)
   const planned = addSources(g, p).filter(a => keys.includes(a.key));
   const doms0 = planned.some(a => a.powerDoms.some(x => x)) ? planAddDomains(g, p, cost, purpose, plan, planned) : {};
@@ -420,7 +461,22 @@ export function executePayment(g: GameState, p: PlayerId, cost: ResolvedCost, pu
   // B4-5: amounts spent this turn
   g.ex.counts[`energySpent:${p}`] = (g.ex.counts[`energySpent:${p}`] ?? 0) + cost.energy;
   g.ex.counts[`powerSpent:${p}`] = (g.ex.counts[`powerSpent:${p}`] ?? 0) + cost.power.length;
-  if (cost.energy || cost.power.length) log(g, p, `${pl.name} pays ${costLabel(cost)}`);
+  if (cost.energy || cost.power.length) {
+    const grp = (xs: string[]) => { const m = new Map<string, number>(); for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1); return [...m].map(([d, n]) => `${n} ${d}`).join(', '); };
+    const pw = cost.power.map(x => (x === 'any' ? 'any' : x.join('/')));
+    const spent = [cost.energy ? `${cost.energy} Energy` : '', pw.length ? `${pw.length} Power (${grp(pw)})` : ''].filter(Boolean).join(' + ');
+    const from: string[] = [];
+    if (tapped.length) from.push(`exhausted ${tapped.length} rune${tapped.length > 1 ? 's' : ''} (${grp(tapped)})`);
+    if (recycled.length) from.push(`recycled ${recycled.length} rune${recycled.length > 1 ? 's' : ''} (${grp(recycled)})`);
+    if (addNames.length) from.push(`used ${addNames.join(', ')}`);
+    if (cv && conv) from.push(`converted ${cv.n} Energy with ${cardName(g, conv.obj)}`);
+    if (poolE0 || poolP0) from.push(`floating before: ${poolE0} Energy, ${poolP0} Power`);
+    const eL = pl.pool.energy + pl.poolRestricted.filter(r => r.kind === 'energy').reduce((a, r) => a + r.amount, 0);
+    const pL = Object.values(pl.pool.power).reduce((a: number, n) => a + (n ?? 0), 0) + pl.poolRestricted.filter(r => r.kind === 'power').reduce((a, r) => a + r.amount, 0);
+    const ready = pl.runesInPlay.filter(r => !g.objects[r]?.exhausted).length;
+    log(g, p, `${pl.name} pays ${costLabel(cost)}`);
+    log(g, p, `  ↳ ${spent}: ${from.join('; ') || 'from the floating pool'} · now ${ready}/${pl.runesInPlay.length} runes ready${eL || pL ? `, ${eL} Energy ${pL} Power floating` : ''}`);
+  }
 }
 
 function spendFromPool(g: GameState, p: PlayerId, cost: ResolvedCost, purpose: Purpose): void {

@@ -201,7 +201,8 @@ test('net: the host accepts a cancel from the guest seat; the guest view (with c
   const lobby = { ch: { send: (m: Record<string, unknown>) => sent.push(JSON.parse(JSON.stringify(m))) }, me: { cid: 'H' }, state: { code: 'X', match: null }, seen: () => true, recordResult() {}, db: {} };
   const host = new HostSession(lobby as never, 'gid', null, ['H', 'G'], ['Alice', 'Bob'], g);
   try {
-    const lastView = () => { const m = [...sent].reverse().find(x => x.t === 'view')!; assert.ok(parseMsg(m), 'view passes the wire check'); return m.view as { legal: Action[]; pending: { kind: string } | null }; };
+    const lastView = () => { const m = [...sent].reverse().find(x => x.t === 'view')!; assert.ok(parseMsg(m), 'view passes the wire check'); return m.w as {   // NET-FIX: no base acked here, so views go whole (w)
+      legal: Action[]; pending: { kind: string } | null }; };
     host.onMsg({ t: 'act', cid: 'G', gid: 'gid', seq: 1, ver: host.ver, action: { type: 'playCard', player: 1, obj: bolt } });
     assert.equal(host.state.pending?.kind, 'chooseTargets');
     const v = lastView();

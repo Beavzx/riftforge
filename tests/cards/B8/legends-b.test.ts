@@ -497,8 +497,7 @@ test('Curator of the Sands: playing a unit with Energy cost 7+ may exhaust it to
   expectPending(g, 'optional', /Curator/);
   const before = readyCount(g, 0);
   g = resolveAll(yes(g));
-  expectPending(g, 'chooseCards', /Ready up to 2 runes/);
-  g = choose(g, ...optIds(g).slice(0, 2));
+  // user 2026-11-28: your own exhausted runes are readied without a decision
   assert.equal(readyCount(g, 0), before + 2);
 });
 
@@ -512,8 +511,7 @@ test('Curator of the Sands: also for activated abilities with Energy cost 7+', (
   expectPending(g, 'optional', /Curator/);
   const before = readyCount(g, 0);
   g = resolveAll(yes(g));
-  expectPending(g, 'chooseCards', /Ready up to 2 runes/);
-  g = choose(g, ...optIds(g).slice(0, 2));
+  // user 2026-11-28: your own exhausted runes are readied without a decision
   assert.equal(readyCount(g, 0), before + 2);
 });
 

@@ -453,7 +453,8 @@ test('Encore (rad-152): choose two — deal 2 + two Recruits; +1 to up to two + 
   assert.equal(h.players[0].mainDeck.at(-1), top[0], 'the other is recycled');
   // RULINGS: "draw 1" from the looked-at cards is a draw (a draw event, so "when you draw" abilities see it), not a plain move
   const name = h.cards[h.objects[top[1]].cardId].name;
-  assert.ok(h.log.some(l => /draws/.test(l.text) && l.text.includes(name)), 'the kept card was drawn');
+  // LOOK-FIX: a looked-at (not revealed) card is named only to its drawer (privateText); everyone reads "draws a card"
+  assert.ok(h.log.some(l => /draws/.test(l.text) && (l.privateText ?? l.text).includes(name)), 'the kept card was drawn');
 });
 
 test("Bandle Scouts' Academy (rad-157): hiding a card here makes an exhausted Gold", () => {

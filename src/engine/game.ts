@@ -13,13 +13,14 @@ import { playCardAction, activateAction, hideAction, payStandardMove, effectiveP
 import { legalActions, validate } from './legal.ts';
 import { moveUnits, exhaust, declareWinner, banish } from './actions.ts';
 import { chooseOne } from './ask.ts';
-import { validateDeck } from './deck.ts';
+import { validateDeck, SEALED_BLANK_LEGEND, SEALED_BLANK_BF } from './deck.ts';
 import { officialBanlist } from './banlist.ts';
 import { log, cardName, clone, EngineError, activePlayers, turnOrderFrom } from './util.ts';
 import { resetCharsGuards, chars } from './chars.ts';
 import { emit } from './events.ts';
 import { ruleApplies } from './rules.ts';
 import { aliasView, hiddenIdsFor, makeViewKey, scrubber, trackHidden } from './hidden-ids.ts';
+import { endLooks, viewLog } from './looks.ts';
 import { SYNTHETIC_TOKENS } from '../cards/tokens.ts';
 
 export { EngineError };
@@ -33,7 +34,7 @@ export function createGame(setup: GameSetup): GameState {
   const nBf = mode === '1v1' ? 3 : 3;
   if (setup.validateDecks !== false) {
     setup.players.forEach((pl, i) => {
-      const probs = validateDeck(pl.deck, setup.cardDb, { battlefields: nBf, banlist: setup.enforceBanlist ? (setup.banlist ?? officialBanlist(mode === '2v2' ? 'constructed2v2' : 'standard')) : [] });
+      const probs = validateDeck(pl.deck, setup.cardDb, { battlefields: nBf, banlist: setup.enforceBanlist && pl.deck.format !== 'sealed' ? (setup.banlist ?? officialBanlist(mode === '2v2' ? 'constructed2v2' : 'standard')) : [] });
       if (probs.length) throw new EngineError(`player ${i} deck is illegal: ${probs.map(p => p.message).join('; ')}`);
     });
     // CR 491.8.h-i (2v2, DECISIONS #2194): teammates (seats 0/2, 1/3) can't use the same Champion Legend nor the same Battlefields
@@ -46,9 +47,15 @@ export function createGame(setup: GameSetup): GameState {
     }
   }
   const cards: Record<CardId, CardDef> = {};
-  const want = (id: CardId) => { const d = setup.cardDb[id]; if (!d) throw new EngineError(`unknown card ${id}`); cards[id] = d; };
+  // SEALED: a deck may have no Legend (a blank one holds the Legend Zone) and blank battlefields (TR 602.3.d, 602.4.a.5)
+  const SEALED_DEFS: Record<string, CardDef> = {
+    [SEALED_BLANK_LEGEND]: { id: SEALED_BLANK_LEGEND, name: 'No Legend', type: 'Legend', supertypes: [], tags: [], domains: ['Colorless'], energy: null, power: null, might: null, keywords: [], text: '', set: 'sealed', rarity: 'Common' } as CardDef,
+    [SEALED_BLANK_BF]: { id: SEALED_BLANK_BF, name: 'Blank Battlefield', type: 'Battlefield', supertypes: [], tags: [], domains: ['Colorless'], energy: null, power: null, might: null, keywords: [], text: '', set: 'sealed', rarity: 'Common' } as CardDef,
+  };
+  const want = (id: CardId) => { const d = setup.cardDb[id] ?? SEALED_DEFS[id]; if (!d) throw new EngineError(`unknown card ${id}`); cards[id] = d; };
   for (const pl of setup.players) {
-    [pl.deck.legend, pl.deck.champion, ...pl.deck.main, ...pl.deck.runes, ...pl.deck.battlefields].forEach(want);
+    const sealed = pl.deck.format === 'sealed';
+    [sealed && !pl.deck.legend ? SEALED_BLANK_LEGEND : pl.deck.legend, ...(sealed && !pl.deck.champion ? [] : [pl.deck.champion]), ...pl.deck.main, ...pl.deck.runes, ...pl.deck.battlefields].forEach(want);
   }
   for (const [id, d] of Object.entries(setup.cardDb)) if (d.supertypes.includes('Token') || d.type === 'Token') cards[id] = d;
   if (setup.includeAllCards) Object.assign(cards, setup.cardDb);
@@ -78,8 +85,11 @@ export function createGame(setup: GameSetup): GameState {
   setup.players.forEach((pl, i) => {
     const p = i as PlayerId;
     const P = g.players[p];
-    P.legend = newObject(g, pl.deck.legend, p, 'legendZone').id;
-    P.championZone.push(newObject(g, pl.deck.champion, p, 'championZone').id);
+    const sealed = pl.deck.format === 'sealed';
+    P.legend = newObject(g, sealed && !pl.deck.legend ? SEALED_BLANK_LEGEND : pl.deck.legend, p, 'legendZone').id;
+    if (!(sealed && !pl.deck.champion)) P.championZone.push(newObject(g, pl.deck.champion, p, 'championZone').id);
+    // TR 602.4.a.5.b: a sealed deck without a Legend or without a Chosen Champion draws one extra card in its first Beginning Phase
+    if (sealed && (!pl.deck.legend || !pl.deck.champion)) { (g.ex.sealedExtra ??= [])[p] = true; }
     // F-5: shuffle the card list first, then create the objects, so object ids carry no deck-list information
     // (same RNG use and resulting card order as shuffling the objects)
     const main = [...pl.deck.main], runeList = [...pl.deck.runes];
@@ -193,6 +203,8 @@ function run(base: GameState, actions: Action[], top: boolean, eventsFrom = 0, p
   try {
     if (top) { g.pending = null; applyTop(g, actions[0]); }
     advance(g);
+    // LOOK-FIX: looks outside a resolution end when the step does (those in a resolution end with it: chain.ts resolveTop)
+    if (g.ex.looks) endLooks(g);
   } catch (e) {
     if (e instanceof Suspend) {
       g.pending = e.decision;
@@ -331,6 +343,8 @@ export function getView(state: GameState, viewer: PlayerId): PlayerView {
   // hidden from the viewer: hands of others, decks, set-aside cards, others' facedown cards (minus revealed ones and
   // the objects shown in the viewer's own decision) — hidden-ids.ts hiddenIdsFor
   const hidden = hiddenIdsFor(state, viewer);
+  // LOOK-FIX: private log entries (a look's cards, a card drawn from a look) read differently for their player
+  s.log = viewLog(s.log, viewer);
   for (const o of Object.values(s.objects)) if (hidden.has(o.id)) { o.cardId = 'hidden'; o.modifiers = []; o.counters = {}; }
   // HIDDEN-IDS (BX-5): hidden objects appear under opaque per-view aliases; zone arrays list them in alias order (no deck
   // position / hand order); every other mention of them is neutralised; seed, view key and engine memo are stripped
@@ -360,3 +374,6 @@ export function getView(state: GameState, viewer: PlayerId): PlayerView {
 export function step(state: GameState, action: Action): GameState {
   return applyAction(state, action).state;
 }
+
+// AUTO-PASS: pass-or-act window check (engine/autopass.ts; imports this module back — only called at run time)
+export { hasMeaningfulAction, isPassWindow, explainMeaningful } from './autopass.ts';

@@ -25,7 +25,7 @@ const disarm: TriggeredAbility = {
   effect: ctx => { const t = ctx.target(0); if (t) ctx.giveMight(t, -(Number(ctx.data.n) || ctx.kw(ctx.self, 'Disarm') || 1), 'endOfTurn'); },
 };
 // R-10 (CR 821.1.c): the Equipment is chosen as the trigger goes on the chain (optional); its Equip cost is computed as if Equip
-// were activated choosing this unit (incl. Equip cost modifiers) and is one [A] less only if it contains [A].
+// were activated choosing this unit (incl. Equip cost modifiers) and is one power (of any domain) less; no power → full cost.
 const weaponmaster: TriggeredAbility = {
   kind: 'triggered', text: 'Weaponmaster — you may attach an Equipment you control', on: { event: 'play' },
   targets: [{ kind: 'gear', min: 0, max: 1, pick: true, hint: 'help', prompt: 'Weaponmaster: choose an Equipment to attach (or none)',

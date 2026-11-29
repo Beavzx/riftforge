@@ -40,7 +40,7 @@ function azirGame(): GameState {
   return g;
 }
 
-test('Emperor of the Sands: Equipment -> [1],[T] Sand Soldier -> Weaponmaster attaches it for [C] (turn-1 line)', () => {
+test('Emperor of the Sands: Equipment -> [1],[T] Sand Soldier -> Weaponmaster attaches it for free: Equip [C] minus one power (turn-1 line)', () => {
   let g = azirGame();
   mana(g, 0, 1, 'Calm', 'Calm');                         // 3 runes: 1 generic + 2 Calm
   const runes0 = g.players[0].runesInPlay.length;
@@ -62,8 +62,7 @@ test('Emperor of the Sands: Equipment -> [1],[T] Sand Soldier -> Weaponmaster at
   assert.equal(M(g, s), 3);
   assert.ok(kw(g, s, 'Tank'));
   assert.equal(g.objects[leg].exhausted, true);
-  assert.equal(g.players[0].runesInPlay.length, runes0 - 1, '[C] recycled a Calm rune (the exhausted one)');
-  assert.equal(ready(g, 0), 1);
+  assert.equal(g.players[0].runesInPlay.length, runes0, 'Equip [C] reduced by one power of any domain = free: no rune recycled (DECISIONS #10503, revised 2026-11-28)');
 });
 
 test('Emperor of the Sands: an Equipment that left the board still counts as played this turn; non-Equipment gear does not', () => {

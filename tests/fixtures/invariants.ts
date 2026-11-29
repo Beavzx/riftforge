@@ -1,5 +1,5 @@
 // State invariants checked by the fuzzer after every action.
-import type { GameState, ObjId, PlayerId, PlayerView } from '../../src/engine/types.ts';
+import type { GameState, ObjId, PlayerId, PlayerView, SeenCard } from '../../src/engine/types.ts';
 import { getLegalActions, getView } from '../../src/engine/game.ts';
 import { hiddenIdsFor, zoneInstance } from '../../src/engine/hidden-ids.ts';
 import { might, isUnit } from '../../src/engine/chars.ts';
@@ -42,6 +42,7 @@ export function checkInvariants(g: GameState): string[] {
     if (!g.pending) errs.push('no pending decision and no winner');
     else if (getLegalActions(g, g.pending.player).length === 0) errs.push(`no legal actions for pending ${g.pending.kind}`);
   }
+  errs.push(...checkLookSeen(g));
   if (g.winner === null && g.pending && !g.pending.inStep && g.chain.length === 0) {
     for (const id in g.objects) {
       const o = g.objects[id];
@@ -125,5 +126,36 @@ export function checkViewIds(g: GameState, viewer: PlayerId, v: PlayerView = get
       if (fresh.length && fresh.length !== ids.size) errs.push(`view p${viewer}: ${k} gained ${fresh.length} hidden member(s) but kept ${ids.size - fresh.length} old alias(es)`);
     }
   }
+  return errs;
+}
+
+// ---------------------------------------------------------------- LOOK-FIX: choices among looked-at / revealed cards
+
+/**
+ * BASICS rule (LOOK-FIX): every decision that chooses among looked-at / revealed cards includes every looked-at card in
+ * data.seen — in deck order, the options selectable, the others not (with a reason) — and the chooser's view shows each
+ * of them face up (the opponent's view only the revealed ones).
+ */
+export function checkLookSeen(g: GameState): string[] {
+  const d = g.pending;
+  if (!d?.inStep || d.kind !== 'chooseCards') return [];
+  const optIds = (d.options ?? []).flatMap(o => o.objIds ?? []);
+  const looks = (g.ex.looks ?? []).filter(L => (L.player === d.player || L.reveal) && L.objs.some(id => optIds.includes(id)));
+  if (!looks.length) return [];
+  const still: ObjId[] = [];
+  for (const L of looks) L.objs.forEach((id, i) => { const o = g.objects[id]; if (o?.zone === 'mainDeck' && (o.epoch ?? 0) === L.epochs[i] && !still.includes(id)) still.push(id); });
+  if (!optIds.every(id => still.includes(id))) return [];       // options mixed with other cards: not a choice among looked-at cards
+  const errs: string[] = [];
+  const seen = (d.data?.seen as SeenCard[] | undefined) ?? [];
+  const where = `"${d.prompt}" (p${d.player})`;
+  if (!seen.length) return [`look choice ${where}: no data.seen (looked at ${still.length}, ${optIds.length} offered)`];
+  for (const id of still) if (!seen.some(c => c.id === id)) errs.push(`look choice ${where}: looked-at ${id} missing from data.seen`);
+  if (seen.map(c => c.id).join() !== still.filter(id => seen.some(c => c.id === id)).join()) errs.push(`look choice ${where}: data.seen not in deck order`);
+  for (const c of seen) {
+    if (c.selectable !== optIds.includes(c.id)) errs.push(`look choice ${where}: ${c.id} selectable=${c.selectable} but ${optIds.includes(c.id) ? '' : 'not '}offered`);
+    if (!c.selectable && !c.reason) errs.push(`look choice ${where}: ${c.id} not selectable without a reason`);
+  }
+  const v = getView(g, d.player);
+  for (const c of seen) if (v.state.objects[c.id]?.cardId !== g.objects[c.id].cardId) errs.push(`look choice ${where}: the chooser's view doesn't show ${c.id}`);
   return errs;
 }

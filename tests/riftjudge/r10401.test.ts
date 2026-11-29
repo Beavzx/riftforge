@@ -1210,7 +1210,7 @@ test('RJ#10502 Vi, Peacekeeper\'s attack stun chooses its target, so it cannot s
   assert.ok(!g.objects[b].stunned, 'not stunned');
 });
 
-test('RJ#10503 Weaponmaster may move an Equipment off another unit, paying its Equip cost minus [A]: [A] → free; a cost without [A] is not reduced (CR 821.1.c.3)', () => {
+test('RJ#10503 Weaponmaster may move an Equipment off another unit, paying its Equip cost minus one power of any domain: Equip [A] → free, Equip [C] → free (CR 821.1.c; RJ adopted 2026-11-28)', () => {
   const run = (gear: string) => {
     const g0 = S0(); fundAll(g0, P0);
     const other = put(g0, P0, 'V(2)', BF_A); control(g0, BF_A, P0);
@@ -1223,7 +1223,7 @@ test('RJ#10503 Weaponmaster may move an Equipment off another unit, paying its E
     return afterPlay - g.players[P0].runesInPlay.length;
   };
   assert.equal(run('Forgefire Cape'), 0, 'Equip [A] minus [A] = free');
-  assert.equal(run('Trinity Force'), 1, 'Equip [C] (no [A]) is paid in full');
+  assert.equal(run('Trinity Force'), 0, 'Equip [C] minus one power = free');
 });
 
 

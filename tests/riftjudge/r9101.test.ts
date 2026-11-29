@@ -6544,10 +6544,8 @@ test('RJ#10149 Gentle Gemdragon\'s play trigger readies up to 2 runes — includ
   const gd = hand(g, P0, 'Gentle Gemdragon');
   g = act(g, { type: 'playCard', player: P0, obj: gd, destination: 'base' });
   assert.equal(readyRunes(g, P0), 0, 'all 8 runes paid');
-  expectPending(g, 'chooseTargets', P0);
-  const mine = pend(g).options!.filter(o => g.players[P0].runesInPlay.includes(o.id)).map(o => o.id);
-  assert.equal(mine.length, 8, 'the exhausted paying runes are choosable');
-  g = act(g, { type: 'choose', player: P0, optionIds: mine.slice(0, 2) });
+  // user 2026-11-28: all the options are my exhausted runes, so 2 are readied without a decision
+  assert.ok(g.log.some(l => /\(auto\) Ready up to 2 runes/.test(l.text)), 'the exhausted paying runes are chosen');
   g = settle(g);
   assert.equal(readyRunes(g, P0), 2, 'two of the paying runes readied');
   assert.equal(locOf(g, gd), 'base');

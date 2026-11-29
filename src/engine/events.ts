@@ -104,6 +104,10 @@ function triggerSources(g: GameState): ObjId[] {
 
 let emitDepth = 0;
 let grantStatics = false;
+/** AUTO-PASS (engine/autopass.ts): running count of triggered abilities that met their condition (queued, immediate, built-in,
+ *  delayed). Read-only bookkeeping for simulations that must know whether an action triggered anything; never affects play. */
+let triggerHits = 0;
+export function triggerHitCount(): number { return triggerHits; }
 /** Is there any static ability on the board that grants abilities (then every source must be checked)? */
 function anyGrantStatics(g: GameState): boolean {
   for (const src of abilitySources(g)) {
@@ -191,8 +195,8 @@ function scanTriggers(g: GameState, ev: GameEvent, queue: QueuedTrigger[], immed
       const co = g.objects[r.obj !== self ? r.obj : self]; if (co) qt.costEpoch = co.epoch ?? 0;
       if (ruleApplies(g, 'suppressTrigger', qt)) continue;
       if (ab.oncePerBatch && queue.some(x => x.key === key && x.source === self && x.batch === ((ev.batch as number | undefined) ?? batchSeq))) continue;
-      if (ab.isAdd || ab.immediate) { if (baseOk) immediate.push({ qt, ab, ctx }); continue; }
-      if (baseOk) queue.push(qt);
+      if (ab.isAdd || ab.immediate) { if (baseOk) { immediate.push({ qt, ab, ctx }); triggerHits++; } continue; }
+      if (baseOk) { queue.push(qt); triggerHits++; }
       const extra = extraTriggerCount(g, qt);
       // each additional trigger is its own instance (Svellsongur's copy keeps its own "chosen this turn" list, RJ#326, and its own
       // once-per-turn use, RJ#3495)
@@ -213,7 +217,7 @@ function collectTriggers(g: GameState, ev: GameEvent): void {
   // built-in keyword triggers (Vision, Hunt, Disarm, Weaponmaster, Quick-Draw, ...)
   for (const t of builtinTriggers(g, ev)) {
     if (ruleApplies(g, 'suppressTrigger', t)) continue;
-    queue.push(t);
+    queue.push(t); triggerHits++;
     const extra = extraTriggerCount(g, t);
     for (let k = 0; k < extra; k++) queue.push({ ...t, ts: ++g.timestamp });
   }
@@ -233,6 +237,7 @@ function collectTriggers(g: GameState, ev: GameEvent): void {
     const ctx = makeCtx(g, d.source ?? '', d.controller, { event: ev, data: d.data });
     if (ab.on.match && !ab.on.match(ev, ctx)) continue;
     queue.push({ source: d.source, key: `delayed:${d.key}`, controller: d.controller, event: ev, delayedId: d.id, data: d.data, ts: ++g.timestamp });
+    triggerHits++;
     if (d.uses !== undefined) {
       d.uses--;
       if (d.uses <= 0) g.ex.delayed = g.ex.delayed.filter(x => x.id !== d.id);

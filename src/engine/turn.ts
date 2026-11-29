@@ -3,7 +3,7 @@ import type { GameState, PlayerId, Task, ObjId } from './types.ts';
 import { draw, channel, ready, recycle, kill, heal, allUnits, emptyPool, trackMighty } from './actions.ts';
 import { emit } from './events.ts';
 import { chooseOptions, chooseOne } from './ask.ts';
-import { randInt, shuffle } from './rng.ts';
+import { randInt, shuffle, makeRng } from './rng.ts';
 import { log, cardName, nextPlayer, turnOrderFrom, activePlayers } from './util.ts';
 import { moveToZone } from './state.ts';
 import { hasKw } from './chars.ts';
@@ -67,7 +67,17 @@ function chooseBattlefields(g: GameState): void {
 function decideFirst(g: GameState): void {
   if (g.firstPlayer === undefined || g.firstPlayer === null || (g.firstPlayer as number) < 0) {
     // TR 407: a random method designates a player (or the previous game's loser) who chooses first/second
-    const chooser = (g.ex.firstChooser ?? randInt(g, g.players.length)) as PlayerId;
+    const prevLoser = g.ex.firstChooser;
+    const chooser = (prevLoser ?? randInt(g, g.players.length)) as PlayerId;
+    if (prevLoser === undefined) {
+      // user 2026-11-28: "show a random number roll for selecting who gets to pick who goes first". The d20 faces shown are drawn
+      // from a side RNG seeded by the game RNG (without advancing it, so seeded games replay as before), the chooser rolling highest.
+      const r = makeRng(g.rng ^ 0x0d20d20);
+      const hi = 2 + Math.floor(r() * 19);
+      const rolls = g.players.map((_, i) => (i === chooser ? hi : 1 + Math.floor(r() * (hi - 1))));
+      g.firstRoll = { rolls, chooser };
+      log(g, null, `Roll for first choice: ${g.players.map((pl, i) => `${pl.name} rolls ${rolls[i]}`).join(', ')} — ${g.players[chooser].name} chooses who goes first`);
+    }
     const r = chooseOne(g, chooser, 'chooseMode', 'Do you want to go first or second?', [{ id: 'first', label: 'Go first' }, { id: 'second', label: 'Go second' }]);
     g.firstPlayer = r === 'first' ? chooser : nextPlayer(g, chooser);
   }
@@ -120,6 +130,7 @@ function awaken(g: GameState): void {
 function beginning(g: GameState): void {
   g.phase = 'beginning';
   const p = g.activePlayer;
+  if (g.ex.sealedExtra?.[p]) { g.ex.sealedExtra[p] = false; log(g, p, `${g.players[p].name} draws 1 extra card (sealed deck without a Legend or Chosen Champion)`); draw(g, p, 1); }
   emit(g, { type: 'beginningPhase', player: p });
   // CR 816 Temporary is a triggered ability ("At the start of your Beginning Phase, kill this"): builtin.ts queues one per
   // permanent on the beginningPhase event; it goes on the chain (respondable) and resolves before the hold step (RJ#81/7900)

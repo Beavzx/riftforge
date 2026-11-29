@@ -208,6 +208,8 @@ export function renderCard(card: CardRec | undefined, opts: CardRenderOpts = {})
     o?.faceDown ? h('div', { class: 'c-facedown', title: 'Hidden (facedown)' }, 'Hidden') : null,
     o ? statusBadges(o) : null,
   );
+  // user 2026-11-28: no hover tooltips on cards (the zoom shows the card; Might changes are explained there)
+  for (const t of [el, ...el.querySelectorAll('[title], [data-tip]')]) { t.removeAttribute('title'); t.removeAttribute('data-tip'); }
   return el;
 }
 

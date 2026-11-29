@@ -1,7 +1,7 @@
 // Game actions (CR 407-444). Every state change that cards can cause goes through here so that
 // replacement effects apply and events are emitted for triggers.
 import type { CardId, Domain, GameEvent, GameState, Modifier, ObjId, PlayerId } from './types.ts';
-import { emit } from './events.ts';
+import { emit, abilityFromKey, type QueuedTrigger } from './events.ts';
 import { applyReplacements, hasReplacement } from './replace.ts';
 import { moveToZone, setLocation, locOf, reseat, type Loc, isBattlefieldCard } from './state.ts';
 import { chars, isUnit, might, attachedTo, onBoard, withCharsMemo } from './chars.ts';
@@ -185,12 +185,16 @@ export function burn(g: GameState, p: PlayerId, n: number): ObjId[] {
 
 /** Put a card into its owner's trash, applying "would go to trash" replacements (e.g. banish instead). */
 export function toTrash(g: GameState, id: ObjId): boolean {
+  return toTrashEx(g, id) === 'trash';
+}
+/** As toTrash; 'replaced' when a replacement effect sent it elsewhere (Endless Riches: banished) or nowhere, 'gone' when it ceased to exist (a token). */
+export function toTrashEx(g: GameState, id: ObjId): 'trash' | 'replaced' | 'gone' {
   const o = g.objects[id];
-  if (!o) return false;
+  if (!o) return 'gone';
   const ev = applyReplacements(g, { type: 'toTrash', obj: id, from: o.zone });
-  if (!ev) return false;
-  if (ev.type === 'banish') { moveToZone(g, id, 'banishment'); emit(g, { type: 'banish', obj: id }); return false; }
-  return moveToZone(g, id, 'trash');
+  if (!ev) return 'replaced';
+  if (ev.type === 'banish') { moveToZone(g, id, 'banishment'); emit(g, { type: 'banish', obj: id }); return 'replaced'; }
+  return moveToZone(g, id, 'trash') ? 'trash' : 'gone';
 }
 
 // ---------------- hand / deck manipulation ----------------
@@ -242,7 +246,7 @@ export function recycle(g: GameState, ids: ObjId[]): ObjId[] {
     shuffle(g, tail);
     deck.push(...tail);
   }
-  if (out.length) emit(g, { type: 'recycle', objs: out });
+  if (out.length) { noteRecycledFn(g, out); emit(g, { type: 'recycle', objs: out }); }
   return out;
 }
 
@@ -416,7 +420,18 @@ export function kill(g: GameState, ids: ObjId[], by0?: { player?: PlayerId; obj?
     if (!unit) g.ex.counts[`gearDied:${o.controller}`] = (g.ex.counts[`gearDied:${o.controller}`] ?? 0) + 1;
     g.ex.counts[`permanentsDied:${o.controller}`] = (g.ex.counts[`permanentsDied:${o.controller}`] ?? 0) + 1;
     if (unit && g.phase === 'beginning') g.ex.counts[`unitsDiedBeginning:${o.controller}`] = (g.ex.counts[`unitsDiedBeginning:${o.controller}`] ?? 0) + 1;
-    toTrash(g, id);
+    // CR 808.1.d.1 (RJ#13329): "If the Permanent with the effect is not sent to the Trash" (a replacement sends it elsewhere —
+    // Endless Riches banishes it) its Deathknell is removed. Other "when … dies" triggers stay (the unit still died).
+    if (toTrashEx(g, id) === 'replaced') {
+      const q = g.triggerQueue as QueuedTrigger[];
+      for (let j = q.length - 1; j >= 0; j--) {
+        const t = q[j];
+        if (t.event.type === 'die' && t.event.obj === id && (t.abilitySource ?? t.source) === id && (abilityFromKey(g, t.key) as { deathknell?: boolean } | undefined)?.deathknell) {
+          q.splice(j, 1);
+          log(g, o.controller, `${String(lkis[i].name)} wasn't sent to the trash: its Deathknell is removed`, [id]);
+        }
+      }
+    }
     delete g.ex.damageSrc[id];
     emit(g, { type: 'killed', obj: id, lki: lkis[i], by: byOf(id) ?? null });
   }
@@ -529,6 +544,12 @@ export function addResources(g: GameState, p: PlayerId, energy0: number, power0:
       const k = (d === 'any' ? 'Colorless' : d) as Domain;
       pool.power[k] = (pool.power[k] ?? 0) + 1;
     }
+  }
+  // make non-rune Adds visible (e.g. Undertitan "As I'm revealed, [Add] [2]") — rune taps stay silent (noise)
+  const so = source ? g.objects[source] : undefined;
+  if (so && so.zone !== 'runePool' && !g.players[p].runesInPlay.includes(source!) && (energy || power.length)) {
+    const what = [energy ? `[${energy}]` : '', ...power.map(d => d === 'any' ? '[A]' : `[${d}]`)].filter(Boolean).join(' ');
+    log(g, p, `${cardName(g, source!)}: ${g.players[p].name} adds ${what}${only ? ` (${({ unitOrGear: 'units or gear', unit: 'units', gear: 'gear', spell: 'spells' } as Record<string, string>)[only] ?? only} only, floating)` : ' (floating)'}`);
   }
   emit(g, { type: 'add', player: p, energy, power, source: source ?? null });
 }
@@ -739,6 +760,7 @@ function createTokenRaw(g: GameState, p: PlayerId, nameOrId: string, loc: Loc, o
 import { newObject as newObjectFn } from './state.ts';
 import { getScript as getScriptFn } from '../cards/registry.ts';
 import { makeCtx as makeCtxFn } from './context.ts';
+import { startLook as startLookFn, noteRecycled as noteRecycledFn, logPrivate as logPrivateFn } from './looks.ts';
 import { askYesNo as chooseYes } from './ask.ts';
 import { tokenEntersReady } from './play.ts';
 import { playGrants as playGrantsFn } from './chars.ts';
@@ -771,6 +793,8 @@ export function lookDeck(g: GameState, actor: PlayerId, owner: PlayerId, n: numb
   else { const k = Number(ev.n); ids = deck.slice(0, k < 0 ? deck.length : Math.max(0, k)); }
   if (!ids.length) return [];
   if (o.reveal) reveal(g, ids);
+  // LOOK-FIX: the look stays open (the looker sees these cards; decisions among them show all of them) until the effect ends
+  startLookFn(g, actor, owner, ids, !!o.reveal, o.source ?? null);
   emit(g, { type: o.reveal ? 'revealedFromDeck' : 'lookedAt', player: actor, owner, objs: ids, source: o.source ?? null });
   for (const id of ids) {
     const ob = g.objects[id];
@@ -798,7 +822,9 @@ export function drawCard(g: GameState, p: PlayerId, id: ObjId): boolean {
   moveToZone(g, id, 'hand');
   g.ex.counts[`draws:${p}`] = (g.ex.counts[`draws:${p}`] ?? 0) + 1;
   emit(g, { type: 'draw', player: p, obj: id, ordinal: g.ex.counts[`draws:${p}`] });
-  log(g, p, `${g.players[p].name} draws ${cardName(g, id)}`, [id]);
+  // LOOK-FIX: a card only its drawer saw (looked at, not revealed) is named only to them
+  if (o.owner === p && !g.ex.revealed.includes(id) && (g.ex.looks ?? []).some(L => !L.reveal && L.objs.includes(id))) logPrivateFn(g, p, p, `${g.players[p].name} draws a card`, `You draw ${cardName(g, id)}`, [id]);
+  else log(g, p, `${g.players[p].name} draws ${cardName(g, id)}`, [id]);
   return true;
 }
 

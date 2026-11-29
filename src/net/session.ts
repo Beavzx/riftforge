@@ -3,6 +3,8 @@ import type { Action, GameEvent, GameSetup, GameState, PlayerId, PlayerView } fr
 import * as Eng from '../ui/engine';
 import { type MatchState, recordGame } from './match';
 import type { PrintMap } from '../ui/art';
+import { AutoPasser } from './autopass';
+import { AiClient, type AiMode } from './ai-client';
 
 export interface SessionStatus {
   mode: 'hotseat' | 'bot' | 'botvbot' | 'host' | 'guest';
@@ -12,6 +14,23 @@ export interface SessionStatus {
   banner?: string;           // persistent warning (disconnects)
   ended?: string;            // session can't continue (host left)
   match?: MatchState;        // best-of-N progress (wins already include this game once it has ended)
+  stalled?: boolean;         // NET-FIX: guest waited 10 s for the game without receiving anything (offer "Request again")
+  thinking?: PlayerId | null; // BOT-UPGRADE: the search-AI seat that is deciding right now (the board shows "Thinking…")
+}
+
+/** BOT-UPGRADE: bot strength per seat. 'rules' = Easy (src/engine/bot.ts), 'search' = Normal (src/ai search AI). */
+export type BotLevel = 'rules' | 'search';
+
+export interface LocalSessionOptions {
+  botDelay?: number; human?: PlayerId; match?: MatchState; printings?: (PrintMap | undefined)[]; autoPass?: boolean[]; autoPassDelay?: [number, number];
+  /** BOT-UPGRADE: per seat (bot seats only; default 'rules') */
+  ai?: BotLevel[];
+  /** worker script for the search AI ('ai-worker.js' on the page); null/absent = main thread (time-sliced) */
+  aiWorkerUrl?: string | null;
+  /** search budget: answer after softMs with the best line so far, give up (rules bot's move) after hardMs */
+  aiSoftMs?: number; aiHardMs?: number;
+  /** seed for the AI's own sampling (default: random) */
+  aiSeed?: number;
 }
 
 export interface GameSession {
@@ -31,6 +50,8 @@ export interface GameSession {
   names(): string[];
   /** Per seat: the printed code (alt art) each player imported for a card id, used to pick card images. */
   printings?(): readonly (PrintMap | undefined)[];
+  /** NET-FIX (guest): ask the host to send the whole game again */
+  requestResync?(): void;
 }
 
 type Sub = (view: PlayerView, events: GameEvent[]) => void;
@@ -51,8 +72,28 @@ export class LocalSession implements GameSession {
 
   private recorded = false;
   private prints: (PrintMap | undefined)[];
-  constructor(setup: GameSetup, public mode: 'hotseat' | 'bot' | 'botvbot', opts: { botDelay?: number; human?: PlayerId; match?: MatchState; printings?: (PrintMap | undefined)[] } = {}) {
+  /** AUTO-PASS: per seat (human seats only; bots decide for themselves) */
+  autoPass: boolean[];
+  private ap: AutoPasser;
+  /** BOT-UPGRADE: search AI for the 'search' seats (null: rules bot only) */
+  ai: AiClient | null = null;
+  readonly aiLevels: BotLevel[];
+  /** decisions where the search AI gave no usable answer and the rules bot moved instead */
+  aiFallbacks = 0;
+  private aiWarned = false;
+  private botGen = 0;
+  constructor(setup: GameSetup, public mode: 'hotseat' | 'bot' | 'botvbot', opts: LocalSessionOptions = {}) {
     this.state = Eng.createGame(setup);
+    this.aiLevels = [0, 1].map(p => (this.isBot(p as PlayerId) && opts.ai?.[p] === 'search' ? 'search' : 'rules'));
+    const aiSeats = this.aiLevels.map((l, p) => ({ l, p })).filter(x => x.l === 'search');
+    if (aiSeats.length && Eng.makeAiHost) {
+      const seed = opts.aiSeed ?? Math.floor(Math.random() * 2 ** 31);
+      // public game info only: both decklists (open decklists) and the card definitions of this game
+      this.ai = new AiClient({ seats: aiSeats.map(x => ({ seat: x.p as PlayerId, seed: seed + x.p })), decks: setup.players.map(pl => pl.deck), cards: this.state.cards,
+        workerUrl: opts.aiWorkerUrl ?? null, makeHost: Eng.makeAiHost, softMs: opts.aiSoftMs, hardMs: opts.aiHardMs });
+    }
+    this.autoPass = opts.autoPass ?? [true, true];
+    this.ap = new AutoPasser({ enabled: p => !this.isBot(p) && this.autoPass[p] !== false, state: () => this.state, apply: a => !this.closed && this.apply(a) === null, delay: opts.autoPassDelay });
     this.prints = opts.printings ?? [];
     this.status = { mode, online: false, opponentConnected: true, match: opts.match };
     this.canSwitchSeat = mode === 'hotseat';
@@ -65,8 +106,50 @@ export class LocalSession implements GameSession {
   printings() { return this.prints; }
   seat() { return this.shown; }
   switchSeat(p: PlayerId) { this.shown = p; this.emit([]); }
-  view() { return Eng.getView(this.state, this.shown); }
+  view() { return this.decorate(Eng.getView(this.state, this.shown), this.shown); }
+  private decorate(v: PlayerView, p: PlayerId): PlayerView {
+    if (this.ap.pendingFor(p)) v.autoPass = true;
+    if (this.ap.justPassed(p)) v.autoPassed = true;
+    return v;
+  }
   private isBot(p: PlayerId) { return this.mode === 'botvbot' || (this.mode === 'bot' && p !== 0); }
+  /** BOT-UPGRADE: how the search AI runs ('worker' | 'main' (time-sliced fallback) | 'starting' | 'off'), null without one */
+  aiMode(): AiMode | null { return this.ai?.mode ?? null; }
+  private setThinking(p: PlayerId | null) {
+    if ((this.status.thinking ?? null) === p) return;
+    this.status = { ...this.status, thinking: p };
+    for (const f of this.statusSubs) f(this.status);
+  }
+  /** A decision the bot answers without searching: a single legal action, or a pass where it could do nothing else. */
+  private trivialAction(p: PlayerId): Action | null {
+    const legal = Eng.getLegalActions(this.state, p).filter(a => a.type !== 'concede' && a.type !== 'cancel');
+    if (legal.length === 1) return legal[0];
+    try {
+      if (Eng.isPassWindow(this.state, p) && !Eng.hasMeaningfulAction(this.state, p)) return legal.find(a => a.type === 'pass') ?? null;
+    } catch { /* not trivial */ }
+    return null;
+  }
+  private warnAi(why: string) {
+    this.aiFallbacks++;
+    if (this.aiWarned) return;
+    this.aiWarned = true;
+    console.warn(`[riftforge] search AI: ${why} — the rules bot moves instead (logged once)`);
+  }
+  /** Apply a bot's move; an unusable search-AI answer (null / illegal) becomes the rules bot's move. */
+  private applyBot(p: PlayerId, a: Action | null, fromSearch: boolean) {
+    if (fromSearch) {
+      if (!a) { this.warnAi(this.ai?.lastError || 'no answer'); a = null; }
+      else if (Eng.validateAction(this.state, a) !== null) { this.warnAi('illegal answer ' + JSON.stringify(a).slice(0, 120)); a = null; }
+    }
+    const act = a ?? Eng.botAction(this.state, p);
+    if (!act) return;
+    const err = this.apply(act);
+    if (err) {
+      // Bot chose something illegal: fall back to the first enumerated legal action.
+      const legal = Eng.getLegalActions(this.state, p).filter(x => x.type !== 'concede');
+      if (legal.length) this.apply(legal.find(x => x.type === 'pass' || x.type === 'endTurn') ?? legal[0]);
+    }
+  }
   private followPending() {
     const pend = Eng.getPending(this.state);
     if (pend && this.mode === 'hotseat') this.shown = pend.player;
@@ -99,27 +182,44 @@ export class LocalSession implements GameSession {
       this.status = { ...this.status, match: recordGame(this.status.match, this.state.winner) };
       for (const f of this.statusSubs) f(this.status);
     }
+    this.ap.update();
     this.emit(events);
     if (this.botTimer) clearTimeout(this.botTimer);
+    const gen = ++this.botGen;
     const pend = Eng.getPending(this.state);
-    if (!pend || this.closed || this.state.winner !== null) return;
-    if (this.isBot(pend.player)) {
+    if (!pend || this.closed || this.state.winner !== null) { this.setThinking(null); return; }
+    if (!this.isBot(pend.player)) { this.setThinking(null); return; }
+    const p = pend.player;
+    const stale = () => this.closed || gen !== this.botGen;
+    const ai = this.aiLevels[p] === 'search' ? this.ai : null;
+    if (!ai || ai.mode === 'off') {
+      this.setThinking(null);
       this.botTimer = setTimeout(() => {
-        if (this.closed) return;
-        const p = Eng.getPending(this.state); if (!p || !this.isBot(p.player)) return;
-        const a = Eng.botAction(this.state, p.player);
-        if (!a) return;
-        const err = this.apply(a);
-        if (err) {
-          // Bot chose something illegal: fall back to the first enumerated legal action.
-          const legal = Eng.getLegalActions(this.state, p.player).filter(x => x.type !== 'concede');
-          if (legal.length) this.apply(legal.find(x => x.type === 'pass' || x.type === 'endTurn') ?? legal[0]);
-        }
+        if (stale()) return;
+        const q = Eng.getPending(this.state); if (!q || !this.isBot(q.player)) return;
+        this.applyBot(q.player, null, false);
       }, this.botDelay);
+      return;
     }
+    // BOT-UPGRADE: the search AI decides from this seat's view only (+ its own legal actions, inside the view)
+    const triv = this.trivialAction(p);
+    if (triv) {
+      this.setThinking(null);
+      this.botTimer = setTimeout(() => { if (stale()) return; ai.observe(p, Eng.getView(this.state, p), triv); this.applyBot(p, triv, false); }, this.botDelay);
+      return;
+    }
+    const t0 = Date.now();
+    const view = Eng.getView(this.state, p);
+    const undone = ((this.state.ex.memo?.__rolledBack as string[] | undefined) ?? []).filter(x => { try { return (JSON.parse(x) as Action).player === p; } catch { return false; } });
+    this.setThinking(p);
+    ai.decide(p, view, undone.length ? undone : undefined).then(a => {
+      if (stale()) return;
+      // the thinking time counts towards the usual bot pacing
+      this.botTimer = setTimeout(() => { if (stale()) return; this.applyBot(p, a, true); }, Math.max(0, this.botDelay - (Date.now() - t0)));
+    }, () => { if (!stale()) this.applyBot(p, null, true); });
   }
   private emit(events: GameEvent[]) { const v = this.view(); for (const f of this.subs) f(v, events); }
   subscribe(fn: Sub) { this.subs.add(fn); return () => this.subs.delete(fn); }
   onStatus(fn: (s: SessionStatus) => void) { this.statusSubs.add(fn); return () => this.statusSubs.delete(fn); }
-  close() { this.closed = true; if (this.botTimer) clearTimeout(this.botTimer); this.subs.clear(); }
+  close() { this.closed = true; if (this.botTimer) clearTimeout(this.botTimer); this.ai?.close(); this.ap.close(); this.subs.clear(); }
 }

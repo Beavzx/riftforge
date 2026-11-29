@@ -214,9 +214,7 @@ test("Targon's Peak: after conquering, up to 2 runes ready at the end of the tur
   assert.equal(readyCount(g, 0), 0, 'nothing happens yet');
   g = endTurn(g);
   g = resolveAll(g);
-  expectPending(g, 'chooseCards', /Ready up to 2 runes/);
-  assert.equal(g.pending!.max, 2);
-  g = choose(g, ...optIds(g).slice(0, 2));
+  // user 2026-11-28: only your own exhausted runes are options here, so they are readied without a decision
   assert.equal(readyCount(g, 0), 2);
 });
 

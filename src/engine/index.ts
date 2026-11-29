@@ -1,5 +1,5 @@
 export * from './types.ts';
-export { createGame, applyAction, getPending, getLegalActions, validateAction, getView, EngineError } from './game.ts';
+export { createGame, applyAction, getPending, getLegalActions, validateAction, getView, EngineError, hasMeaningfulAction, isPassWindow, explainMeaningful } from './game.ts';
 export { validateDeck } from './deck.ts';
 export type { DeckProblem } from './deck.ts';
 export { chars, might, hasKw, kwVal } from './chars.ts';

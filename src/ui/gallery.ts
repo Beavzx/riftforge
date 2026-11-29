@@ -26,7 +26,9 @@ class FixedSession implements GameSession {
 
 /** Build a mid-game mock state: both players have runes, units in base and at battlefields, something on the chain. */
 export function sampleState(app: App): GameState {
-  const decks = app.legalDecks();
+  // the starter decks are gone from the app, but the gallery's mock table is built from them (stable fixtures for tests)
+  const st = app.makeStarters();
+  const decks = st.length ? st : app.legalDecks();
   const a = decks[0].deck, b = (decks[1] ?? decks[0]).deck;
   let s = Mock.createGame({ seed: 7, cardDb: app.db.byId, players: [{ name: 'You', deck: a }, { name: 'Rival', deck: b }] });
   s = structuredClone(s);
@@ -77,7 +79,8 @@ export function decisionFor(kind: DecisionKind, s: GameState): { d: Decision; le
       const runes = s.players[0].runesInPlay;
       return { d: { kind, player: me, prompt: 'Pay for Firestorm', options: [{ id: 'auto', label: 'Auto-pay' }], data: { cost: { energy: 3, power: { Fury: 1 } }, auto: { exhaust: runes.slice(1, 4), recycle: runes.slice(4, 5) }, runes } }, legal: [ch(['auto'])] };
     }
-    case 'orderTriggers': return { d: { kind, player: me, prompt: 'Order your simultaneous triggers', options: mine.slice(0, 3).map((u, i) => ({ id: 't' + i, label: ['When I conquer, draw 1.', 'When I conquer, buff me.', 'Deathknell: channel 1.'][i], objIds: [u.id] })) }, legal: [ch(['t0', 't1', 't2'])] };
+    // same shape as the engine (ask.ts chooseOrderKind): one pick per decision, min = max = 1, "(1 of n)"
+    case 'orderTriggers': return { d: { kind, player: me, prompt: 'Order your triggered abilities (first chosen goes on the chain first, resolves last) (1 of 3)', min: 1, max: 1, options: mine.slice(0, 3).map((u, i) => ({ id: 't' + i, label: ['When I conquer, draw 1.', 'When I conquer, buff me.', 'Deathknell: channel 1.'][i], objIds: [u.id] })) }, legal: [ch(['t0']), ch(['t1']), ch(['t2'])] };
     case 'assignDamage': return { d: { kind, player: me, prompt: 'Assign 5 combat damage', data: { amount: 5, targets: enemy.map(e => e.id) } }, legal: [{ type: 'assignDamage', player: me, assignment: Object.fromEntries(enemy.map((e, i) => [e.id, i === 0 ? 5 : 0])) }] };
     case 'chooseBattlefield': return { d: { kind, player: me, prompt: 'Choose a battlefield', options: s.battlefields.map((b, i) => ({ id: 'bf' + i, label: nm(b.objId), data: { battlefieldIndex: i } })) }, legal: s.battlefields.map((_, i) => ch(['bf' + i])) };
     case 'chooseCards': {

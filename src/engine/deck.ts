@@ -16,7 +16,56 @@ function fitsIdentity(card: CardDef, identity: Set<string>): boolean {
   return doms.every(d => identity.has(d));
 }
 
+export const SEALED_BLANK_LEGEND = 'sealed-no-legend';
+export const SEALED_BLANK_BF = 'sealed-blank-bf';
+const ALL_DOMAINS = ['Fury', 'Calm', 'Mind', 'Body', 'Chaos', 'Order'];
+
+/** TR 602.4.a Sealed deck rules (as the user's request + TR summaries): see DeckList.format. Pool membership is checked by the UI. */
+export function validateSealedDeck(deck: DeckList, db: Record<CardId, CardDef>, opts: { battlefields?: number } = {}): DeckProblem[] {
+  const out: DeckProblem[] = [];
+  const get = (id: CardId) => db[id];
+  const doms = [...new Set((deck.domains ?? []).filter(d => ALL_DOMAINS.includes(d)))];
+  const legend = deck.legend && deck.legend !== SEALED_BLANK_LEGEND ? get(deck.legend) : undefined;
+  if (deck.legend && deck.legend !== SEALED_BLANK_LEGEND && (!legend || legend.type !== 'Legend')) out.push({ code: 'legend.type', message: `${legend?.name ?? deck.legend} is not a Legend` });
+  // 602.4.a.3: any three domains; a Legend (or Signature card) covers two of them
+  const identity = new Set<string>([...doms, ...(legend?.domains.filter(d => d !== 'Colorless') ?? [])]);
+  if (identity.size > 3) out.push({ code: 'identity', message: `${identity.size} domains (sealed allows up to 3)` });
+  if (identity.size === 0) out.push({ code: 'identity', message: 'choose your domains (up to 3)' });
+  const champ = deck.champion ? get(deck.champion) : undefined;
+  if (deck.champion) {
+    if (!champ) out.push({ code: 'champion.missing', message: `unknown champion ${deck.champion}` });
+    else {
+      if (champ.type !== 'Unit' || !champ.supertypes.includes('Champion')) out.push({ code: 'champion.type', message: `${champ.name} is not a Champion unit` });
+      if (!fitsIdentity(champ, identity)) out.push({ code: 'identity', message: `${champ.name} is outside your domains` });
+    }
+  }
+  const total = deck.main.length + (deck.champion ? 1 : 0);
+  if (total < 25) out.push({ code: 'main.size', message: `main deck has ${total} cards (sealed minimum 25)` });
+  for (const id of deck.main) {
+    const c = get(id);
+    if (!c) { out.push({ code: 'card.unknown', message: `unknown card ${id}` }); continue; }
+    if (!['Unit', 'Gear', 'Spell'].includes(c.type)) out.push({ code: 'main.type', message: `${c.name} (${c.type}) can't be in the main deck` });
+    if (c.supertypes.includes('Token')) out.push({ code: 'main.token', message: `${c.name} is a token` });
+    if (!fitsIdentity(c, identity)) out.push({ code: 'identity', message: `${c.name} is outside your domains` });
+  }
+  if (deck.runes.length !== 12) out.push({ code: 'runes.size', message: `rune deck has ${deck.runes.length} runes (exactly 12)` });
+  for (const id of deck.runes) {
+    const c = get(id);
+    if (!c || c.type !== 'Rune') out.push({ code: 'runes.type', message: `${c?.name ?? id} is not a rune` });
+    else if (!fitsIdentity(c, identity)) out.push({ code: 'identity', message: `${c.name} is outside your domains` });
+  }
+  const nb = opts.battlefields ?? 3;
+  if (deck.battlefields.length !== nb) out.push({ code: 'battlefields.size', message: `${deck.battlefields.length} battlefields (need ${nb})` });
+  for (const id of deck.battlefields) {
+    if (id === SEALED_BLANK_BF) continue;
+    const c = get(id);
+    if (!c || c.type !== 'Battlefield') out.push({ code: 'battlefields.type', message: `${c?.name ?? id} is not a battlefield` });
+  }
+  return out;
+}
+
 export function validateDeck(deck: DeckList, db: Record<CardId, CardDef>, opts: { battlefields?: number; banlist?: string[]; tournament?: boolean } = {}): DeckProblem[] {
+  if (deck.format === 'sealed') return validateSealedDeck(deck, db, opts);
   const out: DeckProblem[] = [];
   const get = (id: CardId) => db[id];
   const legend = get(deck.legend);

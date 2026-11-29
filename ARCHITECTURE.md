@@ -29,11 +29,13 @@ src/engine/               Pure, deterministic, DOM-free rules engine.
 src/cards/dsl.ts          Helpers card scripts use (effects, targets, triggers, statics).
 src/cards/scripts/<set>/  One file per set (or chunk) registering card scripts by card id.
 src/ui/                   Board, hand, chain, prompts for every Decision kind, log, deck builder/import.
-src/net/                  Room/lobby, host-authoritative sync.
+src/net/                  Room/lobby, host-authoritative sync; ai-client.ts runs the search AI (worker / main thread).
+src/ai/                   Search AI (turn planner, determinization, eval, deck plans); view.ts + view-ai.ts play from a
+                          view; host.ts + worker-entry.ts = the AI worker (dist/ai-worker.js).
 tests/rules/*.test.ts     node:test scenario tests for rules.
 tests/cards/*.test.ts     At least one scenario test per scripted card.
 tools/                    Build scripts (cards, bundle, coverage report).
-dist/                     Built page: index.html + app.js + cards.json.
+dist/                     Built page: index.html + app.js + ai-worker.js + cards.json (+ atlas/ images).
 ```
 
 ## Engine contract (src/engine/types.ts is the source of truth)
@@ -68,8 +70,32 @@ Vanilla units need no script. Alternate-art printings share the base card's scri
 
 Host-authoritative. Host browser runs the engine; guest sends `Action` intents with a seq number;
 host validates, applies, broadcasts the redacted `PlayerView` + action log index to each player.
-Every message is absolute state (drops are harmless); guest re-requests on gaps. Room code = room name
+Views travel as JSON patches against a version the guest acknowledged (whole snapshot when it has none), without card
+defs (rebuilt from data/cards.json); every message is compressed and chunked to ≤ 3.5 KB frames (the room caps emits at
+4 KiB and ~40/s) with acks/NACK resends and a 20 emits/s queue (src/net/wire.ts, room.ts). Drops are harmless; guest
+re-requests on gaps. Room code = room name
 for `room.join(code)`. Optional db doc snapshot for reconnect.
+
+## Bots (BOT-UPGRADE)
+
+"Versus bot" and "Watch bot vs bot" offer a difficulty per bot: **Easy — rules bot** (src/engine/bot.ts) and **Normal —
+search AI** (src/ai, default), remembered in localStorage (`riftforge.botLevel`, `riftforge.botvbotLevels`).
+- Fair play: the search AI only gets `getView(state, seat)` (its legal actions are in the view) plus public game info
+  (both decklists — the open-decklist convention the determinizer always assumed — and the game's card definitions).
+  `src/ai/view.ts` rebuilds a runnable state from the view (canonical ids for hidden aliases, hidden cards dealt from the
+  unseen pool, fresh RNG); `src/ai/view-ai.ts` (ViewAI) runs SearchAI on it and rebuilds the engine's replay unit for
+  in-step choices from its own last quiet decision + its own answers. tests/ai/fairness.test.ts proves it.
+- Off the main thread: `LocalSession` (opts `ai`, `aiWorkerUrl`) asks `src/net/ai-client.ts`, which runs
+  `src/ai/host.ts` (protocol: init / decide / observe) in the Web Worker `dist/ai-worker.js` (one of the artifact's own
+  files), or — if no worker starts — on the main thread in ~12 ms slices (the search is a generator). Budget: 4x the
+  tuned node budgets (`NORMAL_BOT_OPTS`, 57% vs the default budgets), soft deadline 1.5 s (best line so far), hard cap 3 s. A timeout / error / illegal
+  answer becomes the rules bot's move for that decision (logged once); a stuck worker is replaced. Trivial decisions
+  (one legal action, a pass with nothing meaningful) are answered without asking the AI. While it decides,
+  `SessionStatus.thinking` = the seat and the board shows "Thinking…" on its name plate.
+- Bot decks (BOT-DECKS): the 20 Bologna tournament decks (data/meta-decks, packed into src/ui/tournament-decks.gen.ts by
+  tools/tournament-decks.ts) are built-in read-only decks. The bot's deck defaults to "Random tournament deck" (only decks
+  whose legend has a plan; `riftforge.botDeck`, `riftforge.botDeck.botvbot`); pickers badge decks with a plan using
+  `planForLegend` (src/ai/plans/registry.ts) through `aiPlanFor` (src/ui/engine.ts).
 
 ## Definition of done for any change
 

@@ -4,6 +4,7 @@ import {
   game, mana, run, play, playNew, activate, canActivate, canPlay, put, handCard, zoneOf, assert, expectDecision, atMain, EMPOWER, readyRunes,
 } from './util.ts';
 import { getLegalActions } from '../../../src/engine/game.ts';
+import * as H from '../../conformance/harness.ts';
 
 const SEALS: [string, string][] = [
   ['ogn-040-298', 'Fury'], ['ogn-081-298', 'Calm'], ['ogn-120-298', 'Mind'], ['ogn-163-298', 'Body'], ['ogn-204-298', 'Chaos'], ['ogn-245-298', 'Order'],
@@ -168,4 +169,19 @@ test('Ancient Henge: pay any amount of Energy to add that much [A]', () => {
   assert.equal(readyRunes(g, 0), 0);
   atMain(g);
   void getLegalActions;
+});
+
+// Review 2026-11-28 (same kind of mistake as Weaponmaster): Ancient Henge's [A] is one power of ANY domain, so while paying it
+// covers a domain power symbol too, not only an [A] symbol. 2 Chaos runes + Henge pay Charm (1 + [Calm]): 2 Energy, 1 of it
+// converted into [A] for the Calm.
+test('Ancient Henge: its [A] pays a named-domain power symbol (Charm: 1 + Calm) with only Chaos runes', () => {
+  const g = H.S0(); H.setRunes(g, H.P0, 2, 'chaos');
+  H.put(g, H.P0, 'Ancient Henge', 'base');
+  H.put(g, H.P1, 'V(2)', 'base');
+  const ch = H.hand(g, H.P0, 'ogn-043-298');
+  assert.ok(H.canPlayNow(g, H.P0, ch), 'Charm is playable through Henge');
+  let g2 = H.play(g, H.P0, ch);
+  if (g2.pending?.kind === 'chooseDestination') g2 = H.choose(g2, '0');
+  assert.equal(g2.objects[ch].zone !== 'hand', true, 'Charm left the hand');
+  assert.equal(H.readyRunes(g2, H.P0), 0, 'both runes exhausted for 2 Energy');
 });

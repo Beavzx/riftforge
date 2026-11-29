@@ -1,0 +1,163 @@
+// BOT-UPGRADE: main-thread side of the search AI. Runs the AI (src/ai/host.ts AiHost) in a Web Worker built from
+// src/ai/worker-entry.ts (dist/ai-worker.js, one of the artifact's own files) and falls back to running the same host on
+// the main thread in small time slices when no worker can start (no Worker API — e.g. node tests —, the file missing,
+// a CSP / sandbox refusal, or no 'ready' within readyTimeoutMs). A decision that errors or passes the hard cap resolves
+// to null: the caller plays the rules bot's move instead (the worker is replaced after a timeout). Never throws.
+import type { Action, CardDef, CardId, DeckList, PlayerId, PlayerView } from '../engine/types';
+import type { FromAi, ToAi } from '../ai/host';
+import type { SearchOptions } from '../ai/search';
+
+/** The site's "Normal" bot: 4x the tuned node budgets (src/ai/search.ts defaults 30/130/60/340). A/B (tools/ai-bench.ts
+ *  --vs ai, 200 games, seats swapped): 57.0% [50.1, 63.7] against the default budgets; ~45 ms/decision, turn plans
+ *  ~0.3 s in node — inside the 1–2 s per decision the site allows (soft deadline 1.5 s, hard cap 3 s). */
+export const NORMAL_BOT_OPTS: SearchOptions = { maxNodes: 120, turnNodes: 520, replanNodes: 240, turnBudget: 1360 };
+
+export interface AiHostLike { steps(m: ToAi): Generator<void, FromAi | null> }
+
+export interface AiClientOptions {
+  seats: { seat: PlayerId; seed: number }[];
+  decks: DeckList[];
+  cards: Record<CardId, CardDef>;
+  /** worker script URL (relative to the page); null/undefined = main thread only */
+  workerUrl?: string | null;
+  /** creates the in-page host for the main-thread fallback (null: no fallback, decisions resolve to null) */
+  makeHost: (() => AiHostLike) | null;
+  /** answer with the best line found after this long (default 1500 ms) */
+  softMs?: number;
+  /** give up after this long (default 3000 ms) */
+  hardMs?: number;
+  readyTimeoutMs?: number;
+  /** search options (default NORMAL_BOT_OPTS) */
+  aiOpts?: SearchOptions;
+  /** main-thread slice length (default 12 ms) */
+  sliceMs?: number;
+}
+
+export type AiMode = 'starting' | 'worker' | 'main' | 'off';
+
+interface WorkerLike { postMessage(m: unknown): void; terminate(): void; onmessage: ((e: { data: FromAi }) => void) | null; onerror: ((e: unknown) => void) | null }
+
+export class AiClient {
+  mode: AiMode = 'starting';
+  /** wall time of every decision the AI answered (ms, including the worker round trip) */
+  readonly timings: number[] = [];
+  /** why the worker isn't used (when mode is 'main') */
+  fallbackReason = '';
+  failures = 0;
+  private worker: WorkerLike | null = null;
+  private host: AiHostLike | null = null;
+  private ready: Promise<void> = Promise.resolve();
+  private waiting = new Map<number, (r: FromAi | null) => void>();
+  private nextId = 1;
+  private closed = false;
+  private readonly softMs: number;
+  private readonly hardMs: number;
+  constructor(private o: AiClientOptions) {
+    this.softMs = o.softMs ?? 1500;
+    this.hardMs = o.hardMs ?? 3000;
+    this.start();
+  }
+
+  private inits(): ToAi[] {
+    return this.o.seats.map(s => ({ type: 'init', seat: s.seat, seed: s.seed, decks: this.o.decks, cards: this.o.cards, opts: this.o.aiOpts ?? NORMAL_BOT_OPTS }));
+  }
+
+  private start(): void {
+    const W = (globalThis as { Worker?: new (url: string) => WorkerLike }).Worker;
+    if (!this.o.workerUrl || typeof W !== 'function') { this.toMain(this.o.workerUrl ? 'no Worker API' : 'no worker URL'); return; }
+    let w: WorkerLike;
+    try { w = new W(this.o.workerUrl); } catch (e) { this.toMain('worker refused: ' + ((e as Error)?.message ?? e)); return; }
+    this.mode = 'starting';
+    this.worker = w;
+    this.ready = new Promise<void>(res => {
+      const timer = setTimeout(() => { if (this.worker === w && this.mode === 'starting') { w.terminate(); this.worker = null; this.toMain('worker did not start'); } res(); }, this.o.readyTimeoutMs ?? 10_000);
+      w.onmessage = e => {
+        const m = e.data;
+        if (m.type === 'ready') { if (this.worker === w) this.mode = 'worker'; clearTimeout(timer); res(); return; }
+        const id = (m as { id?: number }).id;
+        if (id !== undefined) { const f = this.waiting.get(id); if (f) { this.waiting.delete(id); f(m); } }
+      };
+      w.onerror = () => {
+        if (this.worker !== w) return;
+        w.terminate(); this.worker = null;
+        // fail whatever was asked; before 'ready' the worker never started: run on the main thread from now on
+        for (const f of this.waiting.values()) f(null);
+        this.waiting.clear();
+        if (this.mode === 'starting') { clearTimeout(timer); this.toMain('worker failed to load'); res(); }
+        else { this.mode = 'starting'; this.start(); }
+      };
+    });
+    for (const m of this.inits()) w.postMessage(m);
+  }
+
+  private toMain(reason: string): void {
+    this.fallbackReason = reason;
+    if (!this.o.makeHost) { this.mode = 'off'; return; }
+    this.mode = 'main';
+    try { this.host = this.o.makeHost(); for (const m of this.inits()) drainNow(this.host.steps(m)); }
+    catch (e) { this.host = null; this.mode = 'off'; this.fallbackReason += '; host failed: ' + (e as Error)?.message; }
+  }
+
+  /** The AI's action for `seat` from its view (null = no answer: play the rules bot's move). */
+  async decide(seat: PlayerId, view: PlayerView, undone?: string[]): Promise<Action | null> {
+    if (this.closed) return null;
+    await this.ready;
+    if (this.closed) return null;
+    const t0 = performance.now();
+    const msg: ToAi = { type: 'decide', id: this.nextId++, seat, view, undone, softMs: this.softMs, hardMs: this.hardMs };
+    let r: FromAi | null = null;
+    if (this.mode === 'worker' && this.worker) r = await this.viaWorker(msg as Extract<ToAi, { type: 'decide' }>);
+    else if (this.mode === 'main' && this.host) r = await this.viaMain(msg);
+    if (r && r.type === 'action') { this.timings.push(performance.now() - t0); return r.action; }
+    this.failures++;
+    if (r && r.type === 'error') this.lastError = r.message;
+    return null;
+  }
+  lastError = '';
+
+  observe(seat: PlayerId, view: PlayerView, action: Action): void {
+    const m: ToAi = { type: 'observe', seat, view, action };
+    if (this.mode === 'worker' && this.worker) this.worker.postMessage(m);
+    else if (this.mode === 'main' && this.host) { try { drainNow(this.host.steps(m)); } catch { /* ignore */ } }
+    else if (this.mode === 'starting' && this.worker) this.worker.postMessage(m);
+  }
+
+  private viaWorker(msg: Extract<ToAi, { type: 'decide' }>): Promise<FromAi | null> {
+    const w = this.worker!;
+    return new Promise(res => {
+      const timer = setTimeout(() => {
+        if (!this.waiting.has(msg.id)) return;
+        this.waiting.delete(msg.id);
+        this.lastError = `worker gave no answer within ${this.hardMs + 1000} ms`;
+        // a worker stuck in a long search can't be interrupted: replace it (its turn line is lost, nothing else)
+        if (this.worker === w) { w.terminate(); this.worker = null; this.mode = 'starting'; this.start(); }
+        res(null);
+      }, this.hardMs + 1000);
+      this.waiting.set(msg.id, r => { clearTimeout(timer); res(r); });
+      try { w.postMessage(msg); } catch (e) { clearTimeout(timer); this.waiting.delete(msg.id); this.lastError = String(e); res(null); }
+    });
+  }
+
+  private async viaMain(msg: ToAi): Promise<FromAi | null> {
+    const it = this.host!.steps(msg);
+    const slice = this.o.sliceMs ?? 12;
+    for (;;) {
+      const t = performance.now();
+      let r: IteratorResult<void, FromAi | null>;
+      try { do r = it.next(); while (!r.done && performance.now() - t < slice); }
+      catch (e) { return { type: 'error', message: (e as Error)?.message ?? String(e) }; }
+      if (r.done) return r.value;
+      await new Promise(res => setTimeout(res, 0));
+      if (this.closed) return null;
+    }
+  }
+
+  close(): void {
+    this.closed = true;
+    for (const f of this.waiting.values()) f(null);
+    this.waiting.clear();
+    this.worker?.terminate(); this.worker = null;
+  }
+}
+
+function drainNow<T>(it: Generator<unknown, T>): T { for (;;) { const r = it.next(); if (r.done) return r.value; } }

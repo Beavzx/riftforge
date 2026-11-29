@@ -426,7 +426,7 @@ test('RJ#39 War Camp combat Leona+3 Recruits vs Cithria/Sett/Fiora/Recruit with 
   assert.equal(sum([cit, fio, rd]), 7, 'only 7 dealable (Sett stunned)');
 });
 
-test('RJ#40 Facebreaker needs a friendly and an enemy unit at the same battlefield; if one leaves, neither is stunned', () => {
+test('RJ#40 Facebreaker needs a friendly and an enemy unit at the same battlefield; if one leaves, the remaining one is still stunned (revised 2026-11-28)', () => {
   let g = S0(); fundAll(g, P0); fundAll(g, P1);
   const f = put(g, P0, 'V(2)', BF_A); control(g, BF_A, P0);
   const fb = hand(g, P0, 'Facebreaker');
@@ -436,8 +436,21 @@ test('RJ#40 Facebreaker needs a friendly and an enemy unit at the same battlefie
   g = pass(play(g, P0, fb, { targets: [[f], [e]] }));
   g = settle(play(g, P1, hand(g, P1, 'MoveR'), { targets: [[e]] }));
   assert.equal(locOf(g, e), 'base');
-  assert.equal(!!g.objects[f].stunned, false, 'friendly unit not stunned either');
+  assert.equal(!!g.objects[f].stunned, true, 'the remaining friendly unit is stunned (affect the remaining legal targets)');
+  assert.equal(!!g.objects[e].stunned, false, 'the enemy that left is not');
   assert.equal(zone(g, fb), 'trash');
+});
+
+test('RJ#40b (revised 2026-11-28) Facebreaker: if the friendly unit leaves, the enemy unit is still stunned', () => {
+  let g = S0(); fundAll(g, P0); fundAll(g, P1);
+  const f = put(g, P0, 'V(2)', BF_A); control(g, BF_A, P0);
+  const e = put(g, P1, 'V(2)', BF_A);
+  const fb = hand(g, P0, 'Facebreaker');
+  g = play(g, P0, fb, { targets: [[f], [e]] });
+  g = settle(play(g, P0, hand(g, P0, 'MoveR'), { targets: [[f]] }));   // P0 holds priority and moves their own unit away
+  assert.equal(locOf(g, f), 'base');
+  assert.equal(!!g.objects[e].stunned, true, 'the remaining enemy unit is stunned');
+  assert.equal(!!g.objects[f].stunned, false);
 });
 
 test('RJ#43 Possession of an equipped unit: gear stays attached under its controller; when the unit dies it goes to its owner and the gear is recalled to its controller', () => {
@@ -2234,7 +2247,7 @@ test('RJ#236 Irelia, Fervent readied by the Awaken step gets +1 only if she was 
   }
 });
 
-test('RJ#239 (AMBIGUOUS) Dark Child (Annie) may ready an opponent\'s runes ("ready up to 2 runes" has no owner restriction)', () => {
+test('RJ#239 (AMBIGUOUS) Dark Child (Annie): an opponent\'s runes are legal choices ("ready up to 2 runes" has no owner restriction), but the client readies only yours, without asking (user 2026-11-28)', () => {
   let g = S0();
   setLegend(g, P0, 'ogs-017-024');
   for (const p of [P0, P1]) for (const r of g.players[p].runesInPlay) g.objects[r].exhausted = true;
@@ -2248,7 +2261,12 @@ test('RJ#239 (AMBIGUOUS) Dark Child (Annie) may ready an opponent\'s runes ("rea
     if (!g.chain.length) break;
     g = pass(g);
   }
-  assert.ok(offered, 'opponent rune selectable');
+  // user 2026-11-28: the option is legal (RJ#239) but never worth taking — the client readies your own exhausted runes without
+  // asking, and never the opponent's
+  assert.equal(offered, false, 'no rune decision');
+  const line = g.log.find(l => /\(auto\) Ready up to 2 runes/.test(l.text));
+  assert.ok(line, 'runes chosen automatically');
+  assert.ok(!JSON.stringify(line).includes(`"${theirs}"`), "never the opponent's rune");
 });
 
 test('RJ#244 one battlefield scored twice in a turn by different players: P0 holds it, then P1 conquers it', () => {

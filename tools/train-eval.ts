@@ -65,7 +65,11 @@ async function main() {
   const picker = new DeckPicker(cfg.decks);
   const rng = makeRng(cfg.seed * 31 + step);
   const results: MatchResult[] = [];
-  const mineSlot = evalSlot(ev);
+  // --slot best: play the best-slot weights instead of the pinned eval.pt (a side experiment that must not depend on
+  // the launcher re-pinning eval.pt mid-run)
+  const mineSlot = arg('slot') === 'best' ? SLOT_BEST : evalSlot(ev);
+  // --mine-sims N: the net's simulations per decision (default evalSearch.fullSims)
+  const mineSearch = arg('mine-sims') ? { ...cfg.evalSearch, fullSims: Number(arg('mine-sims')) } : cfg.evalSearch;
   const caps = { ...cfg.caps, maxTurns: maxTurnsAt(cfg.caps, step) };
   // drawn before any agent uses rng, so the deals are the same for every opponent and reproducible per step
   const deals = pairedDeals(picker, rng, games, 1_000_000 + step * 1000);
@@ -83,10 +87,14 @@ async function main() {
         const nnSeat = (k % 2) as 0 | 1;   // the pair partner (k ^ 1) has the net in the other seat
         // engine bots answer with whole engine actions, which every env accepts, so all matches use the training env
         const env: SearchEnv<any> = await makeEnv(cfg.env.kind, cfg.env);
-        const mine = new SearchAgent('latest', env, ev, cfg.evalSearch, caps, { record: false, noise: false, slot: mineSlot, rng });
+        const mine = new SearchAgent('latest', env, ev, mineSearch, caps, { record: false, noise: false, slot: mineSlot, rng });
         let theirs: Agent<any>;
         if (opp === 'best') theirs = new SearchAgent('best', env, ev, cfg.evalSearch, caps, { record: false, noise: false, slot: SLOT_BEST, rng });
-        else if (opp === 'searchai') {
+        // net:N = the same weights with N simulations per decision; raw = net:0 (the policy's top move, no search)
+        else if (opp === 'raw' || /^net:\d+$/.test(opp)) {
+          const sims = opp === 'raw' ? 0 : Number(opp.slice(4));
+          theirs = new SearchAgent(opp, env, ev, { ...cfg.evalSearch, fullSims: sims }, caps, { record: false, noise: false, slot: mineSlot, rng });
+        } else if (opp === 'searchai') {
           const ai = new SearchAI({ seed: k + 1, ...(cfg.eval.searchAiOptions as SearchOptions) });
           theirs = new EngineBotAgent('searchai', (g: GameState, p) => ai.choose(g, p));
         } else if (opp === 'bot') theirs = new EngineBotAgent('bot', (g: GameState, p) => chooseAction(g, p));
@@ -133,6 +141,7 @@ async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, 
     const a = ['--run', runDir, '--step', String(step), ...(arg('games') ? ['--games', arg('games')!] : []), '--opponents', opponents.join(','),
       '--concurrent', String(lanes), '--shard', String(i), '--shards', String(procs), '--port', String(ports[i % ports.length]),
       '--out', join(tmp, `${i}.json`), ...(arg('backend') ? ['--backend', arg('backend')!] : []),
+      ...(arg('slot') ? ['--slot', arg('slot')!] : []), ...(arg('mine-sims') ? ['--mine-sims', arg('mine-sims')!] : []),
       ...(arg('env') ? ['--env', arg('env')!] : []), ...(arg('scratch') ? ['--scratch', arg('scratch')!] : [])];
     const c = spawn(process.execPath, [...process.execArgv, process.argv[1], ...a], { stdio: 'inherit' });
     c.on('exit', code => resolve(code ?? 1));

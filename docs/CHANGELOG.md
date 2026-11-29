@@ -1562,3 +1562,6 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
   step-*.json now also has `perGame` (deal index, result from the net's side, turns). Test in test_review_fixes.py.
 - **epyc-2 restart (~19:30, step ~9,600)**: `search.fullSims` back to 96 (the 160 test could not give an answer: a 1–3
   point effect against ±11 per eval, its search values predicted results no better, −29% games/h), `eval.dealSeed: 1`.
+- `scripts/sims-match.sh` + `tools/make-sims-bundle.sh`: the net at several search budgets (default 96/200/400/800)
+  vs SearchAI on the same fixed deals, on another machine, from a one-checkpoint bundle (Fable review finding 3).
+  Handoff for the home PC tonight: docs/runs/home-sims-match-2026-11-29.md (replaces the supervised start).

@@ -1522,3 +1522,15 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
   complete engine Action, with each step's ranking. No callers yet (CLAUDE.md next step 3 wires it into the coach).
   Tests: tests/ai/selfplay/nn-coach.test.ts (same options as self-play, no rune abilities, 155 bot-game positions and
   a forced multi-step case all complete as legal actions).
+- **Search-target test-retest** (tools/target-retest.ts; review candidate 3). 200 bot-game positions, 96 simulations
+  with self-play noise, each searched twice with different seeds, best-slot weights (step 3,000):
+
+  | cScale | target moves off prior (KL, bits) | top move differs from prior | same top move both runs | run-to-run JS (bits) | signal/noise |
+  |---|---|---|---|---|---|
+  | 1.0 | 0.93 | 42.5% | 71% | 0.174 | 5.4 |
+  | 0.5 | 0.67 | 38% | 74% | 0.110 | 6.0 |
+  | 0.3 | 0.45 | 33% | 75.5% | 0.082 | 5.5 |
+  | 0.1 | 0.12 | 22% | 81% | 0.021 | 5.8 |
+
+  Lowering cScale shrinks noise and signal together: signal/noise is flat (~5–6), so the targets are not mostly
+  noise, and lower cScale only makes softer, smaller steps. **cScale stays 1.0.**

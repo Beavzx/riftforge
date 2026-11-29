@@ -26,6 +26,9 @@ import { DeckPicker, filterWarnings } from './decks.ts';
 import { Aborted } from './game.ts';
 import { drawOpponent, netResult, opponentMix, playTrainingGame } from './opponents.ts';
 import { ShardWriter } from './shards.ts';
+import { GLOBAL } from '../encode/index.ts';
+
+const GA = GLOBAL.at as Record<string, number>;
 
 function arg(name: string, def?: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -63,7 +66,11 @@ async function main() {
     vsFixed: 0,
     /** "<deck> vs <deck>" (names sorted) → [wins of the first, wins of the second, draws], finished games only. Unlike
      *  the counters above it carries over from this worker id's previous stats file, so it covers the whole run. */
-    matchups: {} as Record<string, [number, number, number]> };
+    matchups: {} as Record<string, [number, number, number]>,
+    /** behaviour telemetry (review 2026-11-29): at the net's recorded decisions on its own turn, by its own turns taken
+     *  (1..8), [sum of its runes in play, sum of the opponent's, count]; keyed by opponent kind (self, bot, ...).
+     *  Like the counters above it covers this worker process only. */
+    runesByTurn: {} as Record<string, Record<string, [number, number, number]>> };
   const statsPath = join(statsDir, `w${String(id).padStart(3, '0')}.json`);
   const oppPath = join(statsDir, `w${String(id).padStart(3, '0')}-opponents.jsonl`);
   const logOpponent = (kind: string, seat: number, result: string, turns: number, ms: number) =>
@@ -106,6 +113,14 @@ async function main() {
           const flip = r.decks[0] > r.decks[1];
           const m = (st.matchups[flip ? `${r.decks[1]} vs ${r.decks[0]}` : `${r.decks[0]} vs ${r.decks[1]}`] ??= [0, 0, 0]);
           if (r.winner === null) m[2]++; else m[(r.winner === 0) !== flip ? 0 : 1]++;
+        }
+        for (const p of positions) {
+          const gl = p.obs.global;
+          if (gl[GA.myTurn] !== 1) continue;
+          const t = Math.round(gl[GA['me:turnsTaken']] * 20);
+          if (t < 1 || t > 8) continue;
+          const row = ((st.runesByTurn[kind] ??= {})[t] ??= [0, 0, 0]);
+          row[0] += gl[GA['me:runesInPlay']] * 12; row[1] += gl[GA['opp:runesInPlay']] * 12; row[2]++;
         }
         shards.addGame(positions);
       } catch (e) {

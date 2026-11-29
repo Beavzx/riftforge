@@ -1949,3 +1949,34 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
 - Sounds: renderSfxWav exports each synthesized sound; custom sounds in assets/sfx/<name>.mp3|ogg|wav override them
   (bundle copies them to dist/sfx with a manifest).
 - Card zoom: decides "has art" from the image manifest (the atlas may still be loading), so the text panel stays hidden.
+
+## 2026-11-29 — site-port: website merged into this repo; "Hard — trained net" bot (NEURAL-BOT)
+Branches: `site-sync` (e553a1f + the claude.ai chat's website source, 2026-11-29), `site-port` (main + site-sync + the
+neural bot), `site-build` (site-port + the built `dist/`). From now on this repo is the single source for the website.
+- **Merge.** 14 textual conflicts. Engine (payment.ts `convertedCosts`, play.ts `equipCostFor`, builtin.ts, batch-B4
+  Volibear) and their tests: both sides had made the same rulings fixes (Ancient Henge [A] pays any power symbol,
+  Weaponmaster removes one power of any domain, Volibear draws on any enemy-unit move); the repo side is kept (wider
+  regression tests: hardest-symbol reduction, Blade of the Exile, [1][C]; and it is what the net trained on).
+  net/session.ts + net/online.ts keep both (the coach's game record and the site's auto-pass). Docs: both CHANGELOG
+  sections; fuzz report, rules-decisions, DECISIONS, `_runs.json` keep the repo side. `data/cards.json` identical;
+  `schemaHash()` = 2349895024 = runs/epyc-2/schema.json.
+- **Website engine changes that change what an AI is asked or sees** (site-port only; main/training unchanged until
+  reviewed): ask.ts auto-readies your own exhausted runes ("Ready N runes" is no longer a decision); payment.ts auto-pay
+  exhausts runes from the domain with the most ready runes first (other runes stay ready than in training); LOOK-FIX
+  (looks.ts, hidden-ids.ts): the cards a player looks at in their deck are visible to them for the whole look, not just
+  the selectable ones (the encoder reads this); LocalSession skips bot pass windows without a meaningful action
+  (autopass.ts `hasMeaningfulAction`). Log lines, the first-player roll (side RNG) and sealed are behaviour-neutral for AI.
+- **Merge fixes for LOOK-FIX.** `determinize` resampled looked-at cards (tests/ai/encode/leak.test.ts failed) and
+  `stateFromView` dropped the look (getView strips ex.looks): both now keep them known to the looker
+  (tests/ai/neural/view-parity.test.ts). tools/fuzz-lib.ts `hiddenFor` likewise (fuzz repro 31498c61de: false positive).
+- **Neural bot** (src/ai/neural): `OnnxEvaluator` (feeds.ts = collate_obs), `NeuralAI` (view-only rebuild shared with
+  ViewAI: src/ai/view-rebuild.ts; NNCoach.analyse per factored sub-choice with the training eval's Gumbel search; the
+  network's policy where no replay unit could be rebuilt or after the soft deadline; returns only a listed action, or an
+  engine-valid one for the decisions getLegalActions lists in part; null on any failure → the rules bot moves). AI
+  protocol 2 (`init.opts.kind 'neural'`, `sims`; AiHost.run async; the worker queues messages). Model: runs/epyc-2
+  step 9751 (`assets/ai/riftnet.onnx`, fp32, 19.5 MB) on onnxruntime-web 1.31.1 single-threaded WASM (`dist/ort/`,
+  14.2 MB); the page fetches its own `cards.json` for the encoder's card table (bundle shims for node:fs/path/url/net).
+- **UI.** "Hard — trained net" (vs bot and bot vs bot), a search setting (16 / 32 / 96 sims), the network's win
+  estimate in the log after each of its moves, "Trained-net decks" (the run's 4 pool decks) used for its random deck.
+- **Tools.** `scripts/export-web.sh` (export on the CPU + PyTorch parity + install), `tools/neural-parity.ts` +
+  `python -m riftzero.onnx_parity`, `tools/neural-bench.ts` (bench through LocalSession, Wilson CI, fallbacks, ms/decision).

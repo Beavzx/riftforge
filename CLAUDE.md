@@ -16,6 +16,7 @@ are in `docs/agents/*.md`; read the relevant one before changing an area.
 | Factored action layer | Every decision gets a complete, finite list of choices | `src/ai/env/factored.ts` | `docs/agents/enum.md` |
 | NN encoders + wire format | Done, leak-tested, 0.4 ms per observation | `src/ai/encode`, `python/riftnet` | `docs/agents/encoder.md` |
 | Coach / review | Done; uses the hand-tuned eval for now | `src/ai/coach`, `tools/review.ts` | `docs/agents/coach.md` |
+| Website + "Hard — trained net" bot | Merged 2026-11-29 (branch `site-port`); the net runs in the page's AI worker (onnxruntime-web, WASM) | `src/ui`, `src/net`, `src/ai/neural`, `tools/bundle.ts` | `docs/NEURAL-AI-PORTING.md`, CHANGELOG |
 | Self-play training runtime | Written; tested end to end here with a mock (numpy) backend only, **never run with torch/GPU** | `src/ai/selfplay`, `python/riftzero`, `scripts/`, `config/` | `TRAINING.md`, `docs/agents/runtime.md` |
 
 **Next steps, in order:**
@@ -60,7 +61,22 @@ are in `docs/agents/*.md`; read the relevant one before changing an area.
      (the first player's private pick is visible to the second player's search via `ex.unit`).
 3. Wire the trained net into the coach as the evaluator: the `NNEvaluator` adapter in `src/ai/selfplay/nn-evaluator.ts`
    goes into `src/ai/coach/analyse.ts`. That gives real win% in reviews instead of calibrated heuristic scores.
-4. Later: ONNX export into the browser game as an opponent; opponent modelling for hand reads.
+4. ~~ONNX export into the browser game as an opponent.~~ Done 2026-11-29 on `site-port` ("Hard — trained net", epyc-2
+   step 9751; CHANGELOG). Later: opponent modelling for hand reads.
+
+## The website
+
+**This repo is the single source for the website** (since 2026-11-29: the claude.ai chat's source was merged in on
+`site-sync` → `site-port`). The live site is a Claude artifact published from the chat: commit the built `dist/` on
+branch `site-build` (plain files, no Git LFS), push, then tell the chat "publish the site-build branch".
+- Build: `npm run bundle` → `dist/` (every file ≤ 32 MiB; no network at runtime, everything ships in `dist/`).
+- Swap in a newer checkpoint: `scripts/export-web.sh --run runs/<run> --which step_N` (or `best-searchai`), then
+  `npm run bundle`. It exports on the CPU, checks ONNX against PyTorch, and refuses a schemaHash mismatch.
+- Bot levels: Easy (rules bot), Normal (SearchAI, `NORMAL_BOT_OPTS`), Hard (trained net, 16/32/96 sims per sub-choice).
+  Every bot decides from `getView` + public decklists only (`tests/ai/fairness.test.ts`, `tests/ai/neural/`).
+- `AUTO_PASS_DISABLED = true` in `src/net/autopass.ts` stays (auto-pass would reveal that you hold no responses).
+- The website's engine changes (auto-ready runes, greedy auto-pay order, LOOK-FIX visibility) are on `site-port` only
+  until reviewed for training: see the 2026-11-29 site-port CHANGELOG entry.
 
 ## Machines
 
@@ -80,6 +96,10 @@ npx tsx tools/fuzz.ts            # random-policy fuzzer: run after any engine ch
 npx tsx tools/encode-schema.ts   # regenerate python/riftnet/schema.json + card table after ANY encoder feature change
 PYTHONPATH=python .venv/bin/python -m pytest python/tests -q   # (unittest discover only finds 4 of the tests)
 node --import tsx tools/review.ts game.json --player 0 --budget medium   # coach review → review.md
+node --import tsx --test --test-concurrency=1 tests/ui/*.test.ts tests/smoke/*.test.ts   # website UI suites (Playwright)
+npm run bundle                   # website → dist/
+scripts/export-web.sh --run runs/epyc-2 --which best-searchai   # new checkpoint for the Hard bot (then bundle)
+node --import tsx tools/neural-bench.ts --vs search --sims 32 --games 80   # Hard bot strength / legality / speed
 ```
 
 Training workflow (setup, smoke, start, status, dashboard, stop/pause, fine-tuning a matchup, export) is in `TRAINING.md`.

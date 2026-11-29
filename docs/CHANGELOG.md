@@ -1515,3 +1515,10 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
 - **epyc-2 step 3,000 eval**: rules bot **104–16 (86.7%, +321 Elo)**, SearchAI **26–14 (65%, +105 Elo)** — the first
   winning record against SearchAI — and 19–21 against step 1,500. Held-out (9.4k positions): MSE 0.63, corr 0.62; by
   stage 0.33 / 0.50 / 0.65 / 0.72.
+- **Coach adapter on the training env** (src/ai/selfplay/nn-evaluator.ts, review finding). NNCoach used the raw engine
+  env: its option rows lacked the `sub:*` features every training row carries, and it offered the bare rune abilities
+  self-play now hides. It now uses FactoredEnv with the training filters (`TRAINING_FILTERS`). Candidates are
+  factored options (`{ id, label, action? }`); `analyseDecision` follows the best option through any sub-choices to a
+  complete engine Action, with each step's ranking. No callers yet (CLAUDE.md next step 3 wires it into the coach).
+  Tests: tests/ai/selfplay/nn-coach.test.ts (same options as self-play, no rune abilities, 155 bot-game positions and
+  a forced multi-step case all complete as legal actions).

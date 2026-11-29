@@ -72,6 +72,22 @@ def test_typescript_shard_reads_in_python(tmp_path):
     assert b["pi"].shape == b["action_mask"].shape
     assert np.allclose((b["pi"] * b["action_mask"]).sum(1), 1)
     assert b["card_idx"].max() < schema.card_rows
+    # the trainer's feature lookups and the held-out scoring path (2026-11-29: Schema.index was missing at deploy)
+    hide = [schema.index("action", n) for n in ("ability:runeExhaust", "ability:runeRecycle")]
+    turn_col = schema.index("global", "turn")
+    b2 = make_batch(recs, schema.max_entities, hide)
+    assert b2["action_mask"].sum() <= b["action_mask"].sum()
+    try:
+        import torch  # noqa: F401
+    except ImportError:
+        torch = None
+    if torch is not None:
+        from riftzero.model import RiftNet, model_config
+        from riftzero.train import held_out_score
+        model = RiftNet(model_config(schema, "small"), schema.card_static)
+        many = (recs * (600 // max(1, len(recs)) + 1))[:600]
+        out = held_out_score(model, many, schema.max_entities, torch.device("cpu"), None, hide, turn_col)
+        assert out is not None and out["held_n"] == 600 and np.isfinite(out["held_v_mse"])
     w = ReplayWindow(tmp_path / "shards", 100, schema.schema_hash)
     assert w.refresh() == info["positions"] and w.refresh() == 0
     w2 = ReplayWindow(tmp_path / "shards", 100, schema.schema_hash, preseen={shards[0].name})

@@ -26,6 +26,10 @@ class Schema:
     def ptr_roles(self) -> list[str]:
         return self.raw["ptrRoles"]
 
+    def index(self, kind: str, name: str) -> int:
+        """Column of a named feature: kind in {'global', 'entity', 'action'} (schema.json `<kind>.names`)."""
+        return self.raw[kind]["names"].index(name)
+
 
 def load_schema(run_dir: str | Path) -> Schema:
     run_dir = Path(run_dir)

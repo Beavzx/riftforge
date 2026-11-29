@@ -1996,3 +1996,10 @@ neural bot), `site-build` (site-port + the built `dist/`). From now on this repo
   replay unit can't be rebuilt from the seat's own history (mostly triggers, combat and "may" choices right after the
   opponent acted; ViewAI has the same limit). The artifact page must allow WebAssembly (CSP 'wasm-unsafe-eval'): under
   `script-src 'self'` alone the net can't load and the rules bot plays its moves (tests/ui/neural-bot.test.ts).
+- Website: the model ships as base64 text in two parts (`dist/ai/riftnet.0.b64.txt`, `riftnet.1.b64.txt`, split at a
+  multiple of 4 characters, each < 20 MiB; tools/bundle.ts) because the artifact host doesn't serve .onnx and its
+  publish tool caps files at 20 MiB. `src/ai/neural/web-loader.ts` fetches both, joins and decodes them
+  (`base64ToBytes`, chunked `atob`). Test: tests/ai/neural/web-model-parts.test.ts.
+- Online lobby: the host's card-id check is `deckIdsKnown(deck, db)` (src/net/online.ts); for sealed decks only it
+  allows '', `sealed-blank-bf` and `sealed-no-legend` (guests' sealed decks with a blank legend or battlefield were
+  marked not OK).

@@ -1,4 +1,4 @@
-// NEURAL-BOT (playwright): "Hard — trained net". The AI worker loads the network (dist/ai/riftnet.onnx) with
+// NEURAL-BOT (playwright): "Hard — trained net". The AI worker loads the network (dist/ai/riftnet.0/1.b64.txt) with
 // onnxruntime-web (single-threaded WASM, dist/ort/), the bot answers its decisions itself, and the log carries its win
 // estimate. Also: the choice and the search setting persist; with no usable Worker the net runs on the main thread;
 // under a CSP that forbids WebAssembly the game goes on with the rules bot's moves (no page errors).

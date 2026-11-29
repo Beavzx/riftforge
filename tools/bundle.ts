@@ -140,12 +140,20 @@ let neuralNote = ' neural=none';
   rmSync(outAi, { recursive: true, force: true }); rmSync(outOrt, { recursive: true, force: true });
   if (hasAi && existsSync(join(src, 'riftnet.onnx')) && existsSync(join(src, 'riftnet.json'))) {
     mkdirSync(outAi, { recursive: true }); mkdirSync(outOrt, { recursive: true });
-    copyFileSync(join(src, 'riftnet.onnx'), join(outAi, 'riftnet.onnx'));
+    // the artifact host doesn't serve .onnx and its publish tool caps files at 20 MiB: ship the model as base64 text in
+    // two parts, split at a multiple of 4 characters (each part decodes on its own); src/ai/neural/web-loader.ts joins them
+    const b64 = readFileSync(join(src, 'riftnet.onnx')).toString('base64');
+    const cut = Math.ceil(b64.length / 2 / 4) * 4;
+    const parts = [b64.slice(0, cut), b64.slice(cut)];
+    for (const [i, part] of parts.entries()) {
+      if (part.length >= 20 * 1048576) throw new Error(`riftnet.${i}.b64.txt would be ${(part.length / 1048576).toFixed(1)} MiB (limit 20 MiB): split into more parts`);
+      writeFileSync(join(outAi, `riftnet.${i}.b64.txt`), part);
+    }
     copyFileSync(join(src, 'riftnet.json'), join(outAi, 'riftnet.json'));
     const wasm = createRequire(import.meta.url).resolve('onnxruntime-web/ort-wasm-simd-threaded.wasm');
     copyFileSync(wasm, join(outOrt, 'ort-wasm-simd-threaded.wasm'));
     const meta = JSON.parse(readFileSync(join(src, 'riftnet.json'), 'utf8')) as { step?: number; schemaHash?: number };
-    neuralNote = ` neural=step ${meta.step} (${(statSync(join(outAi, 'riftnet.onnx')).size / 1048576).toFixed(1)} MB + ort ${(statSync(join(outOrt, 'ort-wasm-simd-threaded.wasm')).size / 1048576).toFixed(1)} MB)`;
+    neuralNote = ` neural=step ${meta.step} (${(parts.reduce((a, x) => a + x.length, 0) / 1048576).toFixed(1)} MB base64 in 2 parts + ort ${(statSync(join(outOrt, 'ort-wasm-simd-threaded.wasm')).size / 1048576).toFixed(1)} MB)`;
   }
 }
 // static images (assets/img/*.webp|png|jpg — e.g. the sealed booster pack art) → dist/img

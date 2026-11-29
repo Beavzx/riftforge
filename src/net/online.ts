@@ -10,6 +10,7 @@ import { newRecord, finishRecord, type GameRecord } from './record';
 import { type PrintMap, cleanPrintMap } from '../ui/art';
 import { type MatchOptions, type MatchState, DEFAULT_OPTIONS, newMatch, nextGame, recordGame, matchOver, sanitizeOptions, withOptions } from './match';
 import { AutoPasser } from './autopass';
+import { SEALED_BLANK_BF, SEALED_BLANK_LEGEND } from '../engine/deck';
 
 
 /** HIDDEN-IDS: 128 random bits for GameSetup.viewSecret (crypto when available). */
@@ -175,7 +176,7 @@ export class Lobby {
       this.passPrefs.set(m.cid, m.autoPass !== false);
       if (m.deck && isDeck(m.deck)) {
         const v = Eng.validateDeck(m.deck, this.db);
-        const known = [m.deck.legend, m.deck.champion, ...m.deck.main, ...m.deck.runes, ...m.deck.battlefields].every(id => !!this.db[id]);
+        const known = deckIdsKnown(m.deck, this.db);
         seat.deckOk = v.ok && known;
         if (seat.deckOk) this.decks.set(m.cid, { deck: m.deck, name: seat.deckName, printings: cleanPrintMap(m.printings) });
         else { seat.ready = false; }
@@ -639,4 +640,12 @@ export class GuestSession extends BaseOnline implements GameSession {
     }
   }
   close() { super.close(); this.unProgress?.(); clearInterval(this.resendTimer); this.outstanding?.resolve('Session closed'); this.outstanding = null; }
+}
+
+/** Every card id in a guest's deck is in the host's card database. A sealed deck may leave the legend and champion
+ *  blank ('') and use the placeholders for a missing legend or battlefield; those are allowed for sealed decks only. */
+export function deckIdsKnown(deck: DeckList, db: Record<CardId, CardDef>): boolean {
+  const sealed = deck.format === 'sealed';
+  const blank = (id: CardId) => sealed && (id === '' || id === SEALED_BLANK_BF || id === SEALED_BLANK_LEGEND);
+  return [deck.legend, deck.champion, ...deck.main, ...deck.runes, ...deck.battlefields].every(id => blank(id) || !!db[id]);
 }

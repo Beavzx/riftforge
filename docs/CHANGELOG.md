@@ -1536,3 +1536,5 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
   noise, and lower cScale only makes softer, smaller steps. **cScale stays 1.0.**
 - **epyc-2 step 4,500 eval**: SearchAI 27–13 (67.5%, +124 Elo), rules bot 101–19 (84.2%), 18–22 against step 3,000.
   Held-out (12.5k positions): MSE 0.63, corr 0.62; by stage 0.33 / 0.51 / 0.63 / 0.73.
+- scripts/pretrain-bot.sh now generates SearchAI-vs-SearchAI games only (`MIX=` overrides). The first mix was 60%
+  rules-bot games for volume, but the net already beats the bot ~85%; imitating it would teach weaker habits.

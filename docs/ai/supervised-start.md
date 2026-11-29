@@ -1,9 +1,8 @@
 # Supervised start from bot games (experiment, 2026-11-29)
 
 **Why.** The Fable review (reports/Fable training pipeline review.md) found the value head memorises games and has
-almost no signal before turn 8 on unseen games: it sees too few independent results. A rules-bot game costs ~0.6 s of
-one core and a SearchAI game ~4 s, against ~120 core-seconds for a self-play game, so bot games give 30–200x more
-results per core-hour.
+almost no signal before turn 8 on unseen games: it sees too few independent results. A SearchAI game costs ~5–8 s of
+one core against ~120 core-seconds for a self-play game, so it gives ~15–25x more results per core-hour.
 
 **What it answers.**
 1. *Can this encoder and network learn the game at all?* If a net trained on hundreds of thousands of bot games still
@@ -22,8 +21,9 @@ scripts/pretrain-bot.sh            # generators on all cores but 2 + the trainer
 tail -f runs/pretrain-bot/logs/trainer.log   # "held-out value corr by turn: t0_4 … t12p …" at every checkpoint
 ```
 
-- Generators: tools/gen-bot-games.ts. 60% bot vs bot, 20% SearchAI vs bot, 20% SearchAI vs SearchAI. Both seats are
-  recorded; the policy target is one-hot on the bot's move. About 99% of decisions match an env option; the rest
+- Generators: tools/gen-bot-games.ts. SearchAI vs SearchAI only (~5–8 s a game per core; `MIX=` overrides). The first
+  version was mostly rules-bot games for volume, but the net now beats the bot ~85%, so bot games would teach a weaker
+  player's habits. Both seats are recorded; the policy target is one-hot on SearchAI's move. About 99% of decisions match an env option; the rest
   (factored sub-choices) are played but not recorded.
 - Config: config/pretrain-bot.yaml (same model size and schema as epyc-2, so `initFrom` works; `valueTargetQ: 0`;
   600k-position window with reuse 1.5, because fresh games matter more than epochs).

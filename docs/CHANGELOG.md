@@ -1980,3 +1980,19 @@ neural bot), `site-build` (site-port + the built `dist/`). From now on this repo
   estimate in the log after each of its moves, "Trained-net decks" (the run's 4 pool decks) used for its random deck.
 - **Tools.** `scripts/export-web.sh` (export on the CPU + PyTorch parity + install), `tools/neural-parity.ts` +
   `python -m riftzero.onnx_parity`, `tools/neural-bench.ts` (bench through LocalSession, Wilson CI, fallbacks, ms/decision).
+- **Checks.** Evaluator parity (OnnxEvaluator on onnxruntime-node vs PyTorch fp32, 300 positions from this engine +
+  encoder): max |value diff| 3.1e-6, max |logit diff| 6.2e-6, same argmax 300/300. View parity: 300/300 decision points
+  identical. Fairness (tests/ai/neural/fairness.test.ts): 60 hidden-info pairs + 72 own-sequence decisions identical;
+  worker messages carry no hidden ids. Legality: 50 games vs Easy (32 sims), 2,743 net decisions, 0 null / fallback /
+  illegal, every game finished, invariants clean.
+- **Strength** (tools/neural-bench.ts, seat-swapped, the 4 pool decks, no time limit; 95% Wilson CI):
+  vs SearchAI at default budgets (as the training eval), 96 sims: 73.8% [63.2, 82.1] (80 games; the step-8,750 eval
+  was 58.8%). Vs the site's Normal (NORMAL_BOT_OPTS): 16 sims 57.5% [46.6, 67.7], 32 sims 51.2% [40.5, 61.9],
+  96 sims 56.3% [45.3, 66.6] (80 games each). Vs Easy: 32 sims 92.0% [81.2, 96.8] (50), 16 sims 75.0% [59.8, 85.8] (40).
+- **Speed** per decision, median / p90: Chromium WASM on the EPYC (tools/neural-wasm-speed.ts) 16 sims 0.70 / 0.86 s,
+  32 sims 1.26 / 1.33 s, 96 sims 3.96 / 4.79 s (model load ~0.9 s); onnxruntime-node 0.37 / 0.62, 0.86 / 1.58,
+  2.78 / 5.0 s. Default 32 sims (soft 5 s → remaining sub-choices policy-only, hard 15 s → rules bot).
+- **Known limits.** ~20% of the net's decisions have a sub-choice answered by its policy alone: in-step decisions whose
+  replay unit can't be rebuilt from the seat's own history (mostly triggers, combat and "may" choices right after the
+  opponent acted; ViewAI has the same limit). The artifact page must allow WebAssembly (CSP 'wasm-unsafe-eval'): under
+  `script-src 'self'` alone the net can't load and the rules bot plays its moves (tests/ui/neural-bot.test.ts).

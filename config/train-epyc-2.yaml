@@ -93,7 +93,7 @@ train:
   keepShardFiles: 8000   # ~8000 × 8 games × ~40 positions × ~33 KB ≈ 85 GB of shards on disk
 
 eval:
-  everyCheckpoints: 12  # every 3,000 steps ≈ 512k positions (~3.2 h at reuse 1.5); one eval takes ~1.5 h
+  everyCheckpoints: 6   # every 1,500 steps (~2.7 h at epyc-2's ~550 steps/h: forced decisions are no longer recorded, so fewer positions per game)
   gamesPerOpponent: 40
   gamesByOpponent: { bot: 120 }   # bot games are cheap (~20 min per 40 across 8 processes); 120 → ±9 points, not ±15
   opponents: [searchai, best, bot]

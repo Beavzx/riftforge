@@ -6,4 +6,5 @@ export * as deck from '../engine/deck';
 export * as registry from '../cards/registry';
 export * as ai from '../ai/host';
 export * as plans from '../ai/plans/index';
+export * as neural from '../ai/neural/web-loader';
 export const ENGINE_SOURCE = 'engine';

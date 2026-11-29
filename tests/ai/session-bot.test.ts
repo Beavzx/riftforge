@@ -73,3 +73,34 @@ test('a failing AI falls back to the rules bot for that decision, logs once, nev
     assert.match(warned[0], /boom/);
   } finally { g.Worker = saved; console.warn = warn; }
 });
+
+// ---------------------------------------------------------------- NEURAL-BOT: "Hard — trained net"
+
+test('full game: Hard (trained net, main-thread host) vs Easy through LocalSession', { timeout: 600_000 }, async () => {
+  const { AiHost } = await import('../../src/ai/host.ts');
+  const { nodeNeuralLoader } = await import('../../src/ai/neural/node-loader.ts');
+  const pool = (f: string) => (JSON.parse(readFileSync(new URL(`../../decks/${f}`, import.meta.url), 'utf8')) as { deck: DeckList }).deck;
+  const s = new LocalSession({ seed: 12, cardDb: db, battlefieldSelection: 'random', players: [{ name: 'Hard', deck: pool('home-vex.json') }, { name: 'Easy', deck: pool('home-azir.json') }] }, 'botvbot',
+    { botDelay: 0, ai: ['neural', 'rules'], aiSeed: 12, neuralSims: 4, aiMakeHost: () => new AiHost(nodeNeuralLoader()) });
+  const thinking: (number | null)[] = [];
+  s.onStatus(st => thinking.push(st.thinking ?? null));
+  let inv: string[] = [];
+  const t0 = Date.now();
+  await new Promise<void>(res => { const iv = setInterval(() => { if (!inv.length) inv = checkInvariants(s.state); if (s.state.winner !== null || Date.now() - t0 > 500_000) { clearInterval(iv); res(); } }, 10); });
+  s.close();
+  console.log(`Hard vs Easy: winner ${s.state.winner} turn ${s.state.turn}; net answered ${s.aiAnswered[0]}, fell back ${s.aiFellBack[0]}`);
+  assert.notEqual(s.state.winner, null, 'the game finished');
+  assert.deepEqual(s.errors, []);
+  assert.deepEqual(inv, []);
+  assert.equal(s.aiLevels[0], 'neural');
+  assert.equal(s.aiMode(), 'main');
+  assert.equal(s.aiFallbacks, 0, 'the net answered every decision itself');
+  assert.ok(s.aiAnswered[0] >= 10);
+  assert.ok(thinking.includes(0) && !thinking.includes(1), 'only the net seat shows "Thinking…"');
+  assert.ok(s.state.log.some(e => /^Trained net \(step \d+\): \d+% to win/.test(e.text)), 'win estimate in the log');
+});
+
+test('stored bot levels: parseBotLevel keeps neural, maps anything unknown to Normal', async () => {
+  const { parseBotLevel } = await import('../../src/net/session.ts');
+  assert.deepEqual(['rules', 'search', 'neural', 'hard', undefined, 3].map(parseBotLevel), ['rules', 'search', 'neural', 'search', 'search', 'search']);
+});

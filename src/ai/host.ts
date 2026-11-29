@@ -1,8 +1,11 @@
-// BOT-UPGRADE: the search-AI worker protocol. The same AiHost runs inside the Web Worker (dist/ai-worker.js, built from
-// src/ai/worker-entry.ts) and, when no worker can start, on the main thread in time slices (src/net/ai-client.ts).
+// BOT-UPGRADE: the AI worker protocol. The same AiHost runs inside the Web Worker (dist/ai-worker.js, built from
+// src/ai/worker-entry.ts) and, when no worker can start, on the main thread (src/net/ai-client.ts): the search AI in
+// time slices, the neural bot as an async decision.
 //
 // Messages to the AI (structured-clone friendly, no functions):
 //   init    { seat, seed, decks, cards, opts? }   one per AI seat (bot-vs-bot hosts both seats in one worker)
+//           opts.kind: 'search' (default; the rest of opts are SearchOptions) or 'neural' (NEURAL-BOT: the trained
+//           network, opts.sims simulations per sub-choice). The model loads once per host, on the first neural init.
 //   decide  { id, seat, view, undone?, softMs?, hardMs? }
 //           view = getView(state, seat) — the ONLY game state the AI receives; undone = the seat's own actions the
 //           engine just rolled back (not in views). softMs: stop searching and answer with the best line so far;
@@ -10,19 +13,33 @@
 //   observe { seat, view, action }                 an answer the seat gave without the AI (trivial decisions)
 //   reset   {}                                     forget every seat
 // Replies: ready { protocol } (on load) · action { id, action, ms, stats } · error { id?, message }
+// A neural decide is async (onnxruntime): `run` handles any message to completion as a Promise; `steps` / `handle`
+// stay synchronous for the search AI and answer a neural decide with an error.
 import type { Action, CardDef, CardId, DeckList, PlayerId, PlayerView } from '../engine/types.ts';
 import { ViewAI } from './view-ai.ts';
 import type { SearchOptions } from './search.ts';
+import type { Evaluator } from './selfplay/evaluator.ts';
+import { NeuralAI, type NeuralStep } from './neural/neural-ai.ts';
+import type { ModelMeta } from './neural/onnx-evaluator.ts';
 
-export const AI_PROTOCOL = 1;
+export const AI_PROTOCOL = 2;
+
+export interface AiInitOpts extends SearchOptions {
+  /** NEURAL-BOT: which AI plays this seat (default 'search') */
+  kind?: 'search' | 'neural';
+  /** neural: simulations per sub-choice (0 = the network's policy alone) */
+  sims?: number;
+}
 
 export type ToAi =
-  | { type: 'init'; seat: PlayerId; seed: number; decks: DeckList[]; cards: Record<CardId, CardDef>; opts?: SearchOptions }
+  | { type: 'init'; seat: PlayerId; seed: number; decks: DeckList[]; cards: Record<CardId, CardDef>; opts?: AiInitOpts }
   | { type: 'decide'; id: number; seat: PlayerId; view: PlayerView; undone?: string[]; softMs?: number; hardMs?: number }
   | { type: 'observe'; seat: PlayerId; view: PlayerView; action: Action }
   | { type: 'reset' };
 
-export interface AiDecisionStats { nodes: number; searched: number; replayedUnits: number; flatUnits: number }
+/** NEURAL-BOT: what the network thought (steps: one per sub-choice of the decision). */
+export interface NeuralDecisionInfo { step: number | null; winProb: number | null; sims: number; evals: number; mode: 'search' | 'policy'; steps: NeuralStep[]; reason?: string; listed?: boolean }
+export interface AiDecisionStats { nodes: number; searched: number; replayedUnits: number; flatUnits: number; neural?: NeuralDecisionInfo }
 export type FromAi =
   | { type: 'ready'; protocol: number }
   | { type: 'action'; id: number; action: Action | null; ms: number; stats: AiDecisionStats }
@@ -30,13 +47,66 @@ export type FromAi =
 
 export class AiTimeout extends Error {}
 
+/** NEURAL-BOT: loads the network once per host (the worker: onnxruntime-web; tests and benches: onnxruntime-node). */
+export type NeuralLoader = () => Promise<{ evaluator: Evaluator; meta: ModelMeta | null }>;
+
 export class AiHost {
   private seats = new Map<PlayerId, ViewAI>();
+  private nets = new Map<PlayerId, NeuralAI>();
+  private model: Promise<{ evaluator: Evaluator; meta: ModelMeta | null }> | null = null;
+  private modelError = '';
+  constructor(private loadNet: NeuralLoader | null = null) {}
 
-  /** Handle one message to completion (the worker: one message at a time, synchronously). */
+  /** the model (loaded on first use; a failed load is kept: every neural decision then answers null) */
+  private net() {
+    if (!this.model) {
+      if (!this.loadNet) this.model = Promise.reject(new Error('this build has no network loader'));
+      else this.model = this.loadNet();
+      this.model.catch(e => { this.modelError = (e as Error)?.message ?? String(e); });
+    }
+    return this.model;
+  }
+  /** NEURAL-BOT: the model's metadata once loaded (null before / without one) */
+  modelMeta: ModelMeta | null = null;
+  /** an Evaluator that starts the model load on first init and waits for it on first use */
+  private lazyEvaluator(): Evaluator {
+    const load = this.net();
+    load.then(m => { this.modelMeta = m.meta; }, () => { /* reported on decide */ });
+    let n = 0;
+    return {
+      get count() { return n; },
+      evaluate: async (req, slot) => { const m = await load; const r = await m.evaluator.evaluate(req, slot); n++; return r; },
+    };
+  }
+
+  /** Does this message need `run` (an async neural decision)? */
+  isAsync(m: ToAi): boolean { return m.type === 'decide' && this.nets.has(m.seat); }
+
+  /** Handle one message to completion (the worker: one message at a time, synchronously; search seats only). */
   handle(m: ToAi): FromAi | null {
     const it = this.steps(m);
     for (;;) { const r = it.next(); if (r.done) return r.value; }
+  }
+
+  /** Any message, to completion: neural decisions are awaited, everything else runs synchronously. */
+  async run(m: ToAi): Promise<FromAi | null> {
+    if (m.type === 'decide' && this.nets.has(m.seat)) return this.neuralDecide(m);
+    return this.handle(m);
+  }
+
+  private async neuralDecide(m: Extract<ToAi, { type: 'decide' }>): Promise<FromAi> {
+    const t0 = performance.now();
+    const ai = this.nets.get(m.seat)!;
+    try {
+      await this.net();
+      const t1 = performance.now();   // the deadlines start once the model is loaded (the first decision waits for it)
+      const r = await ai.choose({ view: m.view, undone: m.undone, softAt: m.softMs ? t1 + m.softMs : undefined, hardAt: m.hardMs ? t1 + m.hardMs : undefined });
+      const neural: NeuralDecisionInfo = { step: this.modelMeta?.step ?? null, winProb: r.winProb, sims: ai.sims, evals: r.evals, mode: r.mode, steps: r.steps, ...(r.reason ? { reason: r.reason } : {}), ...(r.listed !== undefined ? { listed: r.listed } : {}) };
+      return { type: 'action', id: m.id, action: r.action, ms: performance.now() - t0,
+        stats: { nodes: r.evals, searched: r.steps.filter(s => s.sims > 0).length, replayedUnits: ai.stats.replayedUnits, flatUnits: ai.stats.flatUnits, neural } };
+    } catch (e) {
+      return { type: 'error', id: m.id, message: 'neural bot: ' + (this.modelError || ((e as Error)?.message ?? String(e))) };
+    }
   }
 
   /** Handle one message as a generator that yields between search expansions (main-thread time slicing). */
@@ -44,11 +114,23 @@ export class AiHost {
     try {
       switch (m.type) {
         case 'init':
-          this.seats.set(m.seat, new ViewAI(m.seat, { decks: m.decks, cards: m.cards }, { ...(m.opts ?? {}), seed: m.seed }));
+          if (m.opts?.kind === 'neural') {
+            this.seats.delete(m.seat);
+            this.nets.set(m.seat, new NeuralAI(m.seat, { decks: m.decks, cards: m.cards }, this.lazyEvaluator(), { sims: m.opts.sims ?? 32, seed: m.seed }));
+          } else {
+            this.nets.delete(m.seat);
+            const { kind: _k, sims: _s, ...so } = m.opts ?? {};
+            this.seats.set(m.seat, new ViewAI(m.seat, { decks: m.decks, cards: m.cards }, { ...so, seed: m.seed }));
+          }
           return null;
-        case 'reset': this.seats.clear(); return null;
-        case 'observe': this.seats.get(m.seat)?.observe(m.view, m.action); return null;
+        case 'reset': this.seats.clear(); this.nets.clear(); return null;
+        case 'observe': {
+          this.seats.get(m.seat)?.observe(m.view, m.action);
+          this.nets.get(m.seat)?.observe(m.view, m.action);
+          return null;
+        }
         case 'decide': {
+          if (this.nets.has(m.seat)) return { type: 'error', id: m.id, message: 'neural decisions are async: use AiHost.run' };
           const ai = this.seats.get(m.seat);
           if (!ai) return { type: 'error', id: m.id, message: `no AI for seat ${m.seat}` };
           const t0 = performance.now();

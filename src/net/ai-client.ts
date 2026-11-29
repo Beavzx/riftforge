@@ -4,7 +4,7 @@
 // a CSP / sandbox refusal, or no 'ready' within readyTimeoutMs). A decision that errors or passes the hard cap resolves
 // to null: the caller plays the rules bot's move instead (the worker is replaced after a timeout). Never throws.
 import type { Action, CardDef, CardId, DeckList, PlayerId, PlayerView } from '../engine/types';
-import type { FromAi, ToAi } from '../ai/host';
+import type { AiDecisionStats, FromAi, ToAi } from '../ai/host';
 import type { SearchOptions } from '../ai/search';
 
 /** The site's "Normal" bot: 4x the tuned node budgets (src/ai/search.ts defaults 30/130/60/340). A/B (tools/ai-bench.ts
@@ -12,10 +12,31 @@ import type { SearchOptions } from '../ai/search';
  *  ~0.3 s in node — inside the 1–2 s per decision the site allows (soft deadline 1.5 s, hard cap 3 s). */
 export const NORMAL_BOT_OPTS: SearchOptions = { maxNodes: 120, turnNodes: 520, replanNodes: 240, turnBudget: 1360 };
 
-export interface AiHostLike { steps(m: ToAi): Generator<void, FromAi | null> }
+export interface AiHostLike {
+  steps(m: ToAi): Generator<void, FromAi | null>;
+  /** NEURAL-BOT: async handling (neural decisions); `isAsync(m)` says which messages need it */
+  run?(m: ToAi): Promise<FromAi | null>;
+  isAsync?(m: ToAi): boolean;
+}
+
+/** NEURAL-BOT: the "Hard — trained net" bot's default search (simulations per sub-choice) and time budget. */
+export const NEURAL_DEFAULT_SIMS = 32;
+export const NEURAL_SOFT_MS = 6000, NEURAL_HARD_MS = 20000;
+/** extra time the worker gets for the first neural decision (loading ~35 MB of model + WASM) */
+export const NEURAL_LOAD_MS = 60000;
+
+export interface AiSeat {
+  seat: PlayerId; seed: number;
+  /** 'search' (default) or 'neural' (the trained network) */
+  kind?: 'search' | 'neural';
+  /** neural: simulations per sub-choice */
+  sims?: number;
+  /** per-seat time budget (default: the client's) */
+  softMs?: number; hardMs?: number;
+}
 
 export interface AiClientOptions {
-  seats: { seat: PlayerId; seed: number }[];
+  seats: AiSeat[];
   decks: DeckList[];
   cards: Record<CardId, CardDef>;
   /** worker script URL (relative to the page); null/undefined = main thread only */
@@ -44,6 +65,9 @@ export class AiClient {
   /** why the worker isn't used (when mode is 'main') */
   fallbackReason = '';
   failures = 0;
+  /** stats of the last answered decision, per seat (NEURAL-BOT: `neural` = what the network thought) */
+  readonly lastStats = new Map<PlayerId, AiDecisionStats>();
+  private decided = new Set<PlayerId>();
   private worker: WorkerLike | null = null;
   private host: AiHostLike | null = null;
   private ready: Promise<void> = Promise.resolve();
@@ -59,7 +83,8 @@ export class AiClient {
   }
 
   private inits(): ToAi[] {
-    return this.o.seats.map(s => ({ type: 'init', seat: s.seat, seed: s.seed, decks: this.o.decks, cards: this.o.cards, opts: this.o.aiOpts ?? NORMAL_BOT_OPTS }));
+    return this.o.seats.map(s => ({ type: 'init', seat: s.seat, seed: s.seed, decks: this.o.decks, cards: this.o.cards,
+      opts: s.kind === 'neural' ? { kind: 'neural' as const, sims: s.sims ?? NEURAL_DEFAULT_SIMS } : (this.o.aiOpts ?? NORMAL_BOT_OPTS) }));
   }
 
   private start(): void {
@@ -104,11 +129,22 @@ export class AiClient {
     await this.ready;
     if (this.closed) return null;
     const t0 = performance.now();
-    const msg: ToAi = { type: 'decide', id: this.nextId++, seat, view, undone, softMs: this.softMs, hardMs: this.hardMs };
+    const st = this.o.seats.find(s => s.seat === seat);
+    const neural = st?.kind === 'neural';
+    const softMs = st?.softMs ?? (neural ? NEURAL_SOFT_MS : this.softMs), hardMs = st?.hardMs ?? (neural ? NEURAL_HARD_MS : this.hardMs);
+    const msg: ToAi = { type: 'decide', id: this.nextId++, seat, view, undone, softMs, hardMs };
+    // the first neural decision also loads the model
+    const waitMs = hardMs + (neural && !this.decided.has(seat) ? NEURAL_LOAD_MS : 1000);
     let r: FromAi | null = null;
-    if (this.mode === 'worker' && this.worker) r = await this.viaWorker(msg as Extract<ToAi, { type: 'decide' }>);
+    if (this.mode === 'worker' && this.worker) r = await this.viaWorker(msg as Extract<ToAi, { type: 'decide' }>, waitMs);
     else if (this.mode === 'main' && this.host) r = await this.viaMain(msg);
-    if (r && r.type === 'action') { this.timings.push(performance.now() - t0); return r.action; }
+    this.decided.add(seat);
+    if (r && r.type === 'action') {
+      this.timings.push(performance.now() - t0);
+      this.lastStats.set(seat, r.stats);
+      if (!r.action && r.stats.neural?.reason) this.lastError = r.stats.neural.reason;
+      return r.action;
+    }
     this.failures++;
     if (r && r.type === 'error') this.lastError = r.message;
     return null;
@@ -122,24 +158,28 @@ export class AiClient {
     else if (this.mode === 'starting' && this.worker) this.worker.postMessage(m);
   }
 
-  private viaWorker(msg: Extract<ToAi, { type: 'decide' }>): Promise<FromAi | null> {
+  private viaWorker(msg: Extract<ToAi, { type: 'decide' }>, waitMs = this.hardMs + 1000): Promise<FromAi | null> {
     const w = this.worker!;
     return new Promise(res => {
       const timer = setTimeout(() => {
         if (!this.waiting.has(msg.id)) return;
         this.waiting.delete(msg.id);
-        this.lastError = `worker gave no answer within ${this.hardMs + 1000} ms`;
+        this.lastError = `worker gave no answer within ${waitMs} ms`;
         // a worker stuck in a long search can't be interrupted: replace it (its turn line is lost, nothing else)
         if (this.worker === w) { w.terminate(); this.worker = null; this.mode = 'starting'; this.start(); }
         res(null);
-      }, this.hardMs + 1000);
+      }, waitMs);
       this.waiting.set(msg.id, r => { clearTimeout(timer); res(r); });
       try { w.postMessage(msg); } catch (e) { clearTimeout(timer); this.waiting.delete(msg.id); this.lastError = String(e); res(null); }
     });
   }
 
   private async viaMain(msg: ToAi): Promise<FromAi | null> {
-    const it = this.host!.steps(msg);
+    const host = this.host!;
+    if (host.isAsync?.(msg) && host.run) {
+      try { return await host.run(msg); } catch (e) { return { type: 'error', message: (e as Error)?.message ?? String(e) }; }
+    }
+    const it = host.steps(msg);
     const slice = this.o.sliceMs ?? 12;
     for (;;) {
       const t = performance.now();

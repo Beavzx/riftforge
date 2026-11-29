@@ -12,8 +12,11 @@ const D = impl.deck as unknown as Record<string, AnyFn>;
 
 export const ENGINE_SOURCE: string = impl.ENGINE_SOURCE;
 /** BOT-UPGRADE: the search-AI host (src/ai/host.ts) for the main-thread fallback; null with the mock / without src/ai */
-const AI = (impl as unknown as { ai?: { AiHost?: new () => AiHostLike } | null }).ai;
-export const makeAiHost: (() => AiHostLike) | null = AI?.AiHost ? () => new AI.AiHost!() : null;
+const AI = (impl as unknown as { ai?: { AiHost?: new (loader?: unknown) => AiHostLike } | null }).ai;
+/** NEURAL-BOT: the network loader for the main-thread fallback (files relative to the page) */
+const NEURAL = (impl as unknown as { neural?: { webNeuralLoader?: (base: string) => unknown } | null }).neural;
+const pageBase = () => { try { return document.baseURI || location.href; } catch { return './'; } };
+export const makeAiHost: (() => AiHostLike) | null = AI?.AiHost ? () => new AI.AiHost!(NEURAL?.webNeuralLoader ? NEURAL.webNeuralLoader(pageBase()) : null) : null;
 /** BOT-DECKS: the AI plan registry's lookup (src/ai/plans/registry.ts planForLegend): does the search AI have a game plan
  *  for a deck with this legend? Returns the plan's id, or null (mock / no src/ai / no plan for the legend). */
 const PLANS = (impl as unknown as { plans?: { planForLegend?: (id: string, def?: { tags?: readonly string[]; name?: string }) => { id: string } | null } | null }).plans;

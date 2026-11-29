@@ -106,8 +106,9 @@ test('atlases: plain webp images, every source image in exactly one cell, right 
 test('no zips or asset (/_blob/) urls anywhere in the build', () => {
   const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(d + '/' + e.name) : [d + '/' + e.name]);
   const files = walk('dist');
-  // BOT-UPGRADE: + ai-worker.js (the search-AI Web Worker, served beside app.js)
-  assert.deepEqual(files.filter(f => !/^dist\/(index\.html|app\.js|ai-worker\.js|cards\.json|images-manifest\.json|atlas\/\d+\.webp)$/.test(f)), []);
+  // BOT-UPGRADE: + ai-worker.js (the search-AI Web Worker, served beside app.js); static art (img/) and sounds (sfx/);
+  // NEURAL-BOT: + the trained network (ai/riftnet.onnx + .json) and the onnxruntime-web WASM (ort/)
+  assert.deepEqual(files.filter(f => !/^dist\/(index\.html|app\.js|ai-worker\.js|cards\.json|images-manifest\.json|atlas\/\d+\.webp|img\/[\w.-]+\.(webp|png|jpe?g|svg)|sfx\/([\w.-]+\.(mp3|ogg|wav|m4a|webm)|manifest\.json)|ai\/riftnet\.(onnx|json)|ort\/ort-wasm-simd-threaded\.wasm)$/.test(f)), []);
   const js = readFileSync('dist/app.js', 'utf8') + readFileSync('dist/ai-worker.js', 'utf8');
   assert.ok(!js.includes('/_blob/'), 'app.js / ai-worker.js mention /_blob/');
   assert.ok(!/\.zip\b/.test(js), 'app.js mentions .zip');

@@ -35,10 +35,11 @@ test('worker module in-process: ready, init, decide, errors', async () => {
   try {
     await import('../../src/ai/worker-entry.ts');
     assert.deepEqual(posted.shift(), { type: 'ready', protocol: AI_PROTOCOL });
-    const send = (m: ToAi) => (g.onmessage as (e: { data: ToAi }) => void)({ data: structuredClone(m) });
-    send(init(1));
+    // NEURAL-BOT: the entry queues messages (neural decisions are async): replies arrive after the queue settles
+    const send = async (m: ToAi) => { (g.onmessage as (e: { data: ToAi }) => void)({ data: structuredClone(m) }); await new Promise(r => setTimeout(r, 0)); };
+    await send(init(1));
     assert.equal(posted.length, 0, 'init has no reply');
-    send(decide(7));
+    await send(decide(7));
     const r = posted.shift()!;
     assert.equal(r.type, 'action');
     if (r.type !== 'action') return;
@@ -49,15 +50,15 @@ test('worker module in-process: ready, init, decide, errors', async () => {
     const again = new AiHost(); again.handle(init(1));
     const r2 = again.handle(decide(8));
     assert.deepEqual(r2 && r2.type === 'action' ? r2.action : null, r.action);
-    send(decide(9, { seat: 0 }));
+    await send(decide(9, { seat: 0 }));
     assert.deepEqual(posted.shift(), { type: 'error', id: 9, message: 'no AI for seat 0' });
-    send({ type: 'decide', id: 10, seat: 1, view: null as never });
+    await send({ type: 'decide', id: 10, seat: 1, view: null as never });
     const e = posted.shift()!;
     assert.equal(e.type, 'error'); assert.equal((e as { id?: number }).id, 10, 'a broken message is answered, not thrown');
-    send({ type: 'observe', seat: 1, view: getView(G, 1), action: { type: 'endTurn', player: 1 } });
-    send({ type: 'reset' });
+    await send({ type: 'observe', seat: 1, view: getView(G, 1), action: { type: 'endTurn', player: 1 } });
+    await send({ type: 'reset' });
     assert.equal(posted.length, 0, 'observe / reset have no reply');
-    send(decide(11));
+    await send(decide(11));
     assert.equal(posted.shift()!.type, 'error', 'reset forgets the seats');
   } finally { g.postMessage = saved.postMessage; g.onmessage = saved.onmessage; }
 });
@@ -156,4 +157,60 @@ test('client: no Worker API -> main thread in time slices (the event loop keeps 
     assert.ok(ticks > 0, `timers ran during the search (${ticks})`);
     c.close();
   });
+});
+
+// ---------------------------------------------------------------- NEURAL-BOT: protocol 2, neural seats
+
+test('protocol 2: a neural seat (init kind neural) answers through AiHost.run with the network\'s stats', { timeout: 120_000 }, async () => {
+  const { nodeNeuralLoader } = await import('../../src/ai/neural/node-loader.ts');
+  assert.equal(AI_PROTOCOL, 2);
+  const h = new AiHost(nodeNeuralLoader());
+  const ini: ToAi = { type: 'init', seat: 1, seed: 3, decks, cards: G.cards, opts: { kind: 'neural', sims: 8 } };
+  assert.equal(h.handle(ini), null, 'init has no reply');
+  assert.ok(h.isAsync(decide(1)), 'a neural decide is async');
+  assert.match((h.handle(decide(2)) as { message: string }).message, /async/, 'the sync path refuses a neural decide');
+  const r = await h.run(decide(3));
+  assert.equal(r?.type, 'action');
+  if (r?.type !== 'action') return;
+  assert.ok(r.action && validateAction(G, r.action) === null, 'a legal action for the real state');
+  const nn = r.stats.neural!;
+  assert.equal(nn.step, 9751); assert.equal(nn.sims, 8); assert.equal(nn.mode, 'search');
+  assert.ok(nn.winProb! > 0 && nn.winProb! < 1 && nn.steps.length >= 1 && nn.evals >= 8);
+  // deterministic for the same seed and view (fresh host)
+  const h2 = new AiHost(nodeNeuralLoader()); h2.handle(ini);
+  const r2 = await h2.run(decide(4));
+  assert.deepEqual(r2?.type === 'action' ? r2.action : null, r.action);
+  // the search seat path is unchanged on the same host
+  h.handle(init(0));
+  assert.equal(h.isAsync({ ...decide(5), seat: 0 } as ToAi), false);
+});
+
+test('protocol 2: neural failures answer an error (the rules bot moves): no loader, bad schema hash, hard cap', { timeout: 120_000 }, async () => {
+  const { nodeNeuralLoader } = await import('../../src/ai/neural/node-loader.ts');
+  const ini: ToAi = { type: 'init', seat: 1, seed: 3, decks, cards: G.cards, opts: { kind: 'neural', sims: 8 } };
+  const none = new AiHost(); none.handle(ini);
+  const r1 = await none.run(decide(1));
+  assert.equal(r1?.type, 'error'); assert.match((r1 as { message: string }).message, /no network loader/);
+  const bad = new AiHost(async () => { const { checkMeta } = await import('../../src/ai/neural/onnx-evaluator.ts'); checkMeta({ schemaHash: 1, step: 1 }); throw new Error('unreachable'); });
+  bad.handle(ini);
+  const r2 = await bad.run(decide(2));
+  assert.equal(r2?.type, 'error'); assert.match((r2 as { message: string }).message, /schemaHash 1 != encoder/);
+  const h = new AiHost(nodeNeuralLoader()); h.handle(ini);
+  const r3 = await h.run(decide(3, { hardMs: 0.001 }));
+  assert.equal(r3?.type, 'action');
+  assert.equal(r3?.type === 'action' ? r3.action : 'x', null, 'past the hard cap: null');
+  assert.match(r3?.type === 'action' ? r3.stats.neural?.reason ?? '' : '', /timeout/);
+  const r4 = await h.run(decide(4, { softMs: 0.001 }));
+  assert.ok(r4?.type === 'action' && r4.action && validateAction(G, r4.action) === null, 'past the soft budget: the policy answers');
+  assert.equal(r4?.type === 'action' ? r4.stats.neural?.mode : '', 'policy');
+});
+
+test('client: a neural seat in the main-thread host (async) answers', { timeout: 120_000 }, async () => {
+  const { nodeNeuralLoader } = await import('../../src/ai/neural/node-loader.ts');
+  const c = new AiClient({ seats: [{ seat: 1 as PlayerId, seed: 3, kind: 'neural', sims: 8 }], decks, cards: G.cards, workerUrl: null, makeHost: () => new AiHost(nodeNeuralLoader()) });
+  const a = await c.decide(1, getView(G, 1));
+  assert.equal(c.mode, 'main');
+  assert.ok(a && validateAction(G, a) === null);
+  assert.equal(c.lastStats.get(1)?.neural?.step, 9751);
+  c.close();
 });

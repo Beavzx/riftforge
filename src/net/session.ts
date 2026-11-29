@@ -5,7 +5,8 @@ import { type MatchState, recordGame } from './match';
 import { newRecord, finishRecord, type GameRecord } from './record';
 import type { PrintMap } from '../ui/art';
 import { AutoPasser } from './autopass';
-import { AiClient, type AiMode } from './ai-client';
+import { AiClient, NEURAL_DEFAULT_SIMS, type AiHostLike, type AiMode } from './ai-client';
+import type { SearchOptions } from '../ai/search';
 
 export interface SessionStatus {
   mode: 'hotseat' | 'bot' | 'botvbot' | 'host' | 'guest';
@@ -19,8 +20,12 @@ export interface SessionStatus {
   thinking?: PlayerId | null; // BOT-UPGRADE: the search-AI seat that is deciding right now (the board shows "Thinking…")
 }
 
-/** BOT-UPGRADE: bot strength per seat. 'rules' = Easy (src/engine/bot.ts), 'search' = Normal (src/ai search AI). */
-export type BotLevel = 'rules' | 'search';
+/** BOT-UPGRADE: bot strength per seat. 'rules' = Easy (src/engine/bot.ts), 'search' = Normal (src/ai search AI),
+ *  'neural' = Hard (NEURAL-BOT: the trained network + its search, src/ai/neural). */
+export type BotLevel = 'rules' | 'search' | 'neural';
+export const BOT_LEVELS: readonly BotLevel[] = ['rules', 'search', 'neural'];
+/** A stored level (localStorage): anything unknown is Normal. */
+export const parseBotLevel = (v: unknown): BotLevel => (v === 'rules' || v === 'neural' ? v : 'search');
 
 export interface LocalSessionOptions {
   botDelay?: number; human?: PlayerId; match?: MatchState; printings?: (PrintMap | undefined)[]; autoPass?: boolean[]; autoPassDelay?: [number, number];
@@ -32,6 +37,14 @@ export interface LocalSessionOptions {
   aiSoftMs?: number; aiHardMs?: number;
   /** seed for the AI's own sampling (default: random) */
   aiSeed?: number;
+  /** NEURAL-BOT: simulations per sub-choice for 'neural' seats (default NEURAL_DEFAULT_SIMS) and their time budget */
+  neuralSims?: number; neuralSoftMs?: number; neuralHardMs?: number;
+  /** NEURAL-BOT: add the network's win estimate to the game log after each of its decisions (default true) */
+  neuralLog?: boolean;
+  /** search AI options for 'search' seats (default NORMAL_BOT_OPTS, the site's Normal) */
+  aiOpts?: SearchOptions;
+  /** the in-page AI host for the main-thread fallback (default: the bundle's; tests and benches inject one) */
+  aiMakeHost?: (() => AiHostLike) | null;
 }
 
 export interface GameSession {
@@ -84,18 +97,26 @@ export class LocalSession implements GameSession {
   readonly aiLevels: BotLevel[];
   /** decisions where the search AI gave no usable answer and the rules bot moved instead */
   aiFallbacks = 0;
+  /** NEURAL-BOT: per seat, decisions the AI answered itself / handed to the rules bot (null, error, timeout, illegal) */
+  readonly aiAnswered = [0, 0];
+  readonly aiFellBack = [0, 0];
+  private neuralLog = true;
   private aiWarned = false;
   private botGen = 0;
   constructor(setup: GameSetup, public mode: 'hotseat' | 'bot' | 'botvbot', opts: LocalSessionOptions = {}) {
     this.state = Eng.createGame(setup);
     this.record = newRecord(setup, 'local', mode === 'bot' ? (opts.human ?? 0) : undefined);
-    this.aiLevels = [0, 1].map(p => (this.isBot(p as PlayerId) && opts.ai?.[p] === 'search' ? 'search' : 'rules'));
-    const aiSeats = this.aiLevels.map((l, p) => ({ l, p })).filter(x => x.l === 'search');
-    if (aiSeats.length && Eng.makeAiHost) {
+    this.aiLevels = [0, 1].map(p => { const l = opts.ai?.[p]; return this.isBot(p as PlayerId) && (l === 'search' || l === 'neural') ? l : 'rules'; });
+    const aiSeats = this.aiLevels.map((l, p) => ({ l, p })).filter(x => x.l !== 'rules');
+    const makeHost = opts.aiMakeHost !== undefined ? opts.aiMakeHost : Eng.makeAiHost;
+    this.neuralLog = opts.neuralLog !== false;
+    if (aiSeats.length && (makeHost || opts.aiWorkerUrl)) {
       const seed = opts.aiSeed ?? Math.floor(Math.random() * 2 ** 31);
       // public game info only: both decklists (open decklists) and the card definitions of this game
-      this.ai = new AiClient({ seats: aiSeats.map(x => ({ seat: x.p as PlayerId, seed: seed + x.p })), decks: setup.players.map(pl => pl.deck), cards: this.state.cards,
-        workerUrl: opts.aiWorkerUrl ?? null, makeHost: Eng.makeAiHost, softMs: opts.aiSoftMs, hardMs: opts.aiHardMs });
+      this.ai = new AiClient({ seats: aiSeats.map(x => ({ seat: x.p as PlayerId, seed: seed + x.p,
+          ...(x.l === 'neural' ? { kind: 'neural' as const, sims: opts.neuralSims ?? NEURAL_DEFAULT_SIMS, softMs: opts.neuralSoftMs, hardMs: opts.neuralHardMs } : {}) })),
+        decks: setup.players.map(pl => pl.deck), cards: this.state.cards,
+        workerUrl: opts.aiWorkerUrl ?? null, makeHost: makeHost ?? null, softMs: opts.aiSoftMs, hardMs: opts.aiHardMs, aiOpts: opts.aiOpts });
     }
     this.autoPass = opts.autoPass ?? [true, true];
     this.ap = new AutoPasser({ enabled: p => !this.isBot(p) && this.autoPass[p] !== false, state: () => this.state, apply: a => !this.closed && this.apply(a) === null, delay: opts.autoPassDelay });
@@ -145,10 +166,20 @@ export class LocalSession implements GameSession {
     if (fromSearch) {
       if (!a) { this.warnAi(this.ai?.lastError || 'no answer'); a = null; }
       else if (Eng.validateAction(this.state, a) !== null) { this.warnAi('illegal answer ' + JSON.stringify(a).slice(0, 120)); a = null; }
+      if (a) this.aiAnswered[p]++; else this.aiFellBack[p]++;
     }
+    const before = this.state;
     const act = a ?? Eng.botAction(this.state, p);
     if (!act) return;
+    // NEURAL-BOT: what the network thought, beside its move in the log (Jonathon talks the net's thinking through later)
+    const nn = fromSearch && a && this.aiLevels[p] === 'neural' && this.neuralLog ? this.ai?.lastStats.get(p)?.neural : undefined;
     const err = this.apply(act);
+    if (!err && nn && nn.winProb !== null && this.state !== before) {
+      const how = nn.mode === 'search' ? `${nn.sims} sims` : nn.sims ? `${nn.sims} sims, some steps policy only` : 'policy only';
+      const text = `Trained net${nn.step !== null ? ` (step ${nn.step})` : ''}: ${Math.round(100 * nn.winProb)}% to win · ${how}`;
+      this.state = { ...this.state, log: [...this.state.log, { turn: this.state.turn, player: p, text }] };
+      this.emit([]);
+    }
     if (err) {
       // Bot chose something illegal: fall back to the first enumerated legal action.
       const legal = Eng.getLegalActions(this.state, p).filter(x => x.type !== 'concede');
@@ -198,7 +229,7 @@ export class LocalSession implements GameSession {
     if (!this.isBot(pend.player)) { this.setThinking(null); return; }
     const p = pend.player;
     const stale = () => this.closed || gen !== this.botGen;
-    const ai = this.aiLevels[p] === 'search' ? this.ai : null;
+    const ai = this.aiLevels[p] !== 'rules' ? this.ai : null;
     if (!ai || ai.mode === 'off') {
       this.setThinking(null);
       this.botTimer = setTimeout(() => {

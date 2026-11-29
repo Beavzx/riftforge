@@ -1,0 +1,44 @@
+{
+ "schemaHash": 2349895024,
+ "step": 9751,
+ "model_cfg": {
+  "d_model": 256,
+  "layers": 6,
+  "heads": 8,
+  "ff": 768,
+  "size": "medium",
+  "G": 167,
+  "F": 108,
+  "A": 152,
+  "P": 12,
+  "n_roles": 12,
+  "static_dim": 154,
+  "card_rows": 1617,
+  "schema_hash": 2349895024
+ },
+ "inputs": [
+  "global",
+  "entities",
+  "card_idx",
+  "entity_mask",
+  "actions",
+  "action_mask",
+  "ptr_idx",
+  "ptr_role",
+  "ptr_val"
+ ],
+ "outputs": [
+  "value",
+  "logits"
+ ],
+ "exporter": "dynamo",
+ "torch": "2.10.0+cu128",
+ "run": "epyc-2",
+ "checkpoint": "epyc-2/ckpt/step_9751.pt",
+ "pool": [
+  "decks/home-azir.json",
+  "decks/home-vex.json",
+  "decks/home-rek-sai.json",
+  "decks/home-mordekaiser.json"
+ ]
+}

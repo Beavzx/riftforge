@@ -4,9 +4,12 @@ import type { CardDb, CardRec } from './cards';
 import { store } from './dom';
 import { decodeDeckCode, looksLikeDeckCode } from './deckcode';
 import { TOURNAMENT_ROWS, TOURNAMENT_EVENT } from './tournament-decks.gen';
+import { NET_DECK_ROWS } from './net-decks.gen';
 
 /** starter: built-in and read-only (edits make a copy). BOT-DECKS: tournament decks are built-in too (starter + tournament). */
-export interface SavedDeck { id: string; name: string; deck: DeckList; updated: number; starter?: boolean; tournament?: boolean; printings?: Record<CardId, string> }
+export interface SavedDeck { id: string; name: string; deck: DeckList; updated: number; starter?: boolean; tournament?: boolean; printings?: Record<CardId, string>;
+  /** NEURAL-BOT: one of the decks the bundled network was trained with */
+  netPool?: boolean }
 export interface ParseResult { deck: DeckList; errors: string[]; warnings: string[]; name?: string; printings?: Record<CardId, string> }
 
 type Section = 'legend' | 'champion' | 'main' | 'runes' | 'battlefields' | 'sideboard' | null;
@@ -281,12 +284,20 @@ export function allTournamentDecks(): SavedDeck[] {
   });
 }
 
+/** NEURAL-BOT: the trained network's deck pool (src/ui/net-decks.gen.ts), read-only. */
+export function netDecks(): SavedDeck[] {
+  return NET_DECK_ROWS.map(r => ({ id: r.id, name: `Trained-net deck — ${r.name}`, deck: r.deck, updated: 0, starter: true, netPool: true }));
+}
+
 /** Bot's-deck choice meaning "a random tournament deck with an AI plan, chosen per game". */
 export const RANDOM_TOURNAMENT = 'random-tournament';
 /** Resolve a bot's-deck choice against the (legal) decks: a specific deck id, or RANDOM_TOURNAMENT — one of the tournament
  *  decks whose legend has an AI plan (any tournament deck if none has; any deck as a last resort). */
-export function pickBotDeck(choice: string, decks: SavedDeck[], hasPlan: (d: SavedDeck) => boolean, rnd: () => number = Math.random): SavedDeck | undefined {
+export function pickBotDeck(choice: string, decks: SavedDeck[], hasPlan: (d: SavedDeck) => boolean, rnd: () => number = Math.random, neural = false): SavedDeck | undefined {
   if (choice !== RANDOM_TOURNAMENT) { const d = decks.find(x => x.id === choice); if (d) return d; }
+  // NEURAL-BOT: the Hard bot's random deck is one it was trained with
+  const net = neural ? decks.filter(d => d.netPool) : [];
+  if (net.length) return net[Math.floor(rnd() * net.length) % net.length];
   const t = decks.filter(d => d.tournament);
   const pool = t.filter(hasPlan).length ? t.filter(hasPlan) : t.length ? t : decks;
   return pool[Math.floor(rnd() * pool.length) % Math.max(1, pool.length)];

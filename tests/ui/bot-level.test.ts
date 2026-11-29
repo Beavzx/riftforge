@@ -77,7 +77,7 @@ function report(tag: string, r: Awaited<ReturnType<typeof playFewTurns>>) {
 test('Normal is the default; Thinking… then the bot acts (worker)', { timeout: 240_000 }, async () => {
   const { page, errors } = await open(srv.url);
   assert.equal(await page.locator('[data-testid="bot-level"]').inputValue(), 'search', 'Normal by default');
-  assert.deepEqual(await page.locator('[data-testid="bot-level"] option').allTextContents(), ['Easy — rules bot', 'Normal — search AI']);
+  assert.deepEqual(await page.locator('[data-testid="bot-level"] option').allTextContents(), ['Easy — rules bot', 'Normal — search AI', 'Hard — trained net']);
   await page.selectOption('[data-testid="bot-level"]', 'search');
   await page.click('[data-testid="play-bot"]');
   const r = await playFewTurns(page, 5);

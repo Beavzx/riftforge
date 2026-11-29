@@ -1512,3 +1512,6 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
 - **epyc-2 step 1,500 eval** (~4.5 h of clean self-play after initFrom): rules bot **101–19 (84.2%, +287 Elo)**,
   SearchAI **19–21 (47.5%, −17 Elo)**, previous best 19–21. epyc-1's last: bot 55.8%, SearchAI 5–35. Held-out value
   (partial set, 5.5k positions): MSE 0.66, corr 0.60; by stage 0.33 / 0.46 / 0.62 / 0.73.
+- **epyc-2 step 3,000 eval**: rules bot **104–16 (86.7%, +321 Elo)**, SearchAI **26–14 (65%, +105 Elo)** — the first
+  winning record against SearchAI — and 19–21 against step 1,500. Held-out (9.4k positions): MSE 0.63, corr 0.62; by
+  stage 0.33 / 0.50 / 0.65 / 0.72.

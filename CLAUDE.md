@@ -36,7 +36,7 @@ are in `docs/agents/*.md`; read the relevant one before changing an area.
    **Stopped 2026-11-29 02:12 at step 52,729, replaced by `epyc-2`** (config/train-epyc-2.yaml, same tmux windows):
    initFrom epyc-1's last checkpoint with the self-play rune filter (`env.hideRuneActions`). epyc-1's net had been
    recycling its own runes through the bare rune abilities (~3 in play vs the bot's 5–7). Filter alone, same weights:
-   bot 60% → 82%. epyc-2 step 1,500: bot 84%, SearchAI 47.5% (epyc-1: 56%, 12.5%). Before adding decks to a pool,
+   bot 60% → 82%. epyc-2 step 3,000: bot 87%, SearchAI 65% (epyc-1: 56%, 12.5%). Before adding decks to a pool,
    read docs/ai/selfplay-action-filters.md. Summary: reports/Overnight summary 2026-11-29.md (not in git).
    - The box has **one RTX 3060 Ti 8 GB** (sm_86), not several 5070 Tis: `inference.gpus: [0]`, 2 servers, and the
      trainer shares the same card. ~3,700 games/h. More workers (192/240, using SMT) gave +1%; the GPU is not the

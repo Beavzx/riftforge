@@ -1504,3 +1504,6 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
 - **Fast-move test** (same weights, both sides noise-free, 100 paired deals): 8 simulations vs 24 scored 30–70
   (30%), below the 45% bar agreed with Jonathon, so `fastSims` stays 24 and `fastNoise` stays on. More simulations
   clearly buy strength at this level.
+- **Search vs raw policy** (epyc-2 step 0, 100 paired deals, both noise-free): 96 simulations beat the raw policy
+  (top prior, no search) **89–11**. The search is a strong improvement step over the net, so self-play has
+  something to learn from (the review's "does search beat the policy" check).

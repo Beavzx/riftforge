@@ -77,3 +77,18 @@ test('filterWarnings flags rune-sensitive cards only while hideRuneActions is on
   assert.equal(filterWarnings([d], { hideRuneActions: false }).length, 0);
   assert.equal(filterWarnings(decks, { hideRuneActions: true }).length, 0);
 });
+
+test('search.fastNoise false: fast (unrecorded) searches run without noise, full ones keep it', async () => {
+  const { SearchAgent } = await import('../../../src/ai/selfplay/game.ts');
+  const seen: { sims: number; noise: boolean }[] = [];
+  for (const fastNoise of [undefined, false]) {
+    const env = new FactoredEnv();
+    const agent = new SearchAgent('nn', env, new UniformEvaluator(), { ...fast, fullSims: 9, fastSims: 3, fullProb: 0.5, fastNoise }, DEFAULT_CAPS, { record: true, noise: true, rng: makeRng(3) });
+    (agent.mcts as any).search = async (_s: unknown, _a: unknown, _c: unknown, o: { sims: number; noise: boolean }) => { seen.push({ sims: o.sims, noise: o.noise }); return { choice: 0, policy: new Float32Array(1), value: 0, sims: 0, obs: null, acts: null }; };
+    for (let i = 0; i < 40; i++) await agent.choose(env, null as any, 0, { n: 2, keys: ['a', 'b'], encode: () => null as any }, i);
+  }
+  const before = seen.slice(0, 40), after = seen.slice(40);
+  assert.ok(before.every(x => x.noise), 'default: noise on every move');
+  assert.ok(after.filter(x => x.sims === 3).every(x => !x.noise) && after.filter(x => x.sims === 3).length > 5);
+  assert.ok(after.filter(x => x.sims === 9).every(x => x.noise) && after.filter(x => x.sims === 9).length > 5);
+});

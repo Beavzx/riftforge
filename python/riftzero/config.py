@@ -18,7 +18,7 @@ DEFAULTS: dict = {
     "selfplay": {"workers": "auto", "reserveThreads": 2, "concurrentGames": 4, "gamesPerShard": 4, "statsEverySec": 10,
                  # fixed opponents mixed into self-play; weights None = pure self-play (see opponent_weights)
                  "opponents": {"weights": None, "searchAiOptions": {}}},
-    "search": {"algorithm": "gumbel", "fullSims": 64, "fastSims": 16, "fullProb": 0.25, "maxConsidered": 16, "cVisit": 50,
+    "search": {"algorithm": "gumbel", "fullSims": 64, "fastSims": 16, "fullProb": 0.25, "fastNoise": True, "maxConsidered": 16, "cVisit": 50,
                "cScale": 1.0, "cPuct": 1.5, "dirichletAlpha": 0.3, "dirichletFrac": 0.25, "temperatureMoves": 12, "forcedStepCap": 64},
     "evalSearch": {"fullSims": 64},
     # move filters (docs/ai/selfplay-action-filters.md): on by default since 2026-11-29; a run that wants the raw

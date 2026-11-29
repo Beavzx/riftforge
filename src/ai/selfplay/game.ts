@@ -35,7 +35,8 @@ export class SearchAgent<S> implements Agent<S> {
   private lastRecorded = false;
   async choose(_env: SearchEnv<S>, s: S, actor: PlayerId, ch: Choices, moveNumber: number): Promise<Pick> {
     const full = (!this.o.record && !this.o.playoutCap) || this.o.rng() < this.cfg.fullProb;
-    const res = await this.mcts.search(s, actor, ch, { sims: full ? this.cfg.fullSims : this.cfg.fastSims, noise: this.o.noise, rng: this.o.rng, slot: this.o.slot, moveNumber });
+    const noise = this.o.noise && (full || this.cfg.fastNoise !== false);
+    const res = await this.mcts.search(s, actor, ch, { sims: full ? this.cfg.fullSims : this.cfg.fastSims, noise, rng: this.o.rng, slot: this.o.slot, moveNumber });
     this.sims += res.sims; this.searches++;
     this.lastRecorded = this.o.record && full;
     if (this.lastRecorded) this.positions.push({ obs: res.obs, acts: res.acts, actor, policy: res.policy, q: res.value });

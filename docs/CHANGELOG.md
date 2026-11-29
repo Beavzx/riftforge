@@ -1492,3 +1492,5 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
 - **Search sanity matches.** tools/train-eval.ts: `--slot best` (play the best-slot weights, so a side experiment
   doesn't depend on the launcher re-pinning eval.pt), `--mine-sims N`, and opponents `net:N` (the same weights with
   N simulations) and `raw` (`net:0`, the policy's top move: with 0 simulations the Gumbel root picks the top logit).
+- `search.fastNoise` (default true = unchanged): false plays fast, unrecorded searches without exploration noise
+  (KataGo's playout-cap setup); full searches keep it. Test in tests/ai/selfplay/filters.test.ts.

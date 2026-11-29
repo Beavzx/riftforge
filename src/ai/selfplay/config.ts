@@ -12,6 +12,9 @@ export interface SearchConfig {
   fastSims: number;
   /** probability that a decision gets a full (recorded) search */
   fullProb: number;
+  /** exploration noise on fast (unrecorded) searches too; false = fast moves play the search's best option (KataGo).
+   *  Absent = true (the behaviour before 2026-11-29) */
+  fastNoise?: boolean;
   /** Gumbel: max root actions considered (sequential halving starts with this many) */
   maxConsidered: number;
   /** Gumbel sigma(q) constants (Danihelka et al. 2022) */

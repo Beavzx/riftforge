@@ -1498,3 +1498,6 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
   the net's recorded decisions on its own turn; tools/runes-by-turn.py prints the same table from a run's newest
   shards. First epyc-2 shards (02:35): the net's runes in play by its own turns 1–7 went from 3.0 2.9 2.8 2.8 2.6 2.6
   2.4 (epyc-1) to 4.2 5.1 5.9 6.8 7.4 8.1 8.7 with the filter, same weights.
+- **A/B of the rune filter, no retraining** (epyc-1's final weights = epyc-2 step 0, the same 120 paired deals vs the
+  rules bot, tools/train-eval.ts `--env`): filter off 72–48 (60.0%), filter on **98–22 (81.7%)**, about +190 Elo
+  against the bot from the action space alone.

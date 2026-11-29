@@ -1534,3 +1534,5 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
 
   Lowering cScale shrinks noise and signal together: signal/noise is flat (~5–6), so the targets are not mostly
   noise, and lower cScale only makes softer, smaller steps. **cScale stays 1.0.**
+- **epyc-2 step 4,500 eval**: SearchAI 27–13 (67.5%, +124 Elo), rules bot 101–19 (84.2%), 18–22 against step 3,000.
+  Held-out (12.5k positions): MSE 0.63, corr 0.62; by stage 0.33 / 0.51 / 0.63 / 0.73.

@@ -1546,3 +1546,7 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
 - **epyc-2 restart at step ~7,200**: `search.fullSims` 96 → 160 for recorded moves (better targets: 192 vs 96 sims
   played 60–40); `evalSearch.fullSims` stays 96 so evals stay comparable. Expected ~2,900 games/h (was 4,025). Also
   picks up eval SearchAI 80 / best 20 games. Revert if the next two evals and held-out value don't improve.
+- **epyc-2 step 7,235 eval** (the baseline for the fullSims change: trained at 96 sims, first eval with 80 SearchAI
+  games): rules bot 111–9 (92.5%), SearchAI 47–33 (58.75%, ±11), 13–7 against step 6,000. Held-out (frozen, 16,333
+  positions) corr 0.61; by stage 0.36 / 0.49 / 0.62 / 0.74. After the restart: 78.6k positions/h (was 110.8k, −29%),
+  ~460 steps/h.

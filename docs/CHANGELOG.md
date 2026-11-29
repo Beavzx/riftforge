@@ -1484,3 +1484,11 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
 - **epyc-1 → epyc-2** (config/train-epyc-2.yaml): same settings, filter on, `initFrom` epyc-1's last checkpoint, new
   buffer and held-out set. epyc-1's last eval (step 50,684): rules bot 67–53 (55.8%, first time above 50%),
   SearchAI 5–35, previous best 30–10.
+- **Supervised start (experiment, not used by epyc-2).** tools/gen-bot-games.ts records rules-bot and SearchAI games
+  in the shard format (one-hot policy on the bot's move, z, q = 0; ~99% of decisions recorded; bot game ~0.6 s,
+  SearchAI ~4 s). config/pretrain-bot.yaml + scripts/pretrain-bot.sh run generators and the trainer on one box (home
+  PC). docs/ai/supervised-start.md: what it answers, the imitation risk, how to compare. Test:
+  tests/ai/selfplay/gen-bot-games.test.ts. Smoke-tested end to end on CPU (generator → schema → 30 trainer steps).
+- **Search sanity matches.** tools/train-eval.ts: `--slot best` (play the best-slot weights, so a side experiment
+  doesn't depend on the launcher re-pinning eval.pt), `--mine-sims N`, and opponents `net:N` (the same weights with
+  N simulations) and `raw` (`net:0`, the policy's top move: with 0 simulations the Gumbel root picks the top logit).

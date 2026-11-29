@@ -1,0 +1,40 @@
+# Supervised start (docs/ai/supervised-start.md): learn from rules-bot and SearchAI games, which cost ~0.6 s and ~4 s
+# of one core each, against ~120 core-seconds for a self-play game. Run on the home PC with scripts/pretrain-bot.sh;
+# the trainer here never runs self-play (generators fill runs/pretrain-bot/shards instead of workers).
+# Same model size and schema as epyc-2, so a checkpoint can be an `initFrom` for a self-play run if it wins head-to-head.
+run:
+  name: pretrain-bot
+  seed: 11
+  runsDir: runs
+
+decks:
+  mode: pool
+  pool: [decks/home-azir.json, decks/home-vex.json, decks/home-rek-sai.json, decks/home-mordekaiser.json]
+  allowMirror: true
+
+env:
+  kind: factored
+  hideRuneActions: true
+  autoPassOwnChain: false
+
+model:
+  size: medium
+
+train:
+  gpu: 0
+  batchSize: 256
+  lr: 3.0e-4
+  warmupSteps: 500
+  schedule: cosine
+  totalSteps: 120000
+  minPositions: 50000
+  replayPositions: 600000   # ~18 GB RAM; the generators stream fresh games, so this is a window, not the dataset
+  maxSampleReuse: 1.5       # each position trained on ~1.5 times, like self-play: the value head needs new games, not epochs
+  valueTargetQ: 0.0         # bot games have no search value; z only
+  holdoutEvery: 50
+  holdoutKeep: 16384
+  holdoutFreeze: true
+  holdoutAfterPositions: 50000
+  ckptEverySteps: 1000
+  keepCheckpoints: 40
+  keepShardFiles: 400       # 16-game shards (~1,300 positions, ~45 MB): ~18 GB on disk; older files are already in memory

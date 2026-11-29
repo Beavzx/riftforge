@@ -1507,3 +1507,8 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
 - **Search vs raw policy** (epyc-2 step 0, 100 paired deals, both noise-free): 96 simulations beat the raw policy
   (top prior, no search) **89–11**. The search is a strong improvement step over the net, so self-play has
   something to learn from (the review's "does search beat the policy" check).
+- **192 vs 96 simulations** (same weights, 100 paired deals): 60–40, about +70 Elo for doubling. With 8 vs 24 (30%)
+  and 96 vs raw (89%): more search keeps helping, with diminishing returns.
+- **epyc-2 step 1,500 eval** (~4.5 h of clean self-play after initFrom): rules bot **101–19 (84.2%, +287 Elo)**,
+  SearchAI **19–21 (47.5%, −17 Elo)**, previous best 19–21. epyc-1's last: bot 55.8%, SearchAI 5–35. Held-out value
+  (partial set, 5.5k positions): MSE 0.66, corr 0.60; by stage 0.33 / 0.46 / 0.62 / 0.73.

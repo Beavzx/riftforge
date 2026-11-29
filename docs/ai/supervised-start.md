@@ -17,9 +17,14 @@ only if it wins, and the value head is the main target (short pretraining).
 ## Run it (home PC)
 
 ```bash
-scripts/pretrain-bot.sh            # generators on all cores but 2 + the trainer on the GPU; Ctrl-C stops everything
-tail -f runs/pretrain-bot/logs/trainer.log   # "held-out value corr by turn: t0_4 … t12p …" at every checkpoint
+git pull && scripts/pretrain-bot.sh --overnight   # checks, then runs in tmux session `pretrain`; stops itself after 10 h
+HOURS=8 scripts/pretrain-bot.sh --overnight       # a different length
+cat runs/pretrain-bot/summary.txt                 # in the morning: games, steps, held-out value by game stage
 ```
+
+The pre-flight refuses to start if anything else is training, RAM < 25 GB, disk < 30 GB, the generator test fails or
+torch can't see CUDA. On the time limit or Ctrl-C (`tmux attach -t pretrain`), generators stop, the trainer saves a
+checkpoint, and the summary is written.
 
 - Generators: tools/gen-bot-games.ts. SearchAI vs SearchAI only (~5–8 s a game per core; `MIX=` overrides). The first
   version was mostly rules-bot games for volume, but the net now beats the bot ~85%, so bot games would teach a weaker

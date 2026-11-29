@@ -1538,3 +1538,6 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
   Held-out (12.5k positions): MSE 0.63, corr 0.62; by stage 0.33 / 0.51 / 0.63 / 0.73.
 - scripts/pretrain-bot.sh now generates SearchAI-vs-SearchAI games only (`MIX=` overrides). The first mix was 60%
   rules-bot games for volume, but the net already beats the bot ~85%; imitating it would teach weaker habits.
+- scripts/pretrain-bot.sh `--overnight`: pre-flight checks (nothing else training, RAM, disk, generator test, CUDA),
+  then a tmux session that stops itself after `HOURS` (default 10), saves a trainer checkpoint and writes
+  runs/pretrain-bot/summary.txt (games, steps, held-out value by game stage next to epyc-2's).

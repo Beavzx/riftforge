@@ -25,7 +25,7 @@ test("Bot's deck picker: tournament group, random default, no-plan note, persist
 
   // grouped options; every tournament deck is badged "AI plan" via the plan registry (data-plan = plan id)
   assert.equal(await pick.inputValue(), 'random-tournament', 'default: Random tournament deck');
-  assert.deepEqual(await pick.locator('optgroup').evaluateAll(gs => gs.map(g => (g as HTMLOptGroupElement).label)), [TG]);   // starters removed 2026-11-28
+  assert.deepEqual(await pick.locator('optgroup').evaluateAll(gs => gs.map(g => (g as HTMLOptGroupElement).label)), [TG, 'Trained-net decks']);   // starters removed 2026-11-28; NEURAL-BOT: + the net's 4 pool decks
   const tour = await pick.locator(`optgroup[label="${TG}"] option`).evaluateAll(os => os.map(o => ({ text: o.textContent!, plan: (o as HTMLOptionElement).dataset.plan ?? '' })));
   assert.equal(tour.length, 9);   // one per legend (best placing)
   assert.ok(tour.every(o => /^Bologna #\d+ — .+ \(.+\) {2}· AI plan$/.test(o.text) && o.plan), JSON.stringify(tour.slice(0, 3)));

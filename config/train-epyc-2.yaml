@@ -83,7 +83,7 @@ train:
   valueTargetQ: 0.25     # value target 0.75 z + 0.25 q. Offline A/B at reuse 1.5: held-out MSE 0.710 / 0.691 / 0.683
                          # and corr 0.543 / 0.561 / 0.566 for q-weight 0 / 0.25 / 0.5 (Lc0 q_ratio; 0.25 = less
                          # self-reinforcement of the net's own errors)
-  initFrom: runs/epyc-1/ckpt/INITSTEP   # weights only; optimizer and step restart (warmup 500)
+  initFrom: runs/epyc-1/ckpt/step_52729.pt   # weights only; optimizer and step restart (warmup 500)
   holdoutAfterPositions: 150000   # ~1 h: the first shards after a start are the shortest games and would bias the set
   holdoutKeep: 16384     # unseen-games set: ~16k positions (~400 games; 4096 from ~120 games was too noisy to read)
   holdoutFreeze: true    # frozen once full (~5-6 h after the 2026-11-28 restart; runs/epyc-1/holdout/), so every reading is

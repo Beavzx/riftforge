@@ -67,7 +67,7 @@ class ReplayWindow:
 
     def __init__(self, shard_dir: str | Path, capacity: int, schema_hash: int | None = None, seed: int = 0,
                  preseen: set[str] | None = None, holdout_every: int = 0, holdout_keep: int = 4096,
-                 frozen_dir: str | Path | None = None):
+                 frozen_dir: str | Path | None = None, holdout_after: int = 0):
         """`preseen`: shard names already counted before a resume — loaded into the window but not counted again.
         `holdout_every` N > 0: one new shard file in N (by a hash of its name) never enters the window; its newest
         `holdout_keep` positions are kept in `held` to measure loss on games the net was not trained on. Whole files are
@@ -76,15 +76,25 @@ class ReplayWindow:
 
         `frozen_dir`: freeze the held-out set so every reading is on the same games. Held-out files are copied there
         until `holdout_keep` positions are collected; then a FROZEN marker is written and `held` never changes again
-        (held-out files are still kept out of training). On a restart the set is reloaded from that directory."""
+        (held-out files are still kept out of training). On a restart the set is reloaded from that directory.
+
+        `holdout_after`: start holding files out only after this many new positions arrived in this process. The first
+        shards after a (re)start are the workers' fastest, i.e. shortest and most lopsided, games (review 2026-11-29:
+        held-out MSE read 0.51 then 0.76 as the set grew); files before that go to training as usual."""
         self.preseen = set(preseen or ())
+        self.holdout_after = int(holdout_after)
+        self.new_positions = 0   # positions from files new to this process (not preseen)
         self.holdout_every = int(holdout_every)
         self.held: deque[Record] = deque(maxlen=int(holdout_keep))
         self.held_files = 0
         self.frozen_dir = Path(frozen_dir) if frozen_dir else None
         self.frozen = False
+        # original shard names of the files copied into frozen_dir ("00012-w003-1-00042.rfs" -> "w003-1-00042.rfs"):
+        # always held out, also after a restart, when they are in `preseen` (review 2026-11-29: they re-entered training)
+        self.frozen_names: set[str] = set()
         if self.frozen_dir and self.frozen_dir.exists():
             for p in sorted(self.frozen_dir.glob("*.rfs"), key=lambda q: q.name):
+                self.frozen_names.add(p.name.split("-", 1)[1] if "-" in p.name else p.name)
                 try:
                     self.held.extend(read_shard(p, schema_hash))
                     self.held_files += 1
@@ -113,18 +123,21 @@ class ReplayWindow:
         n = 0
         for p in files:
             self.seen.add(p.name)
+            if p.name in self.frozen_names:   # already in the (reloaded) frozen held-out set: never trained on
+                continue
             try:
                 recs = read_shard(p, self.schema_hash)
             except ValueError as e:
                 print(f"[dataset] skipping {p.name}: {e}", flush=True)
                 continue
-            if self.is_holdout(p.name):
+            if self.is_holdout(p.name) and self.new_positions >= self.holdout_after:
                 if not self.frozen:
                     self._add_held(p, recs)
                 continue
             self._push(recs)
             if p.name not in self.preseen:
                 n += len(recs)
+                self.new_positions += len(recs)
         self.total_positions += n
         return n
 
@@ -133,6 +146,7 @@ class ReplayWindow:
         self.held_files += 1
         if not self.frozen_dir:
             return
+        self.frozen_names.add(p.name)
         self.frozen_dir.mkdir(parents=True, exist_ok=True)
         # names sort in arrival order on reload: a zero-padded counter, then the original name
         shutil.copyfile(p, self.frozen_dir / f"{self.held_files:05d}-{p.name}")
@@ -178,8 +192,10 @@ class Prefetcher:
     first shard). If the thread dies, get() raises instead of blocking forever.
     """
 
-    def __init__(self, window: ReplayWindow, batch_size: int, max_entities: int | None, min_len: int = 1, depth: int = 4):
+    def __init__(self, window: ReplayWindow, batch_size: int, max_entities: int | None, min_len: int = 1, depth: int = 4,
+                 hide_cols: list[int] | None = None):
         self.window, self.bs, self.me, self.min_len = window, batch_size, max_entities, max(1, min_len)
+        self.hide_cols = list(hide_cols or [])
         self.q: queue.Queue = queue.Queue(maxsize=depth)
         self.lock = threading.Lock()
         self.stop = False
@@ -195,7 +211,7 @@ class Prefetcher:
                 if recs is None:
                     time.sleep(0.2)
                     continue
-                b = make_batch(recs, self.me)
+                b = make_batch(recs, self.me, self.hide_cols)
                 while not self.stop:
                     try:
                         self.q.put(b, timeout=0.5)
@@ -281,12 +297,32 @@ def collate_obs(obs: list, max_entities: int | None = None) -> dict[str, np.ndar
     return b
 
 
-def make_batch(records: list[Record], max_entities: int | None = None) -> dict[str, np.ndarray]:
+def hide_option_rows(b: dict[str, np.ndarray], pi: np.ndarray, cols: list[int]) -> None:
+    """Drop options whose action row sets any of `cols` (e.g. the bare rune abilities) from a batch, in place: they
+    leave `action_mask` (so the policy never puts mass on them) and `pi` is renormalised over the rest. A position
+    whose options are all hidden is left unchanged; one whose whole target was on hidden options keeps an all-zero `pi`
+    (no policy loss). Used for shards recorded before the self-play filter existed (docs/ai/selfplay-action-filters.md)."""
+    if not cols:
+        return
+    m = b["action_mask"]
+    hid = (b["actions"][..., cols] > 0.5).any(-1) & m
+    keep = m & ~hid
+    rows = hid.any(-1) & keep.any(-1)
+    if not rows.any():
+        return
+    m[rows] = keep[rows]
+    sub = pi[rows] * keep[rows]
+    tot = sub.sum(-1, keepdims=True)
+    pi[rows] = np.where(tot > 0, sub / np.maximum(tot, 1e-12), 0.0)
+
+
+def make_batch(records: list[Record], max_entities: int | None = None, hide_cols: list[int] | None = None) -> dict[str, np.ndarray]:
     b = collate([r.frame for r in records], max_entities)
     nA = b["actions"].shape[1]
     pi = np.zeros((len(records), nA), np.float32)
     for i, r in enumerate(records):
         pi[i, : r.pi.shape[0]] = r.pi
+    hide_option_rows(b, pi, hide_cols or [])
     b["pi"] = pi
     b["z"] = np.array([r.z for r in records], np.float32)
     b["q"] = np.array([r.q for r in records], np.float32)

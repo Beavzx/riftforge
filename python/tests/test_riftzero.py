@@ -169,6 +169,26 @@ def test_frozen_holdout_fills_once_then_never_changes_and_reloads(tmp_path):
     assert len(w) - n_before == 5 * sum(1 for nm in names[40:] if nm not in held_names)
     w2 = ReplayWindow(d, 10_000, 7, holdout_every=4, holdout_keep=15, frozen_dir=fz, preseen=set(names))   # restart
     assert w2.frozen and [r.z for r in w2.held] == first
+    # regression (review 2026-11-29): after the restart the frozen files must not re-enter the training window
+    w2.refresh()
+    frozen_orig = {p.name.split("-", 1)[1] for p in fz.glob("*.rfs")}
+    assert frozen_orig and len(w2) == 5 * sum(1 for nm in names if nm not in frozen_orig)
+
+
+def test_frozen_holdout_restart_before_freeze_keeps_held_files_out(tmp_path):
+    import zlib
+    d = tmp_path / "shards"; d.mkdir()
+    fz = tmp_path / "holdout"
+    names = [f"w{i:03d}-1-00000.rfs" for i in range(40)]
+    held_names = {nm for nm in names if zlib.crc32(nm.encode()) % 4 == 0}
+    for nm in names[:20]:
+        _write_shard(d / nm, 5, 1.0)
+    w = ReplayWindow(d, 10_000, 7, holdout_every=4, holdout_keep=10_000, frozen_dir=fz)   # never fills: not frozen
+    w.refresh()
+    assert not w.frozen and w.held_files == len(held_names & set(names[:20]))
+    w2 = ReplayWindow(d, 10_000, 7, holdout_every=4, holdout_keep=10_000, frozen_dir=fz, preseen=set(names[:20]))
+    w2.refresh()
+    assert len(w2.held) == len(w.held) and len(w2) == len(w)          # restart: same split, nothing held re-enters
 
 
 def test_opponent_weights_resolution(tmp_path):
@@ -189,3 +209,38 @@ def test_opponent_weights_resolution(tmp_path):
     r = resolve(load_config(ROOT / "config" / "smoke.yaml", {"run": {"runsDir": str(tmp_path)},
                                                              "selfplay": {"opponents": {"weights": {"bot": 0.25}, "searchAiOptions": {"turnNodes": 50}}}}))
     assert r["opponents"]["weights"]["bot"] == 0.25 and r["opponents"]["searchAiOptions"] == {"turnNodes": 50}
+
+
+def test_holdout_after_skips_the_first_files_after_start(tmp_path):
+    import os, zlib
+    d = tmp_path / "shards"; d.mkdir()
+    names = [f"w{i:03d}-1-00000.rfs" for i in range(40)]
+    for k, nm in enumerate(names):
+        _write_shard(d / nm, 5, 1.0)
+        os.utime(d / nm, (1_000_000 + k, 1_000_000 + k))   # arrival order = list order
+    w = ReplayWindow(d, 10_000, 7, holdout_every=4, holdout_keep=10_000, holdout_after=50)
+    w.refresh()
+    seen, held = 0, 0
+    for nm in names:                                          # held out only once 50 new positions have arrived
+        if zlib.crc32(nm.encode()) % 4 == 0 and seen >= 50:
+            held += 1
+        else:
+            seen += 5
+    early_held = sum(1 for nm in names[:10] if zlib.crc32(nm.encode()) % 4 == 0)
+    assert early_held > 0 and w.held_files == held and len(w) == seen and len(w.held) == 5 * held
+
+
+def test_hide_option_rows_masks_rune_options_and_renormalises():
+    from riftzero.dataset import hide_option_rows
+    A = 4
+    acts = np.zeros((3, 3, A), np.float32)
+    acts[0, 1, 2] = 1.0          # row 0: option 1 is a rune action (col 2)
+    acts[1, :, 3] = 1.0          # row 1: every option is a rune action (col 3): left as is
+    acts[2, 0, 2] = 1.0          # row 2: the whole target is on the rune option
+    mask = np.array([[1, 1, 1], [1, 1, 0], [1, 1, 0]], bool)
+    pi = np.array([[0.2, 0.6, 0.2], [0.5, 0.5, 0.0], [1.0, 0.0, 0.0]], np.float32)
+    b = {"actions": acts, "action_mask": mask.copy()}
+    hide_option_rows(b, pi, [2, 3])
+    assert b["action_mask"][0].tolist() == [True, False, True] and np.allclose(pi[0], [0.5, 0.0, 0.5])
+    assert b["action_mask"][1].tolist() == [True, True, False] and np.allclose(pi[1], [0.5, 0.5, 0.0])
+    assert b["action_mask"][2].tolist() == [False, True, False] and np.allclose(pi[2], 0.0)

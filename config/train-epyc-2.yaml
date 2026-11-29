@@ -1,0 +1,101 @@
+# epyc-2 (2026-11-29): epyc-1's settings plus the self-play move filter, started from epyc-1's last checkpoint.
+# Why a new run (Fable review, reports/Fable training pipeline review.md): epyc-1's net offered itself the bare rune
+# abilities (exhaust/recycle, 50% of all options) and kept ~3 runes in play against the rules bot's 5-7. The filter
+# removes them (docs/ai/selfplay-action-filters.md); a new run gives a buffer without 2M rune-starved positions and a
+# clean frozen held-out set. Same schema, so initFrom works.
+# Profile for the big box: AMD EPYC 9754 (128 cores / 256 threads), 512 GB RAM, several RTX 5070 Ti.
+# Only the differences from config/train.yaml's values matter here; everything else uses the defaults in
+# python/riftzero/config.py — so copy any setting from train.yaml you want to keep the same (decks, caps, ...).
+#   scripts/start.sh --config config/train-epyc.yaml
+
+run:
+  name: epyc-2
+  seed: 1
+  runsDir: runs
+
+decks:
+  mode: pool
+  pool:                 # Jonathon's four lists (same as config/train.yaml). With ~8x the games a wider pool is
+    - decks/home-azir.json         # affordable later, e.g. add 03-evelynn.json, 09-irelia.json, 11-kennen.json,
+    - decks/home-vex.json          # 12-ezreal.json, 13-sett.json from data/meta-decks/
+    - decks/home-rek-sai.json
+    - decks/home-mordekaiser.json
+  allowMirror: true
+
+caps:
+  maxTurns: 60
+  maxTurnsAnneal: { to: 40, startStep: 20000, endStep: 60000 }   # same as home-1 (same batch size)
+  timeoutShaping: 0.2
+  maxActions: 1500
+  maxMainPerTurn: 40
+
+selfplay:
+  workers: 120          # measured 2026-11-27: 60 → 3.97k evals/s, 120 → 5.14k, 192 → 5.18k, 240 → 5.19k (not the GPU: small model no faster). 120 it is
+  concurrentGames: 4
+  gamesPerShard: 8
+  opponents:            # fixed opponents in 15% of games (2026-11-28): the net kept beating its own checkpoints while
+                        # its eval vs the rules bot fell 40% -> 27.5% -> 17.5% (AlphaStar: naive self-play forgets;
+                        # OpenAI Five 80/20 latest/past). Only the net's moves are recorded. Panel on the dashboard.
+    weights: { self: 0.85, best: 0.05, bot: 0.05, searchai: 0.05 }
+
+env:
+  kind: factored
+  hideRuneActions: true    # bare rune abilities hidden (SearchAI / bot / coach never use them); payments still tap runes
+  autoPassOwnChain: false  # kept off: a real response exists in 35% of own-chain windows (review), the policy decides
+
+search:
+  algorithm: gumbel
+  fullSims: 96
+  fastSims: 24
+  fullProb: 0.25
+  maxConsidered: 16
+
+evalSearch:
+  fullSims: 96
+
+inference:
+  backend: torch
+  host: 127.0.0.1
+  basePort: 47000
+  gpus: [0]             # simulation-server has one RTX 3060 Ti 8 GB (nvidia-smi -L, 2026-11-27); list every GPU here
+  serversPerGpu: 4      # after the engine perf pass, 2 servers (each ~125% CPU, Python-bound) left workers waiting (73% CPU)
+  maxBatch: 512
+  batchTimeoutMs: 2.0
+  dtype: bf16
+  reloadEverySec: 20
+  memoryFraction: 0.15  # 4 servers + trainer share one 8 GB card
+
+model:
+  size: medium          # ≈ 6M params
+
+train:
+  gpu: 0                # put the trainer on a GPU of its own if you have one more than `inference.gpus`
+  batchSize: 256        # 8 GB card: trainer peak 1.5 GB at 256, 4.4 GB at 512, >6.5 GB at 1024 (OOM beside 2 servers)
+  lr: 3.0e-4            # as home-1 (batch 256)
+  warmupSteps: 500
+  schedule: cosine
+  totalSteps: 400000
+  minPositions: 50000
+  replayPositions: 2000000   # ~60 GB RAM
+  maxSampleReuse: 1.5    # was 4. Offline A/B 2026-11-28 (5 fresh nets, 160k epyc-1 positions, scored on unseen games):
+                         # held-out value MSE is best at reuse 1.2-1.6 (0.663) and worse past it (0.742 at 3.15).
+                         # Weight decay 0.03 made no difference and the small model was no better (CHANGELOG)
+  valueTargetQ: 0.25     # value target 0.75 z + 0.25 q. Offline A/B at reuse 1.5: held-out MSE 0.710 / 0.691 / 0.683
+                         # and corr 0.543 / 0.561 / 0.566 for q-weight 0 / 0.25 / 0.5 (Lc0 q_ratio; 0.25 = less
+                         # self-reinforcement of the net's own errors)
+  initFrom: runs/epyc-1/ckpt/INITSTEP   # weights only; optimizer and step restart (warmup 500)
+  holdoutAfterPositions: 150000   # ~1 h: the first shards after a start are the shortest games and would bias the set
+  holdoutKeep: 16384     # unseen-games set: ~16k positions (~400 games; 4096 from ~120 games was too noisy to read)
+  holdoutFreeze: true    # frozen once full (~5-6 h after the 2026-11-28 restart; runs/epyc-1/holdout/), so every reading is
+                         # on the same games and the value-loss trend is comparable
+  ckptEverySteps: 250    # 250 × 256 ÷ reuse 1.5 ≈ 43k new positions (~16 min) per self-play net
+  keepCheckpoints: 100
+  keepShardFiles: 8000   # ~8000 × 8 games × ~40 positions × ~33 KB ≈ 85 GB of shards on disk
+
+eval:
+  everyCheckpoints: 12  # every 3,000 steps ≈ 512k positions (~3.2 h at reuse 1.5); one eval takes ~1.5 h
+  gamesPerOpponent: 40
+  gamesByOpponent: { bot: 120 }   # bot games are cheap (~20 min per 40 across 8 processes); 120 → ±9 points, not ±15
+  opponents: [searchai, best, bot]
+  concurrentGames: 8
+  gating: { enabled: false, threshold: 0.55 }

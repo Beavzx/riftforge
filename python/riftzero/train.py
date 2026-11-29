@@ -48,21 +48,26 @@ def lr_lambda(tc: dict):
     return f
 
 
-def held_out_score(model, recs, max_entities, dev, amp) -> dict | None:
+STAGES = ((0, 4), (4, 8), (8, 12), (12, 999))   # turn buckets for the held-out value, by game stage
+
+
+def held_out_score(model, recs, max_entities, dev, amp, hide_cols=None, turn_col=None) -> dict | None:
     """Loss on held-out games (whole shard files that never entered the replay window): the honest value / policy
     loss. The training loss is measured on positions the net has already trained on, and can fall by memorising games."""
     if len(recs) < 512:
         return None
-    V, Z, CE = [], [], []
+    V, Z, CE, T = [], [], [], []
     was = model.training
     model.eval()
     try:
         with torch.no_grad(), torch.autocast(dev.type, dtype=amp, enabled=amp is not None):
             for i in range(0, len(recs), 256):
-                b = batch_to_torch(make_batch(recs[i:i + 256], max_entities), dev)
+                b = batch_to_torch(make_batch(recs[i:i + 256], max_entities, hide_cols), dev)
                 v, lg = forward_batch(model, b)
                 lp = Fn.log_softmax(lg.float(), dim=-1).masked_fill(~b["action_mask"], 0.0)
                 CE.append((-(b["pi"] * lp).sum(-1)).cpu()); V.append(v.float().cpu()); Z.append(b["z"].cpu())
+                if turn_col is not None:
+                    T.append((b["global"][:, turn_col].float() * 30).round().cpu())   # obs.ts: turn clipped at 30, /30
     except Exception as e:
         if not is_oom(e):
             raise
@@ -70,8 +75,18 @@ def held_out_score(model, recs, max_entities, dev, amp) -> dict | None:
     finally:
         model.train(was)
     V, Z, CE = torch.cat(V), torch.cat(Z), torch.cat(CE)
-    corr = float(torch.corrcoef(torch.stack([V, Z]))[0, 1]) if V.std() > 0 and Z.std() > 0 else 0.0
-    return {"held_v_mse": float(((V - Z) ** 2).mean()), "held_v_corr": corr, "held_pi_ce": float(CE.mean()), "held_n": len(recs)}
+    def corr_of(v, z):
+        return float(torch.corrcoef(torch.stack([v, z]))[0, 1]) if len(v) > 2 and v.std() > 0 and z.std() > 0 else 0.0
+    out = {"held_v_mse": float(((V - Z) ** 2).mean()), "held_v_corr": corr_of(V, Z), "held_pi_ce": float(CE.mean()), "held_n": len(recs)}
+    if T:   # by game stage (review 2026-11-29: the overall number hides an early game with almost no signal)
+        T = torch.cat(T)
+        for lo, hi in STAGES:
+            m = (T >= lo) & (T < hi)
+            if int(m.sum()) >= 100:
+                tag = f"t{lo}_{hi}" if hi < 999 else f"t{lo}p"
+                out[f"held_v_corr_{tag}"] = corr_of(V[m], Z[m])
+                out[f"held_v_mse_{tag}"] = float(((V[m] - Z[m]) ** 2).mean())
+    return out
 
 
 def save_checkpoint(run_dir: Path, model, opt, sched, state: dict, keep: int) -> None:
@@ -168,9 +183,15 @@ def main(argv=None):
     window = ReplayWindow(run_dir / "shards", int(tc["replayPositions"]), schema.schema_hash, seed=int(cfg["run"]["seed"]),
                           preseen=set(state.get("seen_shards", [])), holdout_every=int(tc.get("holdoutEvery", 0)),
                           holdout_keep=int(tc.get("holdoutKeep", 4096)),
-                          frozen_dir=(run_dir / "holdout") if tc.get("holdoutFreeze") else None)
+                          frozen_dir=(run_dir / "holdout") if tc.get("holdoutFreeze") else None,
+                          holdout_after=int(tc.get("holdoutAfterPositions", 0)))
     window.total_positions = int(state.get("positions_seen", 0))
-    pre = Prefetcher(window, int(tc["batchSize"]), schema.max_entities, min_len=int(tc["minPositions"]))
+    # options self-play no longer offers (env.hideRuneActions): also hidden in older shards still in the window
+    turn_col = schema.index("global", "turn")
+    hide_cols = [schema.index("action", n) for n in ("ability:runeExhaust", "ability:runeRecycle")] if cfg["env"].get("hideRuneActions") else []
+    if hide_cols:
+        print(f"[train] hiding bare rune options in training batches (action columns {hide_cols})", flush=True)
+    pre = Prefetcher(window, int(tc["batchSize"]), schema.max_entities, min_len=int(tc["minPositions"]), hide_cols=hide_cols)
     guard = BadStepGuard(int(tc.get("maxBadSteps", 10)))
 
     tb = None
@@ -310,10 +331,13 @@ def main(argv=None):
             if step % int(tc["ckptEverySteps"]) == 0:
                 with pre.lock:
                     recs = list(window.held)
-                held = held_out_score(model, recs, schema.max_entities, dev, amp) or held
+                held = held_out_score(model, recs, schema.max_entities, dev, amp, hide_cols, turn_col) or held
                 if held:
                     print(f"[train] held-out games ({held['held_n']} positions): value mse {held['held_v_mse']:.3f} "
                           f"(corr {held['held_v_corr']:.2f}), policy CE {held['held_pi_ce']:.3f}", flush=True)
+                    stages = [(k[len("held_v_corr_"):], v) for k, v in held.items() if k.startswith("held_v_corr_")]
+                    if stages:
+                        print("[train] held-out value corr by turn: " + ", ".join(f"{k} {v:.2f}" for k, v in stages), flush=True)
                 save_checkpoint(run_dir, model, opt, sched, state, int(tc["keepCheckpoints"]))
                 window.prune_files(int(tc.get("keepShardFiles", 0)))
             if max_steps and steps_this_run >= max_steps:

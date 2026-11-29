@@ -2538,5 +2538,106 @@
     ]
    }
   ]
+ },
+ {
+  "date": "2026-11-29T20:18:06.397Z",
+  "seed": 515,
+  "games": 50,
+  "workers": 4,
+  "seconds": 59,
+  "steps": 8005,
+  "turns": 1084,
+  "ended": 48,
+  "newRepros": 1,
+  "stats": {
+   "probesIllegal": 27508,
+   "probesLegal": 1110,
+   "enumChecks": 558,
+   "jsonChecks": 523,
+   "viewChecks": 1274,
+   "rollbacks": 4
+  },
+  "signatures": [
+   {
+    "hash": "31498c61de",
+    "sig": "view-leak|view p1: mainDeck object oN shows cardId ven-N-N|",
+    "kind": "view-leak",
+    "soft": false,
+    "games": 1,
+    "cards": [
+     "Trifarian Captain"
+    ],
+    "seeds": [
+     529
+    ]
+   },
+   {
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 1,
+    "cards": [
+     "Frozen Fortress"
+    ],
+    "seeds": [
+     528
+    ]
+   }
+  ]
+ },
+ {
+  "date": "2026-11-29T20:20:23.126Z",
+  "seed": 515,
+  "games": 50,
+  "workers": 4,
+  "seconds": 28,
+  "steps": 8011,
+  "turns": 1085,
+  "ended": 49,
+  "newRepros": 0,
+  "stats": {
+   "probesIllegal": 27546,
+   "probesLegal": 1112,
+   "enumChecks": 558,
+   "jsonChecks": 524,
+   "viewChecks": 1276,
+   "rollbacks": 4
+  },
+  "signatures": [
+   {
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 1,
+    "cards": [
+     "Frozen Fortress"
+    ],
+    "seeds": [
+     528
+    ]
+   }
+  ]
+ },
+ {
+  "date": "2026-11-29T20:20:52.495Z",
+  "seed": 616,
+  "games": 50,
+  "workers": 4,
+  "seconds": 29,
+  "steps": 8031,
+  "turns": 1014,
+  "ended": 50,
+  "newRepros": 0,
+  "stats": {
+   "probesIllegal": 28042,
+   "probesLegal": 1103,
+   "enumChecks": 573,
+   "jsonChecks": 504,
+   "viewChecks": 1219,
+   "rollbacks": 11
+  },
+  "signatures": []
  }
 ]

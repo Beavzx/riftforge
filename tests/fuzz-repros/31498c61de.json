@@ -1,0 +1,840 @@
+{
+ "hash": "31498c61de",
+ "signature": "view-leak|view p1: mainDeck object oN shows cardId ven-N-N|",
+ "kind": "view-leak",
+ "message": "view p1: mainDeck object o85 shows cardId ven-119-166",
+ "cards": [
+  "Trifarian Captain"
+ ],
+ "cardIds": [
+  "rad-129-167"
+ ],
+ "spec": {
+  "seed": 529,
+  "decks": [
+   {
+    "legend": "sfd-189-221",
+    "champion": "sfd-058-221",
+    "main": [
+     "ven-062-166",
+     "ogn-084-298",
+     "unl-073-219",
+     "sfd-079-221",
+     "sfd-079-221",
+     "sfd-072-221",
+     "unl-076-219",
+     "unl-076-219",
+     "unl-076-219",
+     "sfd-039-221",
+     "sfd-039-221",
+     "sfd-045-221",
+     "sfd-045-221",
+     "sfd-045-221",
+     "sfd-062-221",
+     "sfd-062-221",
+     "rad-067-167",
+     "rad-067-167",
+     "ogn-065-298",
+     "ogn-065-298",
+     "sfd-037-221",
+     "sfd-037-221",
+     "ogn-056-298",
+     "ogn-056-298",
+     "ven-048-166",
+     "sfd-047-221",
+     "ven-032-166",
+     "rad-068-167",
+     "rad-068-167",
+     "rad-068-167",
+     "unl-047-219",
+     "ven-031-166",
+     "ven-031-166",
+     "rad-167-167",
+     "ven-040-166",
+     "ven-040-166",
+     "ven-040-166",
+     "unl-051-219",
+     "unl-051-219",
+     "unl-053-219",
+     "unl-053-219",
+     "unl-053-219",
+     "ven-057-166"
+    ],
+    "runes": [
+     "rad-r02",
+     "rad-r02",
+     "rad-r02",
+     "rad-r03",
+     "rad-r03",
+     "rad-r03",
+     "rad-r03",
+     "rad-r03",
+     "rad-r03",
+     "rad-r03",
+     "rad-r03",
+     "rad-r03"
+    ],
+    "battlefields": [
+     "sfd-213-221",
+     "ogn-294-298",
+     "rad-165-167"
+    ],
+    "extraLegends": [
+     "ogn-267-298",
+     "ogn-269-298",
+     "sfd-205-221"
+    ]
+   },
+   {
+    "legend": "sfd-201-221",
+    "champion": "sfd-088-221",
+    "main": [
+     "unl-177-219",
+     "unl-177-219",
+     "unl-177-219",
+     "ogn-224-298",
+     "ogn-224-298",
+     "ogn-224-298",
+     "ven-132-166",
+     "ven-132-166",
+     "ven-132-166",
+     "sfd-178-221",
+     "ven-057-166",
+     "unl-156-219",
+     "unl-156-219",
+     "unl-156-219",
+     "sfd-172-221",
+     "sfd-172-221",
+     "sfd-172-221",
+     "rad-051-167",
+     "rad-051-167",
+     "rad-051-167",
+     "sfd-202-221",
+     "sfd-202-221",
+     "ven-051-166",
+     "ven-119-166",
+     "ven-119-166",
+     "ven-119-166",
+     "unl-079-219",
+     "unl-079-219",
+     "unl-170-219",
+     "rad-129-167",
+     "rad-129-167",
+     "rad-129-167",
+     "ogn-114-298",
+     "ogn-241-298",
+     "ogn-241-298",
+     "ogn-241-298",
+     "unl-161-219",
+     "unl-161-219",
+     "unl-161-219"
+    ],
+    "runes": [
+     "rad-r03",
+     "rad-r03",
+     "rad-r03",
+     "rad-r03",
+     "rad-r06",
+     "rad-r06",
+     "rad-r06",
+     "rad-r06",
+     "rad-r06",
+     "rad-r06",
+     "rad-r06",
+     "rad-r06"
+    ],
+    "battlefields": [
+     "ogn-288-298",
+     "sfd-213-221",
+     "rad-165-167"
+    ]
+   }
+  ],
+  "policies": [
+   "bot",
+   "bot"
+  ],
+  "manualPay": [
+   false,
+   false
+  ],
+  "battlefieldSelection": "choose",
+  "dense": false,
+  "validateDecks": false
+ },
+ "actions": [
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": [
+    "o58"
+   ]
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "o117"
+   ]
+  },
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": [
+    "first"
+   ]
+  },
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": []
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "o66",
+    "o69"
+   ]
+  },
+  {
+   "type": "endTurn",
+   "player": 0
+  },
+  {
+   "type": "playCard",
+   "player": 1,
+   "obj": "o68",
+   "destination": "base"
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "Deadly Flourish"
+   ]
+  },
+  {
+   "type": "endTurn",
+   "player": 1
+  },
+  {
+   "type": "playCard",
+   "player": 0,
+   "obj": "o3",
+   "destination": "base"
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o1",
+   "abilityIndex": 0
+  },
+  {
+   "type": "endTurn",
+   "player": 0
+  },
+  {
+   "type": "move",
+   "player": 1,
+   "units": [
+    "o68"
+   ],
+   "to": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "playCard",
+   "player": 1,
+   "obj": "o67",
+   "destination": "base"
+  },
+  {
+   "type": "playCard",
+   "player": 1,
+   "obj": "o72",
+   "destination": "base"
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o72",
+   "abilityIndex": 900
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "o67"
+   ]
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "hide",
+   "player": 1,
+   "obj": "o73",
+   "battlefieldIndex": 0
+  },
+  {
+   "type": "endTurn",
+   "player": 1
+  },
+  {
+   "type": "playCard",
+   "player": 0,
+   "obj": "o2",
+   "destination": "base"
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "move",
+   "player": 0,
+   "units": [
+    "o3"
+   ],
+   "to": 0
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "playCard",
+   "player": 1,
+   "obj": "o73"
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o1",
+   "abilityIndex": 0
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "endTurn",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "yes"
+   ]
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "move",
+   "player": 1,
+   "units": [
+    "o67"
+   ],
+   "to": 1
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "yes"
+   ]
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": []
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "playCard",
+   "player": 1,
+   "obj": "o74",
+   "destination": "base"
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": []
+  },
+  {
+   "type": "endTurn",
+   "player": 1
+  },
+  {
+   "type": "move",
+   "player": 0,
+   "units": [
+    "o3"
+   ],
+   "to": 0
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "move",
+   "player": 0,
+   "units": [
+    "o2"
+   ],
+   "to": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o1",
+   "abilityIndex": 0
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "playCard",
+   "player": 0,
+   "obj": "o7",
+   "destination": "base"
+  },
+  {
+   "type": "playCard",
+   "player": 0,
+   "obj": "o5",
+   "destination": "base"
+  },
+  {
+   "type": "endTurn",
+   "player": 0
+  },
+  {
+   "type": "playCard",
+   "player": 1,
+   "obj": "o70",
+   "destination": "base"
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o120",
+   "abilityIndex": 0
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o72",
+   "abilityIndex": 900
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "o70"
+   ]
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o109",
+   "abilityIndex": 951
+  },
+  {
+   "type": "endTurn",
+   "player": 1
+  },
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": [
+    "0"
+   ]
+  },
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": [
+    "yes"
+   ]
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o1",
+   "abilityIndex": 0
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "playCard",
+   "player": 0,
+   "obj": "o8",
+   "destination": "base"
+  },
+  {
+   "type": "playCard",
+   "player": 0,
+   "obj": "o9",
+   "destination": 0
+  },
+  {
+   "type": "endTurn",
+   "player": 0
+  },
+  {
+   "type": "move",
+   "player": 1,
+   "units": [
+    "o70",
+    "o74"
+   ],
+   "to": 1
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "assignDamage",
+   "player": 0,
+   "assignment": {
+    "o74": 1,
+    "o70": 4
+   }
+  },
+  {
+   "type": "playCard",
+   "player": 1,
+   "obj": "o65",
+   "destination": 1
+  },
+  {
+   "type": "endTurn",
+   "player": 1
+  },
+  {
+   "type": "move",
+   "player": 0,
+   "units": [
+    "o5",
+    "o7",
+    "o8"
+   ],
+   "to": 1
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o1",
+   "abilityIndex": 0
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "assignDamage",
+   "player": 0,
+   "assignment": {
+    "o65": 5,
+    "o70": 6
+   }
+  },
+  {
+   "type": "assignDamage",
+   "player": 1,
+   "assignment": {
+    "o5": 3,
+    "o7": 4,
+    "o8": 3
+   }
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "playCard",
+   "player": 0,
+   "obj": "o20",
+   "destination": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": [
+    "o61"
+   ]
+  },
+  {
+   "type": "playCard",
+   "player": 0,
+   "obj": "o4",
+   "destination": "base"
+  },
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": [
+    "o64"
+   ]
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": [
+    "exhaust"
+   ]
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o61",
+   "abilityIndex": 0
+  },
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": [
+    "o9"
+   ]
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "endTurn",
+   "player": 0
+  },
+  {
+   "type": "playCard",
+   "player": 1,
+   "obj": "o81",
+   "destination": "base"
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "Not So Fast"
+   ]
+  },
+  {
+   "type": "playCard",
+   "player": 1,
+   "obj": "o83",
+   "destination": "base"
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "Twilight Shroud"
+   ]
+  },
+  {
+   "type": "playCard",
+   "player": 1,
+   "obj": "o80",
+   "destination": "base"
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  }
+ ],
+ "original": {
+  "seed": 529,
+  "steps": 124,
+  "turn": 12,
+  "policies": [
+   "bot",
+   "bot"
+  ]
+ },
+ "minimized": {
+  "actions": 124,
+  "deckCards": 41,
+  "ms": 36748
+ },
+ "found": "2026-11-29T20:17:51.832Z",
+ "count": 1,
+ "triage": {
+  "owner": "fuzzer",
+  "status": "fixed",
+  "note": "False positive after the website merge: LOOK-FIX shows the deck cards a player is looking at to that player (hidden-ids.ts lookedAtBy). tools/fuzz-lib.ts hiddenFor now treats them as visible to the looker (2026-11-29, site-port)."
+ }
+}

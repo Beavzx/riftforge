@@ -18,6 +18,7 @@ import {
 import type { Action, CardDef, CardId, Decision, DeckList, GameEvent, GameSetup, GameState, ObjId, PaymentPlan, PlayerId } from '../src/engine/types.ts';
 import { makeRng } from '../src/engine/rng.ts';
 import { ruleApplies } from '../src/engine/rules.ts';
+import { lookedAtBy } from '../src/engine/looks.ts';
 import { checkInvariants, checkViewIds } from '../tests/fixtures/invariants.ts';
 import { isAction } from '../src/net/protocol.ts';
 
@@ -528,6 +529,8 @@ function structural(g: GameState): string[] {
 function hiddenFor(g: GameState, viewer: PlayerId, id: ObjId): boolean {
   const o = g.objects[id];
   if (g.ex.revealed.includes(id)) return false;
+  // LOOK-FIX (website merge): the deck cards a player is looking at right now are shown to that player (hidden-ids.ts)
+  if (o.zone === 'mainDeck' && lookedAtBy(g, viewer).includes(id)) return false;
   if (o.zone === 'mainDeck' || o.zone === 'runeDeck' || o.zone === 'setAside') return true;
   if (o.zone === 'hand' && o.owner !== viewer) return true;
   // CR 422.4 (RJ#10525): facedown cards are revealed to all players when the game ends

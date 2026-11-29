@@ -95,7 +95,7 @@ train:
 eval:
   everyCheckpoints: 6   # every 1,500 steps (~2.7 h at epyc-2's ~550 steps/h: forced decisions are no longer recorded, so fewer positions per game)
   gamesPerOpponent: 40
-  gamesByOpponent: { bot: 120 }   # bot games are cheap (~20 min per 40 across 8 processes); 120 → ±9 points, not ±15
+  gamesByOpponent: { bot: 120, searchai: 80, best: 20 }   # SearchAI is now the yardstick that matters (65% at step 3,000): 80 games → ±11 points, not ±15; best 20 (non-regression check). Same eval time. Takes effect at the next restart (2026-11-29)
   opponents: [searchai, best, bot]
   concurrentGames: 8
   gating: { enabled: false, threshold: 0.55 }

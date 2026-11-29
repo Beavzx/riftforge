@@ -126,7 +126,7 @@ export class NeuralAI {
           pick = ch.map.findIndex(i => node.choice.options[i].id === a.best.id);
           steps.push({ prompt: a.prompt, best: a.best.label, winProb: a.winProb, sims: a.sims, options: ch.n });
         } else {
-          if (canSearch) mode = 'policy';
+          if (canSearch && ch.n > 1) mode = 'policy';   // a single-option sub-choice is forced, not a policy-only answer
           const obs = encodeObservation(s.g, p);
           const r = await this.ev.evaluate({ obs, acts: ch.encode(obs) });
           // never re-pick an answer the engine just rolled back

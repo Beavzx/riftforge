@@ -1565,3 +1565,7 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
 - `scripts/sims-match.sh` + `tools/make-sims-bundle.sh`: the net at several search budgets (default 96/200/400/800)
   vs SearchAI on the same fixed deals, on another machine, from a one-checkpoint bundle (Fable review finding 3).
   Handoff for the home PC tonight: docs/runs/home-sims-match-2026-11-29.md (replaces the supervised start).
+- **epyc-2 step 9,751 eval** (first on the fixed deals, `eval.dealSeed: 1`; trained 160 sims from step 7,235):
+  SearchAI 58–22 (72.5%, ±10), rules bot 108–12 (90%), 8–12 against step 8,750. Different deals from every earlier
+  eval, so the jump from 59% is partly the matchup mix; later evals compare to this one deal by deal. Training games
+  vs SearchAI (opp-trend): 33 / 34 / 41 / 43 / 46% per 4-hour bin, +6.5 Elo/h (z 5.8).

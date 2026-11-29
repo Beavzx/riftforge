@@ -7,6 +7,7 @@
 import type { GameState, ObjId, PlayerId } from '../engine/types.ts';
 import { seedToState } from '../engine/rng.ts';
 import { clone } from '../engine/util.ts';
+import { lookedAtBy } from '../engine/looks.ts';
 
 const cloneDeep = clone;   // structuredClone semantics for game states, several times faster (engine/util.ts)
 
@@ -43,6 +44,8 @@ export function determinize(real: GameState, p: PlayerId, r: () => number): Game
     for (const o of real.pending.options ?? []) for (const id of o.objIds ?? []) revealed.add(id);
     if (real.pending.source) revealed.add(real.pending.source);
   }
+  // LOOK-FIX (website merge 2026-11-29): the deck cards p is looking at right now are known to p (hiddenIdsFor shows them)
+  for (const id of lookedAtBy(real, p)) revealed.add(id);
   const perm = new Map<ObjId, string>();
   for (const pl of real.players) {
     if (pl.id === p) {

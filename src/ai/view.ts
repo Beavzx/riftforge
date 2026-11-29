@@ -13,7 +13,7 @@
 // The result is a plausible world consistent with everything the seat can see; SearchAI then determinizes it again per
 // search as usual. It has no replay unit (`ex.unit`), so in-step answers can't be applied to it directly — see
 // ViewAI (src/ai/view-ai.ts), which rebuilds the unit from its own quiet decision and its own answers.
-import type { CardDef, CardId, DeckList, GameObject, GameState, ObjId, PlayerView } from '../engine/types.ts';
+import type { CardDef, CardId, DeckList, GameObject, GameState, ObjId, PlayerId, PlayerView } from '../engine/types.ts';
 import { seedToState } from '../engine/rng.ts';
 
 /** Public game information the AI may use besides its view. */
@@ -66,6 +66,22 @@ export function canonicalViewState(view: PlayerView): GameState {
 /** A complete, engine-runnable state consistent with `view` (see the header). Deterministic for a given `r`. */
 export function stateFromView(view: PlayerView, info: PublicInfo, r: () => number): GameState {
   const s = canonicalViewState(view);
+  // LOOK-FIX: getView strips ex.looks, but the deck cards the viewer is looking at stay visible in the view. Visible,
+  // unrevealed main-deck cards can only be the viewer's own open look: reopen it, so hiddenIdsFor (and the encoder, and
+  // determinize) treat them as known exactly as on the real state.
+  {
+    const rev = new Set(s.ex.revealed ?? []);
+    const byOwner = new Map<number, GameObject[]>();
+    for (const pl of s.players) for (const id of pl.mainDeck) {
+      const o = s.objects[id];
+      if (o && !isHiddenCard(o) && !rev.has(id)) { const a = byOwner.get(o.owner) ?? []; a.push(o); byOwner.set(o.owner, a); }
+    }
+    if (byOwner.size) {
+      s.ex.looks = [...byOwner].map(([owner, os], i) => ({ n: i + 1, player: view.you, owner: owner as PlayerId, reveal: false, source: null,
+        objs: os.map(o => o.id), epochs: os.map(o => o.epoch ?? 0), cardIds: os.map(o => o.cardId) }));
+      s.ex.lookSeq = s.ex.looks.length;
+    }
+  }
   s.cards = { ...info.cards, ...s.cards };
   for (const id in s.objects) delete s.objects[id].derived;   // UI-only (post-layer copies); the engine recomputes
   const typeOf = (cid: CardId) => s.cards[cid]?.type;

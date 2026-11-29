@@ -13,6 +13,16 @@ import { RollbackError, sliceEncoded, type Choices, type SearchEnv } from './env
 
 export interface FState { g: GameState; node: FNode | null; path: string[] }
 
+/** Self-play move filters (docs/ai/selfplay-action-filters.md): moves SearchAI / the rules bot never consider. */
+export interface EnvFilters {
+  /** hide the bare rune abilities (950 exhaust: Add [1], 951 recycle: Add [C]); payments already tap/recycle runes */
+  hideRuneActions?: boolean;
+  /** pass automatically in a chain-response window whose top item is the actor's own (SearchAI does the same) */
+  autoPassOwnChain?: boolean;
+}
+
+export const isRuneAction = (a: Action | undefined): boolean => !!a && a.type === 'activate' && (a.abilityIndex === 950 || a.abilityIndex === 951);
+
 interface FChoices extends Choices { node: FNode; map: number[] }
 
 function emptyEncoded(): EncodedActions {
@@ -26,7 +36,7 @@ export function encodeFactored(g: GameState, actor: PlayerId, c: FSubChoice, obs
 
 export class FactoredEnv implements SearchEnv<FState> {
   readonly kind = 'factored';
-  constructor(private opts: FactorOptions = {}) {}
+  constructor(private opts: FactorOptions = {}, private filters: EnvFilters = {}) {}
   root(g: GameState): FState { return { g, node: null, path: [] }; }
   game(s: FState) { return s.g; }
   private nodeOf(s: FState): FNode | null { return s.node ?? (s.node = factor(s.g, this.opts)); }
@@ -40,6 +50,11 @@ export class FactoredEnv implements SearchEnv<FState> {
     const c = node.choice;
     let map = c.options.map((_, i) => i);
     if (opts.forceEndTurn) { const e = map.filter(i => c.options[i].action?.type === 'endTurn'); if (e.length) map = e; }
+    if (this.filters.autoPassOwnChain && !s.path.length && s.g.pending?.kind === 'chainResponse' && s.g.chain.length
+      && s.g.chain[s.g.chain.length - 1].controller === actor) {
+      const k = map.filter(i => c.options[i].action?.type === 'pass'); if (k.length) map = k;
+    }
+    if (this.filters.hideRuneActions) { const k = map.filter(i => !isRuneAction(c.options[i].action)); if (k.length) map = k; }
     const keys = map.map(i => { const o = c.options[i]; return o.action ? JSON.stringify(o.action) : `${c.kind}:${c.step}:${o.id}`; });
     const actions = map.every(i => c.options[i].action) ? map.map(i => c.options[i].action!) : undefined;
     const full = map.length === c.options.length;
@@ -82,4 +97,4 @@ export class FactoredEnv implements SearchEnv<FState> {
   }
 }
 
-export function makeFactoredSearchEnv(opts: FactorOptions = {}): FactoredEnv { return new FactoredEnv(opts); }
+export function makeFactoredSearchEnv(opts: FactorOptions = {}, filters: EnvFilters = {}): FactoredEnv { return new FactoredEnv(opts, filters); }

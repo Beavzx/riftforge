@@ -25,8 +25,9 @@ import { EngineBotAgent, playGame, SearchAgent, type Agent } from '../src/ai/sel
  *  per finished game (from every shard) and one `done` line. Best effort: never fails the eval. */
 function progress(runDir: string, step: number, o: Record<string, unknown>) {
   try {
-    mkdirSync(join(runDir, 'eval'), { recursive: true });
-    appendFileSync(join(runDir, 'eval', `progress-${step}.jsonl`), JSON.stringify({ t: Date.now() / 1000, ...o }) + '\n');
+    const dir = arg('scratch') ?? join(runDir, 'eval');   // --scratch: side experiments never touch the run's eval files
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(join(dir, `progress-${step}.jsonl`), JSON.stringify({ t: Date.now() / 1000, ...o }) + '\n');
   } catch { /* ignore */ }
 }
 
@@ -43,6 +44,8 @@ export interface MatchResult {
 async function main() {
   const runDir = arg('run'); if (!runDir) throw new Error('--run required');
   const cfg = loadResolved(runDir);
+  // --env '{"hideRuneActions":true}': override env settings for an A/B without touching the run's config
+  if (arg('env')) cfg.env = { ...cfg.env, ...JSON.parse(arg('env')!) };
   const step = Number(arg('step', '0'));
   const opponents = (arg('opponents') ?? cfg.eval.opponents.join(',')).split(',').filter(Boolean);
   // games per opponent: --games (all opponents) > eval.gamesByOpponent[opp] > eval.gamesPerOpponent. Bot games are cheap,
@@ -79,7 +82,7 @@ async function main() {
         const deal = deals[k];
         const nnSeat = (k % 2) as 0 | 1;   // the pair partner (k ^ 1) has the net in the other seat
         // engine bots answer with whole engine actions, which every env accepts, so all matches use the training env
-        const env: SearchEnv<any> = await makeEnv(cfg.env.kind);
+        const env: SearchEnv<any> = await makeEnv(cfg.env.kind, cfg.env);
         const mine = new SearchAgent('latest', env, ev, cfg.evalSearch, caps, { record: false, noise: false, slot: mineSlot, rng });
         let theirs: Agent<any>;
         if (opp === 'best') theirs = new SearchAgent('best', env, ev, cfg.evalSearch, caps, { record: false, noise: false, slot: SLOT_BEST, rng });
@@ -122,14 +125,15 @@ async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, 
   const { readFileSync, rmSync } = await import('node:fs');
   // one game per process leaves it mostly waiting on inference (~30% CPU on epyc-1): 3 lanes overlap those waits
   const lanes = Math.max(3, Math.ceil(conc / procs));
-  const tmp = join(runDir, 'eval', `.step-${step}.shards`);
+  const tmp = join(arg('scratch') ?? join(runDir, 'eval'), `.step-${step}.shards`);
   mkdirSync(tmp, { recursive: true });
   const ports = cfg.servers.ports;
   const t0 = performance.now();
   const codes = await Promise.all(Array.from({ length: procs }, (_, i) => new Promise<number>(resolve => {
     const a = ['--run', runDir, '--step', String(step), ...(arg('games') ? ['--games', arg('games')!] : []), '--opponents', opponents.join(','),
       '--concurrent', String(lanes), '--shard', String(i), '--shards', String(procs), '--port', String(ports[i % ports.length]),
-      '--out', join(tmp, `${i}.json`), ...(arg('backend') ? ['--backend', arg('backend')!] : [])];
+      '--out', join(tmp, `${i}.json`), ...(arg('backend') ? ['--backend', arg('backend')!] : []),
+      ...(arg('env') ? ['--env', arg('env')!] : []), ...(arg('scratch') ? ['--scratch', arg('scratch')!] : [])];
     const c = spawn(process.execPath, [...process.execArgv, process.argv[1], ...a], { stdio: 'inherit' });
     c.on('exit', code => resolve(code ?? 1));
     c.on('error', () => resolve(1));

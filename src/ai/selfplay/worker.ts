@@ -22,7 +22,7 @@ function trainerStep(runDir: string): number {
 import { makeEnv } from './env.ts';
 import { InferenceClient } from './client.ts';
 import { UniformEvaluator, type Evaluator } from './evaluator.ts';
-import { DeckPicker } from './decks.ts';
+import { DeckPicker, filterWarnings } from './decks.ts';
 import { Aborted } from './game.ts';
 import { drawOpponent, netResult, opponentMix, playTrainingGame } from './opponents.ts';
 import { ShardWriter } from './shards.ts';
@@ -40,9 +40,10 @@ async function main() {
   const maxGames = arg('games') ? Number(arg('games')) : Infinity;
   const port = Number(arg('port', String(cfg.servers.ports[id % cfg.servers.ports.length])));
   const host = arg('host', cfg.servers.host)!;
-  const env = await makeEnv(cfg.env.kind);
+  const env = await makeEnv(cfg.env.kind, cfg.env);
   const ev: Evaluator = arg('backend') === 'inproc' ? new UniformEvaluator() : await InferenceClient.connect({ host, port, clientId: id });
   const picker = new DeckPicker(cfg.decks);
+  if (id === 0) for (const w of filterWarnings(picker.allDecks, cfg.env)) console.warn(`[worker] WARNING ${w}`);
   const shards = new ShardWriter(join(runDir, 'shards'), id, cfg.workers.gamesPerShard);
   const statsDir = join(runDir, 'workers'); mkdirSync(statsDir, { recursive: true });
   const errDir = join(runDir, 'errors'); mkdirSync(errDir, { recursive: true });

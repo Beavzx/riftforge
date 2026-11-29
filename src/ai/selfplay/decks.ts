@@ -14,6 +14,27 @@ export function loadDeckFile(path: string): NamedDeck {
   return { name: basename(path).replace(/\.json$/, ''), deck };
 }
 
+/** Cards that make a move hidden by the self-play filters matter again (docs/ai/selfplay-action-filters.md). */
+export const RUNE_SENSITIVE_CARDS: Record<string, string> = {
+  'ogn-110-298': 'Ekko (ready your runes: float first)', 'ven-150-166': 'Acceleration Gate (readies 4 for [3])',
+  'sfd-049-221': 'Aphelios (ready 2 runes)', 'unl-080-219': 'Hwei (ready 2 runes)', 'ven-145-166': 'Curator of the Sands (ready 2 runes)',
+  'ven-019-166': 'Renekton (4 or fewer runes)', 'ven-016-166': 'Eclipse Dragon (4 or fewer runes)', 'ven-006-166': 'Oasis Raider (fewer runes)',
+  'ven-005-166': 'Forsaken Baccai (fewer runes)', 'ven-001-166': 'Baccai Sandspinner (4 or fewer runes)', 'ven-162-166': 'Protective Sands (4 or fewer runes)',
+  'sfd-203-221': 'Battle Mistress (when you recycle a rune)',
+};
+
+/** Warnings for decks in a self-play pool that contain RUNE_SENSITIVE_CARDS while env.hideRuneActions is on. */
+export function filterWarnings(decks: NamedDeck[], env: { hideRuneActions?: boolean }): string[] {
+  if (!env.hideRuneActions) return [];
+  const out: string[] = [];
+  for (const d of decks) {
+    const ids = new Set([...d.deck.main, ...(d.deck.battlefields ?? []), d.deck.legend, d.deck.champion].filter(Boolean) as string[]);
+    const hits = [...ids].filter(id => RUNE_SENSITIVE_CARDS[id]).map(id => RUNE_SENSITIVE_CARDS[id]);
+    if (hits.length) out.push(`deck ${d.name}: ${hits.join(', ')} — env.hideRuneActions hides moves these cards use; see docs/ai/selfplay-action-filters.md`);
+  }
+  return out;
+}
+
 export class DeckPicker {
   private pool: NamedDeck[];
   private me?: NamedDeck;
@@ -25,6 +46,7 @@ export class DeckPicker {
     if (cfg.mode === 'matchup' && (!this.me || !this.opps.length)) throw new Error('decks.mode=matchup needs decks.me and decks.opponents');
     if (cfg.mode === 'pool' && this.pool.length < (cfg.allowMirror ? 1 : 2)) throw new Error('decks.pool needs at least 2 decks (or allowMirror)');
   }
+  get allDecks(): NamedDeck[] { return [...this.pool, ...(this.me ? [this.me] : []), ...this.opps]; }
   /** [seat0, seat1]; seats are randomised so each deck plays both sides. */
   pick(r: () => number): [NamedDeck, NamedDeck] {
     let a: NamedDeck, b: NamedDeck;

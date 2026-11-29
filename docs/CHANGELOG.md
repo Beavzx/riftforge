@@ -1447,3 +1447,40 @@ and Ancient Henge, fixed above. Four were doubtful. Jonathon took these recommen
   - `train.holdoutFreeze` + `holdoutKeep: 16384`: the unseen-games set fills once (runs/epyc-1/holdout/, ~5-6 h), then
     stays fixed and reloads on restart, so the value-loss readings are comparable. Test:
     test_frozen_holdout_fills_once_then_never_changes_and_reloads.
+
+## 2026-11-29 (night): self-play move filter, held-out fixes, epyc-2
+
+Prompted by an independent review of the training pipeline (reports/Fable training pipeline review.md, not in git).
+
+- **The net was starving itself of mana.** Self-play offered the bare rune abilities (950 exhaust: Add [1], 951
+  recycle: Add [C]) as ordinary options. They were 50% of all options and took 20% of the policy target, and the net
+  kept ~3 runes in play against the rules bot's 5–7. SearchAI, the rules bot and the coach all filter them (`isMana`).
+  - `env.hideRuneActions` (FactoredEnv, src/ai/selfplay/factored-env.ts): hides them whenever another option remains.
+    Payments already exhaust a rune before recycling it (rules-decisions #65), so no legal line is lost in the current
+    pool. ~39% of searched decisions ("pass, or tap a rune") become forced moves, which the game loop already skips.
+  - The trainer hides the same options in older shards (`hide_option_rows`, python/riftzero/dataset.py): out of
+    `action_mask`, target renormalised over the rest.
+  - `env.autoPassOwnChain` (SearchAI's rule: pass when your own item is on top of the chain) is built but **off**: the
+    review found a real response in 35% of those windows, and stacking a reaction on your own spell can be correct.
+  - docs/ai/selfplay-action-filters.md lists the cards outside the pool that would need a standalone rune action
+    (Ekko, Acceleration Gate, Vengeance "4 or fewer runes" cards, …). Workers warn at start-up if a pool deck has one
+    (`RUNE_SENSITIVE_CARDS`, src/ai/selfplay/decks.ts).
+  - Python defaults: `env.hideRuneActions: true`, `env.autoPassOwnChain: false`. The FactoredEnv constructor default
+    stays off, so tests and tools/perf-golden are unchanged.
+  - tools/train-eval.ts: `--env '<json>'` overrides env settings for an A/B; `--scratch <dir>` keeps progress and
+    child outputs out of the run's eval folder.
+  - Tests: tests/ai/selfplay/filters.test.ts; python test_hide_option_rows_masks_rune_options_and_renormalises.
+- **Held-out fixes.**
+  - Bug (from 2026-11-28): after a trainer restart the frozen held-out files were loaded into the training window,
+    because `is_holdout` exempted every `preseen` name. Files copied into `holdout/` are now always held out. It never
+    triggered on epyc-1 (no restart after the set started). Tests: the frozen test now checks `refresh()` after a
+    restart; test_frozen_holdout_restart_before_freeze_keeps_held_files_out.
+  - `train.holdoutAfterPositions`: hold files out only after this many new positions. The first shards after a start
+    are the shortest games (held-out MSE read 0.51 → 0.76 as the set grew, at both epyc-1 restarts).
+    Test: test_holdout_after_skips_the_first_files_after_start.
+  - The trainer now logs held-out value correlation and MSE by game stage (turns 0–4, 4–8, 8–12, 12+;
+    `held_v_corr_t0_4`, … in metrics.jsonl). The single number hid an early game with almost no signal (corr 0.14 at
+    turns 0–4 on epyc-1's frozen set).
+- **epyc-1 → epyc-2** (config/train-epyc-2.yaml): same settings, filter on, `initFrom` epyc-1's last checkpoint, new
+  buffer and held-out set. epyc-1's last eval (step 50,684): rules bot 67–53 (55.8%, first time above 50%),
+  SearchAI 5–35, previous best 30–10.

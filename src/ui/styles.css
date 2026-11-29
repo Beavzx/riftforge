@@ -238,8 +238,12 @@ label { color: var(--muted); font-size: 12.5px; }
 .zone { display: flex; align-items: center; min-width: 0; }
 .zone.base { padding: 4px 8px; --w: var(--zw); overflow: visible; }
 .zone.base > .zone-cards { overflow-y: hidden; }
+/* PLAYTESTER: crowded base (board.ts baseZone --bov, from the cards' widths incl. turned cards and gear): cards overlap */
+@media (min-width: 720px) {
+  .zone.base > .zone-cards.crowded > .slot:not(:first-child) { margin-left: calc(var(--w) * var(--bov, 0)); }
+}
 .zone-cards { display: flex; gap: max(6px, .6vw); align-items: center; height: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; padding: 0 4px; min-width: 0; flex: 1; }
-.mat.opp .zone-cards { justify-content: flex-end; }
+.mat.opp .zone-cards { justify-content: safe flex-end; }   /* PLAYTESTER: "safe": a full base overflows to the scrollable side instead of sliding under the legend slot */
 .zone.drop { border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--zone)); cursor: pointer; }
 .zone.drop-hot { background: color-mix(in srgb, var(--accent) 28%, transparent); }
 .zone.target { border: 2px solid #ff4d6a; background: color-mix(in srgb, #ff4d6a 12%, transparent); cursor: pointer; }
@@ -288,6 +292,13 @@ label { color: var(--muted); font-size: 12.5px; }
 .plate.active { border-color: color-mix(in srgb, var(--accent) 70%, transparent); box-shadow: 0 0 16px -4px var(--accent); }
 .plate .nm { font-weight: 800; font-size: clamp(12px, 1.05vw, 17px); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plate-icons { display: flex; gap: 5px; align-items: center; }
+/* BOT-UPGRADE: "Thinking…" while the search AI decides (below the opponent's plate, above mine) */
+.plate .thinking-pill { position: absolute; left: 50%; top: calc(100% + 4px); translate: -50% 0; white-space: nowrap; font-size: 11px; font-weight: 700;
+  padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 22%, #0d1016); color: #fff; border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  pointer-events: none; z-index: 6; animation: thinking-pulse 1.2s ease-in-out infinite; }
+.mat.me .plate .thinking-pill { top: auto; bottom: calc(100% + 4px); }
+@keyframes thinking-pulse { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .plate .thinking-pill { animation: none; } }
 .plate .tag { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; padding: 1px 7px; border-radius: 999px; color: #fff; font-weight: 800; }
 .mat.me .plate .tag { background: var(--you); } .mat.opp .plate .tag { background: var(--opp); }
 .turn-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); flex: none; }
@@ -362,6 +373,9 @@ button.pile:hover .eye, button.pile:focus-visible .eye, .pile.empty .eye { opaci
 .rune-grp > .rune:first-child { margin-left: 0; }
 .rune > .card { --w: inherit; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
 .rune.exhausted { width: calc(var(--w) * 1.4); }
+/* PLAYTESTER: in a crowded row a turned rune takes no more room than an upright one (else the row overflowed the zone:
+   runes clipped at its edge or completely covered by their neighbours, so they couldn't be clicked) */
+.runes-zone.crowded .rune.exhausted { margin-right: calc(var(--w) * -.4); }
 .rune.exhausted > .card { rotate: 90deg; translate: calc(var(--w) * .2) 0; }
 .rune .card .c-head, .rune .card .c-type { display: none; }
 .rune.selectable, .rune.activatable { cursor: pointer; }
@@ -498,7 +512,10 @@ button.pile:hover .eye, button.pile:focus-visible .eye, .pile.empty .eye { opaci
 .hand { position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--hand-cw) * 1.4); display: flex; justify-content: center; align-items: flex-end; pointer-events: none; }
 .hand .card { --w: var(--hand-cw); pointer-events: auto; margin: 0 calc(var(--hand-cw) * var(--overlap, -.18)); transform-origin: 50% 130%;
   transform: translateY(calc(var(--hand-cw) * 1.4 - var(--hand-peek) + var(--lift, 0px))) rotate(var(--rot, 0deg)); box-shadow: 0 -2px 12px rgba(0,0,0,.45); }
-.hand .card:hover, .hand .card:focus-visible { z-index: 30 !important; transform: translateY(calc(var(--hand-cw) * 1.4 - var(--hand-peek) - 10px)) rotate(0deg); transition-duration: 120ms; }
+/* hover: the card stays exactly where it rests (PLAYTESTER g202-48, g404-5): moving a rotated card — even straight up — slides its
+   slanted side edge sideways, so a click on a narrow visible strip landed on the neighbour. The big zoom shows the card instead. */
+.hand .card:hover, .hand .card:focus-visible, .hand .card.legal:hover, .hand .card.targetable:hover { z-index: 30 !important; transition-duration: 120ms;
+  transform: translateY(calc(var(--hand-cw) * 1.4 - var(--hand-peek) + var(--lift, 0px))) rotate(var(--rot, 0deg)); scale: none; translate: none; }
 .hand .card.selected { z-index: 30 !important; transform: translateY(-8px) scale(1.12); transform-origin: var(--ox, 50%) 100%; }
 .card.hand-zoom { box-shadow: 0 18px 50px rgba(0,0,0,.7), 0 0 0 2px rgba(255,255,255,.25); animation: hz-in 110ms ease-out; }
 .card.hand-zoom.legal { box-shadow: var(--glow-legal), 0 18px 50px rgba(0,0,0,.7); }
@@ -537,6 +554,12 @@ button.pile:hover .eye, button.pile:focus-visible .eye, .pile.empty .eye { opaci
 .prompt .p-opts { display: flex; flex-wrap: wrap; gap: 8px; }
 .prompt .p-cards { display: flex; gap: 10px; overflow-x: auto; padding: 8px 2px 10px; --w: 128px; }
 .prompt .p-cards .card.size-md { --w: 170px; }
+/* user 2026-11-28: mulligan cards and battlefield picks were too small to read */
+.prompt:has(.p-cards.big) { width: min(1120px, calc(100% - 20px)); max-height: calc(100dvh - 20px); overflow: auto; }
+.prompt .p-cards.big { justify-content: center; align-items: flex-start; flex-wrap: wrap; gap: 14px; overflow: visible; flex: none; }
+.prompt .p-cards.big.pick-bf > .card { height: calc(var(--w) * 5 / 7); }
+.prompt .p-cards.big > .card { --w: clamp(150px, min(calc((min(1120px, 100vw) - 140px) / 4.4), calc((100dvh - 260px) / 1.4)), 250px); }
+.prompt .p-cards.big.pick-bf > .card { --w: clamp(220px, min(calc((min(1120px, 100vw) - 120px) / 3.2), calc((100dvh - 240px) * 1.4)), 380px); }
 .prompt .p-actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 4px; }
 .prompt .hint { font-size: 14px; color: var(--muted); }
 .prompt .p-collapse { margin-left: auto; }
@@ -557,7 +580,9 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .preview > .card { box-shadow: 0 18px 44px rgba(0,0,0,.6); }
 .preview .zoom-text { width: 290px; font-size: 14.5px; background: color-mix(in srgb, var(--panel) 97%, transparent); border: 1px solid var(--line2); border-radius: 12px; padding: 10px 12px; line-height: 1.45; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 6px; }
 .preview .zoom-text.only-extra > .z-name, .preview .zoom-text.only-extra > .z-type, .preview .zoom-text.only-extra > .z-rules, .preview .zoom-text.only-extra > .z-foot { display: none; }
-.preview .zoom-text.only-extra:not(:has(.z-state, .z-kw)) { display: none; }
+.preview .zoom-text.only-extra:not(:has(.z-state, .z-kw, .z-might-src)) { display: none; }
+.preview .zoom-text.no-tips > .z-kw { display: none; }
+.preview .zoom-text.no-tips:not(:has(.z-state, .z-might-src)) { display: none; }
 .preview .z-name { font-family: var(--font-display); font-size: 19px; line-height: 1.15; }
 .preview .z-sub { display: block; font-family: var(--font-body); font-size: 12px; color: var(--muted); }
 .preview .z-type { font-size: 12.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
@@ -652,6 +677,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
   .game .mat .runes-zone { flex: 0 1 auto; max-width: 46%; min-width: 64px; padding: 3px 4px; --w: calc((var(--zh) - 2px) / 1.4); }
   .runes-zone .zlabel { display: none; }
   .plate { flex-direction: row; flex: none; border: 1px solid var(--line) !important; border-radius: 8px !important; padding: 2px 8px; gap: 6px; }
+  .plate .thinking-pill { position: static; translate: none; }
   .plate .nm { font-size: 13.5px; max-width: 32vw; }
   .score { display: flex; gap: 2px; align-items: center; }
   .score .pt { width: var(--sc); height: var(--sc); font-size: 9.5px; border-width: 1.5px; transform: none !important; box-shadow: none; }
@@ -720,3 +746,162 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
   color: #fff; background: #3a3f4b; border: 1px solid rgba(255,255,255,.6); pointer-events: none; box-shadow: 0 1px 3px rgba(0,0,0,.5); }
 .eff-cost.down { background: #1f7a3a; }
 .eff-cost.up { background: #9a2c22; }
+
+/* ---------- UI-FEEDBACK: picking options for a decision (runes, units, gear, cards, legends, battlefields, chain items) ----------
+   Selectable = soft pulsing glow in your colour; hover = brighter + slightly larger; selected = strong ring + ✓ (or pick
+   number) badge; non-options in the same place are dimmed with a not-allowed cursor. Never colour alone: ring + badge +
+   the prompt's counter. */
+:root {
+  --glow-opt: 0 0 0 2.5px var(--you), 0 0 12px 3px color-mix(in srgb, var(--you) 50%, transparent);
+  --glow-opt-hi: 0 0 0 3px var(--you), 0 0 24px 8px color-mix(in srgb, var(--you) 60%, transparent);
+  --ring-sel: 0 0 0 2.5px #fff, 0 0 0 5.5px var(--you), 0 0 20px 6px color-mix(in srgb, var(--you) 60%, transparent);
+}
+:root[data-theme='light'] { --ring-sel: 0 0 0 2.5px #fff, 0 0 0 5.5px var(--you), 0 0 16px 5px color-mix(in srgb, var(--you) 45%, transparent); }
+@keyframes opt-pulse { 0%, 100% { box-shadow: var(--glow-opt); } 50% { box-shadow: var(--glow-opt-hi); } }
+.card.targetable { box-shadow: var(--glow-opt); cursor: pointer; animation: opt-pulse 1.6s ease-in-out infinite; }
+.table .card.targetable:hover, .prompt .card.targetable:hover, .card.targetable:focus-visible { box-shadow: var(--glow-opt-hi); filter: brightness(1.14); transform: translateY(-3px) scale(1.05); animation-play-state: paused; z-index: 4; }
+.card.opt-sel { box-shadow: var(--ring-sel) !important; transform: translateY(-6px); animation: none; z-index: 3; }
+.table .card.opt-sel:hover { filter: brightness(1.08); }
+.hand .card.opt-sel { box-shadow: var(--ring-sel), 0 14px 40px rgba(0,0,0,.65) !important; }
+.sel-badge { position: absolute; right: -9px; top: -9px; z-index: 6; min-width: 26px; height: 26px; padding: 0 6px; border-radius: 13px; display: grid; place-items: center;
+  background: var(--you); color: #fff; font: 900 15px/1 var(--font-body); border: 2px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.55); pointer-events: none; animation: badge-in 160ms ease-out; }
+@keyframes badge-in { from { transform: scale(.4); opacity: 0; } }
+.slot.exh > .card .sel-badge { rotate: -90deg; }
+.bf > .sel-badge.bf-badge { right: auto; left: 8px; top: 8px; }
+/* runes */
+.rune.opt { cursor: pointer; }
+.rune.opt > .card { box-shadow: var(--glow-opt); animation: opt-pulse 1.6s ease-in-out infinite; }
+.rune.opt:hover, .rune.opt:focus-visible { transform: translateY(-4px) scale(1.06); z-index: 4; }
+.rune.opt:hover > .card, .rune.opt:focus-visible > .card { box-shadow: var(--glow-opt-hi); filter: brightness(1.15); animation-play-state: paused; }
+.rune.opt-sel { transform: translateY(-7px); z-index: 3; }
+.rune.opt-sel > .card { box-shadow: var(--ring-sel); animation: none; }
+.rune > .sel-badge { right: -6px; top: -10px; }
+/* battlefields / bases / chain items as options */
+.bf.target { box-shadow: var(--glow-opt); animation: opt-pulse 1.6s ease-in-out infinite; cursor: pointer; }
+.bf.target:hover { box-shadow: var(--glow-opt-hi); animation-play-state: paused; }
+.bf.target:hover .bf-card { filter: brightness(1.12); }
+.bf.opt-sel { box-shadow: var(--ring-sel); animation: none; }
+.zone.target { border: 2px solid var(--you); background: color-mix(in srgb, var(--you) 10%, var(--zone)); cursor: pointer; }
+.zone.target:hover { background: color-mix(in srgb, var(--you) 20%, var(--zone)); }
+.chain-item.opt { cursor: pointer; position: relative; }
+.chain-item.ci-opt .ci-card { box-shadow: var(--glow-opt); animation: opt-pulse 1.6s ease-in-out infinite; }
+.chain-item.ci-opt:hover .ci-card { box-shadow: var(--glow-opt-hi); filter: brightness(1.12); }
+.chain-item.opt-sel .ci-card { box-shadow: var(--ring-sel); }
+/* non-options while picking */
+.game.choosing .card.no-opt, .game.choosing .rune.no-opt { opacity: .4; filter: saturate(.45) brightness(.85); }
+.game.choosing .g-main :is(.table, .hand) :is(.card, .rune):not(.opt):not(.opt *):not(.prompt *), .game.choosing .bf:not(.opt) .bf-head { cursor: not-allowed; }
+/* prompt: live counter, why the confirm button waits, picked option buttons */
+.p-count { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: 14px; }
+.p-count-n { font-weight: 800; padding: 2px 10px; border-radius: 999px; border: 1.5px solid var(--you); background: color-mix(in srgb, var(--you) 14%, transparent); }
+.p-count.ok .p-count-n::before { content: '\2713  '; color: var(--you); }
+.p-why { color: var(--muted); font-size: 13px; }
+.btn.opt-btn.sel { border-color: var(--you); box-shadow: inset 0 0 0 2px var(--you); background: color-mix(in srgb, var(--you) 14%, var(--panel2)); }
+.sel-tick { display: inline-grid; place-items: center; min-width: 20px; height: 20px; border-radius: 10px; background: var(--you); color: #fff; font-size: 12px; font-weight: 900; padding: 0 4px; }
+.prompt .btn.primary:disabled { opacity: .55; cursor: not-allowed; }
+/* hover preview of where a playable card / movable unit could go */
+.bf.dest-preview .bf-units.me { outline: 2px dashed color-mix(in srgb, var(--accent) 80%, transparent); outline-offset: -3px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.zone.base.dest-preview { outline: 2px dashed color-mix(in srgb, var(--accent) 80%, transparent); outline-offset: -3px; }
+/* target lines (source → hovered / selected target; a chain item's targets; an opponent's just-finalized targets) */
+.tgt-links { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 24; overflow: visible; }
+.tgt-line { fill: none; stroke-width: 3.5; stroke-linecap: round; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+.tgt-line.hover { stroke: var(--you); stroke-dasharray: 9 7; animation: tgt-dash .7s linear infinite; opacity: .9; }
+.tgt-line.sel { stroke: var(--you); }
+.tgt-line.flash { stroke: var(--opp); animation: tgt-fade 2.6s ease-in forwards; }
+.tgt-head.hover, .tgt-head.sel { fill: var(--you); } .tgt-head.flash { fill: var(--opp); }
+.tgt-reticle { fill: none; stroke-width: 3; }
+.tgt-reticle.sel { stroke: var(--you); stroke-dasharray: 6 4; }
+.tgt-reticle.flash { stroke: var(--opp); animation: tgt-fade 2.6s ease-in forwards; }
+@keyframes tgt-dash { to { stroke-dashoffset: -16; } }
+@keyframes tgt-fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+.card.tgt-flash, .rune.tgt-flash > .card { box-shadow: 0 0 0 3px var(--opp), 0 0 18px 5px color-mix(in srgb, var(--opp) 55%, transparent) !important; }
+@media (prefers-reduced-motion: reduce) {
+  .card.targetable, .rune.opt > .card, .bf.target, .chain-item.ci-opt .ci-card, .tgt-line.hover { animation: none !important; }
+  .card.targetable, .rune.opt > .card, .bf.target, .chain-item.ci-opt .ci-card { box-shadow: var(--glow-opt-hi); }
+  .tgt-line.flash, .tgt-reticle.flash { animation: none !important; }
+}
+:root[data-motion='off'] :is(.card.targetable, .rune.opt > .card, .bf.target, .chain-item.ci-opt .ci-card, .tgt-line.hover, .tgt-line.flash, .tgt-reticle.flash) { animation: none !important; }
+.prompt .p-cards > .card.opt-sel { transform: none; }
+.prompt .p-cards > .card > .sel-badge { top: 4px; right: 4px; }
+/* listed cards that can't be picked (e.g. a "seen cards" list): same dimmed / not-allowed look as on the board */
+.prompt .card.no-opt { opacity: .4; filter: saturate(.45) brightness(.85); cursor: not-allowed; animation: none; }
+/* UI-GAPS: affordances for legal actions off the table — the trash / banishment buttons glow while a card inside can
+   be used now (with a "▶ n" count); in the zone viewer those cards glow (.legal) and the rest are dimmed; a battlefield
+   with a usable activated ability (Black Market) glows and activates on click; "More plays" lists any other usable card */
+.mat .pile.has-play, .mat .eye-btn.has-play { box-shadow: var(--glow-legal); border-color: var(--accent); border-style: solid; color: var(--text); }
+.mat .pile.has-play .eye { opacity: 1; }
+.mat .pile.selected, .mat .eye-btn.selected { box-shadow: var(--ring-sel, 0 0 0 3px var(--you)); }
+.play-n { position: absolute; z-index: 3; padding: 0 6px; border-radius: 7px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 800; line-height: 18px; white-space: nowrap; pointer-events: none; }
+.mat.me .play-n { left: -6px; top: -6px; } .mat.opp .play-n { right: -6px; bottom: -6px; }
+.eye-btn .play-n { position: static; margin-left: 2px; }
+.zone-view .card.legal { cursor: pointer; }
+.zone-view .card.legal:hover, .zone-view .card.legal:focus-visible { transform: translateY(-3px); filter: brightness(1.1); }
+.zone-view .card.no-opt { opacity: .4; filter: saturate(.45) brightness(.85); cursor: not-allowed; }
+.zone-view .hint { margin: 0 0 8px; }
+.bf .bf-head.activatable { cursor: pointer; }
+.bf .bf-head.activatable .bf-card { box-shadow: var(--glow-legal); }
+.bf .bf-head.activatable:hover .bf-card, .bf .bf-head.activatable:focus-visible .bf-card { box-shadow: var(--glow-legal), 0 0 18px 4px rgba(255,138,61,.5); filter: brightness(1.08); }
+.bf-act { position: absolute; z-index: 2; right: 2px; bottom: 6px; padding: 0 6px; border-radius: 7px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 800; line-height: 18px; pointer-events: none; }
+.hand-wrap .more-plays { position: absolute; left: 0; bottom: calc(100% + 6px); pointer-events: auto; z-index: 7; box-shadow: var(--glow-legal); border-color: var(--accent); }
+@media (max-width: 719px) { .hand-wrap .more-plays { position: relative; left: auto; bottom: auto; margin: 0 0 4px 4px; } }
+
+/* first-player roll (user 2026-11-28) */
+.first-roll { position: fixed; left: 50%; top: 21%; transform: translate(-50%, -50%); z-index: 90; background: color-mix(in srgb, var(--panel) 97%, transparent);
+  border: 2px solid var(--accent); border-radius: 18px; padding: 18px 26px 16px; box-shadow: var(--shadow), 0 0 40px rgba(255,138,61,.2); text-align: center; pointer-events: none;
+  animation: prompt-in var(--t-med) ease-out; transition: opacity 380ms, transform 380ms; min-width: min(420px, 92vw); }
+.first-roll.out { opacity: 0; transform: translate(-50%, -56%); }
+.first-roll .fr-title { font-weight: 800; font-size: 15px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+.first-roll .fr-dice { display: flex; justify-content: center; gap: 46px; margin: 16px 0 10px; }
+.first-roll .fr-player { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.first-roll .fr-die { width: 74px; height: 74px; display: grid; place-items: center; font-size: 34px; font-weight: 900; font-variant-numeric: tabular-nums;
+  background: linear-gradient(145deg, var(--panel2), var(--panel)); border: 2px solid var(--line2); border-radius: 16px; box-shadow: 0 6px 16px rgba(0,0,0,.25);
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+.first-roll:not(.done) .fr-die { animation: fr-tumble 210ms linear infinite; }
+.first-roll .fr-player.me .fr-die { border-color: var(--you); } .first-roll .fr-player.opp .fr-die { border-color: var(--opp, var(--bad)); }
+.first-roll.done .fr-player.win .fr-die { background: linear-gradient(145deg, var(--accent2), var(--accent)); color: #fff; transform: scale(1.12); transition: transform 200ms; }
+.first-roll.done .fr-player:not(.win) .fr-die { opacity: .6; }
+.first-roll .fr-name { font-weight: 700; }
+.first-roll .fr-result { min-height: 22px; font-weight: 700; font-size: 16px; }
+@keyframes fr-tumble { 0% { rotate: 0deg; } 50% { rotate: 12deg; translate: 0 -4px; } 100% { rotate: 0deg; } }
+
+/* open-games list (user 2026-11-28) */
+.open-games-head { font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-top: 6px; }
+.open-games { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow: auto; }
+.open-games .og-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line2); border-radius: 10px; background: var(--panel2); }
+.open-games .og-info { flex: 1; min-width: 0; }
+.open-games .og-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.open-games .og-sub { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.open-games .og-empty { font-size: 13px; padding: 4px 2px; }
+.join-code { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+
+/* saved game logs */
+.history .history-row { gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.history .history-view { white-space: pre-wrap; font-size: 12.5px; line-height: 1.45; max-height: 70vh; overflow: auto; background: var(--panel2); border-radius: 10px; padding: 10px 12px; margin: 0; }
+.history .history-view:empty { display: none; }
+
+/* deck editor: card pictures (user 2026-11-28) */
+.deck-cards.pictures, .search-results.pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; align-items: start; }
+.search-results.pictures { max-height: 70vh; overflow: auto; padding: 4px; }
+.deck-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.deck-tile > .card { --w: 132px; }
+.deck-tile > .card.landscape { --w: 132px; }
+.deck-tile .dt-n { position: absolute; top: 6px; right: 6px; background: rgba(0,0,0,.78); color: #fff; font-weight: 900; font-size: 14px; border-radius: 999px; padding: 2px 8px; pointer-events: none; }
+.deck-tile .dt-ctl { display: flex; gap: 6px; }
+.deck-tile .dt-ctl .btn { min-width: 34px; }
+
+/* sealed (user 2026-11-28) */
+.sealed-packs { display: grid; grid-template-columns: repeat(6, minmax(90px, 150px)); justify-content: center; gap: 14px; }
+@media (max-width: 700px) { .sealed-packs { grid-template-columns: repeat(3, minmax(80px, 1fr)); } }
+.sealed-pack { aspect-ratio: 292 / 479; border-radius: 10px; border: none; padding: 0; background: url('img/radiance-pack.webp') center / cover no-repeat, linear-gradient(160deg, #e9edf6, #b9c4e6);
+  position: relative; cursor: pointer; box-shadow: 0 8px 22px rgba(0,0,0,.35); transition: transform 140ms, filter 200ms, opacity 200ms; }
+.sealed-pack:hover:not(:disabled) { transform: translateY(-6px) rotate(-1.5deg) scale(1.02); }
+.sealed-pack:active:not(:disabled) { transform: scale(.97); }
+.sealed-pack .sp-label { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); background: rgba(0,0,0,.65); color: #fff; font-weight: 800; font-size: 13px; border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+.sealed-pack.opened { filter: grayscale(.85) brightness(.75); opacity: .55; cursor: default; }
+.sealed-group h4 { margin: 10px 0 6px; font-size: 14px; color: var(--muted); text-transform: none; }
+.sealed-sort select { min-width: 190px; }
+
+.sealed-opened { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+.sealed-opened .deck-tile > .card { --w: 110px; }
+.sealed .deck-tile.dim > .card { opacity: .38; filter: saturate(.4); }
+.sealed-doms { gap: 6px; flex-wrap: wrap; }
+.deck-tile .dt-art { position: absolute; top: 6px; left: 6px; padding: 2px 6px; font-size: 11px; background: rgba(0,0,0,.72); color: #fff; border: none; }

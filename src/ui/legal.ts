@@ -72,9 +72,49 @@ export function optionBattlefield(opt: DecisionOption, s: GameState): number | '
   return null;
 }
 
-export const isMine = (v: PlayerView) => !!v.pending && v.pending.player === v.you;
+/** AUTO-PASS: a decision the session is about to pass for you (no legal plays) is not shown as yours */
+export const isMine = (v: PlayerView) => !!v.pending && v.pending.player === v.you && !v.autoPass;
 export const optionObjs = (d: Decision | null) => {
   const m = new Map<ObjId, string>();
   for (const o of d?.options ?? []) for (const id of o.objIds ?? []) if (!m.has(id)) m.set(id, o.id);
   return m;
 };
+
+// ---------- UI-FEEDBACK: picking objects for a decision ----------
+/** Decision kinds where the player picks options (board objects, listed cards, chain items) — the board shows the
+ *  options as selectable, dims the rest and keeps a selection with a counter. */
+export const PICK_KINDS = new Set(['mulligan', 'chooseTargets', 'chooseCards', 'chooseUnitsToMove', 'chooseBattlefield', 'chooseDestination',
+  'chooseShowdown', 'chooseOrder', 'chooseOpponent', 'chooseMode', 'orderTriggers']);
+/** Does the order of the picks matter (numbered badges)? */
+export const pickOrdered = (d: Decision | null | undefined) => !!d && (d.kind === 'orderTriggers' || d.kind === 'chooseOrder' || d.data?.ordered === true);
+/** The decision's selection bounds as the prompt uses them. */
+export const pickBounds = (d: Decision) => ({ min: d.min ?? (d.kind === 'mulligan' ? 0 : 1), max: d.max ?? (d.kind === 'mulligan' ? 2 : 1) });
+/** Broad "place" of an object on the table: non-options in the same place as an option are dimmed while picking. */
+export function placeOf(zone: string | undefined): string {
+  switch (zone) {
+    case 'base': case 'battlefield': return 'field';
+    case 'legendZone': case 'championZone': return 'legend';
+    default: return zone ?? '';
+  }
+}
+/** "Selected 1 / up to 2" (or "Selected 1 / 2" when exactly that many are needed). */
+export function pickCounter(count: number, min: number, max: number): string {
+  const cap = max >= 99 ? 'any' : min === max ? String(max) : `up to ${max}`;
+  return `Selected ${count} / ${cap}${min > 0 && min < max ? ` (at least ${min})` : ''}`;
+}
+const NUM_WORDS = 'a|an|one|two|three|four|five|six|seven|eight|any number of|\\d+';
+/** Confirm button text from the decision prompt: "Ready up to 2 runes (any player's)" + 1 picked → "Ready 1 rune".
+ *  Falls back to "Confirm (n)". */
+export function pickConfirmLabel(prompt: string, count: number): string {
+  const p = prompt.replace(/\s*\([^)]*\)/g, '').replace(/\s*[—:.!].*$/, '').trim();
+  const m = new RegExp(`^([A-Z][a-z]+)\\s+(?:up to\\s+)?(?:${NUM_WORDS})\\s+(?:other\\s+|more\\s+|friendly\\s+|enemy\\s+|exhausted\\s+|ready\\s+)*([a-z]+)\\b`, 'i').exec(p);
+  // PLAYTESTER: only when the counted word names what is being picked ("Deal 1 to up to three units" gave "Deal 2 tos",
+  // "Deal 3 damage to up to two units" "Deal 2 damages")
+  if (m && !/^(choose|select|pick)$/i.test(m[1]) && /^(units?|runes?|cards?|gears?|spells?|battlefields?|tokens?|legends?|champions?|equipment|objects?|permanents?)$/i.test(m[2])) {
+    const one = m[2].replace(/(?<!s)s$/i, '');
+    return `${m[1]} ${count} ${count === 1 ? one : one + (/(s|x|ch|sh)$/i.test(one) ? 'es' : one.endsWith('gear') ? '' : 's')}`;
+  }
+  const bare = /^([A-Z][a-z]+)\s+\d+$/.exec(p); // "Discard 2"
+  if (bare && !/^(choose|select|pick)$/i.test(bare[1])) return `${bare[1]} ${count}`;
+  return count ? `Confirm (${count})` : 'Confirm';
+}

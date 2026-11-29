@@ -4,6 +4,7 @@
 // answer arrives, replays deterministically from that state feeding the recorded answers.
 import type { Action, Decision, DecisionOption, GameState, PlayerId, ObjId } from './types.ts';
 import { log } from './util.ts';
+import { attachSeen, lookedAtBy, logPrivate } from './looks.ts';
 
 export class Suspend {
   constructor(public decision: Decision) {}
@@ -41,6 +42,11 @@ export function validateAnswer(g: GameState, d: Decision, a: Action): string | n
   return null;
 }
 
+const optObj = (o: { id: string; objIds?: string[] }): string => (o.objIds?.length === 1 ? o.objIds[0] : o.id);
+const ownExhaustedRune = (g: GameState, p: PlayerId, id: string): boolean => {
+  const r = g.objects[id]; return !!r && r.zone === 'runePool' && r.controller === p && !!r.exhausted && g.players[p].runesInPlay.includes(id);
+};
+
 /** Ask a decision. Auto-answers when there is exactly one legal answer and it isn't optional. */
 export function ask(g: GameState, d: Decision): Action {
   d.inStep = true;
@@ -50,10 +56,32 @@ export function ask(g: GameState, d: Decision): Action {
     if (opts.length === 0 && min === 0) return { type: 'choose', player: d.player, optionIds: [] };
     if (opts.length === min && min === max && min >= 1 && opts.length >= 1) {
       // exactly one legal answer (choose all of them)
-      if (opts.length === 1) log(g, d.player, `(auto) ${d.prompt}: ${opts[0].label}`, opts[0].objIds);
+      if (opts.length === 1) {
+        // LOOK-FIX: a card only this player is looking at is named only to them
+        const id = opts[0].objIds?.[0];
+        if (id && lookedAtBy(g, d.player).includes(id) && !g.ex.revealed.includes(id)) logPrivate(g, d.player, d.player, `(auto) ${d.prompt}`, `(auto) ${d.prompt}: ${opts[0].label}`, opts[0].objIds);
+        else log(g, d.player, `(auto) ${d.prompt}: ${opts[0].label}`, opts[0].objIds);
+      }
       return { type: 'choose', player: d.player, optionIds: opts.map(o => o.id) };
     }
   }
+  // User 2026-11-28: "when asking the player to ready runes I don't think we need to ask which ones". A rune's readiness only
+  // gives Energy (power comes from recycling, ready or not), so which of your own exhausted runes get readied can't matter: ready
+  // as many as allowed without asking. Still asked when an option isn't one of your exhausted runes (an opponent's rune, a unit).
+  if ((d.kind === 'chooseTargets' || d.kind === 'chooseCards') && !d.data?.noAuto && opts.length && /^ready\b/i.test(d.prompt ?? '')
+      && opts.every(o => g.objects[optObj(o)]?.zone === 'runePool')
+      // a READY rune of yours among the options means the choice matters: targets chosen as a spell is played come before its
+      // cost is paid, so you pick the runes you're about to exhaust for it (Battle Preparations, Gentle Gemdragon — RJ#10149)
+      && !opts.some(o => { const r = g.objects[optObj(o)]; return r?.controller === d.player && !r.exhausted; })
+      && opts.filter(o => ownExhaustedRune(g, d.player, optObj(o))).length >= min) {
+    // an opponent's rune is never worth readying for them: only your own (up to the maximum)
+    const mine = opts.filter(o => ownExhaustedRune(g, d.player, optObj(o)));
+    const pick = mine.slice(0, Math.min(max, mine.length));
+    log(g, d.player, `(auto) ${d.prompt}: ${pick.map(o => o.label).join(', ') || 'none'}`, pick.flatMap(o => o.objIds ?? []));
+    return { type: 'choose', player: d.player, optionIds: pick.map(o => o.id) };
+  }
+  // LOOK-FIX: a choice among looked-at / revealed cards shows every one of them (engine/looks.ts)
+  attachSeen(g, d);
   if (d.data?.auto) {
     const a = d.data.auto as Action;
     return a;

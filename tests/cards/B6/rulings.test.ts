@@ -41,9 +41,11 @@ test('RULING unl-104 Gentle Gemdragon: runes are targets chosen as the play trig
   const rs = addRunes(g, 0, 8, 'Body');
   g = act(g, { type: 'playCard', player: 0, obj: handCard(g, 0, 'unl-104-219'), destination: 'base' } as never);
   for (let i = 0; i < 10 && !g.pending?.inStep; i++) g = drive(g);
-  assert.equal(g.pending?.kind, 'chooseTargets');
-  g = drive(g, rs.slice(0, 2));
-  assert.equal(rs.filter(r => ready(g, r)).length >= 2, true);
+  // user 2026-11-28: only your own exhausted runes are options here, so they are readied without a decision
+  assert.ok(g.log.some(l => /\(auto\) Ready/.test(l.text)), 'chosen as the trigger went on the chain');
+  for (let i = 0; i < 10 && g.chain.length; i++) g = drive(g);
+  assert.equal(g.players[0].runesInPlay.filter(r => ready(g, r)).length >= 2, true);
+  void rs;
 });
 
 // CR 355.5: "another friendly unit" is a specific object chosen on play, so it is targeted (emits a targeted event).

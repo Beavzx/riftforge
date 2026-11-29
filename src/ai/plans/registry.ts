@@ -28,4 +28,15 @@ export function planFor(g: GameState, p: PlayerId): DeckPlan | null {
   return null;
 }
 
+/** BOT-DECKS: the plan a deck with this legend card would get in a game (same lookup as planFor: card id, then the
+ *  legend's tags, then its name) — used by the UI to badge decks with an AI game plan, without a game state. */
+export function planForLegend(legendCardId: string, def?: { tags?: readonly string[]; name?: string }): DeckPlan | null {
+  if (disabled || !legendCardId) return null;
+  const byId = plans.get(norm(legendCardId));
+  if (byId) return byId;
+  const keys = [...(def?.tags ?? []), def?.name ?? ''].map(t => t.toLowerCase().replace(/[^a-z]/g, '')).filter(Boolean);
+  for (const key of keys) { const pl = plans.get(key); if (pl) return pl; }
+  return null;
+}
+
 export function allPlans(): DeckPlan[] { return [...new Set(plans.values())]; }

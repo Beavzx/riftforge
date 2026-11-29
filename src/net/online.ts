@@ -2,12 +2,14 @@
 // Host runs the engine; guest sends intents {seq, ver}; host validates via the engine and sends redacted views.
 import type { Action, CardDef, CardId, DeckList, GameEvent, GameState, PlayerId, PlayerView } from '../engine/types';
 import * as Eng from '../ui/engine';
-import { type Channel, openChannel } from './room';
-import { type Msg, type SeatInfo, PROTO, isDeck, packView, parseMsg, unpackView } from './protocol';
+import { type Channel, type ChannelError, type RoomLike, openChannel } from './room';
+import { type Msg, type SeatInfo, PROTO, isDeck, isView, parseMsg } from './protocol';
+import { type WireView, applyPatch, diff, fromWire, knownDefs, toWire } from './wire';
 import type { GameSession, SessionStatus } from './session';
 import { newRecord, finishRecord, type GameRecord } from './record';
 import { type PrintMap, cleanPrintMap } from '../ui/art';
 import { type MatchOptions, type MatchState, DEFAULT_OPTIONS, newMatch, nextGame, recordGame, matchOver, sanitizeOptions, withOptions } from './match';
+import { AutoPasser } from './autopass';
 
 
 /** HIDDEN-IDS: 128 random bits for GameSetup.viewSecret (crypto when available). */
@@ -18,8 +20,12 @@ function viewSecret(): string {
 }
 
 export const HB_MS = 2000;
+/** NET-FIX: guest waiting screen offers "Request again" after this long without any frame */
+export const STALL_MS = 10_000;
+export const NOT_PERMITTED_TEXT = 'You don’t have permission to send moves in this room — the owner must share the page with you (Contributor or higher).';
+export const CONNECTION_LOST_TEXT = 'Connection to the room was lost. Reload the page to reconnect.';
 export const HOST_SAVE_KEY = 'riftforge.hostGame';
-export interface HostSave { code: string; gid: string; seats: [string, string]; names: [string, string]; state: GameState; at: number; match?: MatchState | null; printings?: (PrintMap | null)[]; record?: GameRecord | null }
+export interface HostSave { code: string; gid: string; seats: [string, string]; names: [string, string]; state: GameState; at: number; match?: MatchState | null; printings?: (PrintMap | null)[]; record?: GameRecord | null; autoPass?: boolean[] }
 export function loadHostSave(): HostSave | null { try { const v = sessionStorage.getItem(HOST_SAVE_KEY); return v ? JSON.parse(v) as HostSave : null; } catch { return null; } }
 export function clearHostSave() { try { sessionStorage.removeItem(HOST_SAVE_KEY); } catch { /* ignore */ } }
 export const PEER_TIMEOUT_MS = 7000;
@@ -33,6 +39,8 @@ export interface LobbyState {
   code: string; role: 'host' | 'guest'; me: string; seats: SeatInfo[]; started: boolean; gid: string | null;
   hostConnected: boolean; error?: string; joined: boolean; peers: number;
   opts: MatchOptions; match: MatchState | null;
+  /** NET-FIX: a transport bug worth showing (the room refused a message as invalid_argument) */
+  debug?: string;
 }
 
 export interface Identity { cid: string; sid: string; name: string }
@@ -60,6 +68,9 @@ export class Lobby {
   /** AUTO-AUDIT: per-player "choose runes when paying" preference (GameSetup.manualPay); the host collects the guests' */
   private manualPay = false;
   private payPrefs = new Map<string, boolean>();
+  /** AUTO-PASS: per-player "auto-pass when I have no legal plays" (default on; off = stop at every window) */
+  private autoPass = true;
+  private passPrefs = new Map<string, boolean>();
 
   private constructor(public ch: Channel, code: string, role: 'host' | 'guest', public me: Identity,
     public db: Record<CardId, CardDef>, public seedFn: () => number = () => Math.floor(Math.random() * 2 ** 31)) {
@@ -67,8 +78,9 @@ export class Lobby {
       started: false, gid: null, hostConnected: role === 'host', joined: role === 'host', peers: 0, opts: { ...DEFAULT_OPTIONS }, match: null };
   }
 
-  static async open(code: string, role: 'host' | 'guest', me: Identity, db: Record<CardId, CardDef>): Promise<Lobby | null> {
-    const ch = await openChannel(code);
+  /** `room`: use this room instead of claude.use('room') (tests). */
+  static async open(code: string, role: 'host' | 'guest', me: Identity, db: Record<CardId, CardDef>, room?: RoomLike): Promise<Lobby | null> {
+    const ch = await openChannel(code, room);
     if (!ch) return null;
     const l = new Lobby(ch, normCode(code), role, me, db);
     l.start();
@@ -78,6 +90,8 @@ export class Lobby {
   private start() {
     this.unsub = this.ch.onMessage(raw => { const m = parseMsg(raw); if (m && m.cid !== this.me.cid) this.onMsg(m); });
     this.ch.onPeers(p => { this.state.peers = p.length; this.emit(); });
+    this.ch.onError?.(e => this.onNetError(e));
+    this.ch.onConnection?.(up => this.onConnection(up));
     this.ch.setPresence({ cid: this.me.cid, name: this.me.name, role: this.state.role });
     const hello = () => this.ch.send({ t: 'hello', cid: this.me.cid, sid: this.me.sid, name: this.me.name, v: PROTO });
     if (this.state.role === 'guest') { hello(); this.timers.push(setInterval(() => { if (!this.state.joined) hello(); }, 1500)); }
@@ -87,7 +101,7 @@ export class Lobby {
 
   private heartbeat() {
     const now = Date.now();
-    this.ch.send({ t: 'hb', cid: this.me.cid, gid: this.state.gid, ver: this.session?.ver ?? 0, role: this.state.role });
+    this.ch.send({ t: 'hb', cid: this.me.cid, gid: this.state.gid, ver: this.session?.ver ?? 0, role: this.state.role, ...(this.session instanceof GuestSession ? this.session.hbExtra() : {}) }, { key: 'hb' });
     if (this.state.role === 'host') {
       let changed = false;
       for (const s of this.state.seats) {
@@ -112,8 +126,30 @@ export class Lobby {
 
   hostCid: string | null = null;
 
+  /** NET-FIX: a failed emit. invalid_argument is our bug (log loudly + debug line); not_permitted / terminal codes are shown. */
+  private onNetError(e: ChannelError) {
+    if (e.kind === 'bug') { this.state.debug = `Network bug (${e.code}): ${e.message.slice(0, 160)}`; this.emit(); return; }
+    if (e.kind === 'permission') {
+      this.state.error = NOT_PERMITTED_TEXT;
+      this.session?.netProblem({ banner: NOT_PERMITTED_TEXT });
+      this.emit(); return;
+    }
+    if (e.kind === 'terminal') {
+      this.state.error = CONNECTION_LOST_TEXT; this.state.hostConnected = this.state.role === 'host';
+      this.session?.netProblem({ opponentConnected: false, ended: CONNECTION_LOST_TEXT });
+      this.emit();
+    }
+  }
+  /** NET-FIX: the room reconnected — nothing sent meanwhile was queued for us, so catch up. */
+  private onConnection(up: boolean) {
+    if (!up) return;
+    if (this.state.role === 'guest' && !this.state.joined) this.ch.send({ t: 'hello', cid: this.me.cid, sid: this.me.sid, name: this.me.name, v: PROTO });
+    if (this.state.role === 'host') this.broadcastLobby();
+    this.session?.onReconnect();
+  }
+
   private broadcastLobby() {
-    this.ch.send({ t: 'lobby', cid: this.me.cid, host: this.me.cid, seats: this.state.seats, gid: this.state.gid, started: this.state.started, opts: this.state.opts, match: this.state.match ?? undefined });
+    this.ch.send({ t: 'lobby', cid: this.me.cid, host: this.me.cid, seats: this.state.seats, gid: this.state.gid, started: this.state.started, opts: this.state.opts, match: this.state.match ?? undefined }, { key: 'lobby' });
   }
 
   private onMsg(m: Msg) {
@@ -136,6 +172,7 @@ export class Lobby {
       const seat = this.state.seats.find(s => s.cid === m.cid); if (!seat || this.state.started) return;
       seat.ready = m.ready; seat.deckName = String(m.deckName ?? '').slice(0, 40);
       this.payPrefs.set(m.cid, m.manualPay === true);
+      this.passPrefs.set(m.cid, m.autoPass !== false);
       if (m.deck && isDeck(m.deck)) {
         const v = Eng.validateDeck(m.deck, this.db);
         const known = [m.deck.legend, m.deck.champion, ...m.deck.main, ...m.deck.runes, ...m.deck.battlefields].every(id => !!this.db[id]);
@@ -198,7 +235,12 @@ export class Lobby {
     } else this.sendReady();
   }
   private sendReady() {
-    this.ch.send({ t: 'ready', cid: this.me.cid, ready: this.wantReady && !!this.myDeck, deck: this.myDeck?.deck, deckName: this.myDeck?.name, printings: this.myDeck?.printings, manualPay: this.manualPay });
+    this.ch.send({ t: 'ready', cid: this.me.cid, ready: this.wantReady && !!this.myDeck, deck: this.myDeck?.deck, deckName: this.myDeck?.name, printings: this.myDeck?.printings, manualPay: this.manualPay, autoPass: this.autoPass });
+  }
+  /** AUTO-PASS: "Auto-pass when I have no legal plays" (on) / "Stop at every window" (off). Applies to the next game that starts. */
+  setAutoPass(on: boolean) {
+    this.autoPass = on;
+    if (this.state.role !== 'host' && this.state.seats.some(s => s.cid === this.me.cid)) this.sendReady();
   }
   /** "Choose runes when paying": every payment asks (Auto-pay stays one click). Applies to the next game that starts. */
   setManualPay(on: boolean) {
@@ -225,7 +267,8 @@ export class Lobby {
     setup.viewSecret = viewSecret();   // HIDDEN-IDS: keys the guest's opaque ids for hidden cards; stays on the host
     this.session?.close();
     const prints = [a, b].map(s => this.decks.get(s.cid)?.printings ?? null);
-    const sess = new HostSession(this, gid, setup, [a.cid, b.cid], [a.name, b.name], undefined, this.state.match ?? undefined, prints);
+    const autoPass = [a, b].map(s => (s.cid === this.me.cid ? this.autoPass : this.passPrefs.get(s.cid) !== false));
+    const sess = new HostSession(this, gid, setup, [a.cid, b.cid], [a.name, b.name], undefined, this.state.match ?? undefined, prints, autoPass);
     this.session = sess;
     this.state.started = true; this.state.gid = gid;
     this.broadcastLobby(); this.emit();
@@ -260,7 +303,7 @@ export class Lobby {
     if (this.state.role !== 'host' || save.code !== this.state.code || save.state.winner !== null) return null;
     this.state.seats = [{ cid: this.me.cid, name: save.names[0], ready: true, deckOk: true, connected: true }, { cid: save.seats[1], name: save.names[1], ready: true, deckOk: true, connected: false }];
     this.state.match = save.match ?? null;
-    const sess = new HostSession(this, save.gid, null, [this.me.cid, save.seats[1]], save.names, save.state, save.match ?? undefined, (save.printings ?? []).map(p => cleanPrintMap(p) ?? null), save.record ?? null);
+    const sess = new HostSession(this, save.gid, null, [this.me.cid, save.seats[1]], save.names, save.state, save.match ?? undefined, (save.printings ?? []).map(p => cleanPrintMap(p) ?? null), save.autoPass ?? [this.autoPass, true], save.record ?? null);
     this.session = sess; this.state.started = true; this.state.gid = save.gid;
     this.broadcastLobby(); this.emit(); sess.sendStart();
     for (const f of this.startSubs) f(sess);
@@ -301,6 +344,10 @@ abstract class BaseOnline {
   }
   abstract onMsg(m: Msg): void;
   abstract onHeartbeat(now: number): void;
+  /** NET-FIX: the room connection came back */
+  abstract onReconnect(): void;
+  /** NET-FIX: show a transport problem (permission / connection lost) */
+  netProblem(p: Partial<SessionStatus>) { this.setStatus(p); }
   close() { this.closed = true; this.subs.clear(); }
 }
 
@@ -312,11 +359,15 @@ export class HostSession extends BaseOnline implements GameSession {
   private recorded = false;
   /** COACH: replayable record (null for a game restored from a save made before records existed) */
   private record: GameRecord | null;
-  constructor(lobby: Lobby, gid: string, setup: Parameters<typeof Eng.createGame>[0] | null, public seats: [string, string], private nameList: [string, string], restored?: GameState, match?: MatchState, private prints: (PrintMap | null)[] = [], restoredRecord?: GameRecord | null) {
+  private ap: AutoPasser;
+  /** AUTO-PASS delay range (tests shorten it) */
+  static autoPassDelay: [number, number] | undefined;
+  constructor(lobby: Lobby, gid: string, setup: Parameters<typeof Eng.createGame>[0] | null, public seats: [string, string], private nameList: [string, string], restored?: GameState, match?: MatchState, private prints: (PrintMap | null)[] = [], public autoPass: boolean[] = [true, true], restoredRecord?: GameRecord | null) {
     super(lobby, gid, 'host');
     this.record = setup ? newRecord(setup, 'host', 0) : (restoredRecord ?? null);
     this.status.match = match;
     this.state = restored ?? Eng.createGame(setup!);
+    this.ap = new AutoPasser({ enabled: p => this.autoPass[p] !== false, state: () => this.state, apply: a => !this.closed && this.applyFor(a) === null, delay: HostSession.autoPassDelay });
     this.recorded = this.state.winner !== null;
     this.ver = this.state.actionCount ?? 0;
     this.save();
@@ -336,26 +387,65 @@ export class HostSession extends BaseOnline implements GameSession {
     this.repeatTimers = VIEW_REPEAT_MS.map(ms => setTimeout(() => { if (!this.closed && this.ver === ver && this.guestVer < ver) this.sendView(); }, ms));
   }
   // (no save on close: leaving clears the host save first, and a late save would resurrect it)
-  close() { super.close(); for (const t of this.repeatTimers) clearTimeout(t); if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; } try { removeEventListener('pagehide', this.flushSave); } catch { /* not a browser */ } }
+  close() { super.close(); this.ap.close(); for (const t of this.repeatTimers) clearTimeout(t); if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; } try { removeEventListener('pagehide', this.flushSave); } catch { /* not a browser */ } }
   private save() {
-    try { sessionStorage.setItem(HOST_SAVE_KEY, JSON.stringify({ code: this.lobby.state.code, gid: this.gid, seats: this.seats, names: this.nameList, state: this.state, at: Date.now(), match: this.lobby.state.match, record: this.record })); } catch { /* storage full or blocked */ }
+    try { sessionStorage.setItem(HOST_SAVE_KEY, JSON.stringify({ code: this.lobby.state.code, gid: this.gid, seats: this.seats, names: this.nameList, state: this.state, at: Date.now(), match: this.lobby.state.match, autoPass: this.autoPass, record: this.record })); } catch { /* storage full or blocked */ }
   }
   names() { return [...this.nameList]; }
   printings() { return this.prints.map(p => p ?? undefined); }
   seat(): PlayerId { return 0; }
-  view() { return Eng.getView(this.state, 0); }
+  view() { return this.decorate(Eng.getView(this.state, 0), 0); }
+  /** AUTO-PASS notices for a seat's view (the opponent's view never says anything about it) */
+  private decorate(v: PlayerView, p: PlayerId): PlayerView {
+    if (this.ap.pendingFor(p)) v.autoPass = true;
+    if (this.ap.justPassed(p)) v.autoPassed = true;
+    return v;
+  }
   check(a: Action) { return Eng.validateAction(this.state, a); }
   gameRecord(): GameRecord | null { return this.record ? finishRecord(this.record, this.state) : null; }
   suggest(): Action | null { const p = Eng.getPending(this.state); return p && p.player === 0 ? Eng.botAction(this.state, 0) : null; }
   sendStart(to?: string) {
+    this.ap.update();
     this.lobby.ch.send({ t: 'start', cid: this.lobby.me.cid, gid: this.gid, seats: this.seats, names: this.nameList, to, match: this.lobby.state.match ?? undefined, printings: this.prints.some(Boolean) ? this.prints : undefined });
     this.sendView();
   }
   private guestCid() { return this.seats[1]; }
-  sendView() {
-    const v = packView(Eng.getView(this.state, 1));
-    this.lobby.ch.send({ t: 'view', cid: this.lobby.me.cid, gid: this.gid, to: this.guestCid(), ver: this.ver, ack: this.lastSeq, view: v, match: this.lobby.state.match ?? undefined });
+  // NET-FIX: views go out as a JSON patch against the newest version the guest reported holding (`guestBase`, same host
+  // epoch `ep`), or whole when it has none / asked (sync full). Wire views are pure functions of (ep, ver): cached once.
+  // The AUTO-PASS notices (decorate) are not part of the cached view: they travel beside it (`dc`).
+  readonly ep = Math.random().toString(36).slice(2, 8);
+  guestBase = -1;
+  private wires = new Map<number, WireView>();
+  private known = knownDefs(this.lobby.db);
+  /** Wire view of the guest seat at the current version (the guest's reconstruction must equal fromWire of this). */
+  guestWire(): WireView {
+    let w = this.wires.get(this.ver);
+    if (!w) {
+      w = toWire(Eng.getView(this.state, 1), this.known);
+      this.wires.set(this.ver, w);
+      if (this.wires.size > 16) this.wires.delete(this.wires.keys().next().value!);
+    }
+    return w;
   }
+  /** What the guest is shown now: getView(state, guest) + AUTO-PASS notices (tests compare against this). */
+  guestView(): PlayerView { return this.decorate(Eng.getView(this.state, 1), 1); }
+  lastViewSize = { full: 0, sent: 0 };
+  sendView() {
+    const w = this.guestWire();
+    const n = JSON.stringify(w).length;
+    const dc = this.decorate({} as PlayerView, 1) as unknown as Record<string, boolean>;
+    const head = { t: 'view', cid: this.lobby.me.cid, gid: this.gid, to: this.guestCid(), ver: this.ver, ack: this.lastSeq, ep: this.ep, n, match: this.lobby.state.match ?? undefined, ...(Object.keys(dc).length ? { dc } : {}) };
+    const base = this.guestBase >= 0 ? this.wires.get(this.guestBase) : undefined;
+    let body: Record<string, unknown> = { w };
+    if (base) {
+      const d = diff(base, w) ?? { o: {} };
+      if (JSON.stringify(d).length < n * 0.6) body = { base: this.guestBase, d };
+    }
+    const msg = { ...head, ...body };
+    this.lastViewSize = { full: n, sent: JSON.stringify(msg).length };
+    void this.lobby.ch.send(msg, { key: 'view' });
+  }
+  onReconnect() { this.lobby.ch.send({ t: 'start', cid: this.lobby.me.cid, gid: this.gid, seats: this.seats, names: this.nameList, match: this.lobby.state.match ?? undefined, printings: this.prints.some(Boolean) ? this.prints : undefined }); this.sendView(); }
   onGuestHello(cid: string, sid: string) {
     if (cid !== this.guestCid()) return;
     if (sid && sid !== this.guestSid) { this.guestSid = sid; this.lastSeq = 0; }
@@ -367,6 +457,7 @@ export class HostSession extends BaseOnline implements GameSession {
       const r = Eng.applyAction(this.state, action);
       this.state = r.state; this.ver++;
       this.record?.actions.push(action);
+      this.ap.update();
       if (this.state.winner !== null && !this.recorded) { this.recorded = true; this.lobby.recordResult(this.state.winner); this.setStatus({ match: this.lobby.state.match ?? undefined }); }
       this.sendView(); this.repeatView(); this.emitLocal(r.events); this.saveSoon();
       return null;
@@ -395,8 +486,9 @@ export class HostSession extends BaseOnline implements GameSession {
       if (err) { this.lobby.ch.send({ t: 'err', cid: this.lobby.me.cid, gid: this.gid, to: m.cid, seq: m.seq, msg: err.slice(0, 400) }); this.sendView(); }
     } else if (m.t === 'sync' && m.gid === this.gid) {
       this.guestVer = Math.max(this.guestVer, m.have);
+      this.guestBase = !m.full && m.ep === this.ep ? m.have : -1;
       this.sendView();
-    } else if (m.t === 'hb' && m.gid === this.gid && (this.guestVer = Math.max(this.guestVer, m.ver), m.ver < this.ver)) {
+    } else if (m.t === 'hb' && m.gid === this.gid && (this.guestVer = Math.max(this.guestVer, m.ver), this.guestBase = !m.nb && m.ep === this.ep ? m.ver : -1, m.ver < this.ver)) {
       this.sendView();
     } else if (m.t === 'bye') {
       this.setStatus({ opponentConnected: false, banner: `${this.nameList[1]} left. They can rejoin with the room code.` });
@@ -424,7 +516,55 @@ export class GuestSession extends BaseOnline implements GameSession {
     this.status.match = match;
     this.status.waitingFor = 'Waiting for the host to send the game…';
     this.resendTimer = setInterval(() => this.resend(), 100);
-    lobby.ch.send({ t: 'sync', cid: lobby.me.cid, gid, have: 0 });
+    lobby.ch.send({ t: 'sync', cid: lobby.me.cid, gid, have: 0, full: true });
+    // NET-FIX: "Receiving game… 12/16" while the first snapshot arrives; "Request again" after 10 s of nothing
+    this.unProgress = lobby.ch.onProgress?.(p => {
+      this.lastFrame = Date.now();
+      if (!this.current) this.setStatus({ waitingFor: `Receiving game… ${p.got}/${p.total}`, stalled: false });
+    }) ?? null;
+  }
+  // NET-FIX: wire views by `${ep}:${ver}` (bases for the host's patches); the host epoch of the view we hold
+  private wires = new Map<string, WireView>();
+  private ep = '';
+  private dc = '';
+  private waitSince = Date.now();
+  private lastFrame = 0;
+  private lastFullAsk = 0;
+  private unProgress: (() => void) | null;
+  /** extra heartbeat fields: which base we hold (none yet: nb) */
+  hbExtra() { return { ep: this.ep, ...(this.current ? {} : { nb: true }) }; }
+  /** Ask the host for a whole snapshot (no usable base). */
+  requestFull(force = false) {
+    const now = Date.now();
+    if (!force && now - this.lastFullAsk < 300) return;
+    this.lastFullAsk = now;
+    this.lobby.ch.send({ t: 'sync', cid: this.lobby.me.cid, gid: this.gid, have: this.ver, full: true, ep: this.ep });
+  }
+  /** The "Request again" button on the waiting screen. */
+  requestResync() {
+    this.waitSince = Date.now();
+    this.setStatus({ stalled: false, waitingFor: 'Asked the host to send the game again…' });
+    this.requestFull(true);
+    this.lobby.ch.send({ t: 'hello', cid: this.lobby.me.cid, sid: this.lobby.me.sid, name: this.lobby.me.name, v: PROTO });
+  }
+  onReconnect() { if (this.current) this.lobby.ch.send({ t: 'sync', cid: this.lobby.me.cid, gid: this.gid, have: this.ver, ep: this.ep }); else this.requestFull(true); }
+  /** Rebuild the view a 'view' message carries (whole or patch on a base we hold); null if we can't. */
+  private rebuild(m: Extract<Msg, { t: 'view' }>): { w: WireView; view: PlayerView } | null {
+    const ep = String(m.ep ?? '');
+    let w: WireView;
+    try {
+      if (m.w) w = m.w;
+      else {
+        const base = this.wires.get(ep + ':' + m.base);
+        if (!base || !m.d) return null;
+        w = applyPatch(base, m.d) as WireView;
+      }
+      const n = m.n;
+      if (typeof n === 'number' && JSON.stringify(w).length !== n) { console.warn('[rf] view checksum mismatch: resyncing'); return null; }
+      const view = fromWire(w, this.lobby.db);
+      if (!isView(view) || view.you !== this.mySeat) return null;
+      return { w, view };
+    } catch (e) { console.warn('[rf] bad view patch', e); return null; }
   }
   names() { return [...this.nameList]; }
   printings() { return this.prints.map(p => p ?? undefined); }
@@ -452,22 +592,37 @@ export class GuestSession extends BaseOnline implements GameSession {
     if (this.closed || m.cid !== this.hostCid) return;
     this.lastHost = Date.now();
     if (m.t === 'view' && m.gid === this.gid && m.to === this.lobby.me.cid) {
-      if (m.view.you !== this.mySeat) return;
       const o = this.outstanding;
       if (o && m.ack >= o.seq) { this.outstanding = null; o.resolve(m.ver > o.ver ? null : null); }
-      if (m.ver < this.ver || (m.ver === this.ver && this.current)) { if (!o || m.ack >= o.seq) this.setStatus({ waitingFor: undefined }); return; }
-      this.ver = m.ver;
-      // ack at once (a tiny heartbeat) so the host stops repeating this view
-      this.lobby.ch.send({ t: 'hb', cid: this.lobby.me.cid, gid: this.gid, ver: this.ver, role: 'guest' });
+      const ep = String(m.ep ?? '');
+      const dcObj: Record<string, unknown> = m.dc && typeof m.dc === 'object' ? m.dc : {};
+      const dc = Object.fromEntries(Object.entries(dcObj).filter(([, v]) => typeof v === 'boolean'));
+      const dcKey = JSON.stringify(dc);
+      if (ep === this.ep && (m.ver < this.ver || (m.ver === this.ver && this.current))) {
+        if (!o || m.ack >= o.seq) this.setStatus({ waitingFor: undefined });
+        // same version, new AUTO-PASS notice: re-show the view with it
+        if (m.ver === this.ver && this.current && dcKey !== this.dc) {
+          const v = { ...this.current }; delete v.autoPass; delete v.autoPassed; Object.assign(v, dc);
+          this.dc = dcKey; this.current = v; for (const f of this.subs) f(this.current, []);
+        }
+        return;
+      }
+      const r = this.rebuild(m);
+      if (!r) { this.requestFull(); return; }
+      this.wires.set(ep + ':' + m.ver, r.w);
+      if (this.wires.size > 12) this.wires.delete(this.wires.keys().next().value!);
+      this.ep = ep; this.ver = m.ver; this.dc = dcKey;
+      // ack at once (a tiny heartbeat) so the host stops repeating this view and patches against it
+      this.lobby.ch.send({ t: 'hb', cid: this.lobby.me.cid, gid: this.gid, ver: this.ver, role: 'guest', ep: this.ep });
       if (m.match) this.setStatus({ match: m.match });
-      this.current = unpackView(m.view, this.lobby.db);
-      this.setStatus({ waitingFor: undefined });
+      this.current = Object.assign(r.view, dc);
+      this.setStatus({ waitingFor: undefined, stalled: false });
       for (const f of this.subs) f(this.current, []);
     } else if (m.t === 'err' && m.gid === this.gid && m.to === this.lobby.me.cid) {
       const o = this.outstanding;
       if (o && o.seq === m.seq) { this.outstanding = null; o.resolve(m.msg); this.setStatus({ waitingFor: undefined }); }
     } else if (m.t === 'hb' && m.gid === this.gid && m.ver > this.ver) {
-      this.lobby.ch.send({ t: 'sync', cid: this.lobby.me.cid, gid: this.gid, have: this.ver });
+      this.lobby.ch.send({ t: 'sync', cid: this.lobby.me.cid, gid: this.gid, have: this.ver, ep: this.ep, ...(this.current ? {} : { full: true }) });
     } else if (m.t === 'bye') {
       this.setStatus({ opponentConnected: false, ended: 'The host left, so the game has ended.' });
     }
@@ -478,7 +633,10 @@ export class GuestSession extends BaseOnline implements GameSession {
     if (gone > HOST_GONE_MS) this.setStatus({ opponentConnected: false, ended: 'Lost connection to the host. The game cannot continue.' });
     else if (gone > PEER_TIMEOUT_MS) this.setStatus({ opponentConnected: false, banner: 'Connection to the host lost — retrying…' });
     else this.setStatus({ opponentConnected: true, banner: undefined });
-    if (!this.current) this.lobby.ch.send({ t: 'sync', cid: this.lobby.me.cid, gid: this.gid, have: this.ver });
+    if (!this.current) {
+      this.requestFull(true);
+      if (now - Math.max(this.waitSince, this.lastFrame) > STALL_MS) this.setStatus({ stalled: true, waitingFor: 'Nothing has arrived from the host yet.' });
+    }
   }
-  close() { super.close(); clearInterval(this.resendTimer); this.outstanding?.resolve('Session closed'); this.outstanding = null; }
+  close() { super.close(); this.unProgress?.(); clearInterval(this.resendTimer); this.outstanding?.resolve('Session closed'); this.outstanding = null; }
 }

@@ -64,7 +64,13 @@ test('several units move together in one standard move (click each, or "Select a
   assert.ok(await page.locator('[data-testid="move-bar"]').isVisible(), 'move bar explains what to do next');
   await page.screenshot({ path: 'tests/ui/shots/check-move-selected.png' });
   const dest = mv.to === 'base' ? '[data-zone="base-0"]' : `[data-bf="${mv.to}"] .bf-head`;
-  await page.locator(dest).click({ position: mv.to === 'base' ? { x: 12, y: 30 } : undefined });
+  if (mv.to === 'base') {
+    // a free spot of the base (a crowded base overlaps its cards; a click on a card selects it instead)
+    const pt = await page.evaluate((sel) => { const z = document.querySelector(sel)!; const r = z.getBoundingClientRect();
+      for (let y = r.top + 8; y < r.bottom - 4; y += 6) for (let x = r.left + 6; x < r.right - 6; x += 6) { const e = document.elementFromPoint(x, y); if (e && z.contains(e) && !e.closest('[data-obj]')) return { x, y }; }
+      return { x: r.left + 12, y: r.top + 30 }; }, dest);
+    await page.mouse.click(pt.x, pt.y);
+  } else await page.locator(dest).click();
   await page.waitForFunction(([units, to]) => {
     const s = (globalThis as any).__riftforge.board.view.state;
     return (units as string[]).every(u => to === 'base' ? s.players[0].base.includes(u) : s.objects[u]?.battlefieldIndex === to && s.objects[u]?.zone === 'battlefield');

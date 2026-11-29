@@ -219,10 +219,12 @@ test('Gentle Gemdragon: ready up to 2 runes when you play it or another Dragon',
   let g = game();
   exhaustRunes(g, 0);
   const rs = addRunes(g, 0, 8, 'Body');
-  ({ g } = play(g, 0, 'unl-104-219', 'base', rs.slice(0, 2)));
-  assert.equal(rs.filter(r => ready(g, r)).length, 2);
-  ({ g } = play(g, 0, 't-b6-dragon', 'base', rs.slice(2, 4)));
-  assert.equal(rs.filter(r => ready(g, r)).length, 2, 'paid 2, readied 2');
+  const readyAll = () => g.players[0].runesInPlay.filter(r => ready(g, r)).length;
+  ({ g } = play(g, 0, 'unl-104-219', 'base'));   // user 2026-11-28: the 2 runes are picked automatically
+  assert.equal(readyAll(), 2);
+  ({ g } = play(g, 0, 't-b6-dragon', 'base'));
+  assert.equal(readyAll(), 2, 'paid 2, readied 2');
+  void rs;
   ({ g } = play(g, 0, 't-u1', 'base'));
   assert.equal(g.pending?.kind, 'mainAction');
 });

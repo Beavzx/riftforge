@@ -454,3 +454,7 @@ Adjudicated 2026-11-26 (rows from "270, 1695" on: ADJUDICATOR-2; rows from "4383
   ADJUDICATOR-6: both entries now carry a SUPERSEDED note pointing here.
 - docs/rules-spec.md §6.3 "a unit with 'prevent all' has no lethal amount. A unit that can't be dealt damage at all is exempt" → keep the second
   sentence; the first unit is not exempt (row A-3). RECONCILED 2026-11-26 by ADJUDICATOR-6 (SUPERSEDED-in-part note added).
+
+
+## 2026-11-28 — #10503 reversed (user challenge)
+| 10503 (final) | Weaponmaster on Equip [C]: reduced? | **Yes — one power of any domain is removed, so Equip [C] is free.** RJ#10503 ADOPTED; the earlier "paid in full" decision is reversed. | Rules sites that render the CR's [A] symbol as text read 821.1.c.3 as "If the chosen card's Equip cost does not contain 1 power of any domain, it can still be paid, but will not be reduced" (riftwatch.gg Weaponmaster page); verified RJ#8841 ("Equip cost of 2 power → 1 power; free if exactly 1 power"); RJ#10704 ("reduces the power [C] requirement"). 821.1.c.3 therefore only covers Equip costs with no power at all (Protector's Shield, Nazuman Ntofo: Equip [1]). | OK (engine changed: play.ts equipCostFor minusA; tests/rules/weaponmaster.test.ts, r10401 RJ#10503, meta-audit azir turn-1 line) |

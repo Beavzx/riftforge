@@ -9,7 +9,7 @@ import {
 import type { Destination } from '../dsl.ts';
 import { modeFor, playIt, banishThenPlay, canAffordPlay, afterChain, deckToTrash, trashToHand, topCards,
   revealUntil, lookPick, chosenSoFar, PREVENT_NEXT, HIDE_FREE, inMyTrash, inAnyTrash, isUnitCard, isGearCard, isSpellCard,
-  hasHidden, cardMight, zone, isPet, estSpent, energyOf, def, gearControlled,
+  hasHidden, cardMight, zone, isPet, estSpent, energyOf, def, gearControlled, need, checks, type Check,
 } from '../helpers/B7.ts';
 
 // Card texts (data/cards.json `text`), generated for batch B7.
@@ -195,8 +195,9 @@ function banishPlayOneRecycleRest(ctx: Ctx, revealed: ObjId[]): void {
 /** Reveal top 2, may banish one and play it (paying its cost / reduced), recycle the rest (Rek'Sai, Void Burrower). */
 function revealTwoBanishPlay(ctx: Ctx, extraHere: boolean): void {
   const seen = topCards(ctx, 2, { reveal: true });
-  const cands = seen.filter(id => playable(ctx, id) && canAffordPlay(ctx, id, 'full'));
-  const pick = ctx.chooseCards(cands, 0, 1, 'You may banish one and play it')[0];
+  const ok = checks(need.type('Unit', 'Gear', 'Spell'), need.affordable('full'));
+  const cands = seen.filter(id => !ok(ctx, id));
+  const pick = ctx.chooseCards(cands, 0, 1, 'You may banish one and play it', ctx.controller, id => ok(ctx, id))[0];
   if (pick) {
     const here = ctx.here();
     banishThenPlay(ctx, pick, { cost: 'full', extraDests: extraHere && isUnitCard(ctx, pick) && typeof here === 'number' ? [here] : [] });
@@ -204,9 +205,9 @@ function revealTwoBanishPlay(ctx: Ctx, extraHere: boolean): void {
   recycleLeft(ctx, seen.filter(id => id !== pick));
 }
 
-/** "You may reveal a <filter> from among the top N and draw it. Recycle the rest." */
-const revealAndDraw = (n: number, f: (ctx: Ctx, id: ObjId) => boolean, prompt: string) => (ctx: Ctx) =>
-  lookPick(ctx, n, { filter: id => f(ctx, id), max: 1, revealPicked: true, prompt, with: ids => ids.forEach(id => ctx.drawCard(id)) });
+/** "You may reveal a <check> from among the top N and draw it. Recycle the rest." (`what`: "a unit", for the prompt) */
+const revealAndDraw = (n: number, check: Check, what: string) => (ctx: Ctx) =>
+  lookPick(ctx, n, { check, max: 1, revealPicked: true, prompt: `Choose ${what} to draw`, with: ids => ids.forEach(id => ctx.drawCard(id)) });
 
 /** "Reveal the top card. If <test>, draw it / put it in hand. Otherwise, recycle it." */
 const revealTopThen = (test: (ctx: Ctx, id: ObjId) => boolean, yes: (ctx: Ctx, id: ObjId) => void, no?: (ctx: Ctx, id: ObjId) => void) => (ctx: Ctx) => {
@@ -382,19 +383,19 @@ card('ven-156-166', TXT['ven-156-166'], [spell(ctx => {
   lookPick(ctx, 3, { max: 1, prompt: 'You may choose a card and draw it (the rest go to your trash)', rest: 'trash', with: ids => ids.forEach(id => ctx.drawCard(id)) });
 })]);
 
-card('unl-032-219', TXT['unl-032-219'], [spell(revealAndDraw(3, isUnitCard, 'You may reveal a unit and draw it'))]);
+card('unl-032-219', TXT['unl-032-219'], [spell(revealAndDraw(3, need.type('Unit'), 'a unit'))]);
 
 card('rad-129-167', TXT['rad-129-167'], [
-  onPlay(revealAndDraw(4, (c, id) => unitOrGear(c, id) && costAtMost(c, id, 3, 1), 'You may reveal a unit or gear (cost ≤ [3] and ≤ [A]) and draw it'),
+  onPlay(revealAndDraw(4, checks(need.type('Unit', 'Gear'), need.energyAtMost(3), need.powerAtMost(1)), 'a unit or gear costing ≤ 3 Energy and ≤ 1 Power'),
     { text: 'When you play me, look at the top 4 cards ... reveal a unit or gear with cost ≤ [3] / [A] and draw it.' }),
 ]);
 
 card('unl-064-219', TXT['unl-064-219'], [
-  onPlay(revealAndDraw(4, (c, id) => isSpellCard(c, id) && c.energyCost(id) >= 4, 'You may reveal a spell with Energy cost [4] or more and draw it'),
+  onPlay(revealAndDraw(4, checks(need.type('Spell'), need.energyAtLeast(4)), 'a spell costing 4 or more Energy'),
     { text: 'When you play me, look at the top 4 ... reveal a spell with Energy cost [4]+ and draw it.' }),
 ]);
 
-const ornn = revealAndDraw(4, isGearCard, 'You may reveal a gear and draw it');
+const ornn = revealAndDraw(4, need.type('Gear'), 'a gear');
 card('sfd-058-221', TXT['sfd-058-221'], [
   onPlay(ornn, { text: 'When you play me, look at the top 4 ... draw a gear.' }),
   onHold(ornn, { text: 'When I hold, look at the top 4 ... draw a gear.' }),
@@ -408,7 +409,7 @@ const ivernBuff = reflexiveAbility('B7:ivern:buff', {
   text: 'Ivern: buff a friendly unit',
 });
 const ivern = (ctx: Ctx) => {
-  const { picked } = lookPick(ctx, 3, { filter: id => isUnitCard(ctx, id), max: 1, revealPicked: true, prompt: 'You may reveal a unit and draw it', with: ids => ids.forEach(id => ctx.drawCard(id)) });
+  const { picked } = lookPick(ctx, 3, { check: need.type('Unit'), max: 1, revealPicked: true, prompt: 'Choose a unit to draw', with: ids => ids.forEach(id => ctx.drawCard(id)) });
   if (picked.some(id => isPet(ctx, id))) ctx.reflexive(ivernBuff);
 };
 card('unl-051-219', TXT['unl-051-219'], [
@@ -417,7 +418,7 @@ card('unl-051-219', TXT['unl-051-219'], [
 ]);
 
 card('unl-179-219', TXT['unl-179-219'], [
-  onMove(revealAndDraw(3, isUnitCard, 'You may reveal a unit and draw it'), { toBattlefield: true, text: 'When I move to a battlefield, look at the top 3 ... draw a unit.' }),
+  onMove(revealAndDraw(3, need.type('Unit'), 'a unit'), { toBattlefield: true, text: 'When I move to a battlefield, look at the top 3 ... draw a unit.' }),
   deathknell(ctx => {
     const cands = ctx.hand().filter(id => isUnitCard(ctx, id) && canAffordPlay(ctx, id, 'noEnergy'));
     const pick = ctx.chooseCards(cands, 1, 1, 'Play a unit from your hand to your base, ignoring its Energy cost')[0];
@@ -429,7 +430,7 @@ card('rad-033-167', TXT['rad-033-167'], [spellModes([
   mode('move', 'Move a friendly gear with [Deploy] to a battlefield', E.moveToChosen(0, 1),
     [T.gear(F.friendly, (c, id) => c.has(id, 'Deploy'), { hint: 'help', prompt: 'Choose a friendly gear with [Deploy]' }),
       T.destination(F.moveDestFor(0), F.dest((_c, l) => typeof l === 'number'), { prompt: 'Move it to' })]),   // R-2
-  mode('look', 'Look at the top 5 cards; you may reveal a gear and draw it', revealAndDraw(5, isGearCard, 'You may reveal a gear and draw it')),
+  mode('look', 'Look at the top 5 cards; you may reveal a gear and draw it', revealAndDraw(5, need.type('Gear'), 'a gear')),
 ])]);
 
 card('rad-025-167', TXT['rad-025-167'], [spell(ctx => {
@@ -820,7 +821,7 @@ card('rad-018-167', TXT['rad-018-167'], [
 ]);
 
 card('ogn-062-298', TXT['ogn-062-298'], [spell(ctx => {
-  lookPick(ctx, 5, { filter: id => isUnitCard(ctx, id) && canAffordPlay(ctx, id, { reduce: 5 }), max: 1, prompt: 'You may banish a unit and play it, reducing its cost by [5]',
+  lookPick(ctx, 5, { check: checks(need.type('Unit'), need.affordable({ reduce: 5 })), max: 1, prompt: 'You may banish a unit and play it, reducing its cost by [5]',
     with: ids => ids.forEach(id => banishThenPlay(ctx, id, { cost: { reduce: 5 } })) });
 })]);
 
@@ -832,7 +833,7 @@ const wildClawEmpower = reflexiveAbility('B7:wildClaw:empower', {
 });
 card('ven-089-166', TXT['ven-089-166'], [spell(ctx => {
   let played: ObjId | undefined;
-  lookPick(ctx, 5, { filter: id => unitOrGear(ctx, id) && canAffordPlay(ctx, id, { reduce: 5 }), max: 1, prompt: 'You may banish a unit or gear and play it, reducing its Energy cost by [5]',
+  lookPick(ctx, 5, { check: checks(need.type('Unit', 'Gear'), need.affordable({ reduce: 5 })), max: 1, prompt: 'You may banish a unit or gear and play it, reducing its Energy cost by [5]',
     with: ids => ids.forEach(id => { if (banishThenPlay(ctx, id, { cost: { reduce: 5 } })) played = id; }) });
   const ref = played ? ctx.playedObj(played) : null;     // CR 354.4: enters when this spell finishes
   if (ref && !ctx.isEmpowered(played!)) ctx.reflexive(wildClawEmpower, { played: ref });
@@ -843,7 +844,7 @@ card('ogn-242-298', TXT['ogn-242-298'], [
     const u = ctx.target(0);
     let m: number | null = null;
     if (u) { const before = ctx.might(u); if (ctx.kill(u).length) m = before; }
-    lookPick(ctx, 5, { filter: id => m !== null && isUnitCard(ctx, id) && cardMight(ctx, id) <= m + 1, max: 1,
+    lookPick(ctx, 5, { check: checks(need.type('Unit'), need.mightAtMost(m === null ? null : m + 1)), max: 1,
       prompt: 'You may banish a unit with Might up to 1 more than the killed unit and play it, ignoring its cost',
       with: ids => ids.forEach(id => banishThenPlay(ctx, id, { cost: 'free' })) });
   }, { targets: [T.unit(F.youControl, { hint: 'neutral', prompt: 'Kill a friendly unit' })], text: '[1][C], [E]: Kill a friendly unit. Look at the top 5 ...' }),
@@ -869,8 +870,9 @@ card('sfd-187-221', TXT['sfd-187-221'], [
 
 card('sfd-188-221', TXT['sfd-188-221'], [spell(ctx => {
   const seen = topCards(ctx, 2, { reveal: true });
-  const cands = seen.filter(id => playable(ctx, id) && canAffordPlay(ctx, id, { reduce: 2 }));
-  const pick = ctx.chooseCards(cands, 0, 1, 'You may banish one and play it, reducing its cost by [2]')[0];
+  const ok = checks(need.type('Unit', 'Gear', 'Spell'), need.affordable({ reduce: 2 }));
+  const cands = seen.filter(id => !ok(ctx, id));
+  const pick = ctx.chooseCards(cands, 0, 1, 'You may banish one and play it, reducing its cost by [2]', ctx.controller, id => ok(ctx, id))[0];
   if (pick) banishThenPlay(ctx, pick, { cost: { reduce: 2 } });
   for (const id of seen) if (id !== pick && zone(ctx, id) === 'mainDeck') ctx.drawCard(id);
 })]);
@@ -1025,8 +1027,12 @@ card('ogn-057-298', TXT['ogn-057-298'], [spell(E.keyword(0, ['Shield 3', 'Tank']
 card('ogn-220-298', TXT['ogn-220-298'], [spell(ctx => {
   ctx.stun([...ctx.targetsOf(0), ...ctx.targetsOf(1)]);
 }, { targets: [
-  T.unit(F.friendly, F.atBattlefield, (c, id) => c.units(u => c.isEnemy(u) && c.loc(u) === c.loc(id)).length > 0, { hint: 'neutral', prompt: 'Stun a friendly unit (at a battlefield with an enemy unit)' }),
-  T.unit(F.enemy, F.atBattlefield, (c, id) => { const f = chosenSoFar(c, 0)[0]; return !f || c.loc(f) === c.loc(id); }, { hint: 'harm', prompt: 'Stun an enemy unit at the same battlefield' }),
+  // Review 2026-11-28 (user: "go with the recommendations"): if one target leaves before resolution, the remaining legal target is
+  // still stunned (the usual rule: affect the remaining legal targets). "At the same battlefield" is checked against the other
+  // target only while it is still at a battlefield. Revises RJ#40's "neither is stunned".
+  T.unit(F.friendly, F.atBattlefield, (c, id) => c.units(u => c.isEnemy(u) && c.loc(u) === c.loc(id)).length > 0 || (!!c.item && !c.item.pending && (c.item.targets?.[1]?.length ?? 0) > 0),
+    { hint: 'neutral', prompt: 'Stun a friendly unit (at a battlefield with an enemy unit)' }),
+  T.unit(F.enemy, F.atBattlefield, (c, id) => { const f = chosenSoFar(c, 0)[0]; return !f || !c.exists(f) || typeof c.loc(f) !== 'number' || c.loc(f) === c.loc(id); }, { hint: 'harm', prompt: 'Stun an enemy unit at the same battlefield' }),
 ] })]);
 
 card('rad-095-167', TXT['rad-095-167'], [

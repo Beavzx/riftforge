@@ -13,5 +13,5 @@ import { plan as sett } from './sett.ts';
 
 for (const p of [azir, vex, evelynn, reksai, kaisa, irelia, kennen, ezreal, sett]) registerPlan(p);
 
-export { planFor, registerPlan, clearPlans, setPlansEnabled, allPlans } from './registry.ts';
+export { planFor, planForLegend, registerPlan, clearPlans, setPlansEnabled, allPlans } from './registry.ts';
 export type * from './types.ts';

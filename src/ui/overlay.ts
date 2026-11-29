@@ -1,6 +1,7 @@
 // In-page dialogs (alert/confirm/prompt don't work in the sandbox), toasts, popovers and card preview.
 import { h, type Child } from './dom';
 import { type CardRec, renderCard, keywordReminder, rulesHtml, typeLine } from './cards';
+import { imageCandidates } from './art';
 
 let modalStack: HTMLElement[] = [];
 
@@ -64,12 +65,15 @@ export function showPreview(card: CardRec | undefined, anchor: Element, extra?: 
   const stateLines = all.filter(l => !mightLines.includes(l));
   const big = renderCard(card, { size: 'xl', showText: true, printed, eager: true });
   big.removeAttribute('data-obj');
-  const hasImg = big.classList.contains('has-img');
+  const hasImg = big.classList.contains('has-img') || imageCandidates(card, printed).length > 0;   // (the atlas may still be loading)
   const stats: string[] = [];
   if (card.energy != null) stats.push(`<i class="ico ico-energy">${card.energy}</i>`);
   if (card.power) stats.push(Array.from({ length: card.power }, () => `<i class="ico ico-pip pip-${card.domains.find(d => d !== 'Colorless') ?? 'Any'}"></i>`).join(''));
   if (card.might != null) stats.push(`<span class="z-might"><i class="ico ico-might"></i>${card.might}</span>`);
-  const text = h('div', { class: ['zoom-text', !hasImg && 'only-extra'] },
+  // user 2026-11-28: "get rid of the tooltips when you hover cards but still show things like why might is gained or lost and
+  // why" — a card with art shows just the big card plus the Might breakdown / state lines; the text panel stays only for cards
+  // with no image (their rules text isn't on the picture)
+  const text = h('div', { class: ['zoom-text', hasImg && 'only-extra', hasImg && 'no-tips'] },
     h('div', { class: 'z-name' }, card.name, card.subtitle ? h('span', { class: 'z-sub' }, card.subtitle) : null),
     h('div', { class: 'z-type' }, h('span', { html: stats.join(' ') }), typeLine(card)),
     card.text ? h('div', { class: 'z-rules', html: rulesHtml(card.text, card) }) : null,
@@ -89,5 +93,8 @@ export function showPreview(card: CardRec | undefined, anchor: Element, extra?: 
   if (x < 6) { x = Math.max(6, Math.min(W - pw - 6, r.left + r.width / 2 - pw / 2)); y = r.top - ph - 12 < 6 ? r.bottom + 12 : r.top - ph - 12; }
   y = Math.max(6, Math.min(H - ph - 6, y));
   prev.style.left = x + 'px'; prev.style.top = y + 'px';
+  // never cut off (Zilorn's battlefield zoom ran off a smaller screen): shrink the whole preview to fit the window
+  const k = Math.min(1, (W - 12) / pw, (H - 12) / ph);
+  if (k < 1) { prev.style.transformOrigin = '0 0'; prev.style.scale = String(k); prev.style.left = Math.max(6, Math.min(W - pw * k - 6, x)) + 'px'; prev.style.top = Math.max(6, Math.min(H - ph * k - 6, y)) + 'px'; }
 }
 export function hidePreview() { prev?.remove(); prev = null; }

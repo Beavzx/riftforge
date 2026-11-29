@@ -106,9 +106,10 @@ test('atlases: plain webp images, every source image in exactly one cell, right 
 test('no zips or asset (/_blob/) urls anywhere in the build', () => {
   const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(d + '/' + e.name) : [d + '/' + e.name]);
   const files = walk('dist');
-  assert.deepEqual(files.filter(f => !/^dist\/(index\.html|app\.js|cards\.json|images-manifest\.json|atlas\/\d+\.webp)$/.test(f)), []);
-  const js = readFileSync('dist/app.js', 'utf8');
-  assert.ok(!js.includes('/_blob/'), 'app.js mentions /_blob/');
+  // BOT-UPGRADE: + ai-worker.js (the search-AI Web Worker, served beside app.js)
+  assert.deepEqual(files.filter(f => !/^dist\/(index\.html|app\.js|ai-worker\.js|cards\.json|images-manifest\.json|atlas\/\d+\.webp)$/.test(f)), []);
+  const js = readFileSync('dist/app.js', 'utf8') + readFileSync('dist/ai-worker.js', 'utf8');
+  assert.ok(!js.includes('/_blob/'), 'app.js / ai-worker.js mention /_blob/');
   assert.ok(!/\.zip\b/.test(js), 'app.js mentions .zip');
   if (hasPack) assert.ok(!readFileSync('dist/images-manifest.json', 'utf8').includes('_blob'));
 });

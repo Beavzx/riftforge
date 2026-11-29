@@ -7325,7 +7325,7 @@ test('RJ#12600 Rift Herald moves onto the opponent\'s battlefield; their hidden 
   for (let i = 0; i < 40 && g.pending && g.pending.kind !== 'mainAction' && g.pending.kind !== 'showdownAction'; i++) {
     const d = g.pending;
     if (!d.inStep) { g = act(g, { type: 'pass', player: d.player }); continue; }
-    if (/reveal a unit/i.test(d.prompt ?? '')) revealed = true;
+    if (/reveal a unit|choose a unit to draw/i.test(d.prompt ?? '')) revealed = true;   // LOOK-FIX prompt: 'Choose a unit to draw'
     g = ans(g, d.options!.some(o => o.id === rh) ? [rh] : d.kind === 'optional' ? 'no' : d.options![0].id);
   }
   assert.equal(zone(g, rh), 'trash');

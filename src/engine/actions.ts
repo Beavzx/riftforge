@@ -253,7 +253,7 @@ export function recycle(g: GameState, ids: ObjId[]): ObjId[] {
     shuffle(g, tail);
     deck.push(...tail);
   }
-  if (out.length) emit(g, { type: 'recycle', objs: out });
+  if (out.length) { noteRecycledFn(g, out); emit(g, { type: 'recycle', objs: out }); }
   return out;
 }
 
@@ -552,6 +552,12 @@ export function addResources(g: GameState, p: PlayerId, energy0: number, power0:
       pool.power[k] = (pool.power[k] ?? 0) + 1;
     }
   }
+  // make non-rune Adds visible (e.g. Undertitan "As I'm revealed, [Add] [2]") — rune taps stay silent (noise)
+  const so = source ? g.objects[source] : undefined;
+  if (so && so.zone !== 'runePool' && !g.players[p].runesInPlay.includes(source!) && (energy || power.length)) {
+    const what = [energy ? `[${energy}]` : '', ...power.map(d => d === 'any' ? '[A]' : `[${d}]`)].filter(Boolean).join(' ');
+    log(g, p, `${cardName(g, source!)}: ${g.players[p].name} adds ${what}${only ? ` (${({ unitOrGear: 'units or gear', unit: 'units', gear: 'gear', spell: 'spells' } as Record<string, string>)[only] ?? only} only, floating)` : ' (floating)'}`);
+  }
   emit(g, { type: 'add', player: p, energy, power, source: source ?? null });
 }
 
@@ -761,6 +767,7 @@ function createTokenRaw(g: GameState, p: PlayerId, nameOrId: string, loc: Loc, o
 import { newObject as newObjectFn } from './state.ts';
 import { getScript as getScriptFn } from '../cards/registry.ts';
 import { makeCtx as makeCtxFn } from './context.ts';
+import { startLook as startLookFn, noteRecycled as noteRecycledFn, logPrivate as logPrivateFn } from './looks.ts';
 import { askYesNo as chooseYes } from './ask.ts';
 import { tokenEntersReady } from './play.ts';
 import { playGrants as playGrantsFn } from './chars.ts';
@@ -793,6 +800,8 @@ export function lookDeck(g: GameState, actor: PlayerId, owner: PlayerId, n: numb
   else { const k = Number(ev.n); ids = deck.slice(0, k < 0 ? deck.length : Math.max(0, k)); }
   if (!ids.length) return [];
   if (o.reveal) reveal(g, ids);
+  // LOOK-FIX: the look stays open (the looker sees these cards; decisions among them show all of them) until the effect ends
+  startLookFn(g, actor, owner, ids, !!o.reveal, o.source ?? null);
   emit(g, { type: o.reveal ? 'revealedFromDeck' : 'lookedAt', player: actor, owner, objs: ids, source: o.source ?? null });
   for (const id of ids) {
     const ob = g.objects[id];
@@ -820,7 +829,9 @@ export function drawCard(g: GameState, p: PlayerId, id: ObjId): boolean {
   moveToZone(g, id, 'hand');
   g.ex.counts[`draws:${p}`] = (g.ex.counts[`draws:${p}`] ?? 0) + 1;
   emit(g, { type: 'draw', player: p, obj: id, ordinal: g.ex.counts[`draws:${p}`] });
-  log(g, p, `${g.players[p].name} draws ${cardName(g, id)}`, [id]);
+  // LOOK-FIX: a card only its drawer saw (looked at, not revealed) is named only to them
+  if (o.owner === p && !g.ex.revealed.includes(id) && (g.ex.looks ?? []).some(L => !L.reveal && L.objs.includes(id))) logPrivateFn(g, p, p, `${g.players[p].name} draws a card`, `You draw ${cardName(g, id)}`, [id]);
+  else log(g, p, `${g.players[p].name} draws ${cardName(g, id)}`, [id]);
   return true;
 }
 

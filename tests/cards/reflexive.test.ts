@@ -237,7 +237,7 @@ test('Hwei: each type branch is a reflexive item; the Gear branch\'s runes are c
   const rs = [...g.players[0].runesInPlay];
   for (const r of rs) g.objects[r].exhausted = true;
   g = act(g, { type: 'move', player: 0, units: [h], to: 0 });
-  g = toWindow(g, /Hwei: the discarded card's type branch/, o(gear), rs);
+  g = toWindow(g, /Hwei: the discarded card's type branch/, o(gear));   // runes: auto (user 2026-11-28)
   assert.equal(zoneOf(g, gear), 'trash');
   assert.ok(rs.every(r => g.objects[r].exhausted), 'chosen, not readied yet');
   g = run(g);

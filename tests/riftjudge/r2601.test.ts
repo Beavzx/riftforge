@@ -3065,7 +3065,7 @@ test('RJ#2998 Cleave played on a unit already attacking: Assault 3 applies at on
   assert.equal(mightOf(g, atk[0]), 5);
 });
 
-test('RJ#3003 / RJ#3021 (AMBIGUOUS, house = RJ#3021) Facebreaker after one target moves away (Flash): the spell does nothing — both must still be at the same battlefield', () => {
+test('RJ#3003 / RJ#3021 (AMBIGUOUS; revised 2026-11-28 = RJ#3003, the review recommendation) Facebreaker after one target moves away (Flash): the remaining friendly target is still stunned', () => {
   let g = S0();
   fundAll(g, P0); fundAll(g, P1);
   const mine = put(g, P0, 'V(2)', BF_A); control(g, BF_A, P0);
@@ -3076,7 +3076,7 @@ test('RJ#3003 / RJ#3021 (AMBIGUOUS, house = RJ#3021) Facebreaker after one targe
   g = play(g, P1, hand(g, P1, 'Flash'), { targets: [[e]] });
   g = drive(g);
   assert.equal(zone(g, e), 'base');
-  assert.equal(!!g.objects[mine].stunned, false, 'friendly target no longer "at the same battlefield" as an enemy target: not stunned');
+  assert.equal(!!g.objects[mine].stunned, true, 'the remaining legal target is stunned');
   assert.equal(!!g.objects[e].stunned, false);
 });
 

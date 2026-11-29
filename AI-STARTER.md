@@ -28,7 +28,9 @@ python3 examples/random_agent.py           # plays bot-vs-random through the bri
 Facts that matter for AI work:
 - **Deterministic:** the same seed and the same action sequence always give the same game, so replays are free.
 - **Hidden information is real:** train and act on `getView`, never on the raw state. Search agents determinise
-  hidden zones from public information (see `src/ai/determinize.ts`).
+  hidden zones from public information (see `src/ai/determinize.ts`). To search from a view, rebuild a runnable state
+  with `stateFromView(view, { decks, cards }, rng)` (`src/ai/view.ts`), or use `ViewAI` (`src/ai/view-ai.ts`), the
+  view-only SearchAI the site's "Normal" bot runs (proof: `tests/ai/fairness.test.ts`).
 - **Speed:** about 1.3–1.8 ms per `applyAction` and about 3 ms per `getView` pair on one core. A full bot-vs-bot game
   is about 1–3 s. Search depth is the bottleneck, not rules.
 - **Action space:** variable and structured (play a card with a destination, targets, modes and payment; move units;
@@ -42,8 +44,10 @@ Facts that matter for AI work:
 
 - `src/ai/`: a working search AI (turn-level planner, determinised lookahead, hand-tuned evaluation in `eval.ts`)
   plus per-legend deck plans in `src/ai/plans/` (Azir, Kai'Sa, Rek'Sai, Sett, Vex, Evelynn, Irelia, Kennen, Ezreal).
-  It beats the older search AI about 70% of the time and the rules bot about 80%. It's a decent baseline and
-  sparring partner, not a strong player. `src/ai/legacy/` is the older version.
+  It beats the older search AI about 70% of the time and the rules bot about 80% (85% playing from views only, 40
+  games). It's a decent baseline and sparring partner, not a strong player. `src/ai/legacy/` is the older version.
+  On the site it is the "Normal" bot, run in a Web Worker (`src/ai/host.ts` protocol, `src/ai/worker-entry.ts`).
+  `SearchAI.chooseSteps` / `planTurnSteps` are generator versions of the search (time slicing, `budget.deadline`).
 - `docs/ai-plans.md`, `docs/ai-pilots/*.md`: the plan interface, and written game plans per legend with sources.
 - `data/meta-decks/*.json`: the top 20 lists from the Demacia League Bologna post-ban tournament.
 - `tools/sim-lib.ts`, `tools/ai-bench.ts`, `tools/meta-sim.ts`: game runners with invariant checks, seat

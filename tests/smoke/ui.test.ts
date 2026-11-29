@@ -87,6 +87,12 @@ test('online: host and guest play a full game over a lossy fake room', { timeout
   const gv = await guest.evaluate(() => (globalThis as any).__riftforge.board.view.state.winner);
   console.log('online host', JSON.stringify(hs.byKind), hs.fallbacks, 'guest', JSON.stringify(gs.byKind), gs.fallbacks, gs.errors.slice(0, 3));
   assert.notEqual(hv, null); assert.equal(hv, gv, 'both sides agree on the winner');
+  // NET-FIX: the fake room enforces 4 KiB per emit and the 40/s budget
+  for (const p of [host, guest]) {
+    const st = await p.evaluate(() => (window as any).__rfStats);
+    console.log('online room stats', JSON.stringify(st));
+    assert.equal(st.rejected, 0, 'no emit over 4 KiB'); assert.equal(st.budgetDropped, 0, 'never over the room budget');
+  }
   assert.deepEqual(errors, []);
   await ctx.close();
 });

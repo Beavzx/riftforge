@@ -350,6 +350,7 @@ export function resolveTop(g: GameState): void {
     }
   }
   g.ex.revealed = [];
+  if (g.ex.looks) endLooksFn(g);      // LOOK-FIX: the looks of this resolution end with it (engine/looks.ts)
   g.priority = null;
   g.ex.passes = [];
   g.ex.dirty = true;
@@ -403,3 +404,4 @@ export function rechooseTargets(g: GameState, item: ChainItem, chooser: PlayerId
   item.targets = acc;
   item.targetEpochs = item.targets.map(grp => grp.map(t => g.objects[t]?.epoch ?? 0));
 }
+import { endLooks as endLooksFn } from './looks.ts';

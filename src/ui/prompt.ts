@@ -2,8 +2,9 @@
 import type { Action, Decision, DecisionOption, Domain, ObjId, PaymentPlan } from '../engine/types';
 import { h } from './dom';
 import { renderCard, cardBack, DOMAIN_COLORS } from './cards';
-import { isMine } from './legal';
+import { isMine, pickBounds, pickCounter, pickConfirmLabel, pickOrdered } from './legal';
 import type { Board } from './board';
+import { renderSeen, seenHint, seenOf } from './seen';
 
 export interface PromptUi {
   sel: string[]; showList: boolean; payEx: Set<ObjId>; payRc: Set<ObjId>; dmg: Record<ObjId, number>; x: number | null; collapsed: boolean;
@@ -58,6 +59,8 @@ export function renderPrompt(b: Board): HTMLElement | null {
   const s = v.state;
   if (!isMine(v)) {
     if (d.kind === 'mainAction' || s.winner !== null) return null;
+    // AUTO-PASS: the session passes this window for you (nothing but resource-only Adds is legal)
+    if (v.autoPass) return h('div', { class: 'prompt waiting min', role: 'status', 'data-testid': 'prompt-autopass' }, h('div', { class: 'p-title' }, h('span', { class: 'p-kind' }, 'Passing'), 'No legal plays'));
     return h('div', { class: 'prompt waiting min', role: 'status', 'data-testid': 'prompt-waiting' },
       h('div', { class: 'p-title' }, h('span', { class: 'p-kind' }, 'Waiting'), `${s.players[d.player]?.name ?? 'Opponent'}: ${KIND_LABEL[d.kind] ?? d.kind}`));
   }
@@ -70,24 +73,33 @@ export function renderPrompt(b: Board): HTMLElement | null {
     if (cancelBtn) actions = [cancelBtn, ...actions];
     const top = min || d.kind === 'payment' || d.kind === 'assignDamage';
     const el = h('div', { class: ['prompt', min && 'min', top && 'top'], role: 'dialog', 'aria-label': d.prompt, 'data-testid': 'prompt', dataset: { kind: d.kind } },
-      h('div', { class: 'p-title' }, h('span', { class: 'p-kind' }, KIND_LABEL[d.kind] ?? d.kind), h('span', null, d.prompt),
+      h('div', { class: 'p-title' }, h('span', { class: 'p-kind' }, KIND_LABEL[d.kind] ?? d.kind), h('span', null, d.kind === 'orderTriggers' ? 'Choose the order your triggered abilities resolve — 1 happens first' : d.prompt),
         h('button', { class: 'btn small ghost p-collapse', onClick: () => { ui.collapsed = !ui.collapsed; b.render(); }, 'aria-label': ui.collapsed ? 'Show prompt' : 'Hide prompt' }, ui.collapsed ? 'Show' : 'Hide')),
       ui.collapsed ? null : h('div', { class: 'p-body' }, body, h('div', { class: 'p-actions' }, actions)));
-    if (d.source) { const src = s.objects[d.source]; const c = b.card(src); if (c && !ui.collapsed) el.querySelector('.p-title')!.appendChild(h('span', { class: 'pill' }, c.name)); }
+    if (d.source) { const src = s.objects[d.source]; const c = b.card(src); if (c && !ui.collapsed) el.querySelector('.p-title')!.appendChild(h('span', { class: 'pill p-src' }, c.name)); }
     return el;
   };
-  const btn = (label: string, onClick: () => void, opts: { primary?: boolean; disabled?: boolean; testid?: string } = {}) =>
-    h('button', { class: ['btn', opts.primary && 'primary'], disabled: opts.disabled || false, onClick, 'data-testid': opts.testid }, label);
+  const btn = (label: string, onClick: () => void, opts: { primary?: boolean; disabled?: boolean; testid?: string; title?: string } = {}) =>
+    // UI-FEEDBACK: the primary button of a prompt is its default (Enter presses it when nothing focused claims Enter)
+    h('button', { class: ['btn', opts.primary && 'primary'], disabled: opts.disabled || false, onClick, 'data-testid': opts.testid, 'data-default': opts.primary ? '1' : undefined, title: opts.title }, label);
   const opts = d.options ?? [];
-  const min = d.min ?? (d.kind === 'mulligan' ? 0 : 1), max = d.max ?? (d.kind === 'mulligan' ? 2 : 1);
+  const { min, max } = pickBounds(d);
   const count = ui.sel.length;
   const okCount = count >= min && count <= max;
+  const ordered = pickOrdered(d);
+  // UI-FEEDBACK: live selection counter + the reason the confirm button is disabled
+  const counter = () => h('div', { class: ['p-count', okCount && count > 0 && 'ok'], 'data-testid': 'sel-count', 'aria-live': 'polite' },
+    h('span', { class: 'p-count-n' }, pickCounter(count, min, max)),
+    !okCount ? h('span', { class: 'p-why' }, count < min ? `choose ${min - count} more` : `too many: deselect ${count - max}`) : null);
+  const why = !okCount ? (count < min ? `Choose ${min - count} more first` : `Deselect ${count - max} first`) : undefined;
+  const selBadge = (optId: string) => { const n = ui.sel.indexOf(optId); return n < 0 ? null : h('span', { class: 'sel-badge', 'aria-hidden': 'true' }, ordered ? String(n + 1) : '\u2713'); };
 
   const optCard = (o: DecisionOption) => {
     const id = o.objIds?.[0]; const ob = id ? s.objects[id] : undefined; const c = b.card(ob);
     const sel = ui.sel.includes(o.id);
     const el = c ? renderCard(c, { size: 'sm', obj: ob, classes: [sel ? 'selected' : 'targetable'] }) : ob ? cardBack(ob.id, 'sm', [sel ? 'selected' : 'targetable']) : h('div', { class: 'btn' }, o.label);
     el.removeAttribute('data-obj'); // avoid FLIP confusion with the board copy
+    el.classList.add('opt'); el.dataset.opt = o.id; const bd = selBadge(o.id); if (bd) el.appendChild(bd); // data-opt: UI-FEEDBACK contract (PLAYTESTER)
     el.setAttribute('role', 'checkbox'); el.setAttribute('aria-checked', String(sel)); el.tabIndex = 0;
     el.title = o.label;
     el.addEventListener('click', () => b.onTarget(o.id));
@@ -95,33 +107,46 @@ export function renderPrompt(b: Board): HTMLElement | null {
     return el;
   };
   const optButtons = (multi: boolean) => h('div', { class: 'p-opts' }, opts.map(o => h('button', {
-    class: ['btn', ui.sel.includes(o.id) && 'sel'], 'aria-pressed': multi ? String(ui.sel.includes(o.id)) : undefined, 'data-testid': 'opt-' + o.id,
+    class: ['btn', 'opt-btn', ui.sel.includes(o.id) && 'sel'], 'aria-pressed': multi ? String(ui.sel.includes(o.id)) : undefined, 'data-testid': 'opt-' + o.id, dataset: { opt: o.id },
     onClick: () => { if (!multi) b.submitChoose([o.id]); else { ui.toggle(o.id, d); b.render(); } },
-  }, o.label)));
+  }, multi && ui.sel.includes(o.id) ? h('span', { class: 'sel-tick', 'aria-hidden': 'true' }, ordered ? String(ui.sel.indexOf(o.id) + 1) : '\u2713') : null, o.label)));
   const hasObjOpts = opts.some(o => o.objIds?.length);
-  const confirmBtn = (label = 'Confirm') => btn(label, () => b.submitChoose(ui.sel), { primary: true, disabled: !okCount, testid: 'confirm' });
+  const confirmBtn = (label = 'Confirm') => btn(label, () => b.submitChoose(ui.sel, undefined, ordered), { primary: true, disabled: !okCount, testid: 'confirm', title: why });
+  /** UI-FEEDBACK: one confirm button for picks — "Choose none" while nothing is picked (min 0), else the prompt's verb
+   *  ("Ready 2 runes"); disabled with the reason until the minimum is met. */
+  const pickConfirm = () => count === 0 && min === 0
+    ? btn('Choose none', () => b.submitChoose([]), { primary: true, testid: 'confirm-none' })
+    : btn(pickConfirmLabel(d.prompt, count), () => b.submitChoose(ui.sel, undefined, ordered), { primary: true, disabled: !okCount, testid: 'confirm', title: why });
 
   switch (d.kind) {
     case 'mulligan': {
       return panel([
         h('div', { class: 'hint' }, `Select up to ${max} card${max === 1 ? '' : 's'} to recycle (to the bottom of your deck), then draw replacements. Click cards here or in your hand.`),
-        h('div', { class: 'p-cards' }, opts.map(optCard)),
+        h('div', { class: 'p-cards big' }, opts.map(optCard)),
+        counter(),
       ], [btn(count ? `Recycle ${count} & draw` : 'Keep hand', () => b.submitChoose(ui.sel), { primary: true, disabled: !okCount, testid: 'confirm' })]);
     }
     case 'chooseTargets': case 'chooseCards': case 'chooseUnitsToMove': {
       const BOARD = new Set(['base', 'battlefield', 'facedown', 'runePool', 'legendZone', 'championZone', 'hand']);
       const onBoard = hasObjOpts && opts.every(o => (o.objIds ?? []).every(id => BOARD.has(s.objects[id]?.zone) && (s.objects[id]?.zone !== 'hand' || s.objects[id]?.owner === v.you)));
       const showList = hasObjOpts && (!onBoard || ui.showList);
-      const hint = onBoard ? 'Click a highlighted card on the board.' : d.kind === 'chooseUnitsToMove' ? 'Choose the units.' : 'Choose from these cards.';
+      const multi = max > 1 || min === 0;
+      // LOOK-FIX: a choice among looked-at / revealed cards lists every one of them, the others dimmed (ui/seen.ts)
+      const seen = d.kind === 'chooseCards' ? seenOf(d) : null;
+      if (seen) return panel([h('div', { class: 'hint' }, seenHint(seen, multi)), renderSeen(b, d, seen, optCard), multi ? counter() : null], [multi ? pickConfirm() : null]);
+      const types = new Set(opts.map(o => { const ob = s.objects[o.objIds?.[0] ?? '']; return ob?.zone === 'runePool' ? 'rune' : b.card(ob)?.type; }));
+      const what = types.size === 1 && types.has('rune') ? 'rune' : d.kind === 'chooseUnitsToMove' || [...types].every(t => t === 'Unit' || t === 'Token') ? 'unit' : types.size === 1 && types.has('Gear') ? 'gear' : 'card';
+      const hint = onBoard ? (multi ? `Click the glowing ${what === 'gear' ? 'gear' : what + 's'} on the board to select them (click again to deselect).` : `Click a glowing ${what} on the board.`)
+        : d.kind === 'chooseUnitsToMove' ? 'Choose the units.' : multi ? 'Click cards to select them (click again to deselect).' : 'Choose from these cards.';
       return panel([
-        h('div', { class: 'hint' }, `${hint} ${max > 1 ? `(${min}–${max}, ${count} chosen)` : ''}`),
-        showList ? h('div', { class: 'p-cards' }, opts.map(optCard)) : hasObjOpts ? null : optButtons(max > 1),
+        h('div', { class: 'hint' }, hint),
+        showList ? h('div', { class: 'p-cards' }, opts.map(optCard)) : hasObjOpts ? null : optButtons(multi),
+        multi ? counter() : null,
       ], [onBoard ? btn(ui.showList ? 'Hide list' : 'Show list', () => { ui.showList = !ui.showList; b.render(); }) : null,
-        min === 0 ? btn(max > 1 && count ? 'Confirm' : 'Choose none', () => b.submitChoose(ui.sel), { disabled: !okCount, testid: 'confirm-none' }) : null,
-        (max > 1 && count) || !hasObjOpts ? confirmBtn() : null], onBoard && !ui.showList);
+        multi || !hasObjOpts ? pickConfirm() : null], onBoard && !ui.showList);
     }
     case 'chooseMode': {
-      return panel([max > 1 ? h('div', { class: 'hint' }, `Choose ${min === max ? min : `${min}–${max}`}.`) : null, optButtons(max > 1)],
+      return panel([max > 1 ? h('div', { class: 'hint' }, `Choose ${min === max ? min : `${min}–${max}`}.`) : null, optButtons(max > 1), max > 1 ? counter() : null],
         max > 1 ? [confirmBtn()] : []);
     }
     case 'chooseBattlefield': case 'chooseDestination': case 'chooseShowdown': {
@@ -129,8 +154,8 @@ export function renderPrompt(b: Board): HTMLElement | null {
       const cardFor = (o: DecisionOption) => b.card(s.objects[o.objIds?.[0] ?? '']) ?? b.db.byName.get(o.label.toLowerCase())?.[0];
       const visible = opts.length > 0 && opts.every(o => !!cardFor(o));
       const onBoard = opts.every(o => o.objIds?.some(id => s.battlefields.some(bf => bf.objId === id)));
-      if (visible && !onBoard) return panel([h('div', { class: 'hint' }, 'Choose:'), h('div', { class: 'p-cards' }, opts.map(o => { const c = cardFor(o); const el = c ? renderCard(c, { size: 'md', showText: true, classes: [ui.sel.includes(o.id) ? 'selected' : 'targetable'] }) : h('button', { class: 'btn' }, o.label); el.tabIndex = 0; el.setAttribute('role', 'button'); el.title = o.label; el.dataset.testid = 'opt-' + o.id; el.addEventListener('click', () => b.onTarget(o.id)); return el; }))], max > 1 ? [confirmBtn()] : []);
-      return panel([h('div', { class: 'hint' }, 'Click a highlighted battlefield/zone, or choose:'), optButtons(max > 1)], max > 1 ? [confirmBtn()] : []);
+      if (visible && !onBoard) return panel([h('div', { class: 'hint' }, 'Choose:'), h('div', { class: ['p-cards', 'big', opts.some(o => cardFor(o)?.type === 'Battlefield') && 'pick-bf'] }, opts.map(o => { const c = cardFor(o); const el = c ? renderCard(c, { size: 'md', showText: true, classes: [ui.sel.includes(o.id) ? 'selected' : 'targetable'] }) : h('button', { class: 'btn' }, o.label); el.tabIndex = 0; el.setAttribute('role', 'button'); el.setAttribute('aria-label', o.label); el.dataset.testid = 'opt-' + o.id; el.classList.add('opt'); const bd = selBadge(o.id); if (bd) el.appendChild(bd); el.addEventListener('click', () => b.onTarget(o.id)); return el; })), max > 1 ? counter() : null], max > 1 ? [confirmBtn()] : []);
+      return panel([h('div', { class: 'hint' }, 'Click a glowing battlefield/zone, or choose:'), optButtons(max > 1), max > 1 ? counter() : null], max > 1 ? [confirmBtn()] : []);
     }
     case 'optional': {
       const yes = opts.find(o => /^(yes|accept|do|true|y)$/i.test(o.id)) ?? opts[0];
@@ -161,7 +186,7 @@ export function renderPrompt(b: Board): HTMLElement | null {
     case 'orderTriggers': {
       const all = ui.sel.length === opts.length;
       return panel([
-        h('div', { class: 'hint' }, 'Click the triggers in the order to put them on the chain (the last one you put on resolves first).'),
+        h('div', { class: 'hint' }, 'Click the triggers in the order you want them to happen: 1 resolves first, then 2, and so on.'),
         h('div', { class: 'col' }, opts.map(o => {
           const n = ui.sel.indexOf(o.id);
           const c = o.objIds?.[0] ? b.card(s.objects[o.objIds[0]]) : undefined;
@@ -169,7 +194,8 @@ export function renderPrompt(b: Board): HTMLElement | null {
             n >= 0 ? h('span', { class: 'order-n' }, String(n + 1)) : h('span', { class: 'order-n', style: { background: 'var(--line)' } }, '·'),
             c ? h('b', null, c.name + ': ') : null, o.label);
         })),
-      ], [btn('Reset', () => { ui.sel = []; b.render(); }), btn('Confirm order', () => b.submitChoose(ui.sel, undefined, true), { primary: true, disabled: !all, testid: 'confirm' })]);
+        h('div', { class: ['p-count', all && 'ok'], 'data-testid': 'sel-count', 'aria-live': 'polite' }, `Ordered ${ui.sel.length} / ${opts.length}`),
+      ], [btn('Reset', () => { ui.sel = []; b.render(); }), btn('Confirm order', () => b.submitChoose([...ui.sel].reverse(), undefined, true), { primary: true, disabled: !all, testid: 'confirm', title: all ? undefined : 'Click every trigger to set the order' })]);
     }
     case 'assignDamage': {
       // data.targets: ObjId[] or engine AssignTarget[] ({obj, lethal, groups}); data.total|amount; data.suggested
@@ -208,7 +234,7 @@ export function renderPrompt(b: Board): HTMLElement | null {
     }
     default: {
       // Generic fallback: options as buttons, else every legal action as a button. Never stalls.
-      if (opts.length) return panel([optButtons(max > 1)], max > 1 ? [confirmBtn()] : []);
+      if (opts.length) return panel([optButtons(max > 1), max > 1 ? counter() : null], max > 1 ? [confirmBtn()] : []);
       const acts: Action[] = v.legal.filter(a => a.type !== 'concede');
       return panel([h('div', { class: 'p-opts' }, acts.map(a => btn(b.describe(a), () => b.act(a))))], []);
     }

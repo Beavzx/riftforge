@@ -33,7 +33,7 @@ export interface PlannerOpts {
   branchOptional: boolean; // try both answers of an optional cost / the 2 best single targets asked right after a move
 }
 
-const DEBUG = !!process.env.AI_DEBUG;
+const DEBUG = typeof process !== 'undefined' && !!process.env?.AI_DEBUG;   // (browser bundles: no process)
 
 export const PLANNER_DEFAULTS: PlannerOpts = {
   beam: 4, depth: 6, k0: 7, k: 5, settleCap: 40, oppResponds: false, meResponds: true, combos: true,
@@ -43,6 +43,14 @@ export const PLANNER_DEFAULTS: PlannerOpts = {
 interface PNode { g: GameState; steps: PlanStep[]; adj: number; score: number; depth: number; first: string; combos: string[]; label: string; moves: Action[] }
 
 export function planTurn(det: GameState, p: PlayerId, plan: DeckPlan | null, w: EvalWeights, budget: Budget, o: PlannerOpts, redet?: () => GameState): TurnPlan {
+  const it = planTurnSteps(det, p, plan, w, budget, o, redet);
+  for (;;) { const r = it.next(); if (r.done) return r.value; }
+}
+
+/** BOT-UPGRADE: planTurn as a generator that yields after every expansion, so a caller can time-slice it (main-thread
+ *  fallback) or stop it at a deadline (`budget.deadline`, performance.now() ms: the search ends as if the node budget
+ *  ran out and returns the best line found so far). */
+export function* planTurnSteps(det: GameState, p: PlayerId, plan: DeckPlan | null, w: EvalWeights, budget: Budget, o: PlannerOpts, redet?: () => GameState): Generator<void, TurnPlan> {
   const sigOf = (g: GameState) => stateSig(g, p);
   const evalNode = (g: GameState, ctx?: PlanCtx) => evaluate(g, p, w, { plan, ctx });
   const pw = plan?.priorWeight ?? o.priorWeight;
@@ -154,9 +162,11 @@ export function planTurn(det: GameState, p: PlayerId, plan: DeckPlan | null, w: 
 
   // keep a reserve for re-scoring draw/reveal lines in a second determinization
   const reserve = redet && o.resample ? Math.min(30, Math.floor(budget.nodes / 4)) : 0;
-  const spend = { nodes: budget.nodes - reserve };
+  const spend: Budget = { nodes: budget.nodes - reserve };
   const outer = budget;
   budget = spend;
+  // past the deadline: spend nothing more on the beam (the reserve still re-scores draw lines; settles are bounded)
+  const tick = () => { if (outer.deadline !== undefined && performance.now() > outer.deadline) spend.nodes = Math.min(spend.nodes, 0); };
   for (let depth = 0; depth < o.depth && frontier.length && budget.nodes > 0; depth++) {
     const children: PNode[] = [];
     for (const n of frontier) {
@@ -172,24 +182,28 @@ export function planTurn(det: GameState, p: PlayerId, plan: DeckPlan | null, w: 
       if (DEBUG && depth === 0) console.log(`[root] ${cands.length} cands, top: ${top.map(c => describe(n.g, c.a) + '=' + c.prior.toFixed(0)).join(', ')}`);
       // combo lines first (they are the deck's intended sequences)
       if (o.combos && plan?.combos?.length && ctx) {
-        plan.combos.forEach((line, ci) => {
-          if (budget.nodes <= 0 || n.combos.includes(line.name)) return;
+        for (let ci = 0; ci < plan.combos.length; ci++) {
+          const line = plan.combos[ci];
+          if (budget.nodes <= 0 || n.combos.includes(line.name)) continue;
           let ok = true;
           try { ok = !line.when || line.when(ctx); } catch { ok = false; }
-          if (!ok) return;
+          if (!ok) continue;
           const ch = expandCombo(n, ci, ctx);
           expanded++;
-          if (!ch) return;
+          yield; tick();
+          if (!ch) continue;
           const key = sigOf(ch.g);
-          if ((seen.get(key) ?? -Infinity) >= ch.score) return;
+          if ((seen.get(key) ?? -Infinity) >= ch.score) continue;
           seen.set(key, ch.score);
           consider(ch); children.push(ch);
-        });
+        }
       }
       for (const c of top) {
         if (budget.nodes <= 0) break;
         expanded++;
-        for (const ch of expandAction(n, c, ctx)) {
+        const kids = expandAction(n, c, ctx);
+        yield; tick();
+        for (const ch of kids) {
           const key = sigOf(ch.g);
           if ((seen.get(key) ?? -Infinity) >= ch.score) continue;
           seen.set(key, ch.score);

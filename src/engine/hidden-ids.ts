@@ -26,6 +26,7 @@
 // hidden objects after the visible ones, also in alias order (no creation order).
 import type { GameEvent, GameObject, GameState, ObjId, PlayerId } from './types.ts';
 import { ruleApplies } from './rules.ts';
+import { lookedAtBy } from './looks.ts';
 
 // ---------------------------------------------------------------- SHA-256 (pure, sync; small inputs)
 
@@ -103,6 +104,9 @@ export function hiddenIdsFor(g: GameState, viewer: PlayerId): Set<ObjId> {
     for (const o of g.pending.options ?? []) for (const id of o.objIds ?? []) revealed.add(id);
     if (g.pending.source) revealed.add(g.pending.source);
   }
+  // LOOK-FIX: the cards a player is looking at (an open look of theirs, card unchanged) are visible to them — and only to
+  // them (reveals are public through g.ex.revealed). When the look ends they are hidden again and their zone re-aliased.
+  for (const id of lookedAtBy(g, viewer)) revealed.add(id);
   const over = g.winner !== null || g.phase === 'gameOver';
   const out = new Set<ObjId>();
   for (const id in g.objects) {
@@ -238,7 +242,7 @@ export function aliasView(state: GameState, s: GameState, viewer: PlayerId, hidd
     A.set(id, 'h' + sha256hex(`${key}|${viewer}|${id}|${o.epoch ?? 0}|${zk}|${counters[zk]?.[0] ?? 0}`).slice(0, 14));
   }
   // engine-internal secrets and bookkeeping never leave the host
-  delete s.ex.viewKey; delete s.ex.hid;
+  delete s.ex.viewKey; delete s.ex.hid; delete s.ex.looks; delete s.ex.lookSeq;
   s.ex.memo = {};
   s.ex.lastEvents = [];
   s.seed = 0;

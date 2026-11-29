@@ -186,25 +186,56 @@ export function revealUntil(ctx: Ctx, pred: (id: ObjId) => boolean, o: TopOpts =
   return { revealed: r.revealed, hit: r.hit && r.revealed.includes(r.hit) ? r.hit : null };
 }
 
+// LOOK-FIX: why a looked-at / revealed card can't be chosen (shown on the dimmed card in the chooser). A Check returns
+// undefined when the card qualifies, else the reason.
+export type Check = (ctx: Ctx, id: ObjId) => string | undefined;
+const TYPE_WORD: Record<string, string> = { Unit: 'unit', Gear: 'gear', Spell: 'spell', Rune: 'rune', Battlefield: 'battlefield', Legend: 'legend', Token: 'token' };
+const typeWords = (ts: string[]) => ts.map(t => TYPE_WORD[t] ?? t.toLowerCase()).join(' or ');
+export const need = {
+  /** one of these card types */
+  type: (...types: string[]): Check => (ctx, id) => {
+    if (types.includes('Gear') && isGearAny(ctx, id)) return undefined;
+    const t = ctx.type(id);
+    return types.includes(t) ? undefined : `${t === 'Unit' ? 'A unit' : t === 'Gear' ? 'A gear' : `A ${TYPE_WORD[t] ?? t.toLowerCase()}`}, not a ${typeWords(types)}`;
+  },
+  energyAtMost: (n: number): Check => (ctx, id) => (ctx.energyCost(id) <= n ? undefined : `Energy cost ${ctx.energyCost(id)} > ${n}`),
+  energyAtLeast: (n: number): Check => (ctx, id) => (ctx.energyCost(id) >= n ? undefined : `Energy cost ${ctx.energyCost(id)} < ${n}`),
+  powerAtMost: (n: number): Check => (ctx, id) => (ctx.powerCost(id) <= n ? undefined : `Power cost ${ctx.powerCost(id)} > ${n}`),
+  mightAtMost: (n: number | null): Check => (ctx, id) => (n !== null && cardMight(ctx, id) <= n ? undefined : n === null ? 'No unit was killed' : `Might ${cardMight(ctx, id)} > ${n}`),
+  /** the play this effect makes must be affordable */
+  affordable: (mode: CostMode): Check => (ctx, id) => (canAffordPlay(ctx, id, mode) ? undefined : 'You can\u2019t pay to play it'),
+  /** any other test, with its reason */
+  test: (f: (ctx: Ctx, id: ObjId) => boolean, reason: string): Check => (ctx, id) => (f(ctx, id) ? undefined : reason),
+};
+/** All checks must pass; the first failing one gives the reason. */
+export const checks = (...cs: Check[]): Check => (ctx, id) => { for (const c of cs) { const r = c(ctx, id); if (r) return r; } return undefined; };
+
 /**
  * Look at / reveal the top N, optionally pick up to `max` matching cards and do something with them, then put the
  * rest at the bottom (recycle, default), in the trash, or leave them on top.
+ * LOOK-FIX: the chooser shows every looked-at card (engine/looks.ts data.seen); `check` (or `filter` + `why`) gives the
+ * reason a card can't be chosen. With nothing qualifying no decision is asked; the look's summary says so.
  */
 export function lookPick(ctx: Ctx, n: number, o: TopOpts & {
   filter?: (id: ObjId) => boolean; min?: number; max?: number; prompt: string;
+  /** a filter that says why a card fails it (instead of `filter`) */
+  check?: Check;
+  why?: (id: ObjId) => string | undefined;
   with: (ids: ObjId[]) => void; rest?: 'recycle' | 'trash' | 'top';
   /** reveal the picked card(s) ("You may reveal a unit from among them and draw it") */
   revealPicked?: boolean;
 }): { seen: ObjId[]; picked: ObjId[] } {
+  const filter = o.check ? (id: ObjId) => !o.check!(ctx, id) : o.filter;
+  const why = o.check ? (id: ObjId) => o.check!(ctx, id) : o.why;
   let seen = topCards(ctx, n, o);
-  let cands = seen.filter(id => !o.filter || o.filter(id));
+  let cands = seen.filter(id => !filter || filter(id));
   // RJ#12559: revealing one of the looked-at cards is a reveal from a deck — Void Hatchling's look/recycle comes first (a card it
   // recycles can't be revealed and isn't recycled again with the rest)
   if (o.revealPicked && !o.reveal && cands.length) {
     const avail = ctx.beforeRevealFromDeck(seen, o.deckOwner ?? ctx.controller);
     seen = avail; cands = cands.filter(id => avail.includes(id));
   }
-  const picked = cands.length ? ctx.chooseCards(cands, o.min ?? 0, o.max ?? 1, o.prompt) : [];
+  const picked = seen.length ? ctx.chooseCards(cands, o.min ?? 0, o.max ?? 1, o.prompt, ctx.controller, why) : [];
   if (o.revealPicked && !o.reveal && picked.length) ctx.reveal(picked);
   o.with(picked);
   const rest = seen.filter(id => !picked.includes(id) && zone(ctx, id) === 'mainDeck');

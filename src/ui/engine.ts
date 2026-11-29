@@ -3,6 +3,7 @@
 import type { Action, CardDef, CardId, DeckList, Decision, GameEvent, GameSetup, GameState, PlayerId, PlayerView } from '../engine/types';
 import * as impl from './engine-impl.gen';
 import * as mock from './mock';
+import type { AiHostLike } from '../net/ai-client';
 
 type AnyFn = (...a: never[]) => unknown;
 const E = impl.engine as unknown as Record<string, AnyFn>;
@@ -10,6 +11,16 @@ const B = impl.bot as unknown as Record<string, AnyFn>;
 const D = impl.deck as unknown as Record<string, AnyFn>;
 
 export const ENGINE_SOURCE: string = impl.ENGINE_SOURCE;
+/** BOT-UPGRADE: the search-AI host (src/ai/host.ts) for the main-thread fallback; null with the mock / without src/ai */
+const AI = (impl as unknown as { ai?: { AiHost?: new () => AiHostLike } | null }).ai;
+export const makeAiHost: (() => AiHostLike) | null = AI?.AiHost ? () => new AI.AiHost!() : null;
+/** BOT-DECKS: the AI plan registry's lookup (src/ai/plans/registry.ts planForLegend): does the search AI have a game plan
+ *  for a deck with this legend? Returns the plan's id, or null (mock / no src/ai / no plan for the legend). */
+const PLANS = (impl as unknown as { plans?: { planForLegend?: (id: string, def?: { tags?: readonly string[]; name?: string }) => { id: string } | null } | null }).plans;
+export function aiPlanFor(deck: DeckList | undefined, db: Record<CardId, CardDef>): string | null {
+  if (!deck?.legend || !PLANS?.planForLegend) return null;
+  try { return PLANS.planForLegend(deck.legend, db[deck.legend])?.id ?? null; } catch { return null; }
+}
 /** Number of card scripts registered in this bundle (0 with the mock). Guards against shipping without scripts. */
 export const scriptCount = (): number => { try { return (impl.registry as { allScripts?: () => unknown[] }).allScripts?.().length ?? 0; } catch { return 0; } };
 
@@ -17,6 +28,9 @@ export const createGame = E.createGame as unknown as (setup: GameSetup) => GameS
 export const getPending = E.getPending as unknown as (s: GameState) => Decision | null;
 export const getLegalActions = E.getLegalActions as unknown as (s: GameState, p: PlayerId) => Action[];
 export const getView = E.getView as unknown as (s: GameState, p: PlayerId) => PlayerView;
+/** AUTO-PASS (engine/autopass.ts): is p's decision a pass-or-act window / could p do anything there but pass? (mock: never auto-pass) */
+export const isPassWindow = (E.isPassWindow ?? (() => false)) as unknown as (s: GameState, p: PlayerId) => boolean;
+export const hasMeaningfulAction = (E.hasMeaningfulAction ?? (() => true)) as unknown as (s: GameState, p: PlayerId) => boolean;
 const rawApply = E.applyAction as unknown as (s: GameState, a: Action) => { state: GameState; events: GameEvent[] } | GameState;
 
 /** applyAction that always returns {state, events} and throws Error on illegal actions. */

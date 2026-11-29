@@ -1,6 +1,7 @@
 // Wire protocol for host-authoritative online play. Every message is absolute; anything received is untrusted.
 import type { Action, CardId, DeckList, GameState, PlayerId, PlayerView } from '../engine/types';
 import { type MatchOptions, type MatchState, isMatchState } from './match';
+import type { Patch, WireView } from './wire';
 
 export const PROTO = 1;
 
@@ -8,14 +9,15 @@ export interface SeatInfo { cid: string; name: string; ready: boolean; deckName?
 export type Msg =
   | { t: 'hello'; cid: string; name: string; v: number; gid?: string }
   | { t: 'lobby'; cid: string; host: string; seats: SeatInfo[]; gid: string | null; started: boolean; opts?: MatchOptions; match?: MatchState }
-  | { t: 'ready'; cid: string; ready: boolean; deck?: DeckList; deckName?: string; printings?: Record<CardId, string>; manualPay?: boolean }
+  | { t: 'ready'; cid: string; ready: boolean; deck?: DeckList; deckName?: string; printings?: Record<CardId, string>; manualPay?: boolean; autoPass?: boolean }
   | { t: 'start'; cid: string; gid: string; seats: [string, string]; names: [string, string]; to?: string; match?: MatchState; printings?: (Record<CardId, string> | null)[] }
   | { t: 'next'; cid: string; gid: string; first: boolean }
-  | { t: 'view'; cid: string; gid: string; to: string; ver: number; ack: number; view: PlayerView; match?: MatchState }
+  // NET-FIX: w = full wire view (wire.ts WireView), or d = JSON patch against the wire view of version `base`
+  | { t: 'view'; cid: string; gid: string; to: string; ver: number; ack: number; w?: WireView; base?: number; d?: Patch; match?: MatchState; ep?: string; n?: number; dc?: Record<string, boolean> }
   | { t: 'act'; cid: string; gid: string; seq: number; ver: number; action: Action }
   | { t: 'err'; cid: string; gid: string; to: string; seq: number; msg: string }
-  | { t: 'sync'; cid: string; gid: string; have: number }
-  | { t: 'hb'; cid: string; gid: string | null; ver: number; role: 'host' | 'guest' }
+  | { t: 'sync'; cid: string; gid: string; have: number; full?: boolean; ep?: string }          // full: send a snapshot (no usable base)
+  | { t: 'hb'; cid: string; gid: string | null; ver: number; role: 'host' | 'guest'; nb?: boolean; ep?: string }  // nb: guest has no view yet
   | { t: 'kick'; cid: string; to: string; reason: string }
   | { t: 'bye'; cid: string; reason?: string };
 
@@ -31,14 +33,15 @@ export function parseMsg(raw: Record<string, unknown>): Msg | null {
   switch (m.t) {
     case 'hello': return isStr(m.name, 40) && isInt(m.v) ? m as unknown as Msg : null;
     case 'lobby': return (m.match === undefined || isMatchState(m.match)) && isStr(m.host, 64) && Array.isArray(m.seats) && m.seats.length <= 8 && m.seats.every(s => isObj(s) && isStr(s.cid, 64) && isStr(s.name, 40)) && typeof m.started === 'boolean' ? m as unknown as Msg : null;
-    case 'ready': return typeof m.ready === 'boolean' && (m.deck === undefined || isDeck(m.deck)) && (m.printings === undefined || isPrintMap(m.printings)) && (m.manualPay === undefined || typeof m.manualPay === 'boolean') ? m as unknown as Msg : null;
+    case 'ready': return typeof m.ready === 'boolean' && (m.deck === undefined || isDeck(m.deck)) && (m.printings === undefined || isPrintMap(m.printings)) && (m.manualPay === undefined || typeof m.manualPay === 'boolean') && (m.autoPass === undefined || typeof m.autoPass === 'boolean') ? m as unknown as Msg : null;
     case 'start': return isStr(m.gid, 64) && strArr(m.seats, 2) && (m.seats as unknown[]).length === 2 && strArr(m.names, 2, 40) && (m.match === undefined || isMatchState(m.match))
       && (m.printings === undefined || (Array.isArray(m.printings) && m.printings.length <= 4 && m.printings.every(p => p === null || isPrintMap(p)))) ? m as unknown as Msg : null;
     case 'next': return isStr(m.gid, 64) && typeof m.first === 'boolean' ? m as unknown as Msg : null;
-    case 'view': return isStr(m.gid, 64) && isStr(m.to, 64) && isInt(m.ver) && isInt(m.ack) && isView(m.view) && (m.match === undefined || isMatchState(m.match)) ? m as unknown as Msg : null;
+    case 'view': return isStr(m.gid, 64) && isStr(m.to, 64) && isInt(m.ver) && isInt(m.ack) && (m.match === undefined || isMatchState(m.match))
+      && (m.w !== undefined ? isView(m.w) && Array.isArray((m.w as unknown as { cids?: unknown }).cids) : isInt(m.base) && isObj(m.d)) ? m as unknown as Msg : null;
     case 'act': return isStr(m.gid, 64) && isInt(m.seq) && isInt(m.ver) && isAction(m.action) ? m as unknown as Msg : null;
     case 'err': return isStr(m.gid, 64) && isStr(m.to, 64) && isInt(m.seq) && isStr(m.msg, 500) ? m as unknown as Msg : null;
-    case 'sync': return isStr(m.gid, 64) && isInt(m.have) ? m as unknown as Msg : null;
+    case 'sync': return isStr(m.gid, 64) && isInt(m.have) && (m.full === undefined || typeof m.full === 'boolean') ? m as unknown as Msg : null;
     case 'hb': return isInt(m.ver) && (m.role === 'host' || m.role === 'guest') ? m as unknown as Msg : null;
     case 'kick': return isStr(m.to, 64) && isStr(m.reason, 200) ? m as unknown as Msg : null;
     case 'bye': return m as unknown as Msg;
@@ -55,7 +58,8 @@ export function isPrintMap(x: unknown): x is Record<CardId, string> {
 
 export function isDeck(d: unknown): d is DeckList {
   if (!isObj(d)) return false;
-  return isStr(d.legend, 64) && isStr(d.champion, 64) && strArr(d.main, 80) && strArr(d.runes, 20) && strArr(d.battlefields, 6) && (d.sideboard === undefined || strArr(d.sideboard, 20));
+  return isStr(d.legend, 64) && isStr(d.champion, 64) && strArr(d.main, 200) && strArr(d.runes, 20) && strArr(d.battlefields, 6) && (d.sideboard === undefined || strArr(d.sideboard, 120))
+    && (d.format === undefined || d.format === 'sealed') && (d.domains === undefined || strArr(d.domains, 6));
 }
 
 const ACTION_TYPES = new Set(['choose', 'playCard', 'activate', 'move', 'hide', 'pass', 'endTurn', 'assignDamage', 'concede', 'cancel']);   // cancel: UI-CANCEL

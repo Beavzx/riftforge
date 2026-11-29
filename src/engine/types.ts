@@ -178,9 +178,52 @@ export interface ShowdownState {
   stage?: 'open' | 'closing';
 }
 
-export interface LogEntry { turn: number; player: PlayerId | null; text: string; ref?: ObjId[] }
+export interface LogEntry {
+  turn: number; player: PlayerId | null; text: string; ref?: ObjId[];
+  /** LOOK-FIX: a private entry — only player `to` reads `privateText` (and `look`); everyone else is shown `text` (getView). */
+  to?: PlayerId;
+  privateText?: string;
+  /** LOOK-FIX: summary of a finished look / reveal (engine/looks.ts): the UI shows it as a non-blocking panel */
+  look?: LookSummary;
+}
+
+/** LOOK-FIX: one card in a look / reveal, as offered by a decision (Decision.data.seen), in deck order (top first). */
+export interface SeenCard { id: ObjId; selectable: boolean; reason?: string; label?: string }
+
+/** LOOK-FIX: what a finished look / reveal showed and where each card went (LogEntry.look). */
+export interface LookSummary {
+  /** unique per game (UIs show each summary once) */
+  n: number;
+  player: PlayerId;
+  owner: PlayerId;
+  reveal: boolean;
+  /** the player was asked a decision showing these cards (no panel needed for them) */
+  asked: boolean;
+  /** a choice among them was offered but nothing qualified */
+  none: boolean;
+  source?: string;
+  cards: { cardId: CardId; name: string; outcome: string }[];
+}
+
+/** LOOK-FIX: an ongoing look at / reveal of deck cards (EngineExtra.looks), open until the effect finishes. */
+export interface LookRec {
+  n: number;
+  player: PlayerId;
+  owner: PlayerId;
+  reveal: boolean;
+  source: ObjId | null;
+  objs: ObjId[];
+  /** epochs of objs when looked at: a card that changed (recycled, drawn...) is no longer "being looked at" */
+  epochs: number[];
+  cardIds: CardId[];
+  asked?: boolean;
+  none?: boolean;
+  recycled?: ObjId[];
+}
 
 export interface GameState {
+  /** The roll that picked who chooses to go first or second (TR 407), shown to both players; absent when set by the setup / previous game. */
+  firstRoll?: { rolls: number[]; chooser: PlayerId };
   version: 1;
   seed: number;
   rng: number;                   // current RNG state
@@ -246,6 +289,8 @@ export interface EngineExtra {
   revealed: ObjId[];                      // temporarily revealed (public) objects
   bfChoice: 'random' | 'choose';
   firstChooser?: PlayerId;
+  /** SEALED TR 602.4.a.5.b: players still owed their extra card in their first Beginning Phase */
+  sealedExtra?: boolean[];
   /** who last dealt damage to a unit (kill attribution, CR 428.4) */
   /** last damage source per unit; `by` = damage dealt to it this turn per dealing player (Elder Dragon: any of your damage) */
   damageSrc: Record<ObjId, { player: PlayerId; obj?: ObjId; combat?: boolean; by?: Partial<Record<PlayerId, number>>; stale?: boolean }>;   // stale: a cleanup has run since (CR 429.5.c)
@@ -271,6 +316,10 @@ export interface EngineExtra {
   viewKey?: string;
   /** HIDDEN-IDS: per viewer, per hidden zone instance: [alias counter, members at the last checkpoint]. Never in a view. */
   hid?: Record<string, Record<string, [number, string]>>;
+  /** LOOK-FIX (engine/looks.ts): looks / reveals of deck cards in progress. Never in a view. */
+  looks?: LookRec[];
+  /** LOOK-FIX: counter for LookRec.n / LookSummary.n */
+  lookSeq?: number;
 }
 
 // ---- Decisions (what the game is waiting on) ----
@@ -326,6 +375,10 @@ export interface DeckList {
   sideboard?: CardId[];
   /** Neeko, Blending In: up to 3 additional legends (set aside; scripts move one to the Legend Zone) */
   extraLegends?: CardId[];
+  /** SEALED (TR 602.4): a limited deck — 25+ main deck, up to three domains (`domains`), Legend and Chosen Champion optional
+   *  (legend/champion ''), no copy limits, battlefields from the pool or blanks, 12 basic runes of those domains. */
+  format?: 'sealed';
+  domains?: string[];
 }
 
 export interface GameSetup {
@@ -359,4 +412,8 @@ export interface PlayerView {
   /** BASICS BX-4: the current play cost of each card in the viewer's hand and champion zone, after cost modifications
    *  (discounts, increases; no optional / destination-dependent costs). `power` lists each symbol: a domain list or 'any'. */
   costs?: Record<ObjId, { energy: number; power: (Domain[] | 'any')[] }>;
+  /** AUTO-PASS (set by the session, never by getView): the host will pass this decision for you shortly (no prompt meanwhile) */
+  autoPass?: boolean;
+  /** AUTO-PASS: your last decision was passed for you (no legal plays) — the UI shows a notice once */
+  autoPassed?: boolean;
 }

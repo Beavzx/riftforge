@@ -4,4 +4,6 @@ export * as engine from '../engine/game';
 export * as bot from '../engine/bot';
 export * as deck from '../engine/deck';
 export * as registry from '../cards/registry';
+export * as ai from '../ai/host';
+export * as plans from '../ai/plans/index';
 export const ENGINE_SOURCE = 'engine';

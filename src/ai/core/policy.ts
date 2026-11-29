@@ -13,7 +13,8 @@ import { unitValue } from '../eval.ts';
 import { cardInfo, makeCtx } from './ctx.ts';
 import type { CardInfo, ChoiceRule, DeckPlan, PlanCtx, StepMatch } from '../plans/types.ts';
 
-export interface Budget { nodes: number }
+/** engine-step budget; BOT-UPGRADE: optional wall-clock deadline (performance.now() ms) checked between expansions */
+export interface Budget { nodes: number; deadline?: number }
 
 export function cost(g: GameState, id: ObjId): number {
   try { const c = chars(g, id); return (c.energy ?? 0) + (c.power ?? 0); } catch { return 0; }

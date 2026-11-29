@@ -335,8 +335,9 @@ test('Aphelios: each Equipment attached to him gives a mode not yet chosen this 
   g = act(g, { type: 'choose', player: 0, optionIds: ['ready'] });
   const ex = g.players[0].runesInPlay.filter(r => g.objects[r].exhausted);
   assert.ok(ex.length >= 1 && ex.length <= 2);
-  expectDecision(g, 'chooseTargets', 0);
-  g = run(g, ex);
+  // user 2026-11-28: only your own exhausted runes are options, so they are readied without a decision
+  assert.ok(g.log.some(l => /\(auto\) Ready/.test(l.text)), 'runes chosen automatically');
+  g = run(g);
   assert.ok(g.players[0].runesInPlay.every(r => !g.objects[r].exhausted), 'two runes readied');
 });
 

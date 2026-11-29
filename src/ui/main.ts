@@ -3,21 +3,24 @@ import type { DeckList, PlayerId, PlayerView } from '../engine/types';
 import { chooseBotAction } from './mock';
 import { h, clear, store, uid, append } from './dom';
 import { type CardDb, loadCardDb } from './cards';
-import { type SavedDeck, loadDecks, starterDecks, deckSummary } from './decks';
+import { type SavedDeck, loadDecks, starterDecks, deckSummary, tournamentDecks, pickBotDeck, RANDOM_TOURNAMENT } from './decks';
 import { DeckBuilder } from './deckbuilder';
 import { Board } from './board';
-import { LocalSession, type GameSession } from '../net/session';
+import { LocalSession, type GameSession, type BotLevel } from '../net/session';
 import { Lobby, normCode, randomCode, type LobbyState, HostSession, loadHostSave, clearHostSave } from '../net/online';
 import { getRoom } from '../net/room';
+import { Directory, type OpenGame } from '../net/directory';
 import { type MatchOptions, type MatchState, DEFAULT_OPTIONS, newMatch, nextGame, matchOver, sanitizeOptions, withOptions } from '../net/match';
-import { validateDeck, ENGINE_SOURCE, scriptCount } from './engine';
+import { validateDeck, ENGINE_SOURCE, scriptCount, aiPlanFor } from './engine';
 import { toast, modal } from './overlay';
 import { openGallery } from './gallery';
+import { historyScreen } from './history';
+import { sealedScreen, isSealed, type SealedDeck, SEALED_SET_NAME, PACKS } from './sealed';
 import { applyTheme, themeToggle } from './theme';
 import { type PrintMap, loadImageManifest } from './art';
 import css from './styles.css';
 
-type Screen = 'home' | 'decks' | 'lobby' | 'game';
+type Screen = 'home' | 'decks' | 'lobby' | 'game' | 'history' | 'sealed';
 
 const BRAND_SVG = `<svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="rfg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd08a"/><stop offset="1" stop-color="#ff6a1f"/></linearGradient></defs><path d="M16 2 L29 16 L16 30 L3 16 Z" fill="none" stroke="url(#rfg)" stroke-width="2.4"/><path d="M17.5 7 L12 16.5 L16 16.5 L14.5 25 L20 14.5 L16 14.5 Z" fill="url(#rfg)"/></svg>`;
 
@@ -26,6 +29,8 @@ export class App {
   root: HTMLElement;
   screen: Screen = 'home';
   starters: SavedDeck[] = [];
+  /** BOT-DECKS: the 20 built-in tournament decks (read-only, like starters) */
+  tournaments: SavedDeck[] = [];
   board: Board | null = null;
   lobby: Lobby | null = null;
   session: GameSession | null = null;
@@ -33,16 +38,52 @@ export class App {
   cid: string;
   sid = uid(10);
   roomAvailable = false;
-  lastLocal: { mode: 'hotseat' | 'bot' | 'botvbot'; decks: [DeckList, DeckList]; names: [string, string]; match: MatchState; printings: (PrintMap | undefined)[] } | null = null;
+  /** open-games list (user 2026-11-28) */
+  dir: Directory | null = null;
+  openGames: OpenGame[] = [];
+  private gamesEl: HTMLElement | null = null;
+  private gamesHead: HTMLElement | null = null;
+  roomChecked = false;
+  lastLocal: { mode: 'hotseat' | 'bot' | 'botvbot'; decks: [DeckList, DeckList]; names: [string, string]; match: MatchState; printings: (PrintMap | undefined)[]; ai: BotLevel[]; reroll?: () => void } | null = null;
+  /** BOT-DECKS: bot's-deck choices (a deck id or RANDOM_TOURNAMENT, the default), remembered like other prefs */
+  botDeck: string = store.get<string>('riftforge.botDeck', RANDOM_TOURNAMENT) || RANDOM_TOURNAMENT;
+  botvbotDecks: string[] = (() => { const v = store.get<string[]>('riftforge.botDeck.botvbot', []); return [0, 1].map(i => (Array.isArray(v) && typeof v[i] === 'string' && v[i]) || RANDOM_TOURNAMENT); })();
+  /** tests: random source for "Random tournament deck" */
+  rnd: () => number = Math.random;
+  /** BOT-UPGRADE: bot difficulty (Easy = rules bot, Normal = search AI; default Normal), remembered like other prefs */
+  botLevel: BotLevel = store.get<string>('riftforge.botLevel', 'search') === 'rules' ? 'rules' : 'search';
+  botvbotLevels: BotLevel[] = (() => { const v = store.get<string[]>('riftforge.botvbotLevels', ['search', 'search']); return [0, 1].map(i => (Array.isArray(v) && v[i] === 'rules' ? 'rules' : 'search')); })();
+  /** tests: worker script of the search AI (null = main thread) */
+  aiWorkerUrl: string | null = 'ai-worker.js';
+  levelSelect(id: string, label: string, value: BotLevel, on: (v: BotLevel) => void): HTMLSelectElement {
+    const sel = h('select', { id, 'data-testid': id, 'aria-label': label, style: { width: '100%' } },
+      h('option', { value: 'rules', selected: value === 'rules' }, 'Easy — rules bot'),
+      h('option', { value: 'search', selected: value === 'search' }, 'Normal — search AI')) as HTMLSelectElement;
+    sel.addEventListener('change', () => on(sel.value === 'rules' ? 'rules' : 'search'));
+    return sel;
+  }
   opts: MatchOptions = sanitizeOptions(store.get('riftforge.opts', DEFAULT_OPTIONS));
   setOpts(o: Partial<MatchOptions>) { this.opts = sanitizeOptions({ ...this.opts, ...o }); store.set('riftforge.opts', this.opts); }
   /** AUTO-AUDIT: personal preference — every payment opens the payment prompt (Auto-pay one click, or pick runes / Seals). */
   manualPay = store.get<boolean>('riftforge.manualPay', false) === true;
+  /** tests: shorter auto-pass delay (default 600–1500 ms random) */
+  autoPassDelay: [number, number] | undefined;
   payPrefRow(onChange?: (on: boolean) => void): HTMLElement {
     const cb = h('input', { type: 'checkbox', id: 'opt-manualpay', 'data-testid': 'opt-manualpay', checked: this.manualPay }) as HTMLInputElement;
     cb.addEventListener('change', () => { this.manualPay = cb.checked; store.set('riftforge.manualPay', this.manualPay); onChange?.(this.manualPay); });
     return h('label', { class: 'row', style: { gap: '6px' }, title: 'Off: costs are paid automatically (you can still tap runes yourself first — floating Energy/Power is spent first). On: every payment asks, with Auto-pay as the one-click default, so you can choose which runes to exhaust or recycle.' },
       cb, 'Choose runes when paying');
+  }
+
+  /** AUTO-PASS: personal preference — pass priority / focus for me when I have no legal plays (default), or stop at every window. */
+  autoPass = false; // AUTO-PASS disabled (user request): no setting shown
+  passPrefRow(onChange?: (on: boolean) => void): HTMLElement {
+    const sel = h('select', { id: 'opt-autopass', 'data-testid': 'opt-autopass', 'aria-label': 'Priority windows' },
+      h('option', { value: 'auto', selected: this.autoPass }, 'Auto-pass when I have no legal plays'),
+      h('option', { value: 'stop', selected: !this.autoPass }, 'Stop at every window')) as HTMLSelectElement;
+    sel.addEventListener('change', () => { this.autoPass = sel.value === 'auto'; store.set('riftforge.autoPass', this.autoPass); onChange?.(this.autoPass); });
+    return h('label', { class: 'row', style: { gap: '6px' }, title: 'When the opponent plays something (or you have focus in a showdown) and you could only pass — no Reaction/Action card or ability you can afford — your pass is made for you after a short random pause, and you see "Auto-passed". Tapping runes alone does not count. Your own turn is never ended for you. "Stop at every window" always asks. (An observant opponent may still guess from the pause that you had nothing.)' },
+      sel);
   }
 
   constructor(root: HTMLElement) {
@@ -58,8 +99,12 @@ export class App {
   async start() {
     this.root.append(h('div', { class: 'screen' }, h('div', { class: 'hero' }, h('h1', null, 'Riftforge'), h('p', null, 'Loading cards…'))));
     [this.db] = await Promise.all([loadCardDb(), loadImageManifest()]);
-    this.starters = this.makeStarters();
-    getRoom().then(r => { this.roomAvailable = !!r; if (this.screen === 'home') this.render(); });
+    this.starters = [];   // user 2026-11-28: starter decks removed (tournament decks + your own)
+    this.tournaments = tournamentDecks();
+    getRoom().then(r => {
+      this.roomAvailable = !!r; this.roomChecked = true; if (this.screen === 'home') this.render();
+      if (r) { this.dir = new Directory({ cid: this.cid, name: this.name }); void this.dir.start().then(() => this.dir!.subscribe(g => { this.openGames = g; this.renderGames(); })); }
+    });
     const hash = location.hash.slice(1);
     if (hash.startsWith('gallery')) { openGallery(this, hash.slice('gallery-'.length) || undefined); return; }
     // Auto-rejoin an online room this tab was in before a reload (guest rejoins its seat; host resumes the game).
@@ -69,7 +114,7 @@ export class App {
       if (room) { await this.openLobby(cur.code, cur.role, true); return; }
     }
     const auto = /^autoplay-(botvbot|bot|hotseat)(?:-(\d+))?$/.exec(hash);
-    if (auto) { this.startLocal(auto[1] as 'botvbot' | 'bot' | 'hotseat', Number(auto[2] ?? 30)); return; }
+    if (auto) { this.startLocal(auto[1] as 'botvbot' | 'bot' | 'hotseat', Number(auto[2] ?? 30), true); return; }
     this.render();
   }
 
@@ -83,8 +128,18 @@ export class App {
     return st;
   }
 
-  allDecks(): SavedDeck[] { return [...this.starters, ...loadDecks()]; }
-  legalDecks(): SavedDeck[] { return this.allDecks().filter(d => validateDeck(d.deck, this.db.byId).ok); }
+  allDecks(): SavedDeck[] { return [...this.starters, ...this.tournaments, ...loadDecks()]; }
+  /** built-in decks never change: validate them once */
+  legalMemo = new WeakMap<DeckList, boolean>();
+  isLegal(d: SavedDeck): boolean {
+    if (!d.starter) return validateDeck(d.deck, this.db.byId).ok;
+    let ok = this.legalMemo.get(d.deck);
+    if (ok === undefined) { ok = validateDeck(d.deck, this.db.byId).ok; this.legalMemo.set(d.deck, ok); }
+    return ok;
+  }
+  legalDecks(): SavedDeck[] { return this.allDecks().filter(d => this.isLegal(d)); }
+  /** BOT-DECKS: the AI plan (registry lookup by legend) a deck would get, or null */
+  planOf(d: SavedDeck | undefined): string | null { return d ? aiPlanFor(d.deck, this.db.byId) : null; }
 
   go(s: Screen) { this.screen = s; this.render(); }
 
@@ -93,6 +148,7 @@ export class App {
       h('a', { class: 'brand', href: '#', onClick: (e: Event) => { e.preventDefault(); this.leaveAll(); this.go('home'); }, html: `${BRAND_SVG}<span>Riftforge</span>` }),
       h('span', { class: 'spacer' }),
       h('button', { class: 'btn small ghost', onClick: () => { this.leaveAll(); this.go('decks'); } }, 'Decks'),
+      h('button', { class: 'btn small ghost', 'data-testid': 'nav-history', onClick: () => { this.leaveAll(); this.go('history'); } }, 'Game logs'),
       themeToggle(false));
   }
 
@@ -103,18 +159,67 @@ export class App {
     const scr = h('main', { class: 'screen' });
     this.root.append(scr);
     if (this.screen === 'home') this.home(scr);
-    else if (this.screen === 'decks') new DeckBuilder(scr, this.db, this.starters, () => { /* decks changed */ });
+    else if (this.screen === 'decks') new DeckBuilder(scr, this.db, [...this.starters, ...this.tournaments], () => { /* decks changed */ }, d => this.planOf(d), d => this.openSealed(d as SealedDeck));
     else if (this.screen === 'lobby') this.lobbyScreen(scr);
+    else if (this.screen === 'history') historyScreen(scr);
+    else if (this.screen === 'sealed') sealedScreen(scr, this.db, this.sealedOpts ?? {});
+  }
+  /** SEALED: open the pack/builder screen; from a lobby, saving picks the deck and returns there. */
+  sealedOpts: Parameters<typeof sealedScreen>[2] | null = null;
+  openSealed(deck?: SealedDeck) {
+    const fromLobby = !!this.lobby && this.screen === 'lobby';
+    this.sealedOpts = {
+      deck,
+      doneLabel: fromLobby ? 'Save & use in this lobby' : 'Save deck',
+      onCancel: () => this.go(fromLobby ? 'lobby' : 'home'),
+      onDone: d => {
+        this.legalMemo = new WeakMap();
+        store.set('riftforge.deck.deck-me', d.id);
+        if (fromLobby && this.lobby) { this.lobby.setDeck(d.deck, d.name, d.printings); this.go('lobby'); }
+        else this.go('home');
+      },
+    };
+    this.go('sealed');
   }
 
+  /** Deck <option>s grouped: starters, tournament decks (AI-trained), the player's own decks; decks whose legend has an
+   *  AI game plan are marked "AI plan" (data-plan). BOT-DECKS */
+  deckOptions(decks: SavedDeck[]): HTMLElement[] {
+    const opt = (d: SavedDeck) => { const plan = this.planOf(d); return h('option', { value: d.id, dataset: plan ? { plan } : {} }, d.name + (plan ? '  · AI plan' : '')); };
+    const groups: [string, SavedDeck[]][] = [['Starter decks', decks.filter(d => d.starter && !d.tournament)],
+      ['Tournament decks (AI-trained)', decks.filter(d => d.tournament)], ['My decks', decks.filter(d => !d.starter && !d.tournament)]];
+    return groups.filter(([, ds]) => ds.length).map(([label, ds]) => h('optgroup', { label, 'data-group': label }, ds.map(opt)));
+  }
   deckSelect(id: string, label: string, pref?: string): HTMLSelectElement {
     const decks = this.legalDecks();
-    const sel = h('select', { id, 'aria-label': label, style: { width: '100%' } }, decks.map(d => h('option', { value: d.id }, d.name))) as HTMLSelectElement;
+    const sel = h('select', { id, 'data-testid': id, 'aria-label': label, style: { width: '100%' } }, this.deckOptions(decks)) as HTMLSelectElement;
     const saved = store.get<string>('riftforge.deck.' + id, pref ?? '');
-    if (decks.some(d => d.id === saved)) sel.value = saved; else if (pref && decks.some(d => d.id === pref)) sel.value = pref;
+    if (decks.some(d => d.id === saved)) sel.value = saved; else if (pref && decks.some(d => d.id === pref)) sel.value = pref; else if (decks[0]) sel.value = decks[0].id;
     sel.addEventListener('change', () => store.set('riftforge.deck.' + id, sel.value));
     return sel;
   }
+  /** BOT-DECKS: a bot's-deck picker — "Random tournament deck" (default; one with an AI plan, chosen per game) or any
+   *  legal deck — with a note when the chosen deck's legend has no AI game plan (Normal only: Easy never uses plans). */
+  botDeckPicker(id: string, label: string, value: string, level: () => BotLevel, on: (v: string) => void): { el: HTMLElement; refresh: () => void } {
+    const decks = this.legalDecks();
+    const sel = h('select', { id, 'data-testid': id, 'aria-label': label, style: { width: '100%' } },
+      h('option', { value: RANDOM_TOURNAMENT }, 'Random tournament deck  · AI plan'), this.deckOptions(decks)) as HTMLSelectElement;
+    sel.value = value === RANDOM_TOURNAMENT || decks.some(d => d.id === value) ? value : RANDOM_TOURNAMENT;
+    const note = h('div', { class: 'faint', 'data-testid': id + '-note', style: { fontSize: '12px' } });
+    const refresh = () => {
+      const d = sel.value === RANDOM_TOURNAMENT ? undefined : this.deckById(sel.value);
+      const noPlan = !!d && level() === 'search' && !this.planOf(d);
+      note.textContent = noPlan ? 'No AI game plan for this legend — the bot will play it with general search only'
+        : sel.value === RANDOM_TOURNAMENT ? 'A tournament deck the AI was trained with, picked each game' : '';
+      note.classList.toggle('warn', noPlan); note.dataset.noplan = noPlan ? '1' : '';
+      note.style.display = note.textContent ? '' : 'none';
+    };
+    sel.addEventListener('change', () => { on(sel.value); refresh(); });
+    refresh();
+    return { el: h('div', { class: 'col', style: { gap: '2px' } }, sel, note), refresh };
+  }
+  /** a bot's-deck choice resolved to a legal deck (RANDOM_TOURNAMENT: a fresh pick each call) */
+  resolveBotDeck(choice: string): SavedDeck | undefined { return pickBotDeck(choice, this.legalDecks(), d => !!this.planOf(d), this.rnd); }
   deckById(id: string) { return this.allDecks().find(d => d.id === id); }
 
   optionsRow(editable: boolean, o: MatchOptions, set: (p: Partial<MatchOptions>) => void): HTMLElement {
@@ -134,9 +239,12 @@ export class App {
   home(scr: HTMLElement) {
     const decks = this.legalDecks();
     const nameIn = h('input', { type: 'text', value: this.name, maxlength: 24, 'aria-label': 'Your name', style: { width: '12em' } }) as HTMLInputElement;
-    nameIn.addEventListener('change', () => { this.name = nameIn.value.trim().slice(0, 24) || this.name; store.set('riftforge.name', this.name); });
+    nameIn.addEventListener('change', () => { this.name = nameIn.value.trim().slice(0, 24) || this.name; store.set('riftforge.name', this.name); this.dir?.setName(this.name); });
     const myDeck = this.deckSelect('deck-me', 'Your deck');
-    const oppDeck = this.deckSelect('deck-opp', 'Opponent deck', decks[1]?.id);
+    const p2Deck = this.deckSelect('deck-p2', 'Player 2 deck', decks[1]?.id);
+    const botDeck = this.botDeckPicker('bot-deck', "Bot's deck", this.botDeck, () => this.botLevel, v => { this.botDeck = v; store.set('riftforge.botDeck', v); });
+    const bvbDecks = [0, 1].map(i => this.botDeckPicker(`botvbot-deck-${i}`, `Bot ${i ? 'Cinder' : 'Ember'} deck`, this.botvbotDecks[i], () => this.botvbotLevels[i],
+      v => { this.botvbotDecks[i] = v; store.set('riftforge.botDeck.botvbot', this.botvbotDecks); }));
     const codeIn = h('input', { type: 'text', class: 'code-input', placeholder: 'CODE', maxlength: 8, 'aria-label': 'Room code', 'data-testid': 'join-code' }) as HTMLInputElement;
     const rejoin = store.get<{ code: string; at: number } | null>('riftforge.lastRoom', null);
     append(scr, [
@@ -149,27 +257,61 @@ export class App {
         h('div', { style: { flexBasis: '100%', display: 'flex', justifyContent: 'center', gap: '14px', flexWrap: 'wrap' } }, this.optionsRow(true, this.opts, p => this.setOpts(p)), this.payPrefRow())),
       h('div', { class: 'grid-modes' },
         h('div', { class: 'panel mode-card' }, h('h3', null, 'Versus bot'), h('p', null, 'Practice against the built-in bot.'),
-          h('label', null, 'Bot deck'), oppDeck,
+          h('label', { for: 'bot-deck' }, 'Bot’s deck'), botDeck.el,
+          h('label', { for: 'bot-level' }, 'Difficulty'),
+          this.levelSelect('bot-level', 'Bot difficulty', this.botLevel, v => { this.botLevel = v; store.set('riftforge.botLevel', v); botDeck.refresh(); }),
           h('button', { class: 'btn primary', 'data-testid': 'play-bot', disabled: !decks.length, onClick: () => this.startLocal('bot') }, 'Play vs bot')),
-        h('div', { class: 'panel mode-card' }, h('h3', null, 'Online'), h('p', null, this.roomAvailable ? 'Create a room and share the code, or join a friend.' : 'Online play needs the page’s room capability, which isn’t available here.'),
-          h('button', { class: 'btn primary', 'data-testid': 'create-room', disabled: !this.roomAvailable || !decks.length, onClick: () => this.openLobby(randomCode(), 'host') }, 'Create room'),
-          h('div', { class: 'row' }, codeIn, h('button', { class: 'btn', 'data-testid': 'join-room', disabled: !this.roomAvailable, onClick: () => { const c = normCode(codeIn.value); if (c.length < 4) { toast('Enter the room code.', 'bad'); return; } this.openLobby(c, 'guest'); } }, 'Join')),
+        h('div', { class: 'panel mode-card' }, h('h3', null, 'Online'), h('p', null, this.roomAvailable ? 'Host a game, or join one from the list.' : (this.roomChecked ? 'Online play isn’t available in this view. Open the page signed in to Claude, from a link the owner shared with you directly (not the public link), then reload.' : 'Connecting to online play…')),
+          h('button', { class: 'btn primary', 'data-testid': 'create-room', disabled: !this.roomAvailable || !decks.length, onClick: () => this.openLobby(randomCode(), 'host') }, 'Host a game'),
+          this.roomAvailable ? (this.gamesHead = h('div', { class: 'open-games-head' }, 'Open games')) : null,
+          this.roomAvailable ? (this.gamesEl = h('div', { class: 'open-games', 'data-testid': 'open-games', 'aria-live': 'polite' })) : null,
+          h('div', { class: 'join-code' }, h('div', { class: 'faint' }, 'Or join with a code'),
+            h('div', { class: 'row' }, codeIn, h('button', { class: 'btn', 'data-testid': 'join-room', disabled: !this.roomAvailable, onClick: () => { const c = normCode(codeIn.value); if (c.length < 4) { toast('Enter the room code.', 'bad'); return; } this.openLobby(c, 'guest'); } }, 'Join'))),
           rejoin && Date.now() - rejoin.at < 3 * 3600_000 && this.roomAvailable ? h('button', { class: 'btn small', onClick: () => this.openLobby(rejoin.code, 'guest') }, `Rejoin room ${rejoin.code}`) : null),
+        h('div', { class: 'panel mode-card' }, h('h3', null, `Sealed — ${SEALED_SET_NAME}`),
+          h('p', null, `Open ${PACKS} ${SEALED_SET_NAME} booster packs and build a 25+ card deck from them. Saved sealed decks appear in your deck list, so you can play them vs the bot or online again later. In an online lobby, "Open packs" lets both players open their own.`),
+          h('button', { class: 'btn primary', 'data-testid': 'sealed-open', disabled: !this.db.list.some(c => c.set === 'rad'), onClick: () => this.openSealed() }, `Open ${PACKS} packs`),
+          (() => { const sd = loadDecks().filter(isSealed) as SealedDeck[]; return sd.length ? h('div', { class: 'col', style: { gap: '4px' } }, h('span', { class: 'faint' }, 'Your sealed decks:'),
+            sd.slice(0, 6).map(d => h('div', { class: 'row', style: { gap: '6px' } }, h('span', { class: 'grow', style: { fontSize: '13px' } }, d.name), h('button', { class: 'btn small', onClick: () => this.openSealed(d) }, 'Edit')))) : null; })()),
         h('div', { class: 'panel mode-card' }, h('h3', null, 'Play both sides'), h('p', null, 'Hotseat: you make every decision for both players. Great for learning and testing.'),
+          h('label', { for: 'deck-p2' }, 'Player 2 deck (Player 1 uses your deck)'), p2Deck,
           h('button', { class: 'btn', 'data-testid': 'play-hotseat', disabled: !decks.length, onClick: () => this.startLocal('hotseat') }, 'Start hotseat'),
+          [0, 1].map(i => h('div', { class: 'col', style: { gap: '4px' } },
+            h('label', { class: 'row', style: { gap: '8px', flexWrap: 'nowrap' } }, h('span', { style: { minWidth: '4.2em' } }, i ? 'Cinder' : 'Ember'),
+              this.levelSelect(`botvbot-level-${i}`, `Bot ${i ? 'Cinder' : 'Ember'} difficulty`, this.botvbotLevels[i], v => { this.botvbotLevels[i] = v; store.set('riftforge.botvbotLevels', this.botvbotLevels); bvbDecks[i].refresh(); })),
+            bvbDecks[i].el)),
           h('button', { class: 'btn small', 'data-testid': 'play-botvbot', disabled: !decks.length, onClick: () => this.startLocal('botvbot') }, 'Watch bot vs bot'))),
       h('p', { class: 'faint', style: { textAlign: 'center', marginTop: '24px', fontSize: '12px' } },
         `${this.db.list.length} cards loaded · engine: ${ENGINE_SOURCE} (${scriptCount()} card scripts) · Riftforge is a fan-made client; Riftbound is a trademark of Riot Games.`)]);
+    this.renderGames();
   }
 
-  startLocal(mode: 'hotseat' | 'bot' | 'botvbot', botDelay?: number) {
+  /** fromHash (#autoplay-… dev/test hook, no home screen): the first two legal decks, as before BOT-DECKS. */
+  startLocal(mode: 'hotseat' | 'bot' | 'botvbot', botDelay?: number, fromHash = false) {
     const decks = this.legalDecks();
-    const a = this.deckById((document.getElementById('deck-me') as HTMLSelectElement | null)?.value ?? '') ?? decks[0];
-    const b = this.deckById((document.getElementById('deck-opp') as HTMLSelectElement | null)?.value ?? '') ?? decks[1] ?? decks[0];
+    const picked = (id: string) => (document.getElementById(id) as HTMLSelectElement | null)?.value;
+    const me = this.deckById(picked('deck-me') ?? '') ?? decks[0];
+    // per seat: a fixed deck, or a bot's-deck choice (re-resolved for every new match when it is "Random tournament deck")
+    const choice: (string | null)[] = fromHash ? [null, null] : mode === 'bot' ? [null, this.botDeck] : mode === 'botvbot' ? this.botvbotDecks.slice() : [null, null];
+    const fixed: (SavedDeck | undefined)[] = fromHash ? [decks[0], decks[1] ?? decks[0]]
+      : [mode === 'botvbot' ? undefined : me, mode === 'hotseat' ? this.deckById(picked('deck-p2') ?? '') ?? decks[1] ?? decks[0] : undefined];
+    const resolve = () => [0, 1].map(i => choice[i] != null ? this.resolveBotDeck(choice[i]!) : fixed[i]);
+    const [a, b] = resolve();
     if (!a || !b) { toast('No legal decks available.', 'bad'); return; }
     const names: [string, string] = mode === 'bot' ? [this.name, 'Forge Bot'] : mode === 'botvbot' ? ['Bot Ember', 'Bot Cinder'] : [this.name + ' (P1)', this.name + ' (P2)'];
-    this.lastLocal = { mode, decks: [a.deck, b.deck], names, match: newMatch(this.opts.bestOf), printings: [a.printings, b.printings] };
+    const ai: BotLevel[] = mode === 'bot' ? ['rules', this.botLevel] : mode === 'botvbot' ? this.botvbotLevels.slice() : ['rules', 'rules'];
+    const L: NonNullable<App['lastLocal']> = { mode, decks: [a.deck, b.deck], names, match: newMatch(this.opts.bestOf), printings: [a.printings, b.printings], ai };
+    const announce = (ds: (SavedDeck | undefined)[]) => {
+      // decklists are public in our model (the human sees the bot's legend at game start anyway)
+      const said = [0, 1].filter(i => choice[i] === RANDOM_TOURNAMENT).map(i => `${names[i]}: ${ds[i]?.name}`);
+      if (said.length) toast(said.join(' · '));
+    };
+    if (choice.some(c => c === RANDOM_TOURNAMENT)) {
+      L.reroll = () => { const ds = resolve(); if (!ds[0] || !ds[1]) return; L.decks = [ds[0].deck, ds[1].deck]; L.printings = [ds[0].printings, ds[1].printings]; announce(ds); };
+    }
+    this.lastLocal = L;
     this.launchLocal(botDelay);
+    announce([a, b]);
   }
   launchLocal(botDelay?: number, firstPlayer?: PlayerId) {
     const L = this.lastLocal!;
@@ -179,7 +321,7 @@ export class App {
       const setup = withOptions({ seed, cardDb: this.db.byId, players: [{ name: L.names[0], deck: L.decks[0] }, { name: L.names[1], deck: L.decks[1] }] }, this.opts, firstPlayer);
       // human seats only (bot: seat 0, hotseat: both)
       if (this.manualPay && L.mode !== 'botvbot') setup.manualPay = [true, L.mode === 'hotseat'];
-      sess = new LocalSession(setup, L.mode, { botDelay: botDelay ?? (L.mode === 'botvbot' ? 350 : 700), match: L.match, printings: L.printings });
+      sess = new LocalSession(setup, L.mode, { botDelay: botDelay ?? (L.mode === 'botvbot' ? 350 : 700), match: L.match, printings: L.printings, autoPass: [this.autoPass, this.autoPass], autoPassDelay: this.autoPassDelay, ai: L.ai, aiWorkerUrl: this.aiWorkerUrl });
     } catch (e) { toast('Could not start game: ' + (e as Error).message, 'bad'); console.error(e); return; }
     const next = (loser: PlayerId, goFirst: boolean) => {
       const m = sess.status.match; if (!m || matchOver(m)) return;
@@ -193,7 +335,7 @@ export class App {
       const loser = (1 - w) as PlayerId;
       if (L.mode === 'botvbot' || (L.mode === 'bot' && loser === 1)) setTimeout(() => { if (this.session === sess) next(loser, true); }, L.mode === 'botvbot' ? 1500 : 2500);
     });
-    this.showGame(sess, () => { L.match = newMatch(this.opts.bestOf); this.launchLocal(botDelay); }, next);
+    this.showGame(sess, () => { L.match = newMatch(this.opts.bestOf); L.reroll?.(); this.launchLocal(botDelay); }, next);
   }
 
   showGame(sess: GameSession, rematch?: () => void, onNextGame?: (loser: PlayerId, goFirst: boolean) => void) {
@@ -201,11 +343,12 @@ export class App {
     this.screen = 'game';
     clear(this.root);
     this.board?.destroy();
-    this.board = new Board(this.root, sess, this.db, { onExit: () => { this.leaveAll(); this.go('home'); }, onRematch: rematch, onNextGame: onNextGame ?? (this.lobby ? (l, f) => this.lobby?.chooseNext(l, f) : undefined) });
+    this.board = new Board(this.root, sess, this.db, { record: true, onExit: () => { this.leaveAll(); this.go('home'); }, onRematch: rematch, onNextGame: onNextGame ?? (this.lobby ? (l, f) => this.lobby?.chooseNext(l, f) : undefined) });
     (globalThis as Record<string, unknown>).__riftforge = { app: this, board: this.board, session: sess, lobby: this.lobby, botFromView: (v: PlayerView) => chooseBotAction(v) };
   }
 
   leaveAll() {
+    this.dir?.advertise(null);
     try { sessionStorage.removeItem('riftforge.room'); } catch { /* ignore */ }
     clearHostSave();
     this.board?.destroy(); this.board = null;
@@ -232,12 +375,34 @@ export class App {
         if (lobby.resumeHost(save)) { toast('Resumed your hosted game.'); return; }
       }
     }
-    lobby.subscribe(s => { this.lobbyState = s; if (this.screen === 'lobby') this.render(); });
+    lobby.subscribe(s => { this.lobbyState = s; this.advertise(s); if (this.screen === 'lobby') this.render(); });
     (globalThis as Record<string, unknown>).__riftforge = { app: this, lobby };
     const d = this.deckById(store.get<string>('riftforge.deck.deck-me', '')) ?? this.legalDecks()[0];
     lobby.setManualPay(this.manualPay);
+    lobby.setAutoPass(this.autoPass);
     if (d) lobby.setDeck(d.deck, d.name, d.printings);
     this.go('lobby');
+  }
+
+  /** The open-games list on the home screen (kept in place: the rest of the screen isn't re-rendered). */
+  renderGames() {
+    const el = this.gamesEl; if (!el || !el.isConnected) return;
+    clear(el);
+    // how many people have the page open (a quick check that the online lobby connects)
+    if (this.gamesHead) this.gamesHead.textContent = `Open games${this.dir ? ` · ${Math.max(1, this.dir.peerCount)} online here` : ''}`;
+    if (!this.openGames.length) { el.append(h('div', { class: 'muted og-empty' }, 'No open games right now — host one and it shows up here for everyone.')); return; }
+    for (const g of this.openGames.slice(0, 12)) {
+      el.append(h('div', { class: 'og-row', 'data-testid': 'open-game' },
+        h('div', { class: 'og-info' }, h('div', { class: 'og-name' }, g.name), h('div', { class: 'og-sub muted' }, [g.deck, g.bestOf === 3 ? 'Best of 3' : 'Best of 1'].filter(Boolean).join(' · '))),
+        h('button', { class: 'btn small primary', 'data-testid': 'join-open-game', onClick: () => this.openLobby(g.code, 'guest') }, 'Join')));
+    }
+  }
+  /** Host: list my room while it waits for an opponent; take it off once someone joined or the game started. */
+  advertise(s: LobbyState) {
+    if (!this.dir) return;
+    if (s.role !== 'host' || s.started || s.seats.length >= 2) { this.dir.advertise(null); return; }
+    const me = s.seats.find(x => x.cid === this.cid);
+    this.dir.advertise({ code: s.code, deck: me?.deckName, bestOf: s.opts?.bestOf });
   }
 
   lobbyScreen(scr: HTMLElement) {
@@ -253,6 +418,7 @@ export class App {
         h('div', null, h('div', { class: 'muted' }, s.role === 'host' ? 'Your room — share this code' : 'Room'), h('div', { class: 'room-code', 'data-testid': 'room-code' }, s.code)),
         h('button', { class: 'btn small', onClick: copyCode }, 'Copy code')),
       s.error ? h('div', { class: 'err', role: 'alert' }, s.error) : null,
+      s.debug ? h('div', { class: 'muted', style: { fontSize: '11px' }, 'data-testid': 'net-debug' }, s.debug) : null,   // NET-FIX
       s.role === 'guest' && !s.joined && !s.error ? h('div', { class: 'muted' }, 'Looking for the host…') : null,
       s.role === 'guest' && s.joined && !s.hostConnected ? h('div', { class: 'warn' }, 'Host connection lost — waiting…') : null,
       h('h3', { style: { margin: '6px 0 0' } }, 'Players'),
@@ -263,11 +429,12 @@ export class App {
         seat.deckOk === false ? h('span', { class: 'err' }, 'Deck not legal') : null,
         h('span', { class: seat.ready ? 'ok' : 'muted' }, seat.ready ? 'Ready' : 'Not ready'))),
         s.seats.length < 2 ? h('div', { class: 'seat muted' }, h('span', { class: 'dot' }), 'Waiting for an opponent to join…') : null),
-      h('label', null, 'Your deck'), deckSel,
+      h('label', null, 'Your deck'), h('div', { class: 'row' }, h('div', { class: 'grow' }, deckSel),
+        h('button', { class: 'btn small', 'data-testid': 'lobby-sealed', disabled: s.started, title: `Sealed: open ${PACKS} ${SEALED_SET_NAME} packs and build a deck`, onClick: () => this.openSealed() }, `Open ${PACKS} ${SEALED_SET_NAME} packs (sealed)`)),
       h('h3', { style: { margin: '6px 0 0' } }, 'Options'),
       this.optionsRow(s.role === 'host' && !s.started, s.opts, p => { this.setOpts(p); l.setOptions(p); }),
       s.role === 'guest' ? h('div', { class: 'faint', style: { fontSize: '12px' } }, 'The host sets the options.') : null,
-      this.payPrefRow(on => l.setManualPay(on)),
+      h('div', { class: 'row', style: { gap: '14px', flexWrap: 'wrap' } }, this.payPrefRow(on => l.setManualPay(on))),
       h('div', { class: 'row', style: { justifyContent: 'flex-end' } },
         h('button', { class: 'btn', onClick: () => { this.leaveAll(); this.go('home'); } }, 'Leave'),
         h('button', { class: ['btn', !ready && 'primary'], 'data-testid': 'ready', disabled: s.started || (s.role === 'guest' && !s.joined), onClick: () => {

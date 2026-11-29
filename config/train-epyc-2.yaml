@@ -45,7 +45,7 @@ env:
 
 search:
   algorithm: gumbel
-  fullSims: 96
+  fullSims: 160         # 2026-11-29 step ~7,200: was 96. Test (192 vs 96 sims: 60-40) says more search gives better targets; evals stay at 96 (evalSearch) so scores stay comparable. Costs ~28% of games/h; revert if the next two evals and held-out value do not improve
   fastSims: 24
   fullProb: 0.25
   maxConsidered: 16

@@ -1541,3 +1541,8 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
 - scripts/pretrain-bot.sh `--overnight`: pre-flight checks (nothing else training, RAM, disk, generator test, CUDA),
   then a tmux session that stops itself after `HOURS` (default 10), saves a trainer checkpoint and writes
   runs/pretrain-bot/summary.txt (games, steps, held-out value by game stage next to epyc-2's).
+- **epyc-2 step 6,000 eval**: rules bot 108–12 (90%), SearchAI 24–16 (60%), 21–19 against step 4,500. SearchAI
+  65 / 67.5 / 60% and held-out corr ~0.62 over the last three evals: a plateau after the filter's jump.
+- **epyc-2 restart at step ~7,200**: `search.fullSims` 96 → 160 for recorded moves (better targets: 192 vs 96 sims
+  played 60–40); `evalSearch.fullSims` stays 96 so evals stay comparable. Expected ~2,900 games/h (was 4,025). Also
+  picks up eval SearchAI 80 / best 20 games. Revert if the next two evals and held-out value don't improve.

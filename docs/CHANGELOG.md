@@ -1501,3 +1501,6 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
 - **A/B of the rune filter, no retraining** (epyc-1's final weights = epyc-2 step 0, the same 120 paired deals vs the
   rules bot, tools/train-eval.ts `--env`): filter off 72–48 (60.0%), filter on **98–22 (81.7%)**, about +190 Elo
   against the bot from the action space alone.
+- **Fast-move test** (same weights, both sides noise-free, 100 paired deals): 8 simulations vs 24 scored 30–70
+  (30%), below the 45% bar agreed with Jonathon, so `fastSims` stays 24 and `fastNoise` stays on. More simulations
+  clearly buy strength at this level.

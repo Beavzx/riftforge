@@ -1613,3 +1613,75 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
   option `--mine-considered M`, which changes only the net's search; the default is unchanged. A plain row is compared deal by deal
   with the 96-sim row, an `NmM` row with the plain N row. Tested here on a small 8 / 8m4 / 8m2 match. Handoff:
   `docs/runs/home-considered-match-2026-11-30.md` (32, 96m8, 32m8, 32m4, 96m4, 400m8 on step 9,751's deals).
+
+## 2026-11-30 — Pipeline-audit fixes, all behind switches (branch feat/audit-fixes)
+
+Steps 1 and 2 of the suggested order in `docs/audits/2026-11-30-pipeline-audit.md`. **Every change is off by
+default, and with all switches off the branch reproduces `main` exactly:** `tools/perf-golden.sh check` against a
+baseline recorded on `main` 878171e (64 self-play + 600 engine games, every hash equal), plus per-change tests that
+games, shards, evals and trainer checkpoints are identical with the switch off. No engine change, no encoder or
+schema change (schema hash unchanged; checkpoints load as before). Built by four agents in parallel on `af/py`,
+`af/harness`, `af/env`, `af/pay`, merged and reviewed here.
+
+**Trainer** (`python/riftzero/train.py`, `dataset.py`; tests `python/tests/test_train_options.py`)
+- `train.emaDecay` (0 = off; 0.999 suggested; audit finding 3): publishes an exponential moving average of the
+  weights instead of the last optimiser step; the optimiser keeps training the raw weights. Until 1/(1−decay)
+  updates the average is the plain mean since it started, so switching it on at a restart (e.g. epyc-2) starts from
+  the current weights. Checkpoint keys: `model` = the served weights (the average when on), `model_raw` = the
+  trained weights, `ema` = `{decay, updates}`; with it off the file is as before. Every reader (servers, best/eval
+  pinning, export, `initFrom`, sims-match) reads `model`, so all get the average unchanged. Held-out metrics are for
+  the average, with `held_raw_*` for the raw weights. About 24 MB more per checkpoint.
+- `train.freshCheck` (+ `freshCheckFrac` 0.25, `freshCheckMaxPerRefresh` 512): scores a share of each refresh's new
+  positions with the published net before the trainer steps on them (prequential) and logs `fresh_pi_ce`,
+  `fresh_v_mse`, `fresh_v_corr`, per-stage splits and `fresh_n` at each checkpoint. Reason: the frozen held-out set's
+  policy targets come from steps 600–8,700, so `held_pi_ce` cannot show policy progress (audit). Own RNG, no
+  gradient: trained weights identical with it on (tested). Not yet plotted on the dashboard.
+
+**Harness and evals** (`src/ai/selfplay/{game,telemetry,opponents,worker}.ts`, `tools/train-eval.ts`)
+- `telemetry.behaviour`: per finished game and seat, `workers/wNNN-behaviour.jsonl` gets attacks into battlefields
+  with an opposing facedown card / defended / empty (with conquer counts and might advantage), Equip uses, runes in
+  play by own turn, leaving a held battlefield at 6+ points, every "you may" prompt offered vs accepted (Gloomist),
+  standalone Adds and unspent resources (an upper estimate). Observes only (tested: same games and shards on vs
+  off). Summary: `tools/behaviour-trend.py --run runs/<name> [--bin 4] [--since HH:MM]`. No win-rate tables.
+- `eval.rngPerGame`: each eval game gets its own search stream from (seed, deal key, k), so the same deal on the
+  same weights replays the same game whatever the sharding (audit: same-deal correlation was 0.30). Turning it on
+  starts a new eval series: mark it in `events.jsonl`. New `--backend inproc-hash` (a deterministic fake net) for
+  testing it.
+- `harness.botRollbackFix`: an engine bot's rolled-back action now reaches the bot (the game continues from the
+  engine's rolled-back state, which the rules bot and SearchAI read) instead of the harness masking an arbitrary
+  option (audit: 0.7–1% of bot games, Vex with an unpayable Baron Nashor). With it on, bot games match the plain
+  engine loop move for move.
+- Eval-only opponent `searchai:<m>x`, e.g. `searchai:4x` (4 times SearchAI's engine-step budgets; about 80 Elo
+  stronger per the audit). Add it to `eval.opponents`; the net now scores ~79% against default SearchAI.
+
+**Move filters** (`src/ai/selfplay/env-filters.ts`, `factored-env.ts`; `docs/ai/selfplay-action-filters.md`
+sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.test.ts`)
+- `env.legendPayment` (audit finding 1): the auto-payer never spends Mordekaiser's legend (Iron Revenant) while a
+  rune can pay. With it on, net seats whose legend or champion has such an Add source get the engine's own payment
+  decision (`GameSetup.manualPay`) and choose between auto-pay and an engine-validated plan that uses the source and
+  recycles fewer runes (forced auto otherwise). Done at the payment step, not on the play action, because Accelerate
+  and other in-step choices fix the cost later. Bots keep auto-pay; in the current pool only Mordekaiser qualifies.
+  About 15% more engine actions in games with a Mordekaiser net seat; others identical. `GameResult.repro` records
+  `manualPay`. The payment rows are untrained: switch on at a restart and check the Mordekaiser trend.
+- `env.autoAcceptFree`: answers "yes" to whitelisted free "you may" prompts. The list has one entry, Gloomist's
+  "Exhaust Gloomist to draw 1?" (declined in 31% of prompts), and only with 10+ cards in the deck (drawing from an
+  empty deck burns out), no other activated ability on the source, and no Zero Point Inflection in play. The other
+  124 optional scripts were checked and left out, with reasons in the doc.
+- `env.hideIdleAdds`: hides standalone non-rune Add activations (Iron Revenant, Gold, Seals) in top-level windows
+  while nothing offered could spend them; conservative (kept whenever a matching play is offered, with 4+ Adds, or
+  while a card that triggers on Adds is visible). Fired at 4% of decisions in a sample.
+- `env.dedupOptions`: keeps one option per group that is the same action with interchangeable objects (copies in
+  hand, identical units or targets), judged on game state (the object's record, modifiers, characteristics,
+  attachments, and every reference to it), never on encoder rows. Hidden objects, deck cards, payment and ordering
+  choices are never merged; the lowest ids are kept. Removed 5.3% of options in a sample (audit: 4.6%); all 413
+  removed options led to the same visible game as their kept twin.
+- Filters cost about +3 / +16 / +145 µs per decision (about 1% of search). Like the rune filter, they also apply to
+  bot and SearchAI seats in evals (a filter that leaves one option plays it without asking the bot). If a run turns
+  any of them on, change `TRAINING_FILTERS` (`src/ai/selfplay/nn-evaluator.ts`, the coach) to match.
+
+**Suggested deployment** (Jonathon's call; each a restart of epyc-2 with weights kept, `initFrom` or resume):
+1. `train.emaDecay: 0.999`, `train.freshCheck: true`, `telemetry.behaviour: true`, `harness.botRollbackFix: true`,
+   `eval.rngPerGame: true` and `searchai:4x` in `eval.opponents` (eval cost: +80 SearchAI games is about +50 min per
+   eval). Mark the eval-series break in `events.jsonl`.
+2. About a day later, once telemetry has a baseline: the four move filters, ideally after a paired A/B with
+   `tools/train-eval.ts --env '{...}'` on fixed deals.

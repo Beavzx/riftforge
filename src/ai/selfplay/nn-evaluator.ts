@@ -36,7 +36,7 @@ export interface NNAnalysis { player: PlayerId; prompt: string; value: number; w
 export interface NNDecision { action: Action; steps: NNAnalysis[] }
 
 /** The filters self-play trains with (python/riftzero/config.py defaults). */
-export const TRAINING_FILTERS: EnvFilters = { hideRuneActions: true, autoPassOwnChain: false };
+export const TRAINING_FILTERS: EnvFilters = { hideRuneActions: true, autoPassOwnChain: false, autoAcceptFree: false, hideIdleAdds: false, dedupOptions: false };
 
 /** FactoredEnv's choices also carry the sub-choice node and which of its options are offered (after the filters). */
 type FChoices = Choices & { node: FNode; map: number[] };

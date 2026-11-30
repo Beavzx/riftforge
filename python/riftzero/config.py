@@ -25,7 +25,9 @@ DEFAULTS: dict = {
     # option list sets them false
     # autoPassOwnChain stays off: the 2026-11-29 review found a real response in 35% of own-chain windows (stacking a
     # reaction on your own spell can be correct), and 65% of them become forced anyway once runes are hidden
-    "env": {"kind": "factored", "hideRuneActions": True, "autoPassOwnChain": False},
+    # autoAcceptFree / hideIdleAdds / dedupOptions (2026-11-30 audit): built, off until a restart turns them on
+    "env": {"kind": "factored", "hideRuneActions": True, "autoPassOwnChain": False,
+            "autoAcceptFree": False, "hideIdleAdds": False, "dedupOptions": False},
     "target": {"pointsShaping": 0.0},
     "inference": {"backend": "torch", "host": "127.0.0.1", "basePort": 47000, "gpus": [0], "serversPerGpu": 1, "maxBatch": 256, "batchTimeoutMs": 2.0,
                   "dtype": "bf16", "reloadEverySec": 20, "memoryFraction": 0.3,

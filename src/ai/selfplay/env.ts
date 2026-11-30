@@ -89,7 +89,7 @@ export class EngineEnv implements SearchEnv<GameState> {
 }
 
 /** env.kind: 'factored' (default: src/ai/env/factored.ts sub-choices, see factored-env.ts) or 'engine' (raw legal list). */
-export async function makeEnv(kind: 'engine' | 'factored', filters: { hideRuneActions?: boolean; autoPassOwnChain?: boolean } = {}): Promise<SearchEnv<any>> {
+export async function makeEnv(kind: 'engine' | 'factored', filters: import('./factored-env.ts').EnvFilters = {}): Promise<SearchEnv<any>> {
   if (kind === 'engine') return new EngineEnv();
   const mod = await import('./factored-env.ts');
   return mod.makeFactoredSearchEnv({}, filters);

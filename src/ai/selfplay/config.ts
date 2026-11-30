@@ -29,6 +29,14 @@ export interface SearchConfig {
   temperatureMoves: number;
   /** max engine steps when auto-advancing forced moves inside the search */
   forcedStepCap: number;
+  /** how the tree below the root identifies options and nodes (src/ai/selfplay/edge-keys.ts). 'object' (default; absent
+   *  = 'object'): the env's option keys, which name engine object ids, and one child per edge (the search before
+   *  2026-11-30). 'card': hidden or new objects are keyed by card, each decision behind an edge gets its own node, and
+   *  options a node has not priced yet get the network's priors from one evaluation. The root is the same in both. */
+  edgeKeys?: 'object' | 'card';
+  /** edgeKeys 'card' only: price options a visited node below the root has not seen with one network evaluation (which
+   *  ends the simulation). false: they get the flat default prior, as in 'object'. Absent = true */
+  edgePriorFill?: boolean;
 }
 
 export interface CapsConfig {
@@ -128,6 +136,7 @@ export function loadResolved(runDir: string): ResolvedConfig {
 export const DEFAULT_SEARCH: SearchConfig = {
   algorithm: 'gumbel', fullSims: 64, fastSims: 16, fullProb: 0.25, maxConsidered: 16, cVisit: 50, cScale: 1.0,
   cPuct: 1.5, dirichletAlpha: 0.3, dirichletFrac: 0.25, temperatureMoves: 12, forcedStepCap: 64,
+  edgeKeys: 'object', edgePriorFill: true,
 };
 // fuzz-agent recommendation for RL: 60 turns early (anneal to 40 once play is sensible; trained play ends ~turn 26),
 // 1500 actions, 40 main-phase actions per turn

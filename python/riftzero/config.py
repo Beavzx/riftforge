@@ -19,7 +19,13 @@ DEFAULTS: dict = {
                  # fixed opponents mixed into self-play; weights None = pure self-play (see opponent_weights)
                  "opponents": {"weights": None, "searchAiOptions": {}}},
     "search": {"algorithm": "gumbel", "fullSims": 64, "fastSims": 16, "fullProb": 0.25, "fastNoise": True, "maxConsidered": 16, "cVisit": 50,
-               "cScale": 1.0, "cPuct": 1.5, "dirichletAlpha": 0.3, "dirichletFrac": 0.25, "temperatureMoves": 12, "forcedStepCap": 64},
+               "cScale": 1.0, "cPuct": 1.5, "dirichletAlpha": 0.3, "dirichletFrac": 0.25, "temperatureMoves": 12, "forcedStepCap": 64,
+               # edgeKeys: how the tree below the root keys options and nodes (src/ai/selfplay/edge-keys.ts). "object" = the
+               # search before 2026-11-30; "card" = hidden/new objects keyed by card, one node per decision behind an edge,
+               # unpriced options get the net's priors. Opt-in, untested in training; evalSearch inherits it unless set there
+               # edgePriorFill (card keys only): price unseen options below the root with one net evaluation; False = flat
+               # default prior as with "object"
+               "edgeKeys": "object", "edgePriorFill": True},
     "evalSearch": {"fullSims": 64},
     # move filters (docs/ai/selfplay-action-filters.md): on by default since 2026-11-29; a run that wants the raw
     # option list sets them false
@@ -91,6 +97,7 @@ def resolve_deck(p: str) -> str:
 
 
 OPPONENT_KINDS = ("self", "best", "bot", "searchai")
+EDGE_KEYS = ("object", "card")   # search.edgeKeys (src/ai/selfplay/config.ts SearchConfig.edgeKeys)
 
 
 def opponent_weights(w: dict | None) -> dict:
@@ -141,6 +148,11 @@ def resolve(cfg: dict) -> dict:
     search = dict(cfg["search"])
     eval_search = {**search, "fullProb": 1.0, **cfg.get("evalSearch", {})}
     eval_search["fastSims"] = eval_search["fullSims"]
+    for name, sc in (("search", search), ("evalSearch", eval_search)):
+        if sc.get("edgeKeys", "object") not in EDGE_KEYS:
+            raise ValueError(f"{name}.edgeKeys must be one of {', '.join(EDGE_KEYS)} (got {sc.get('edgeKeys')!r})")
+        if not isinstance(sc.get("edgePriorFill", True), bool):
+            raise ValueError(f"{name}.edgePriorFill must be true or false (got {sc.get('edgePriorFill')!r})")
     return {
         "runName": cfg["run"]["name"], "runDir": str(rd), "repoRoot": str(REPO_ROOT), "seed": int(cfg["run"]["seed"]),
         "decks": {

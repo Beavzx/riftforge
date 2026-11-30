@@ -2538,5 +2538,40 @@
     ]
    }
   ]
+ },
+ {
+  "date": "2026-11-30T17:37:16.338Z",
+  "seed": 1,
+  "games": 200,
+  "workers": 4,
+  "seconds": 85,
+  "steps": 27959,
+  "turns": 3748,
+  "ended": 198,
+  "newRepros": 0,
+  "stats": {
+   "probesIllegal": 95567,
+   "probesLegal": 3983,
+   "enumChecks": 1967,
+   "jsonChecks": 1682,
+   "viewChecks": 4380,
+   "rollbacks": 43
+  },
+  "signatures": [
+   {
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 2,
+    "cards": [
+     "Frozen Fortress"
+    ],
+    "seeds": [
+     37,
+     61
+    ]
+   }
+  ]
  }
 ]

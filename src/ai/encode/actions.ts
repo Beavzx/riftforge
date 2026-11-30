@@ -9,7 +9,8 @@
 // (type "subChoice"), so one head can score engine actions and sub-choices alike.
 import type { Action, Decision, DecisionKind, GameState, ObjId, PlayerId } from '../../engine/types.ts';
 import { abilityByIndex } from '../../engine/chars.ts';
-import { DECISION_KINDS, MAX_BF, ZONES, observedState, type Observation } from './obs.ts';
+import { DECISION_KINDS, ENTITY, GLOBAL, MAX_BF, ZONES, observedState, type Observation } from './obs.ts';
+import { V2 } from './version.ts';
 
 export const MAX_PTRS = 12;
 export const LABEL_BUCKETS = 48;
@@ -19,6 +20,9 @@ export const PTR_ROLES = ['none', 'source', 'option', 'moved', 'destination', 'p
 export const SUB_KINDS = ['engine', 'pickCards', 'moveUnits', 'assignDamage', 'payment'] as const;
 export const ABILITY_BUCKETS = ['ab0', 'ab1', 'ab2', 'ab3+', 'equip', 'empower', 'runeExhaust', 'runeRecycle', 'abOther'] as const;
 const ROLE = Object.fromEntries(PTR_ROLES.map((r, i) => [r, i])) as Record<(typeof PTR_ROLES)[number], number>;
+
+/** schema v2 extension (epyc-3 spec §3.2): appended after the v1 columns, written only under V2 (Writer.finish) */
+export const ACTION_V2_EXT = ['choose:pickedEarlier'];
 
 function layout(names: string[]) { const at: Record<string, number> = {}; names.forEach((n, i) => { at[n] = i; }); return { names, at, dim: names.length }; }
 export const ACTION = layout([
@@ -36,6 +40,7 @@ export const ACTION = layout([
   'dmg:total', 'dmg:targets', 'dmg:lethalHits', 'dmg:matchesSuggested',
   'ptr:n', 'ptr:overflow', 'ptr:unknown',
   ...Array.from({ length: LABEL_BUCKETS }, (_, i) => `label:${i}`),
+  ...(V2 ? ACTION_V2_EXT : []),
 ]);
 
 export interface EncodedActions {
@@ -101,6 +106,15 @@ class Writer {
   bf(row: number, to: number | 'base' | undefined) { if (typeof to === 'number' && to < MAX_BF) this.ptr(row, ROLE.destination, this.obs.bfEntity[to] ?? -1); }
   finish(): EncodedActions {
     for (let r = 0; r < this.n; r++) { this.set(r, 'ptr:n', clip(this.np[r] ?? 0, MAX_PTRS)); this.set(r, 'ptr:overflow', clip(this.over[r] ?? 0, 8)); this.set(r, 'ptr:unknown', clip(this.unk[r] ?? 0, 8)); }
+    // v2 choose:pickedEarlier: an option pointer (role option) at a row my earlier answers of this unit picked
+    // (ans:picked > 0, which is only ever set while pending:answered > 0)
+    if (V2 && this.obs.global[GLOBAL.at['pending:answered']] > 0) {
+      const E = this.obs.entities, F = ENTITY.dim, col = ENTITY.at['ans:picked'], out = ACTION.at['choose:pickedEarlier'];
+      for (let r = 0; r < this.n; r++) for (let k = 0; k < (this.np[r] ?? 0); k++) {
+        const o = r * MAX_PTRS + k, e = this.ptrIdx[o];
+        if (this.ptrRole[o] === ROLE.option && e >= 0 && E[e * F + col] > 0) { this.feats[r * ACTION.dim + out] = 1; break; }
+      }
+    }
     return { n: this.n, feats: this.feats, ptrIdx: this.ptrIdx, ptrRole: this.ptrRole, ptrVal: this.ptrVal };
   }
   decision(row: number, d: Decision | null) {

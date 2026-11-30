@@ -449,6 +449,41 @@ dropout) do not depend on the new columns. The transfer is an assumption; each s
 About 12 arms at 5–15 min each plus two matches: one night. Unknown: the 5070 Ti's steps/s on the medium net (read it
 from the first arm; halve the bundle if the set would exceed a night).
 
+**Implementation notes (WP5, as built).**
+- *Start of an arm.* `abtrain` defaults to `start: resume`: init.pt's raw weights, AdamW state, scheduler position and
+  EMA average, exactly as the live trainer continued after init.pt. An `initFrom` start (published weights, fresh
+  optimizer, warm-up, fresh average) cannot reproduce `live.pt`, so the validity check could never pass; it stays
+  available per arm (`start: initFrom`). When an arm adds a head or changes the optimizer
+  groups, the Adam state is remapped by parameter name (the same code the trainer uses at a restart that changes
+  `valueLrMult`).
+- *Sampling.* `sampling: stream` (default) replays the live loop: the window starts with `--pre-hours` of shards before
+  init.pt, training shards arrive in order, and a step is taken while samples ≤ reuse × positions arrived. Design B's
+  static set is `sampling: uniform`. Both give floor(reuse × N ÷ batch) steps.
+- *Validity check.* Pass = the baseline's point estimate lies inside `live.pt`'s 95% by-game bootstrap interval for
+  value corr and for policy CE. Rule thresholds compare point estimates; the paired by-game intervals are reported next
+  to them (rule B also requires its interval above 0).
+- *Slot swap* is applied in `train.py` (`BfSwap`, after the batch is built; `dataset.py` belongs to WP4). The column
+  map comes from the schema names (global `bf{i}:*`, `showdown:bf{i}`; entity `loc:bf{i}`; action `dest:bf{i}`); a
+  `bfSlotColumns` entry in the schema replaces it when WP1 writes one. A physical swap also moves the two battlefield
+  rows (added first, in slot order). The net is row-permutation-equivariant except through `order`, so the two rows'
+  `order` values are swapped. The slot number in `choose:value` (chooseBattlefield / chooseShowdown answers, move
+  options) is relabelled. `choose:pos` and the order of option rows are not; that inconsistency is small. A test checks
+  the swap against a physically swapped frame through the net.
+- *Text test (§4.4 check 4).* Arms `E_text_off` / `E_text_on` run on v1 frames with the bundle's v2 static table: the
+  table is per card, so frames need no change. They differ only in the zeroed `textEmb:*` columns, and both use
+  `cardIdDropout 0.1`. The k held-out cards are trained normally. At test time their `card_emb` rows are replaced by
+  the unknown row, while the static lookup keeps the true row. Positions containing them are compared.
+- *Matches* use `tools/train-eval.ts` unchanged: arm A in the eval slot, arm B as `best`. The raw-policy match sets
+  `evalSearch.fullSims: 0` in the match's own `resolved.json` (zero simulations without noise play the top logit), so
+  no `--best-sims` flag is needed.
+- *Surgery guard*: `train.py` calls WP3's `surgery.guard(model, ck)` at an initFrom of a checkpoint with `surgery`;
+  any failure exits before checkpoint 0 is written.
+- *Extra keys* (design B, off by default): `train.auxLrMult` (aux head's own group) and `train.auxUseBackfilled`
+  (drop flag-4 labels; offline harness only, since the trainer's batches carry no flags). With `valueSampleFrac` < 1,
+  the aux loss uses the same random rows.
+- *Back-fill*: `gameId` is a counter over one bundle (not worker × 2^20), `ply` is the index among the game's recorded
+  positions, `oppKind` is 255 (unknown), and flag 8 marks one-seat games.
+
 ## 6. Self-play and eval settings
 
 ### 6.1 Opponent mix

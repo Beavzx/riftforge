@@ -49,7 +49,17 @@ DEFAULTS: dict = {
               # prequential check: score a random freshCheckFrac (<= freshCheckMaxPerRefresh per 10 s refresh) of each
               # batch of new positions with the published net before it trains on them; logged at each checkpoint as
               # fresh_* in metrics.jsonl (policy targets are current, unlike the frozen held-out set's). Off by default
-              "freshCheck": False, "freshCheckFrac": 0.25, "freshCheckMaxPerRefresh": 512},
+              "freshCheck": False, "freshCheckFrac": 0.25, "freshCheckMaxPerRefresh": 512,
+              # epyc-3 trainer options (WP5, docs/ai/epyc-3-spec.md §5.2-5.4). Every default reproduces the trainer
+              # without them (one optimizer group, same loss, same checkpoint keys and metrics).
+              # valueLrMult / auxLrMult != 1: the value / aux head gets its own AdamW group at lr x mult (decoupled heads)
+              # valueSampleFrac < 1: the value (and aux) loss on a seeded random part of each batch, / the full batch size
+              # auxWeight x auxWeights {fdiff, pts2, pts4, turnsLeft, or one side e.g. pts2_me}: MSE of the aux head on
+              # rows with valid aux labels (shard v2); auxUseBackfilled false drops tools/backfill-aux.py labels
+              # bfSwapProb: swap the two battlefield slots of a sample with this probability (train.BfSwap)
+              # perPositionCap > 0: while the window fills, a position is sampled at most this many times (3 in epyc-3)
+              "valueLrMult": 1.0, "auxLrMult": 1.0, "valueSampleFrac": 1.0, "auxWeight": 0.0, "auxWeights": {},
+              "auxUseBackfilled": True, "bfSwapProb": 0.0, "perPositionCap": 0},
     "eval": {"everyCheckpoints": 5, "gamesPerOpponent": 20, "opponents": ["best", "searchai", "bot"], "concurrentGames": 4, "dealSeed": None,
              "gating": {"enabled": False, "threshold": 0.55}, "searchAi": {},
              # rngPerGame: each eval game gets its own search rng (results independent of sharding); off = shared rng

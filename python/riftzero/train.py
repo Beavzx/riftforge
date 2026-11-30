@@ -11,6 +11,11 @@ Safety: refuses to run without CUDA unless train.allowCpu; a non-finite loss or 
 train.maxBadSteps (10) in a row stop the trainer without publishing a checkpoint; fp16 uses a GradScaler.
 Options (off by default): train.emaDecay > 0 publishes a moving average of the weights (WeightEMA) instead of the raw
 ones; train.freshCheck scores new positions before they are trained on (FreshScores, fresh_* in metrics.jsonl).
+epyc-3 options (docs/ai/epyc-3-spec.md §5.2-5.3; each off at its default, which reproduces the trainer above exactly):
+train.valueLrMult / auxLrMult (own AdamW groups for the value / aux heads), valueSampleFrac (value loss on a seeded
+random part of each batch), auxWeight x auxWeights (aux targets of shard v2, masked rows ignored; auxUseBackfilled),
+bfSwapProb (battlefield-slot swap augmentation, BfSwap), perPositionCap (cold-start reuse cap in the replay window),
+model.cardIdDropout (set on an epyc-3 model). initFrom of a surgered checkpoint runs surgery_guard before step 0.
 """
 from __future__ import annotations
 
@@ -176,7 +181,439 @@ class WeightEMA:
             e.copy_(b)
 
 
-def save_checkpoint(run_dir: Path, model, opt, sched, state: dict, keep: int, ema: WeightEMA | None = None) -> None:
+# ---------------------------------------------------------------------------------------------------------------------
+# epyc-3 trainer options (docs/ai/epyc-3-spec.md §5.2-5.4). Every key at its default leaves the loss, the optimizer,
+# the checkpoints and metrics.jsonl exactly as before (python/tests/test_train_epyc3.py).
+# ---------------------------------------------------------------------------------------------------------------------
+
+AUX_NAMES = ("fdiff", "pts2_me", "pts2_opp", "pts4_me", "pts4_opp", "turnsLeft")   # model aux head / shard v2 aux[6]
+AUX_GROUPS = {"pts2": ("pts2_me", "pts2_opp"), "pts4": ("pts4_me", "pts4_opp")}
+FLAG_AUX_VALID, FLAG_BACKFILLED = 1, 4                                               # shard v2 trailer flags
+
+
+class LossOpts:
+    """The loss terms of a training step, from the `train` config section.
+
+    loss = policy CE + valueWeight x value MSE [on a seeded random valueSampleFrac of the batch, divided by the full batch
+    size] + auxWeight x sum_k auxWeights[k] x MSE_k (aux targets, rows whose aux-valid flag is set; `pts2` / `pts4`
+    name both sides). The aux term is off unless auxWeight > 0."""
+
+    def __init__(self, tc: dict):
+        self.value_weight = float(tc["valueWeight"])
+        self.qmix = float(tc.get("valueTargetQ", 0.0))
+        self.value_sample_frac = float(tc.get("valueSampleFrac", 1.0))
+        if not 0.0 < self.value_sample_frac <= 1.0:
+            raise SystemExit(f"[train] train.valueSampleFrac must be in (0, 1] (got {self.value_sample_frac})")
+        self.aux_weight = float(tc.get("auxWeight", 0.0) or 0.0)
+        if self.aux_weight < 0 or not math.isfinite(self.aux_weight):
+            raise SystemExit(f"[train] train.auxWeight must be >= 0 (got {self.aux_weight})")
+        w = np.zeros(len(AUX_NAMES), np.float32)
+        for k, v in (tc.get("auxWeights") or {}).items():
+            names = AUX_GROUPS.get(k, (k,))
+            if any(n not in AUX_NAMES for n in names):
+                raise SystemExit(f"[train] train.auxWeights: unknown target {k!r} (use {', '.join(AUX_NAMES)}, pts2, pts4)")
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 or not math.isfinite(v):
+                raise SystemExit(f"[train] train.auxWeights.{k} must be a number >= 0 (got {v!r})")
+            for n in names:
+                w[AUX_NAMES.index(n)] = float(v)
+        if self.aux_weight > 0 and not w.any():
+            raise SystemExit("[train] train.auxWeight > 0 needs train.auxWeights (e.g. {fdiff: 1, pts2: 0.5, pts4: 0.5})")
+        self.aux_w = torch.from_numpy(w) if self.aux_weight > 0 else None
+        self.aux_use_backfilled = bool(tc.get("auxUseBackfilled", True))
+
+    @property
+    def aux_on(self) -> bool:
+        return self.aux_w is not None
+
+
+def model_has_aux(model) -> bool:
+    m = getattr(model, "_orig_mod", model)   # torch.compile wrapper
+    return int((getattr(m, "cfg", {}) or {}).get("aux", 0) or 0) > 0 and getattr(m, "aux_head", None) is not None
+
+
+def forward_train(model, t: dict, need_aux: bool):
+    """(value, logits, aux or None). With the aux term off this is exactly forward_batch (the model is not asked for
+    its aux head, so a model without one trains as before)."""
+    if not need_aux:
+        value, logits = forward_batch(model, t)
+        return value, logits, None
+    return forward_batch(model, t, return_aux=True)   # (value, logits, aux (B, 6) in AUX_NAMES order; WP3 model.py)
+
+
+def compute_losses(value, logits, aux, b: dict, lo: LossOpts, gen: torch.Generator | None = None) -> dict:
+    """The training loss of one batch (outside autocast, as the trainer always did). Returns loss, pi, v, logp and
+    aux (None when the term is off or no row of the batch has aux labels: the term is then skipped)."""
+    logp = Fn.log_softmax(logits.float(), dim=-1).masked_fill(~b["action_mask"], 0.0)
+    loss_pi = -(b["pi"] * logp).sum(-1).mean()
+    # value target: the game outcome z, optionally blended with the root search value q (Lc0 q_ratio;
+    # lower-variance than z alone). Held-out scoring always uses z: the real outcome is what we predict.
+    zt = b["z"] if lo.qmix == 0 else (1 - lo.qmix) * b["z"] + lo.qmix * b["q"]
+    vmask = None
+    if lo.value_sample_frac >= 1.0:
+        loss_v = Fn.mse_loss(value.float(), zt)
+    else:   # value (and aux) loss on a random part of the batch, divided by the full batch size
+        n = value.shape[0]
+        vmask = (torch.rand(n, generator=gen) < lo.value_sample_frac).to(value.device, torch.float32)
+        loss_v = (((value.float() - zt) ** 2) * vmask).sum() / n
+    loss = loss_pi + lo.value_weight * loss_v
+    out = {"loss": loss, "pi": loss_pi, "v": loss_v, "logp": logp, "aux": None}
+    if lo.aux_on:
+        if "aux" not in b or "aux_mask" not in b:
+            raise SystemExit("[train] train.auxWeight > 0 but the batches carry no aux labels (needs shard v2 and the "
+                             "epyc-3 dataset reader: selfplay.recordAux, or tools/backfill-aux.py)")
+        if aux is None:
+            raise SystemExit("[train] train.auxWeight > 0 but the model has no aux head (model.aux: 6)")
+        am = b["aux_mask"].bool()
+        if not lo.aux_use_backfilled and "flags" not in b:
+            raise SystemExit("[train] train.auxUseBackfilled: false needs the trailer flags in the batch (offline harness only)")
+        if not lo.aux_use_backfilled:
+            am = am & ((b["flags"].long() & FLAG_BACKFILLED) == 0)
+        n_valid = int(am.sum())
+        if n_valid > 0:
+            # masked rows contribute exactly 0 (their labels may be NaN)
+            d = torch.where(am.unsqueeze(-1), aux.float() - torch.nan_to_num(b["aux"].float()), torch.zeros((), device=aux.device))
+            se = d * d
+            if vmask is not None:
+                se = se * vmask.unsqueeze(-1)
+            mse_k = se.sum(0) / n_valid
+            loss_aux = (mse_k * lo.aux_w.to(mse_k.device)).sum()
+            out["aux"] = loss_aux
+            out["loss"] = loss + lo.aux_weight * loss_aux
+    return out
+
+
+def batch_extras_to_torch(nb: dict, t: dict, device) -> dict:
+    """The epyc-3 batch fields batch_to_torch does not move (aux labels, their mask and the trailer flags)."""
+    for k in ("aux", "aux_mask", "flags"):
+        if k in nb and k not in t:
+            t[k] = torch.from_numpy(np.ascontiguousarray(nb[k])).to(device, non_blocking=True)
+    return t
+
+
+# --- optimizer parameter groups (train.valueLrMult / train.auxLrMult) ---
+
+def opt_layout(model, tc: dict) -> list | None:
+    """[(group, lr multiplier, parameter names)] or None for today's single group (every multiplier 1, so a run's
+    checkpoints resume unchanged). The value head and the aux head get their own groups when their multiplier != 1."""
+    vm, am = float(tc.get("valueLrMult", 1.0)), float(tc.get("auxLrMult", 1.0))
+    for k, v in (("valueLrMult", vm), ("auxLrMult", am)):
+        if not v > 0 or not math.isfinite(v):
+            raise SystemExit(f"[train] train.{k} must be > 0 (got {v})")
+    if vm == 1.0 and am == 1.0:
+        return None
+    mult = {"base": 1.0, "value": vm, "aux": am}
+    groups: dict[str, list[str]] = {"base": [], "value": [], "aux": []}
+    for n, _ in model.named_parameters():
+        k = "value" if n.startswith("value_head.") else "aux" if n.startswith("aux_head.") else "base"
+        groups["base" if mult[k] == 1.0 else k].append(n)
+    return [(k, mult[k], groups[k]) for k in ("base", "value", "aux") if groups[k]]
+
+
+def layout_names(model, layout: list | None) -> list[list[str]]:
+    return [[n for n, _ in model.named_parameters()]] if layout is None else [list(names) for _, _, names in layout]
+
+
+def layout_mults(layout: list | None) -> list[float]:
+    return [1.0] if layout is None else [float(m) for _, m, _ in layout]
+
+
+def build_optimizer(model, tc: dict):
+    """AdamW exactly as before when every multiplier is 1; else one group per multiplier. Returns (opt, layout)."""
+    lr, wd = float(tc["lr"]), float(tc["weightDecay"])
+    layout = opt_layout(model, tc)
+    if layout is None:
+        return torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=wd, betas=(0.9, 0.99)), None
+    P = dict(model.named_parameters())
+    groups = [{"params": [P[n] for n in names], "lr": lr * m} for _, m, names in layout]
+    return torch.optim.AdamW(groups, lr=lr, weight_decay=wd, betas=(0.9, 0.99)), layout
+
+
+def ckpt_layout_names(ck: dict, model) -> list[list[str]]:
+    """Parameter names per optimizer group of a checkpoint: stored when it had several groups, else the single group
+    in the order of its state dict (RiftNet has no persistent buffers, so that is its parameter order)."""
+    if ck.get("opt_layout"):
+        return [list(g[2]) for g in ck["opt_layout"]]
+    bufs = {n for n, _ in model.named_buffers()}
+    return [[k for k in (ck.get("model_raw") or ck["model"]).keys() if k not in bufs]]
+
+
+def load_optimizer_state(opt, sd: dict, model, old_names: list[list[str]], new_names: list[list[str]]) -> str:
+    """Load an optimizer state dict, remapping the per-parameter Adam state by name when the group layout changed (a
+    multiplier switched on or off at a restart, or a model with new heads). Parameters without a matching state start
+    fresh. Returns "same", "remapped" or "fresh" (the stored state did not match its own layout: nothing loaded)."""
+    if old_names == new_names:
+        opt.load_state_dict(sd)
+        return "same"
+    n_old = sum(len(g["params"]) for g in sd["param_groups"])
+    if n_old != sum(len(g) for g in old_names):
+        return "fresh"
+    old_idx = {n: i for i, n in enumerate(n for g in old_names for n in g)}
+    params = dict(model.named_parameters())
+    cur = opt.state_dict()
+    state, j = {}, 0
+    for g in new_names:
+        for n in g:
+            st = sd["state"].get(old_idx.get(n, -1))
+            if st is not None and tuple(st["exp_avg"].shape) == tuple(params[n].shape):
+                state[j] = st
+            j += 1
+    cur["state"] = state
+    opt.load_state_dict(cur)
+    return "remapped"
+
+
+def apply_lr_config(opt, sched, tc: dict, mults: list[float]) -> tuple:
+    """The config's lr / weight decay win over a resumed optimizer's (per group: lr x its multiplier). Returns the old
+    (base lr, weight decay) of the first group, for the log line."""
+    lr0, wd0 = float(tc["lr"]), float(tc["weightDecay"])
+    old = (sched.base_lrs[0], opt.param_groups[0]["weight_decay"])
+    sched.base_lrs = [lr0 * m for m in mults]
+    f = lr_lambda(tc)(sched.last_epoch)
+    for g, m in zip(opt.param_groups, mults):
+        g["initial_lr"], g["weight_decay"] = lr0 * m, wd0
+        g["lr"] = lr0 * m * f
+    if len(getattr(sched, "_last_lr", [])) != len(opt.param_groups):
+        sched._last_lr = [g["lr"] for g in opt.param_groups]
+    return old
+
+
+# --- model options (WP3's model; set from the run config, which wins over a checkpoint's model_cfg) ---
+
+def apply_model_opts(model, mc: dict) -> None:
+    """model.cardIdDropout: training-mode identity dropout inside RiftNet.forward (WP3). A model attribute, not a
+    model_cfg key, so a restart can turn it on for a resumed run; checkpoints are unchanged by it."""
+    r = float(mc.get("cardIdDropout", 0.0) or 0.0)
+    if not 0.0 <= r <= 1.0:
+        raise SystemExit(f"[train] model.cardIdDropout must be in [0, 1] (got {r})")
+    if hasattr(model, "card_id_dropout"):
+        model.card_id_dropout = r
+    elif r > 0:
+        raise SystemExit("[train] model.cardIdDropout > 0 needs the epyc-3 model (RiftNet.card_id_dropout)")
+
+
+# --- battlefield-slot swap (train.bfSwapProb) ---
+
+class BfSwap:
+    """Relabel the two battlefield slots of a sample (spec §5.3, design B §2.7 / §3.3). In 1v1 slot 0 is seat 0's
+    battlefield and slot 1 seat 1's, so which slot is "mine" depends only on the seat; the slots are interchangeable.
+    A physical swap of the two battlefields in the game state changes the encoding (src/ai/encode/obs.ts, actions.ts):
+      - slot-indexed columns: global bf{i}:* and showdown:bf{i}, entity loc:bf{i}, action dest:bf{i};
+      - the battlefield-card rows are added first, in slot order, so they trade places. The net is equivariant to the
+        order of entity rows except through the `order` column (pointers name rows, not positions), so swapping the two
+        rows' `order` values gives the same input as moving the rows;
+      - the slot index as a number: choose:value of options that are a battlefield (chooseBattlefield / chooseShowdown
+        answers, ids "0" / "1") and of move options whose value is their destination slot.
+    Not relabelled (left as recorded): choose:pos (an option's position in its list), the order of the option rows.
+    Targets (pi, z, q) and masks are never touched. The swap is a transposition of the first two existing slots, so it
+    is its own inverse; a sample with fewer than two battlefields is left unchanged.
+    Column lists come from schema.json names; a `bfSlotColumns` entry in the schema ({global, entity, action}: one
+    list of column names or indices per slot, aligned) replaces the name-derived lists when present."""
+
+    def __init__(self, raw: dict):
+        gn, en, an = raw["global"]["names"], raw["entity"]["names"], raw["action"]["names"]
+        nslot = int(raw.get("maxBattlefields", 4))
+        gi, ei, ai = ({n: i for i, n in enumerate(x)} for x in (gn, en, an))
+
+        def aligned(idx: dict, names_of_slot) -> list[list[int]]:
+            # one column list per slot; a feature is kept only if every slot has it
+            out = [[] for _ in range(nslot)]
+            for names in names_of_slot:
+                cols = [idx.get(n) for n in names]
+                if all(c is not None for c in cols):
+                    for i, c in enumerate(cols):
+                        out[i].append(c)
+            return out
+        g_feats = [[f"bf{i}:" + n[len("bf0:"):] for i in range(nslot)] for n in gn if n.startswith("bf0:")]
+        g_feats.append([f"showdown:bf{i}" for i in range(nslot)])
+        g_cols = aligned(gi, g_feats)
+        e_cols = aligned(ei, [[f"loc:bf{i}" for i in range(nslot)]])
+        a_cols = aligned(ai, [[f"dest:bf{i}" for i in range(nslot)]])
+        given = raw.get("bfSlotColumns")
+        if given:
+            def cols(kind, idx, dflt):
+                return [[c if isinstance(c, int) else idx[c] for c in slot] for slot in given[kind]] if kind in given else dflt
+            g_cols, e_cols, a_cols = cols("global", gi, g_cols), cols("entity", ei, e_cols), cols("action", ai, a_cols)
+            nslot = len(g_cols)
+        self.nslot = nslot
+        self.exists = [gi.get(f"bf{i}:exists") for i in range(nslot)]
+        self.bf_card, self.order = ei.get("bf:card"), ei.get("order")
+        self.has_value, self.value = ai.get("choose:hasValue"), ai.get("choose:value")
+        self.dk_bf = [ai[k] for k in ("dk:chooseBattlefield", "dk:chooseShowdown") if k in ai]
+        self.ok = nslot >= 2 and all(x is not None for x in self.exists) and self.bf_card is not None \
+            and self.order is not None and len(g_cols[0]) > 0 and len({len(c) for c in g_cols}) == 1
+        self.g_cols = [np.asarray(c, np.int64) for c in g_cols]
+        self.e_cols = [np.asarray(c, np.int64) for c in e_cols]
+        self.a_cols = [np.asarray(c, np.int64) for c in a_cols]
+
+    def _plan(self, b: dict, s: int):
+        g = b["global"][s]
+        ex = [i for i in range(self.nslot) if g[self.exists[i]] > 0.5]
+        if len(ex) < 2:
+            return None
+        rows = np.nonzero((b["entities"][s, :, self.bf_card] > 0.5) & b["entity_mask"][s])[0]
+        if len(rows) != len(ex):   # battlefield rows not as obs.ts writes them: leave the sample alone
+            return None
+        return ex[0], ex[1], rows[0], rows[1]
+
+    def swappable(self, b: dict) -> np.ndarray:
+        if not self.ok:
+            return np.zeros(b["global"].shape[0], bool)
+        return np.array([self._plan(b, s) is not None for s in range(b["global"].shape[0])], bool)
+
+    def apply(self, b: dict, sel: np.ndarray) -> int:
+        """Swap the samples where `sel` is True, in place on a numpy batch (dataset.make_batch). Returns how many."""
+        if not self.ok:
+            return 0
+        G, E, A = b["global"], b["entities"], b["actions"]
+        n = 0
+        for s in np.nonzero(sel)[0]:
+            p = self._plan(b, s)
+            if p is None:
+                continue
+            i, j, ri, rj = p
+            if self.has_value is not None and self.value is not None:   # numbers naming a slot, decided before columns move
+                hv = (A[s, :, self.has_value] > 0.5) & b["action_mask"][s]
+                val = A[s, :, self.value]
+                vi, vj = np.float32(min(i, 10) / 10), np.float32(min(j, 10) / 10)
+                is_bf = np.zeros_like(hv)
+                for c in self.dk_bf:
+                    is_bf |= A[s, :, c] > 0.5
+                di = (A[s][:, self.a_cols[i]] > 0.5).any(-1) if len(self.a_cols[i]) else np.zeros_like(hv)
+                dj = (A[s][:, self.a_cols[j]] > 0.5).any(-1) if len(self.a_cols[j]) else np.zeros_like(hv)
+                to_j = hv & (val == vi) & (is_bf | di)
+                to_i = hv & (val == vj) & (is_bf | dj)
+                A[s, to_j, self.value] = vj
+                A[s, to_i, self.value] = vi
+            gi, gj = self.g_cols[i], self.g_cols[j]
+            G[s, gi], G[s, gj] = G[s, gj].copy(), G[s, gi].copy()
+            if len(self.e_cols[i]):
+                ci, cj = self.e_cols[i], self.e_cols[j]
+                E[s][:, ci], E[s][:, cj] = E[s][:, cj].copy(), E[s][:, ci].copy()
+            o = self.order
+            E[s, ri, o], E[s, rj, o] = E[s, rj, o], E[s, ri, o]
+            if len(self.a_cols[i]):
+                ci, cj = self.a_cols[i], self.a_cols[j]
+                A[s][:, ci], A[s][:, cj] = A[s][:, cj].copy(), A[s][:, ci].copy()
+            n += 1
+        return n
+
+
+def swapped_copy(b: dict, bfswap: BfSwap) -> tuple[dict, np.ndarray]:
+    """A copy of a numpy batch with every swappable sample swapped, and the mask of those samples."""
+    c = {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in b.items()}
+    sel = bfswap.swappable(c)
+    bfswap.apply(c, sel)
+    return c, sel
+
+
+def aux_r2(pred: np.ndarray, true: np.ndarray, mask: np.ndarray, prefix: str = "aux_r2_", min_n: int = 100) -> dict:
+    """R^2 of each aux output against its label over rows with valid labels."""
+    out = {}
+    if int(mask.sum()) < min_n:
+        return out
+    p, t = pred[mask].astype(np.float64), true[mask].astype(np.float64)
+    for k, n in enumerate(AUX_NAMES):
+        sst = ((t[:, k] - t[:, k].mean()) ** 2).sum()
+        out[prefix + n] = float(1 - ((p[:, k] - t[:, k]) ** 2).sum() / sst) if sst > 0 else 0.0
+    return out
+
+
+def held_extras(model, recs, max_entities, dev, amp, hide_cols, bfswap: BfSwap | None, aux: bool) -> dict:
+    """Checkpoint-time readings of the epyc-3 options on the held-out set: held_bfswap_absdiff (mean |v - v_swapped|
+    over two-battlefield positions) and held_aux_r2_<target>. Empty when nothing applies."""
+    from .dataset import make_batch
+    if len(recs) < 512 or (bfswap is None and not aux):
+        return {}
+    diffs, P, T, M = [], [], [], []
+    was = model.training
+    model.eval()
+    try:
+        with torch.no_grad(), torch.autocast(dev.type, dtype=amp, enabled=amp is not None):
+            for i in range(0, len(recs), 256):
+                nb = make_batch(recs[i:i + 256], max_entities, hide_cols)
+                t = batch_extras_to_torch(nb, batch_to_torch(nb, dev), dev)
+                v, _lg, a = forward_train(model, t, aux)
+                if bfswap is not None:
+                    c, sel = swapped_copy(nb, bfswap)
+                    if sel.any():
+                        v2, _ = forward_batch(model, batch_to_torch(c, dev))
+                        diffs.append((v.float() - v2.float()).abs().cpu().numpy()[sel])
+                if aux and a is not None and "aux" in nb:
+                    P.append(a.float().cpu().numpy()); T.append(nb["aux"]); M.append(nb["aux_mask"].astype(bool))
+    except Exception as e:
+        if not is_oom(e):
+            raise
+        return {}
+    finally:
+        model.train(was)
+    out = {}
+    if diffs:
+        out["held_bfswap_absdiff"] = float(np.concatenate(diffs).mean())
+    if P:
+        out.update(aux_r2(np.concatenate(P), np.concatenate(T), np.concatenate(M), prefix="held_aux_r2_"))
+    return out
+
+
+# --- run-time surgery guard (spec §3.3) ---
+
+def surgery_guard(ck: dict, model) -> str:
+    """At an initFrom of a surgered checkpoint (key "surgery", python -m riftzero.surgery): riftzero.surgery.guard checks
+    that every side-projection weight (`*_x`) is zero and that the stored fixture check reproduces exactly on CPU fp32.
+    Raises SystemExit otherwise, so checkpoint 0 is never written from a tampered or mis-built file. Returns a log line
+    ("" without a surgery key). `model` must hold the checkpoint's weights and the run's static card table."""
+    if not ck.get("surgery"):
+        return ""
+    try:
+        from .surgery import guard
+    except ImportError as e:
+        raise SystemExit("[train] initFrom: the checkpoint is surgered but this checkout has no riftzero.surgery (WP3)") from e
+    try:
+        guard(model, ck)
+    except Exception as e:   # SurgeryError, or a model without the side layers the record implies
+        raise SystemExit(f"[train] initFrom: surgered checkpoint refused, checkpoint 0 not written: {e}") from e
+    sg = ck["surgery"]
+    return (f"[train] surgery guard passed: side layers zero, fixture check exact (from {sg.get('from', '?')}, "
+            f"step {sg.get('from_step', '?')})")
+
+
+def table_sha256(schema) -> str | None:
+    """The run's static card table hash (WP3 schema.Schema.table_sha256, spec §4.5), when this checkout has it."""
+    return getattr(schema, "table_sha256", None)
+
+
+def warn_table(ck: dict, schema, what: str) -> None:
+    """Warn (never refuse) when a checkpoint was trained against other static card values than the run's table."""
+    have, want = ck.get("card_table_sha256"), table_sha256(schema)
+    if have and want and have != want:
+        print(f"[train] WARNING: {what} was trained with another static card table (sha256 {have[:12]}...) than this "
+              f"run's ({want[:12]}...): static card features changed without a schema change", flush=True)
+
+
+def per_position_cap(tc: dict) -> int:
+    cap = tc.get("perPositionCap", 0) or 0
+    if isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap < 0 or int(cap) != cap:
+        raise SystemExit(f"[train] train.perPositionCap must be a whole number >= 0 (got {cap!r}); 0 = off")
+    return int(cap)
+
+
+def make_window(shard_dir, tc: dict, schema_hash, **kw) -> ReplayWindow:
+    """The replay window, with train.perPositionCap (> 0: while the window is below capacity a record already sampled
+    that many times is skipped and resampled; dataset.ReplayWindow(per_position_cap=...), spec §5.2) passed only when
+    on, so the default constructs exactly today's window."""
+    cap = per_position_cap(tc)
+    if cap > 0:
+        kw["per_position_cap"] = cap
+    try:
+        return ReplayWindow(shard_dir, int(tc["replayPositions"]), schema_hash, **kw)
+    except TypeError as e:
+        if cap > 0 and "per_position_cap" in str(e):
+            raise SystemExit("[train] train.perPositionCap needs the epyc-3 replay window (dataset.ReplayWindow "
+                             "per_position_cap); this checkout's dataset.py does not have it") from e
+        raise
+
+
+def save_checkpoint(run_dir: Path, model, opt, sched, state: dict, keep: int, ema: WeightEMA | None = None,
+                    extra: dict | None = None) -> None:
     """Checkpoint keys: "model" = the weights to serve (what infer_server, export, initFrom and build_from_checkpoint
     load); with weight averaging on that is the average, "model_raw" holds the trained weights the optimizer state
     belongs to and "ema" = {"decay", "updates"}. Without it the file is as before (no "model_raw" / "ema")."""
@@ -188,6 +625,8 @@ def save_checkpoint(run_dir: Path, model, opt, sched, state: dict, keep: int, em
     if ema is not None:
         ck["model_raw"] = model.state_dict()
         ck["ema"] = {"decay": ema.decay, "updates": ema.updates}
+    if extra:   # e.g. "opt_layout" when the optimizer has several groups (absent with every multiplier at 1)
+        ck.update(extra)
     tmp = d / f"step_{step}.pt.tmp"
     torch.save(ck, tmp)
     os.replace(tmp, d / f"step_{step}.pt")
@@ -241,6 +680,7 @@ def main(argv=None):
             raise SystemExit(f"[train] checkpoint schema {ck['schema_hash']} != run schema {schema.schema_hash}: the encoder changed. "
                              f"Start a new run (run.name) — or initFrom an old run only after re-checking compatibility.")
         model = RiftNet(ck["model_cfg"], schema.card_static)
+        warn_table(ck, schema, "ckpt/latest.pt")
         if "model_raw" in ck:   # written with weight averaging on: "model" is the average, "model_raw" what was trained
             model.load_state_dict(ck["model_raw"])
             ema_sd, ema_updates = ck["model"], int((ck.get("ema") or {}).get("updates", 0))
@@ -258,10 +698,19 @@ def main(argv=None):
                 raise SystemExit(f"[train] initFrom {init_from}: schema {ck['schema_hash']} != run schema {schema.schema_hash}")
             model = RiftNet(ck["model_cfg"], schema.card_static)
             model.load_state_dict(ck["model"])   # the served weights (the average, if that run had weight averaging on)
+            warn_table(ck, schema, f"initFrom {init_from}")
+            msg = surgery_guard(ck, model)       # a surgered epyc-2 net (spec §3.3): refuse before checkpoint 0 exists
+            if msg:
+                print(msg, flush=True)
             print(f"[train] initialised from {init_from} (step {ck.get('step')}); optimizer reset", flush=True)
         else:
-            model = RiftNet(model_config(schema, mc.get("size", "small"), **{k: mc.get(k) for k in ("d_model", "layers", "heads", "ff")}), schema.card_static)
+            model = RiftNet(model_config(schema, mc.get("size", "small"), **{k: mc.get(k) for k in ("d_model", "layers", "heads", "ff")},
+                                         **({"aux": int(mc["aux"])} if mc.get("aux") else {})), schema.card_static)
         ck = None
+    apply_model_opts(model, mc)
+    lo = LossOpts(tc)
+    if lo.aux_on and not model_has_aux(model):
+        raise SystemExit("[train] train.auxWeight > 0 but the model has no aux head (model.aux: 6, epyc-3 model)")
     model.to(dev)
     ema = None
     if ema_decay:   # weight averaging: the average is what gets published; the optimizer trains the raw weights
@@ -272,34 +721,39 @@ def main(argv=None):
               + (f"continuing the stored average ({ema.updates} updates)" if ema_sd is not None else "average starts from the current weights"),
               flush=True)
     print(f"[train] model {model.cfg['size']} d={model.cfg['d_model']} L={model.cfg['layers']} params={count_params(model)/1e6:.2f}M on {dev}", flush=True)
-    opt = torch.optim.AdamW(model.parameters(), lr=float(tc["lr"]), weight_decay=float(tc["weightDecay"]), betas=(0.9, 0.99))
+    # one AdamW group as before; value / aux heads get their own groups only when their lr multiplier != 1
+    opt, layout = build_optimizer(model, tc)
+    mults = layout_mults(layout)
+    # extra checkpoint keys: the static table hash (spec §4.5) when the schema provides it, the group layout with groups
+    ck_extra = {**({"card_table_sha256": table_sha256(schema)} if table_sha256(schema) else {}),
+                **({"opt_layout": [list(g) for g in layout]} if layout is not None else {})} or None
+    if layout is not None:
+        print("[train] optimizer groups: " + ", ".join(f"{k} lr x{m:g} ({len(n)} tensors)" for k, m, n in layout), flush=True)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda(tc))
     if ck is not None and "optimizer" in ck and latest.exists():
-        opt.load_state_dict(ck["optimizer"])
+        how = load_optimizer_state(opt, ck["optimizer"], model, ckpt_layout_names(ck, model), layout_names(model, layout))
+        if how != "same":
+            print(f"[train] optimizer groups changed since the checkpoint: Adam state {how} by parameter name", flush=True)
         sched.load_state_dict(ck["scheduler"])
         # the checkpoint's optimizer carries the lr / weight decay it was started with: the config wins on resume
         lr0, wd0 = float(tc["lr"]), float(tc["weightDecay"])
-        old = (sched.base_lrs[0], opt.param_groups[0]["weight_decay"])
-        sched.base_lrs = [lr0 for _ in opt.param_groups]
-        for g in opt.param_groups:
-            g["initial_lr"], g["weight_decay"] = lr0, wd0
-            g["lr"] = lr0 * lr_lambda(tc)(sched.last_epoch)
+        old = apply_lr_config(opt, sched, tc, mults)
         if old != (lr0, wd0):
             print(f"[train] config overrides checkpoint optimizer: lr {old[0]:g} -> {lr0:g}, weight decay {old[1]:g} -> {wd0:g}", flush=True)
     fwd_model = torch.compile(model) if tc.get("compile") else model
 
     if not latest.exists():
-        save_checkpoint(run_dir, model, opt, sched, state, int(tc["keepCheckpoints"]), ema)
+        save_checkpoint(run_dir, model, opt, sched, state, int(tc["keepCheckpoints"]), ema, ck_extra)
         promote_best(run_dir, 0)
         print("[train] wrote initial checkpoint step 0 (latest + best)", flush=True)
 
-    window = ReplayWindow(run_dir / "shards", int(tc["replayPositions"]), schema.schema_hash, seed=int(cfg["run"]["seed"]),
-                          preseen=set(state.get("seen_shards", [])), holdout_every=int(tc.get("holdoutEvery", 0)),
-                          holdout_keep=int(tc.get("holdoutKeep", 4096)),
-                          frozen_dir=(run_dir / "holdout") if tc.get("holdoutFreeze") else None,
-                          holdout_after=int(tc.get("holdoutAfterPositions", 0)),
-                          fresh_frac=float(tc.get("freshCheckFrac", 0.25)) if tc.get("freshCheck") else 0.0,
-                          fresh_cap=int(tc.get("freshCheckMaxPerRefresh", 512)))
+    window = make_window(run_dir / "shards", tc, schema.schema_hash, seed=int(cfg["run"]["seed"]),
+                         preseen=set(state.get("seen_shards", [])), holdout_every=int(tc.get("holdoutEvery", 0)),
+                         holdout_keep=int(tc.get("holdoutKeep", 4096)),
+                         frozen_dir=(run_dir / "holdout") if tc.get("holdoutFreeze") else None,
+                         holdout_after=int(tc.get("holdoutAfterPositions", 0)),
+                         fresh_frac=float(tc.get("freshCheckFrac", 0.25)) if tc.get("freshCheck") else 0.0,
+                         fresh_cap=int(tc.get("freshCheckMaxPerRefresh", 512)))
     window.total_positions = int(state.get("positions_seen", 0))
     # options self-play no longer offers (env.hideRuneActions): also hidden in older shards still in the window
     turn_col = schema.index("global", "turn")
@@ -337,12 +791,32 @@ def main(argv=None):
         if s0 > 0:
             print(f"[train] maxSampleReuse {state.get('reuse_cfg', '?')} -> {reuse:g}: reuse budget restarts from here", flush=True)
         state["reuse_cfg"], state["reuse_s0"] = reuse, s0
-    vw, clip = float(tc["valueWeight"]), float(tc["gradClip"])
-    qmix = float(tc.get("valueTargetQ", 0.0))
+    clip = float(tc["gradClip"])
+    qmix = lo.qmix
     if qmix:
         print(f"[train] value target = {1 - qmix:g} z + {qmix:g} q", flush=True)
+    seed = int(cfg["run"]["seed"])
+    # valueSampleFrac < 1: the value / aux loss on a seeded random part of each batch (its own generator: the sample
+    # stream and everything else are unchanged)
+    vs_gen = torch.Generator().manual_seed(seed * 1_000_003 + 0x5653) if lo.value_sample_frac < 1.0 else None
+    if lo.value_sample_frac < 1.0:
+        print(f"[train] value loss on a random {lo.value_sample_frac:g} of each batch", flush=True)
+    if lo.aux_on:
+        print(f"[train] aux loss: weight {lo.aux_weight:g} x " + ", ".join(f"{n} {w:g}" for n, w in zip(AUX_NAMES, lo.aux_w.tolist()) if w)
+              + ("" if lo.aux_use_backfilled else " (back-filled labels ignored)"), flush=True)
+    bf_prob = float(tc.get("bfSwapProb", 0.0) or 0.0)
+    if not 0.0 <= bf_prob <= 1.0:
+        raise SystemExit(f"[train] train.bfSwapProb must be in [0, 1] (got {bf_prob})")
+    bfswap = BfSwap(schema.raw) if bf_prob > 0 else None
+    if bfswap is not None and not bfswap.ok:
+        raise SystemExit("[train] train.bfSwapProb > 0 but the schema has no battlefield-slot columns to swap")
+    bf_rng = np.random.default_rng([seed, 0x42465357]) if bfswap is not None else None
+    if bfswap is not None:
+        print(f"[train] battlefield-slot swap on a random {bf_prob:g} of two-battlefield samples", flush=True)
+    if per_position_cap(tc):
+        print(f"[train] a position is sampled at most {per_position_cap(tc)} times while the window fills", flush=True)
     last_refresh, last_log_t, last_log_samples = 0.0, time.time(), state["samples"]
-    acc = {"loss": 0.0, "pi": 0.0, "v": 0.0, "ent": 0.0, "n": 0}
+    acc = {"loss": 0.0, "pi": 0.0, "v": 0.0, "ent": 0.0, "n": 0, "aux": 0.0, "n_aux": 0}
     max_steps = args.max_steps
     steps_this_run = 0
     oom_in_row = 0
@@ -372,19 +846,18 @@ def main(argv=None):
             nb = pre.get()          # raises if the prefetch thread died; None = not ready yet (re-check STOP)
             if nb is None:
                 continue
+            if bfswap is not None:   # augmentation on the main thread, its own rng: the sample stream is unchanged
+                bfswap.apply(nb, bf_rng.random(nb["global"].shape[0]) < bf_prob)
             oom = None
             try:
                 b = batch_to_torch(nb, dev)
+                if lo.aux_on:
+                    batch_extras_to_torch(nb, b, dev)
                 model.train()
                 with torch.autocast(dev.type, dtype=amp, enabled=amp is not None):
-                    value, logits = forward_batch(fwd_model, b)
-                logp = Fn.log_softmax(logits.float(), dim=-1).masked_fill(~b["action_mask"], 0.0)
-                loss_pi = -(b["pi"] * logp).sum(-1).mean()
-                # value target: the game outcome z, optionally blended with the root search value q (Lc0 q_ratio;
-                # lower-variance than z alone). Held-out scoring always uses z: the real outcome is what we predict.
-                zt = b["z"] if qmix == 0 else (1 - qmix) * b["z"] + qmix * b["q"]
-                loss_v = Fn.mse_loss(value.float(), zt)
-                loss = loss_pi + vw * loss_v
+                    value, logits, aux = forward_train(fwd_model, b, lo.aux_on)
+                L = compute_losses(value, logits, aux, b, lo, vs_gen)
+                loss, loss_pi, loss_v, logp, loss_aux = L["loss"], L["pi"], L["v"], L["logp"], L["aux"]
                 opt.zero_grad(set_to_none=True)
                 finite = bool(torch.isfinite(loss))
                 if finite:
@@ -397,7 +870,7 @@ def main(argv=None):
                 oom = str(e).splitlines()[0][:160]
             if oom is not None:   # cleanup outside the except block: the traceback holds the forward's activations
                 oom_in_row += 1
-                b = value = logits = logp = loss_pi = loss_v = loss = None
+                b = value = logits = aux = L = logp = loss_pi = loss_v = loss_aux = loss = None
                 opt.zero_grad(set_to_none=True)
                 if dev.type == "cuda":
                     torch.cuda.empty_cache()
@@ -437,6 +910,8 @@ def main(argv=None):
                 p = logp.exp()
                 ent = -(p * logp).sum(-1).mean()
             acc["loss"] += loss.item(); acc["pi"] += loss_pi.item(); acc["v"] += loss_v.item(); acc["ent"] += ent.item(); acc["n"] += 1
+            if loss_aux is not None:
+                acc["aux"] += loss_aux.item(); acc["n_aux"] += 1
             step = state["step"]
             if step % int(tc["logEverySteps"]) == 0:
                 dt = time.time() - last_log_t
@@ -446,14 +921,16 @@ def main(argv=None):
                        "samples_per_s": (state["samples"] - last_log_samples) / max(1e-6, dt),
                        "reuse": (state["samples"] - state["reuse_s0"]) / max(1, window.total_positions), "skipped_steps": guard.total,
                        "grad_norm": float(gn), "device": str(dev), **held, **fresh}
+                if lo.aux_on:   # epyc-3 keys appear only with their option on, so default metrics rows are as before
+                    row["loss_aux"] = acc["aux"] / acc["n_aux"] if acc["n_aux"] else None
                 metrics.write(json.dumps(row) + "\n"); metrics.flush()
                 if tb:
                     for k, v in row.items():
-                        if k not in ("t", "step", "device", "held_n", "fresh_n"):
+                        if k not in ("t", "step", "device", "held_n", "fresh_n") and v is not None:
                             tb.add_scalar(f"train/{k}", v, step)
                 print(f"[train] step {step} loss {row['loss']:.4f} (pi {row['loss_policy']:.4f} v {row['loss_value']:.4f}) "
                       f"buffer {len(window)} reuse {row['reuse']:.2f}", flush=True)
-                acc = {"loss": 0.0, "pi": 0.0, "v": 0.0, "ent": 0.0, "n": 0}
+                acc = {"loss": 0.0, "pi": 0.0, "v": 0.0, "ent": 0.0, "n": 0, "aux": 0.0, "n_aux": 0}
                 last_log_t, last_log_samples = time.time(), state["samples"]
             if step % int(tc["ckptEverySteps"]) == 0:
                 with pre.lock:
@@ -466,6 +943,9 @@ def main(argv=None):
                     if sc:
                         raw = summarize_scores(*sc[1], prefix="held_raw_", stages=False)
                         held = {**summarize_scores(*sc[0]), **{f"held_raw_{k}": raw[f"held_raw_{k}"] for k in RAW_KEYS}}
+                if bfswap is not None or lo.aux_on:   # held_bfswap_absdiff, held_aux_r2_* on the published weights
+                    held = {**held, **held_extras(pub_model, recs, schema.max_entities, dev, amp, hide_cols, bfswap,
+                                                  lo.aux_on and model_has_aux(pub_model))}
                 if fresh_acc is not None:
                     fresh_new = fresh_acc.summary()
                     if fresh_new:
@@ -482,14 +962,14 @@ def main(argv=None):
                     stages = [(k[len("held_v_corr_"):], v) for k, v in held.items() if k.startswith("held_v_corr_")]
                     if stages:
                         print("[train] held-out value corr by turn: " + ", ".join(f"{k} {v:.2f}" for k, v in stages), flush=True)
-                save_checkpoint(run_dir, model, opt, sched, state, int(tc["keepCheckpoints"]), ema)
+                save_checkpoint(run_dir, model, opt, sched, state, int(tc["keepCheckpoints"]), ema, ck_extra)
                 window.prune_files(int(tc.get("keepShardFiles", 0)))
             if max_steps and steps_this_run >= max_steps:
                 break
     finally:
         pre.close()
         if publish:
-            save_checkpoint(run_dir, model, opt, sched, state, int(tc["keepCheckpoints"]), ema)
+            save_checkpoint(run_dir, model, opt, sched, state, int(tc["keepCheckpoints"]), ema, ck_extra)
             print(f"[train] stopped at step {state['step']} (checkpoint saved)", flush=True)
         metrics.close()
         if tb:

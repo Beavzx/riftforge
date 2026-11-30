@@ -1687,3 +1687,12 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
    eval-series break in `events.jsonl`.
 2. About a day later, once telemetry has a baseline: the four move filters, ideally after a paired A/B with
    `tools/train-eval.ts --env '{...}'` on fixed deals.
+- **epyc-2 step 23,841 eval** (first of the new series: per-game eval rng, EMA restart point): SearchAI 60–20 (75%),
+  `searchai:4x` 32–8 (80%), 11–9 against `best`, rules bot 58–2. **`searchai:4x` is not a stronger opponent:**
+  measured on 90 main-phase positions, 4x budgets take only 1.63x the time per move and change the move in 4 of 90,
+  because SearchAI's turn planner is limited by its width (beam 4, k0 7, k 5), not its node budget. Its 40 games took
+  22 min, the same per game as default SearchAI. Testing wider planner settings with `tools/ai-bench.ts` (vs default
+  SearchAI, 200 games) before choosing a replacement.
+- **First fresh-data and EMA readings** (step 24,200): on positions the trainer had not yet seen, the averaged weights
+  score value MSE 0.579 / corr 0.645 / policy CE 1.012 against 0.590 / 0.637 / 1.020 for the raw weights; on the
+  frozen held-out set 0.5960 vs 0.5971.

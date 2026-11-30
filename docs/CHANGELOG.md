@@ -1758,3 +1758,11 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
    eval-series break in `events.jsonl`.
 2. About a day later, once telemetry has a baseline: the four move filters, ideally after a paired A/B with
    `tools/train-eval.ts --env '{...}'` on fixed deals.
+- **`feat/nn-coach` reviewed and brought up to date with `main`** (2026-11-30, EPYC session). The interrupted
+  agent's last commit (2e15fe6: `tools/net-game.ts`, its test, a CPU thread-count fix in `tools/coach-server.ts`) is
+  complete and kept: the tool plays a game with the net in a seat, records every engine action and replays the record
+  before writing it. Shared-code changes (`determinize.ts` `canonical`, `NNCoach.options/advance/analyse({only})`)
+  are opt-in, so self-play is unchanged. Full suite 9,479 / 9,481 (the `sharp` and RJ#906 todos), pytest 110. Checked
+  end to end on the CPU here with epyc-2 step 24,000 (a 16-sim review of a website game in 22 s; a `net-game` game).
+  Known limit: the win% calibration is fitted on self-play games, and the audit found the value reads low against
+  other opponents. First GPU run: `docs/runs/home-coach-review-2026-11-30.md`.

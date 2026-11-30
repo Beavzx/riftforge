@@ -10,8 +10,10 @@
 // file cannot change the v1 table or hash.)
 // Schema v2 (RIFTFORGE_SCHEMA=2, epyc-3 spec §3.2 / §4.3-4.4): the v1 columns, then the `fx:*` block of
 // data/card-effect-features.json (tools/card-effects.ts: { names, rows: { [cardId]: number[] } }), then
-// textEmb:0..dim-1 + textEmb:none from data/card-text-embeddings.json ({ dim, vectors: { [cardId]: number[] } };
-// textEmb:none = 1 for a card with no vector or an all-zero one). Both files are required under v2. Their paths can be
+// textEmb:0..dim-1 + textEmb:none from data/card-text-embeddings.json ({ dim, vectors: { [cardId]: number[] }, none:
+// cardId[] }: textEmb:none = 1 for the cards in `none` (empty rules text, no vector); a card in neither list, e.g. a new
+// card not embedded yet, gets zeros and textEmb:none = 0; without a `none` array, cards without a vector get 1). Both
+// files are required under v2. Their paths can be
 // overridden with RIFTFORGE_CARD_EFFECTS / RIFTFORGE_CARD_TEXT_EMB (tests use stub files until WP2's files exist).
 import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -135,7 +137,7 @@ export const CARD_EFFECTS_FILE = process.env.RIFTFORGE_CARD_EFFECTS || join(ROOT
 export const CARD_TEXT_EMB_FILE = process.env.RIFTFORGE_CARD_TEXT_EMB || join(ROOT, 'data/card-text-embeddings.json');
 
 interface EffectsFile { names: string[]; rows: Record<CardId, number[]> }
-interface TextEmbFile { dim: number; vectors: Record<CardId, number[]> }
+interface TextEmbFile { dim: number; vectors: Record<CardId, number[]>; none?: CardId[] }
 
 function readV2File<T>(file: string, what: string): { j: T; sha256: string; file: string } {
   if (!existsSync(file)) throw new Error(`schema v2 needs ${file} (${what}; epyc-3 spec §4.3-4.4, WP2)`);
@@ -166,6 +168,7 @@ export function staticTable(): StaticTable {
   const base = staticFeatureNames(0);
   const featureNames = [...base, ...fxNames, ...Array.from({ length: textDim }, (_, i) => `textEmb:${i}`), 'textEmb:none'];
   const dim = featureNames.length, B = base.length, X = fxNames.length;
+  const noneSet = Array.isArray(te.j.none) ? new Set(te.j.none) : null;
   const rows = new Float32Array(nRows * dim);
   ids.forEach((id, k) => {
     const off = (k + FIRST_CARD_IDX) * dim;
@@ -176,12 +179,11 @@ export function staticTable(): StaticTable {
       for (let j = 0; j < X; j++) rows[off + B + j] = f[j];
     }
     const v = te.j.vectors[id];
-    let any = false;
     if (v) {
       if (v.length !== textDim) throw new Error(`${te.file}: card ${id} has ${v.length} values, expected ${textDim}`);
-      for (let j = 0; j < textDim; j++) { rows[off + B + X + j] = v[j]; if (v[j] !== 0) any = true; }
+      for (let j = 0; j < textDim; j++) rows[off + B + X + j] = v[j];
     }
-    rows[off + dim - 1] = any ? 0 : 1;
+    rows[off + dim - 1] = (noneSet ? noneSet.has(id) : !v) ? 1 : 0;
   });
   return TABLE = { featureNames, dim, rows, nRows, textDim,
     sources: { effects: { file: fx.file, sha256: fx.sha256, nNames: X }, text: { file: te.file, sha256: te.sha256, dim: textDim } } };

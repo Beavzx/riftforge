@@ -5,12 +5,12 @@
 //                                            data/card-effect-features.json / card-text-embeddings.json are missing)
 //   tsx tools/encode-schema.ts --frames N -> also python/tests/fixtures/frames.bin (N length-prefixed RFO1 frames, v1)
 //   RIFTFORGE_SCHEMA=2 tsx tools/encode-schema.ts   -> only the v2 files
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { schema, cardIndex, staticTable, encodeObservation, encodeActions, packObs, withLength, SCHEMA_VERSION } from '../src/ai/encode/index.ts';
-import { ROOT, CARD_INDEX_FILE, encodeCardDb } from '../src/ai/encode/cards.ts';
+import { ROOT, CARD_INDEX_FILE, CARD_TEXT_EMB_FILE, encodeCardDb } from '../src/ai/encode/cards.ts';
 import { randomGameStates } from '../tests/ai/encode/_games.ts';
 
 const ix = cardIndex();
@@ -22,10 +22,12 @@ if (SCHEMA_VERSION === 2) {
   writeFileSync(join(py, 'schema-v2.json'), JSON.stringify({ ...s, cards: { ...s.cards, ids: ix.ids, tableFile: 'card_table-v2.f32' } }, null, 1) + '\n');
   writeFileSync(join(py, 'card_table-v2.f32'), Buffer.from(st.rows.buffer, st.rows.byteOffset, st.rows.byteLength));
   console.log(`schema v2 ${s.schemaHash}: global ${s.global.dim}, entity ${s.entity.dim}, action ${s.action.dim}, ptrs ${s.maxPtrs}, cards ${st.nRows} x ${st.dim} (table sha256 ${s.cards.tableSha256.slice(0, 12)})`);
-  // cards with rules text but no (non-zero) vector get zeros + textEmb:none (spec §4.4); a running run is pinned by its own table
-  const db = encodeCardDb();
-  const noVec = ix.ids.filter((id, k) => (db[id]?.text ?? '').trim() !== '' && st.rows[(k + 2) * st.dim + st.dim - 1] === 1);
-  if (noVec.length) console.warn(`WARNING: ${noVec.length} cards with rules text have no vector in ${st.sources!.text.file}: ${noVec.slice(0, 8).join(', ')}${noVec.length > 8 ? ', ...' : ''}`);
+  // cards of the index without a text vector and not listed as text-less get zeros (spec §4.4: run
+  // tools/card-text-embed.py update); a running run never sees the fix, its table is pinned in the run directory
+  const te = JSON.parse(readFileSync(CARD_TEXT_EMB_FILE, 'utf8')) as { vectors: Record<string, number[]>; none?: string[] };
+  const none = new Set(te.none ?? []); const db = encodeCardDb();
+  const noVec = ix.ids.filter(id => db[id] && !te.vectors[id] && !none.has(id));
+  if (noVec.length) console.warn(`WARNING: ${noVec.length} cards have no text vector in ${st.sources!.text.file}: ${noVec.slice(0, 8).join(', ')}${noVec.length > 8 ? ', ...' : ''}`);
   process.exit(0);
 }
 

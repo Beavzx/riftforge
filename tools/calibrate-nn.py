@@ -6,13 +6,13 @@ Two steps, so the slow one (scoring positions with the net) runs once:
 
   # 1. score games the checkpoint was NOT trained on. --shards is the run's live shard directory with --unseen (only the
   #    shards the checkpoint's trainer had not loaded when it saved the checkpoint), or its frozen held-out set.
-  PYTHONPATH=python .venv/bin/python tools/calibrate-nn.py extract --run runs/epyc-2 --ckpt <copy of the checkpoint> \
+  PYTHONPATH=python .venv/bin/python tools/calibrate-nn.py extract --run runs/epyc-2 --ckpt <copy of the checkpoint> \\
       --shards runs/epyc-2/shards --unseen --out /tmp/fresh.npz
-  PYTHONPATH=python .venv/bin/python tools/calibrate-nn.py extract --run runs/epyc-2 --ckpt <copy of the checkpoint> \
+  PYTHONPATH=python .venv/bin/python tools/calibrate-nn.py extract --run runs/epyc-2 --ckpt <copy of the checkpoint> \\
       --shards runs/epyc-2/holdout --out /tmp/holdout.npz
 
   # 2. fit on half of the games, test on the other half (split by game), write the calibration and a text report
-  PYTHONPATH=python .venv/bin/python tools/calibrate-nn.py fit --rows /tmp/fresh.npz --search-rows /tmp/fresh.npz \
+  PYTHONPATH=python .venv/bin/python tools/calibrate-nn.py fit --rows /tmp/fresh.npz --search-rows /tmp/fresh.npz \\
       --check-rows /tmp/holdout.npz --run runs/epyc-2 --out data/nn-calibration.json --report /tmp/calibration.txt
 
 fit:

@@ -2026,3 +2026,12 @@ neural bot), `site-build` (site-port + the built `dist/`). From now on this repo
   better / 1 foil any / 1 token-rune) on the home screen and in the lobby; non-Radiance packs get a styled wrapper. Epic
   rates lowered to about 6 per 24-pack box (Riot). Tokens from the token slot (Origins Recruits) never go into a deck.
   The builder lets you set the 12-rune split per domain (− / +), kept when the domains change.
+- Merged claude/site-fixes-1129 (website fixes from the claude.ai chat).
+- **onnxruntime-web vendored** in `vendor/onnxruntime-web` (1.31.1, MIT: package.json, dist/*.mjs,
+  ort-wasm-simd-threaded.wasm; 32 MB) so the claude.ai chat can build the site without npm access to it.
+  tools/bundle.ts resolves `onnxruntime-web` imports there through the vendored package.json's `exports` (esbuild plugin
+  `vendor-onnxruntime-web`) and copies the .wasm from there; verified by bundling with node_modules/onnxruntime-web
+  removed. `.gitignore` re-includes `vendor/onnxruntime-web/dist/`. Refresh after an upgrade: `tools/vendor-ort.sh`.
+  (onnxruntime-node for Node tests and benches still comes from npm.)
+- Known flaky UI tests: "Might breakdown lists its sources" and "several units move together" (interactions.test.ts)
+  depend on the random scenario game; both pass on reruns.

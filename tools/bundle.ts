@@ -11,7 +11,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, readd
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { writeTournamentDecks } from './tournament-decks.ts';
 import { writeNetDecks } from './net-decks.ts';
 
@@ -84,6 +83,23 @@ const nodeShims = {
 // (browser bundles: no `process`; the encoder reads process.env.RIFTFORGE_ROOT / process.cwd() when it loads)
 const browserDefine = { 'process.env.AI_DEBUG': 'undefined', 'process.env.RIFTFORGE_ROOT': 'undefined', 'process.cwd': '__rfCwd' };
 const browserBanner = { js: 'var __rfCwd = () => "/";' };
+// VENDOR-ORT: onnxruntime-web is vendored in vendor/onnxruntime-web (package.json + dist/*.mjs + the .wasm) so the site
+// builds without npm access to it (the claude.ai chat); its imports resolve there through that package.json's `exports`.
+const VENDOR_ORT = join(root, 'vendor/onnxruntime-web');
+const vendorOrt = {
+  name: 'vendor-onnxruntime-web',
+  setup(b: { onResolve(o: { filter: RegExp }, f: (a: { path: string }) => { path: string }): void }) {
+    const pkg = JSON.parse(readFileSync(join(VENDOR_ORT, 'package.json'), 'utf8')) as { exports: Record<string, unknown> };
+    const pick = (e: unknown): string => typeof e === 'string' ? e
+      : pick((e as Record<string, unknown>).import ?? (e as Record<string, unknown>).default);
+    b.onResolve({ filter: /^onnxruntime-web(\/.*)?$/ }, a => {
+      const sub = '.' + a.path.slice('onnxruntime-web'.length);
+      const e = pkg.exports[sub];
+      if (!e) throw new Error(`vendor/onnxruntime-web has no export ${sub}`);
+      return { path: join(VENDOR_ORT, pick(e)) };
+    });
+  },
+};
 const result = await build({
   entryPoints: [join(root, 'src/ui/entry.ts')],
   bundle: true, format: 'iife', target: ['es2022'], platform: 'browser',
@@ -91,7 +107,7 @@ const result = await build({
   loader: { '.css': 'text' },
   outfile: join(root, 'dist/app.js'),
   metafile: true, logLevel: 'warning',
-  plugins: [nodeShims as never], define: browserDefine, banner: browserBanner, logOverride: { 'empty-import-meta': 'silent' },
+  plugins: [vendorOrt as never, nodeShims as never], define: browserDefine, banner: browserBanner, logOverride: { 'empty-import-meta': 'silent' },
 });
 const js = readFileSync(join(root, 'dist/app.js'), 'utf8');
 // BOT-UPGRADE: the search-AI worker (served beside app.js; the page falls back to the main thread without it)
@@ -103,7 +119,7 @@ if (hasAi) {
     minify: !dev, sourcemap: false, legalComments: 'none',
     outfile: workerOut, logLevel: 'warning',
     // node-only bits of the AI (process.env debug flags) are dead code in the browser
-    plugins: [nodeShims as never], define: browserDefine, banner: browserBanner, logOverride: { 'empty-import-meta': 'silent' },
+    plugins: [vendorOrt as never, nodeShims as never], define: browserDefine, banner: browserBanner, logOverride: { 'empty-import-meta': 'silent' },
   });
 } else rmSync(workerOut, { force: true });
 const workerKB = hasAi ? (statSync(workerOut).size / 1024).toFixed(0) : '';
@@ -150,7 +166,7 @@ let neuralNote = ' neural=none';
       writeFileSync(join(outAi, `riftnet.${i}.b64.txt`), part);
     }
     copyFileSync(join(src, 'riftnet.json'), join(outAi, 'riftnet.json'));
-    const wasm = createRequire(import.meta.url).resolve('onnxruntime-web/ort-wasm-simd-threaded.wasm');
+    const wasm = join(VENDOR_ORT, 'dist/ort-wasm-simd-threaded.wasm');
     copyFileSync(wasm, join(outOrt, 'ort-wasm-simd-threaded.wasm'));
     const meta = JSON.parse(readFileSync(join(src, 'riftnet.json'), 'utf8')) as { step?: number; schemaHash?: number };
     neuralNote = ` neural=step ${meta.step} (${(parts.reduce((a, x) => a + x.length, 0) / 1048576).toFixed(1)} MB base64 in 2 parts + ort ${(statSync(join(outOrt, 'ort-wasm-simd-threaded.wasm')).size / 1048576).toFixed(1)} MB)`;

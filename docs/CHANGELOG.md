@@ -1757,8 +1757,10 @@ round trip; label tests.
   (spec §6.3: 2.4 h; today 1.95 h). The first two evals give the real figure; above 2.6 h set `everyCheckpoints: 8`.
 - Switch-over runbook and rollback: TRAINING.md section 11.
 - Tests: `python/tests/test_epyc3_launch.py` (10), `tests/ai/selfplay/eval-anchor.test.ts` (6; the slot-3 mock-server
-  round trip skips until WP3's mock offers 4 slots). Mock smoke with a tiny copy of the epyc-3 config (schema 2,
-  anchor, the four eval opponents incl. `searchai:strong` from main): see the merge notes below.
+  round trip skips without WP3's mock; it passes with WP3's 717f5b9 applied). Mock smoke (`riftzero.smoke --backend
+  mock`, CPU, nice 19, scratch run dir) with a tiny copy of the epyc-3 config (schema 2, anchor, step-0 eval vs the
+  four opponents incl. `searchai:strong` from main 16643a7) on WP6 + WP3 717f5b9 + main 16643a7: all checks pass,
+  405 games / 0 errors, servers report slots 0–3, eval JSON with perGame for each opponent.
 
 **Gates (spec §9)** *(integrator)*: types; unit tests; leak test both schemas; exactness 1–2; perf-golden with defaults;
 full suite; fuzzer; mock smoke; home-PC trial; optional level 4.

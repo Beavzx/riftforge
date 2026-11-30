@@ -85,7 +85,15 @@ export interface ResolvedConfig {
   target: { pointsShaping: number };
   eval: { gamesPerOpponent: number; opponents: ('best' | 'searchai' | 'bot')[]; searchAiOptions?: Record<string, unknown>;
     /** set: every eval plays the same deals (seeded by this, not by the step), so checkpoints compare deal by deal */
-    dealSeed?: number };
+    dealSeed?: number;
+    /** true: each eval game k gets its own search rng from (seed, deal key, k), so a game's result does not depend on
+     *  sharding or concurrency (tools/train-eval.ts). Absent / false = one rng shared by all games of a process */
+    rngPerGame?: boolean };
+  /** telemetry.behaviour: workers append per-game behaviour counts to workers/wNNN-behaviour.jsonl (telemetry.ts).
+   *  Absent = off */
+  telemetry?: { behaviour?: boolean };
+  /** harness.botRollbackFix: an engine bot's rolled-back action is reported to the bot (game.ts). Absent = off */
+  harness?: { botRollbackFix?: boolean };
   /** fixed opponents mixed into self-play; absent in runs started before it existed (= pure self-play) */
   opponents?: OpponentsConfig;
 }

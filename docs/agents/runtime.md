@@ -87,6 +87,24 @@ fixes are tested in `python/tests/test_review_fixes.py`.
 `scripts/smoke.sh` (torch backend) is the first thing to run on the GPU machine: it exercises every one of them
 (trainer steps, checkpoints, hot reload, eval).
 
+## Harness switches (2026-11-30, pipeline audit follow-ups; all default off)
+
+- `telemetry.behaviour`: `BehaviourObserver` (src/ai/selfplay/telemetry.ts) watches the real game through
+  `playGame`'s `observer` hook (never the search) and the worker appends one line per finished game to
+  `workers/wNNN-behaviour.jsonl`: per seat, moves into a battlefield not held (facedown / defended / empty, conquered,
+  more might), Equip, runes at the end of each own turn, leaving a held battlefield at 6+ points, optional prompts
+  (Gloomist), standalone Adds and how much of them was left in the pool. New events per action are
+  `ex.lastEvents` from `ex.unitEvents` on when the action continued a suspended play (the engine's own slicing).
+  Summary: `tools/behaviour-trend.py --run runs/<name> [--bin 4] [--since HH:MM] [--who nn] [--opp self]`.
+- `eval.rngPerGame`: tools/train-eval.ts gives game k its own search rng from (run seed, deal key, k), so a game's
+  result no longer depends on sharding or lane interleaving. `--backend inproc-hash` (HashEvaluator: answers hashed
+  from the position) is the server-free backend under which that is testable.
+- `harness.botRollbackFix`: when an engine bot's whole action rolls back, playGame continues from the engine's
+  rolled-back state (it carries `ex.memo.__rolledBack`, so the rules bot / SearchAI choose something else), as a plain
+  engine loop does; off, the old loop masks an arbitrary option instead.
+- Eval opponent `searchai:<m>x` (e.g. `searchai:4x`): SearchAI with m times turnNodes / replanNodes / turnBudget /
+  maxNodes (on top of `eval.searchAi`). Eval-only; not a `selfplay.opponents` kind.
+
 ## Integration points for the lead (merge)
 
 1. **Encoder**: built against agent/encoder head 8397049 (schema hash 2349895024; action dim 152). Dims are read from

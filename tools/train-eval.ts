@@ -4,7 +4,11 @@
 // publishing newer latest.pt files during the eval changes nothing) with the eval search (no noise). A server without
 // slot 2 (older protocol) falls back to slot 0.
 // Opponents: best = the same search with the best checkpoint (slot 1); searchai = the hand-built SearchAI (src/ai);
-// bot = the engine's rules bot. Games are played in pairs (src/ai/selfplay/decks.ts pairedDeals): both games of a pair
+// bot = the engine's rules bot; searchai:<m>x = SearchAI with m times its engine-step budgets (turnNodes, replanNodes,
+// turnBudget, maxNodes; on top of eval.searchAi), an eval-only yardstick (e.g. searchai:4x; pipeline audit 2026-11-30).
+// eval.rngPerGame (default off): each game k gets its own search rng from (run seed, deal key, k) instead of one rng
+// shared by every game of the process, so a game's result does not depend on sharding or concurrency.
+// Games are played in pairs (src/ai/selfplay/decks.ts pairedDeals): both games of a pair
 // use the same decks, seed and first player with the seats swapped, and every opponent gets the same deals. Timeouts
 // are counted (they also score as draws) and results are broken down by matchup (net's deck vs opponent's deck).
 // Writes runs/<name>/eval/step-<step>.json.
@@ -13,13 +17,14 @@ import { join } from 'node:path';
 import type { GameState } from '../src/engine/types.ts';
 import { chooseAction } from '../src/engine/index.ts';
 import { SearchAI, type SearchOptions } from '../src/ai/index.ts';
-import { makeRng } from '../src/engine/rng.ts';
+import { makeRng, seedToState } from '../src/engine/rng.ts';
 import { loadResolved, maxTurnsAt } from '../src/ai/selfplay/config.ts';
 import { makeEnv, type SearchEnv } from '../src/ai/selfplay/env.ts';
 import { evalSlot, InferenceClient, SLOT_BEST } from '../src/ai/selfplay/client.ts';
-import { UniformEvaluator, type Evaluator } from '../src/ai/selfplay/evaluator.ts';
+import { HashEvaluator, UniformEvaluator, type Evaluator } from '../src/ai/selfplay/evaluator.ts';
 import { DeckPicker, pairedDeals } from '../src/ai/selfplay/decks.ts';
 import { EngineBotAgent, playGame, SearchAgent, type Agent } from '../src/ai/selfplay/game.ts';
+import { scaledSearchAiOptions, searchAiMult } from '../src/ai/selfplay/opponents.ts';
 
 /** Progress for the dashboard ("Next eval" tile): runs/<name>/eval/progress-<step>.jsonl gets one `start` line, one line
  *  per finished game (from every shard) and one `done` line. Best effort: never fails the eval. */
@@ -29,6 +34,11 @@ function progress(runDir: string, step: number, o: Record<string, unknown>) {
     mkdirSync(dir, { recursive: true });
     appendFileSync(join(dir, `progress-${step}.jsonl`), JSON.stringify({ t: Date.now() / 1000, ...o }) + '\n');
   } catch { /* ignore */ }
+}
+
+/** eval.rngPerGame: game k's own search stream, from the run seed, the deal key and k only. */
+function gameRngSeed(seed: number, dealKey: number, k: number): number {
+  return (seedToState(seed * 31 + dealKey) ^ Math.imul(k + 1, 0x9e3779b1)) >>> 0;
 }
 
 function arg(n: string, d?: string) { const i = process.argv.indexOf(`--${n}`); return i >= 0 ? process.argv[i + 1] : d; }
@@ -63,11 +73,12 @@ async function main() {
   const procs = Math.max(1, Math.min(Number(arg('procs', String(conc))), Math.ceil(games / 2)));
   if (shard === null) progress(runDir, step, { start: true, games, gamesByOpponent: Object.fromEntries(opponents.map(o => [o, gamesFor(o)])), opponents, procs });
   if (shard === null && procs > 1) return runSharded(runDir, cfg, step, games, opponents, conc, procs);
-  const ev: Evaluator = arg('backend') === 'inproc' ? new UniformEvaluator() : await InferenceClient.connect({ host: cfg.servers.host, port: Number(arg('port', String(cfg.servers.ports[0]))), clientId: 9999 });
+  // --backend inproc: uniform priors, no server (dry runs); inproc-hash: position-hashed answers, no server (tests)
+  const ev: Evaluator = arg('backend') === 'inproc' ? new UniformEvaluator() : arg('backend') === 'inproc-hash' ? new HashEvaluator() : await InferenceClient.connect({ host: cfg.servers.host, port: Number(arg('port', String(cfg.servers.ports[0]))), clientId: 9999 });
   const picker = new DeckPicker(cfg.decks);
   // eval.dealSeed set: the same deals at every step (paired comparison between checkpoints); otherwise seeded by step
   const dealKey = cfg.eval.dealSeed ?? step;
-  const rng = makeRng(cfg.seed * 31 + dealKey);
+  const sharedRng = makeRng(cfg.seed * 31 + dealKey);
   const results: MatchResult[] = [];
   // --slot best: play the best-slot weights instead of the pinned eval.pt (a side experiment that must not depend on
   // the launcher re-pinning eval.pt mid-run)
@@ -81,7 +92,8 @@ async function main() {
   };
   const caps = { ...cfg.caps, maxTurns: maxTurnsAt(cfg.caps, step) };
   // drawn before any agent uses rng, so the deals are the same for every opponent and reproducible per step
-  const deals = pairedDeals(picker, rng, games, 1_000_000 + dealKey * 1000);
+  const deals = pairedDeals(picker, sharedRng, games, 1_000_000 + dealKey * 1000);
+  const botRollbackFix = !!cfg.harness?.botRollbackFix;
 
   for (const opp of opponents) {
     const t0 = performance.now();
@@ -94,6 +106,8 @@ async function main() {
         const k = todo[next++];
         const deal = deals[k];
         const nnSeat = (k % 2) as 0 | 1;   // the pair partner (k ^ 1) has the net in the other seat
+        // eval.rngPerGame: this game's own stream for every agent in it; otherwise the process-wide one (the default)
+        const rng = cfg.eval.rngPerGame ? makeRng(gameRngSeed(cfg.seed, dealKey, k)) : sharedRng;
         // engine bots answer with whole engine actions, which every env accepts, so all matches use the training env
         const env: SearchEnv<any> = await makeEnv(cfg.env.kind, cfg.env);
         const mine = new SearchAgent('latest', env, ev, mineSearch, caps, { record: false, noise: false, slot: mineSlot, rng });
@@ -106,10 +120,13 @@ async function main() {
         } else if (opp === 'searchai') {
           const ai = new SearchAI({ seed: k + 1, ...(cfg.eval.searchAiOptions as SearchOptions) });
           theirs = new EngineBotAgent('searchai', (g: GameState, p) => ai.choose(g, p));
+        } else if (searchAiMult(opp) !== null) {
+          const ai = new SearchAI({ seed: k + 1, ...scaledSearchAiOptions((cfg.eval.searchAiOptions ?? {}) as SearchOptions, searchAiMult(opp)!) });
+          theirs = new EngineBotAgent(opp, (g: GameState, p) => ai.choose(g, p));
         } else if (opp === 'bot') theirs = new EngineBotAgent('bot', (g: GameState, p) => chooseAction(g, p));
         else throw new Error(`unknown eval opponent ${opp}`);
         const agents: [Agent<any>, Agent<any>] = nnSeat === 0 ? [mine, theirs] : [theirs, mine];
-        const g = await playGame({ env, agents, decks: deal.decks, seed: deal.seed, firstPlayer: deal.firstPlayer, caps });
+        const g = await playGame({ env, agents, decks: deal.decks, seed: deal.seed, firstPlayer: deal.firstPlayer, caps, ...(botRollbackFix ? { botRollbackFix } : {}) });
         r.games++; turns += g.turns;
         progress(runDir, step, { game: true, opp, k, shard: shard ?? 0, status: g.status });
         r.perGame!.push({ k, turns: g.turns, result: g.status === 'error' ? 'E' : g.winner === null ? 'D' : g.winner === nnSeat ? 'W' : 'L' });

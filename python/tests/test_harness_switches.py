@@ -1,0 +1,68 @@
+"""Harness switches of 2026-11-30 (pipeline audit): config pass-through with defaults that leave resolved.json as it
+was (eval.rngPerGame, telemetry.behaviour, harness.botRollbackFix), and tools/behaviour-trend.py on worker output."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "python"))
+
+from riftzero.config import load_config, resolve  # noqa: E402
+
+
+def test_switches_default_off_and_absent_from_resolved_config():
+    for name in ("train.yaml", "train-epyc-2.yaml", "smoke.yaml"):
+        r = resolve(load_config(ROOT / "config" / name))
+        assert "rngPerGame" not in r["eval"] and "telemetry" not in r and "harness" not in r, name
+
+
+def test_switches_reach_resolved_config():
+    cfg = load_config(ROOT / "config" / "train-epyc-2.yaml",
+                      {"eval": {"rngPerGame": True, "opponents": ["searchai", "searchai:4x"]},
+                       "telemetry": {"behaviour": True}, "harness": {"botRollbackFix": True}})
+    r = resolve(cfg)
+    assert r["eval"]["rngPerGame"] is True
+    assert r["eval"]["opponents"] == ["searchai", "searchai:4x"]
+    assert r["eval"]["dealSeed"] == 1
+    assert r["telemetry"] == {"behaviour": True}
+    assert r["harness"] == {"botRollbackFix": True}
+
+
+def seat(who, deck, fd=(0, 0, 0, 0), dfd=(0, 0, 0, 0), equips=0, turns=6, gloom=None, adds=None, res=0, un=0, leave=0, emptied=0):
+    return {"deck": deck, "who": who, "result": "win", "turns": turns,
+            "attacks": {"fd": list(fd), "def": list(dfd), "empty": [1, 1, 1, 1]}, "equips": equips,
+            "runesByTurn": [2, 3, 4, 5, 6, 7][:turns], "leaveHeld6": leave, "leaveHeld6Emptied": emptied,
+            "may": {"Gloomist": gloom} if gloom else {}, "adds": adds or {}, "runeAdds": 0, "addRes": res, "addUnspent": un}
+
+
+def test_behaviour_trend_reads_worker_lines(tmp_path):
+    w = tmp_path / "workers"
+    w.mkdir()
+    t0 = 1_796_000_000
+    lines = [
+        {"t": t0, "opp": "searchai", "netSeat": 0, "status": "ok", "winner": 0, "turns": 12,
+         "seats": [seat("nn", "home-vex", fd=(2, 0, 1, 0), gloom=[4, 3], leave=1, emptied=1),
+                   seat("searchai", "home-azir", fd=(1, 1, 1, 1), equips=3)]},
+        {"t": t0 + 5 * 3600, "opp": "self", "netSeat": None, "status": "ok", "winner": 1, "turns": 12,
+         "seats": [seat("nn", "home-mordekaiser", adds={"Iron Revenant": 2}, res=2, un=1),
+                   seat("nn", "home-azir", equips=6, dfd=(4, 2, 2, 2))]},
+        {"t": t0 + 6 * 3600, "opp": "self", "status": "error", "seats": []},
+    ]
+    (w / "w000-behaviour.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines) + "not json\n")
+    out = subprocess.run([sys.executable, str(ROOT / "tools" / "behaviour-trend.py"), "--run", str(tmp_path), "--bin", "4"],
+                         capture_output=True, text=True, check=True).stdout
+    assert "4 seat-games" in out
+    body = out.splitlines()
+    bins = [ln for ln in body[2:] if ln[:2].isdigit()]
+    assert len(bins) == 2, out                        # two 4-hour bins with net seats
+    assert bins[0].split()[2:5] == ["1", "2.00", "0%"]   # 1 net seat, 2 facedown moves per seat-game, none conquered
+    assert "75%   (4)" in bins[0]                          # Gloomist 3 of 4
+    assert bins[1].split()[-2:] == ["1.00", "50%"]         # 1 Add per seat-game; 1 of the 2 resources unspent
+    assert any(ln.startswith("searchai") for ln in body)
+    assert any(ln.startswith("home-azir") for ln in body)
+    empty = subprocess.run([sys.executable, str(ROOT / "tools" / "behaviour-trend.py"), "--run", str(tmp_path / "none")],
+                           capture_output=True, text=True, check=True).stdout
+    assert "no behaviour telemetry" in empty

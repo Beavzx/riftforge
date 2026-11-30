@@ -2,16 +2,17 @@
 
 Nine reviewers went through the search, the self-play loop, the encoder, the trainer, the eval code, the data
 epyc-2 has written, and 25 games of the step-19,250 net played on CPU. Each finding then went to a second agent
-whose job was to refute it. The audit was stopped early to stay inside the usage limit, so:
+whose job was to refute it. 30 were checked in the first pass; the other 10 were checked in a second pass the
+same afternoon (9 checks, because two findings were the same defect).
 
-- **40 findings raised. 30 were checked, and all 30 held up:** 3 medium, 27 low, none high.
-- **10 were not checked.** They are marked "unchecked" below and carry only the finder's own rating.
+- **40 findings raised, all 40 checked, and every one held up:** 3 medium, 37 low, none high.
+- The second pass downgraded all three of the finder's "medium" guesses to low.
 - Nothing in the repo or the run was changed. Every fix below is a proposal.
 
 **Headline: nothing on the scale of the rune filter was found.** No hidden-information leak, no sign or
 perspective error in the value targets, no stale weights, no Elo error. The three medium findings are each worth
-a point or two at most by the checkers' own estimates. The most interesting item is unchecked: the net attacks
-battlefields that hold an opposing facedown card and almost never wins them.
+a point or two at most by the checkers' own estimates. The clearest playing weakness: the net attacks
+battlefields that hold an opposing facedown card and, in 38 such attacks against SearchAI, never conquered one.
 
 Several reviewers found the same defect independently, so the 40 findings come to about 25 distinct issues.
 
@@ -23,25 +24,23 @@ Several reviewers found the same defect independently, so the 40 findings come t
 | 2 | The net cannot see what a spell or ability on the chain is aimed at. Only the number of targets is encoded. | `src/ai/encode/obs.ts:214` | About 12% of recorded positions have a targeted item on the chain; in 9% the net is choosing a response to one. The search recovers most of it at 96 simulations because the engine state keeps the real targets. The checker called it "the low end of medium". | Small, but it adds encoder features. | Yes: changes the schema, so batch it |
 | 3 | Every published net is one raw optimiser step, with no weight averaging. The value output swings by about ±0.07 over a cycle of roughly 16 steps. | `python/riftzero/train.py:95` | Every checkpoint. Averaging the last 4–8 checkpoints' weights recovers 2.1–2.5% of held-out value error, about 4 hours of training at the current trend. A ±0.05 offset changes the 96-simulation move in 21–23% of positions (from the finder's logs; the checker did not re-run that part). | Small. Keep a running average of the weights (EMA, decay 0.99–0.998) and publish that. | No |
 
-## Unchecked, rated medium by the finder
+## Second pass: the 10 findings that were unchecked
 
-These three need the second check before anyone acts on them.
+All real, all low. None is a coding error in the usual sense; most are known limits of this kind of search, now
+measured. Files from the checks are in the scratchpad (`audit/check2/`), summarised in
+`docs/audits/2026-11-30-pipeline-audit-check2.json`.
 
-- **Attacks into facedown cards.** In 25 logged games the net attacked a battlefield holding an opposing facedown
-  card 42 times and conquered once. Against SearchAI it lost 3.59 might per such attack for 1.26 killed. SearchAI's
-  own attacks conquer 79% of the time. An 800-simulation search rejects these moves: 0 of 5 kept in games that
-  were still open. The attack was the raw policy's first choice in 22 of 42. The mechanism is not established;
-  the shared tree edges (next item) are the finder's suspect.
-- **Shared tree edges, measured.** This is the known "edges keyed by object id" issue. 44% of simulations at 96
-  simulations, and 68% at 800, pass through an edge that stands for a different card or a different decision.
-  But the effect on the chosen move at 96 simulations could not be told apart from seed noise (same move in 84.4%
-  of positions against 79.9% ± 4 between two seeds). A related finding that tree nodes are shared between
-  different decisions **was** checked: real, low, about 15 lines in `src/ai/selfplay/mcts.ts:176`. The finder's
-  advice is to build card-keyed edges as an option and test before putting them in a run.
-- **Leaf values mix two viewpoints.** A search leaf where the opponent decides is valued from the opponent's
-  view, which cannot see the searching player's hand; a leaf where the player decides can. Options differ in
-  their mix of the two (ending the turn: 82% opponent-view leaves; other options: 36%). The finder estimates this
-  changes the chosen move in about 10% of decisions that include a pass (`src/ai/selfplay/mcts.ts:161`).
+| What | Finder said | Checked | What the check found |
+|---|---|---|---|
+| **The net attacks battlefields that hold an opposing facedown card** | medium | low, reproduced | Larger sample (3 log sets): **38 attacks into facedown against SearchAI, 0 conquered**, including 0 of 6 where the net had more might. Without a facedown card it conquers 46 of 87 (32 of 36 with more might). SearchAI also attacks into facedown, 13 times, and conquers 5. The net does see the facedown card in its input. About one such attack per game, a third of them in already-lost positions. The checker's estimate: a few percent of win rate against SearchAI. Fix: telemetry first, then re-test once card-keyed tree edges exist. |
+| **Shared tree edges keyed by object id** (known) | medium | low, reproduced | 43% of simulations at 96 sims, 68% at 800, pass through an edge or node that belongs to another card or decision. The effect on the chosen move could not be told apart from seed noise. Fix: card-keyed edges as an opt-in search option, tested before use. Matters most for the coach at 800 sims. |
+| **Leaf values mix two viewpoints** (opponent-view leaves can't see the searching player's hand) | medium | low, reproduced | The mechanism replicated, and a first-order correction changes the move in about 15% of probed decisions (24% in the main phase). But the direction of the bias did **not** replicate, and one of the finder's statistics was biased by construction. So the search would play differently, with no evidence it would play better. A known limit of determinised search. Test only with a paired match. |
+| Unvisited options below the root get a flat prior; nodes reached as a different decision | low | low, reproduced | 16–25% of below-root selections meet an option with no prior; no measurable effect at 96 sims, a small optimism bias (about 0.01) at 800. Fold into the edge-key fix. |
+| Sequential halving compares candidates in different sampled worlds | low | low, reproduced | Pairing the worlds removes 74% of the noise between candidates and makes the training targets about 30% less noisy, but accuracy against an 800-sim reference did not improve. About 4 lines; worth an A/B, not a direct change. |
+| Sequential-halving budget left unspent (known) | low | low, reproduced | About 2% of sims wasted on average, 8–15% in the 8% of decisions with 13+ candidates. Worth roughly 1–2 Elo. Free fix: spend the leftover in the last round. |
+| Evals and workers not reproducible (one shared random stream) | low | low | Same defect as the eval item below (found three times in all). |
+| As Azir, the net pays a rune to Equip gear far more than SearchAI and runs 2–3 runes short | low | low, reproduced | Confirmed in self-play data: Equip is the top move in 17.5% of Azir's own-turn decisions. A 17-game test hiding Equip restored the runes but not the results. No filter; add telemetry. |
+| At 7–2 the net retreated from the battlefield that would have won and lost 7–8 | low | low | Confirmed from the log and the rules. About 1 game in 40 against SearchAI; rare in self-play. Add telemetry and a coach flag for leaving a held battlefield at 6–7 points. The planned point-difference value targets address it. |
 
 ## Low, checked: cheap, and no schema change
 
@@ -59,8 +58,6 @@ Each is small and could go in at a restart, behind a config switch.
 | The search re-deals cards the player already knows the location of | `src/ai/determinize.ts:55` | 2–4% of sampled worlds are impossible | Search-side part needs no schema change |
 | The value loss supplies about 2.3 times the policy's gradient on the shared weights (known) | `python/riftzero/train.py:262` | Every step | Already an arm of the planned offline test (`train.valueWeight`) |
 
-Unchecked, low: using the same sampled worlds for every candidate within a halving round, which the finder says
-removes about 40% of target noise at no cost (`src/ai/selfplay/mcts.ts:217`).
 
 ## Low, checked: needs an encoder change
 
@@ -90,16 +87,6 @@ Batch these with finding 2 in the next run that breaks the schema. None justifie
   (`src/ai/selfplay/nn-evaluator.ts:68`), and the value head reads 10–30% against SearchAI in positions the net
   goes on to win about half the time, because its matchup sense comes from self-play. A win% calibrated on
   self-play games will mislead when Jonathon reviews games against other opponents.
-- **Sequential-halving budget** (known, still unfixed): 13 or more candidates occur in 8.1% of decisions. The
-  finder could not measure a gain from either obvious fix at 96 simulations. Unchecked.
-
-## Other unchecked observations from watching the net play
-
-- As Azir, the net pays a rune to Equip gear seven times as often as SearchAI and runs about 3 runes short by
-  mid-game. Hiding Equip restored the runes but did not change results, so the finder advises no filter.
-- One game: at 7–2 and holding the battlefield that would have won next turn, the net moved its ready units back
-  to base and lost 7–8. The finder links it to a habit of leaving a battlefield and re-conquering it. One case,
-  not a rate.
 
 ## What was checked and found sound
 
@@ -112,9 +99,12 @@ Batch these with finding 2 in the next run that breaks the schema. None justifie
 
 ## Suggested order
 
-1. Finish the 10 unchecked findings, starting with the facedown attacks. About 1 hour of agent time.
+1. Behaviour telemetry in the workers: facedown attacks and their conquer rate, Equip use and runes in play per
+   deck, retreats from a held battlefield at 6+ points. Cheap, and it shows whether self-play fixes these itself.
 2. At the next restart of epyc-2, with weights kept: weight averaging (finding 3), Mordekaiser's legend payment
    (finding 1), the two "free effect" filters, duplicate-option removal, and the eval fixes. All switchable.
-3. Put the encoder items (finding 2 and the section above) into the epyc-3 design as one schema change.
+3. Search options, each behind a switch and tested by a paired match on the home PC: card-keyed edges (with
+   the node fixes), paired worlds in sequential halving, spending the leftover budget.
+4. Put the encoder items (finding 2 and the section above) into the epyc-3 design as one schema change.
 
 Raw findings and verdicts: `docs/audits/2026-11-30-pipeline-audit-raw.json`.

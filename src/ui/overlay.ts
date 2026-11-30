@@ -34,12 +34,27 @@ export function toast(text: string, kind: 'info' | 'bad' = 'info', ms = 3200) {
 
 let pop: HTMLElement | null = null;
 export function closePopover() { pop?.remove(); pop = null; }
-export function popover(anchor: Element | { x: number; y: number }, title: string | null, items: { label: string; onClick: () => void; primary?: boolean; disabled?: boolean }[]) {
+/** A menu item: `section` starts a labelled group (shown once, above the first item of the group); `note` is a second,
+ *  smaller line under the label (what the choice does / costs). */
+export interface PopItem { label: string; onClick: () => void; primary?: boolean; disabled?: boolean; note?: string; section?: string; testid?: string; title?: string }
+/** Is a popover menu open? (the card zooms stay closed while it is, so they never cover its buttons) */
+export function popoverOpen(): boolean { return !!pop; }
+export function popover(anchor: Element | { x: number; y: number }, title: string | null, items: PopItem[]) {
   closePopover();
-  pop = h('div', { class: 'popover', role: 'menu' },
+  hidePreview();
+  document.querySelectorAll('.hand-zoom').forEach(z => z.remove());
+  const rows: (HTMLElement | null)[] = [];
+  let sec: string | undefined;
+  for (const it of items) {
+    if (it.section && it.section !== sec) { sec = it.section; rows.push(h('div', { class: 'pop-section' }, it.section)); }
+    rows.push(h('button', { class: ['btn', 'small', it.primary && 'primary', it.note && 'has-note'], role: 'menuitem', disabled: it.disabled, 'data-testid': it.testid, title: it.title,
+      onClick: (e: Event) => { e.stopPropagation(); closePopover(); it.onClick(); } },
+      it.note ? h('span', { class: 'pop-lines' }, h('span', { class: 'pop-label' }, it.label), h('span', { class: 'pop-note' }, it.note)) : it.label));
+  }
+  pop = h('div', { class: ['popover', items.some(i => i.note || i.section) && 'rich'], role: 'menu' },
     title ? h('div', { class: 'pop-title' }, title) : null,
-    items.map(it => h('button', { class: ['btn', 'small', it.primary && 'primary'], role: 'menuitem', disabled: it.disabled, onClick: (e: Event) => { e.stopPropagation(); closePopover(); it.onClick(); } }, it.label)),
-    h('button', { class: 'btn small ghost', onClick: () => closePopover() }, 'Cancel'));
+    rows,
+    h('button', { class: 'btn small ghost', 'data-testid': 'pop-cancel', onClick: () => closePopover() }, 'Cancel'));
   document.body.appendChild(pop);
   const r = 'getBoundingClientRect' in anchor ? anchor.getBoundingClientRect() : { left: anchor.x, top: anchor.y, width: 0, height: 0, bottom: anchor.y, right: anchor.x };
   const pw = pop.offsetWidth, ph = pop.offsetHeight;
@@ -55,7 +70,7 @@ export function popover(anchor: Element | { x: number; y: number }, title: strin
 let prev: HTMLElement | null = null;
 export function showPreview(card: CardRec | undefined, anchor: Element, extra?: string[], printed?: string | null) {
   hidePreview();
-  if (!card) return;
+  if (!card || pop) return;   // never over an open menu
   const kwHelp = card.keywords.map(k => { const r = keywordReminder(card, k); return r ? `[${k.replace(/ \d+$/, '')}] ${r}` : ''; }).filter(Boolean);
   // "Might N (printed M)" followed by its source lines (from Board.mightBreakdown) is shown as its own block
   const all = extra ?? [];

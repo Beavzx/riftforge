@@ -33,6 +33,9 @@ async function clickIf(page: Page, sel: string, opts: { position?: { x: number; 
 async function clickPopover(page: Page, label: string): Promise<boolean> {
   const pop = page.locator('.popover');
   try { await pop.waitFor({ state: 'visible', timeout: 800 }); } catch { return false; }
+  // grouped menus (e.g. Hidden cards: "To your base" / "Hide at BF-A") carry the full action description as the title
+  const byTitle = pop.locator(`button[title="${label.replace(/"/g, '\\"')}"]`).first();
+  if (await byTitle.count()) { await byTitle.click(); return true; }
   const btn = pop.locator('button', { hasText: label }).first();
   if (await btn.count()) { await btn.click(); return true; }
   return false;

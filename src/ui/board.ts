@@ -5,7 +5,7 @@ import { h, clear, reducedMotion } from './dom';
 import { type CardDb, type CardRec, DOMAIN_COLORS, renderCard, cardBack, mainDomain, rulesHtml, objMight, objKeywords } from './cards';
 import { indexLegal, moveDestinations, findMove, findChoose, optionBattlefield, isMine, optionObjs, type LegalIndex, PICK_KINDS, pickOrdered, placeOf } from './legal';
 import { animate, snapshot, type Snapshot } from './anim';
-import { modal, toast, popover, closePopover, showPreview, hidePreview, confirmDialog } from './overlay';
+import { modal, toast, popover, popoverOpen, closePopover, showPreview, hidePreview, confirmDialog, type PopItem } from './overlay';
 import { renderPrompt, type PromptUi, freshPromptUi, initPayUi } from './prompt';
 import { noteLooks } from './seen';
 import { AUTO_PASS_TEXT } from '../net/autopass';
@@ -922,7 +922,8 @@ export class Board {
         head,
         fd.length ? h('div', { class: 'bf-fd', title: 'Facedown (hidden) card' }, fd.map(o => this.slot(o, optObjs))) : null,
         ctx),
-      h('div', { class: 'bf-units me' }, this.selectAllChip(mineU), this.slots(mineU, optObjs)),
+      h('div', { class: 'bf-units me' }, this.slots(mineU, optObjs)),
+      this.selectAllChip(mineU),   // a small chip in the box's bottom-left corner (takes no room from the cards)
       // unit counts / Might totals, small in the box corners (theirs top, yours bottom)
       h('span', { class: ['bf-might', 'opp', !oppU.length && 'none'], title: `Opponent: ${oppU.length} unit${oppU.length === 1 ? '' : 's'}, Might ${mightSum(oppU)}` }, oppU.length ? h('i', { class: 'ico ico-might' }) : null, oppU.length ? String(mightSum(oppU)) : '0'),
       h('span', { class: ['bf-might', 'me', !mineU.length && 'none'], title: `You: ${mineU.length} unit${mineU.length === 1 ? '' : 's'}, Might ${mightSum(mineU)}` }, mineU.length ? h('i', { class: 'ico ico-might' }) : null, mineU.length ? String(mightSum(mineU)) : '0'));
@@ -974,6 +975,7 @@ export class Board {
    *  The real card keeps its small hit area, so moving the pointer up to the board isn't blocked. */
   private zoomEl: HTMLElement | null = null;
   handZoom(el: HTMLElement | null) {
+    if (el && popoverOpen()) return;   // never cover an open menu
     this.zoomEl?.remove(); this.zoomEl = null;
     if (!el || !el.isConnected || window.innerWidth < 600) return;
     playSfx('hover');
@@ -1051,6 +1053,12 @@ export class Board {
     const printed = this.printed(o);
     const el = c ? renderCard(c, { size, obj: o, classes, showText: inHand ? false : undefined, printed, eager: true }) : cardBack(id, size, classes);
     if (inHand) el.classList.add('in-hand');
+    // your face-down cards: "▶ Free" when you can play them from hiding now, "Next turn" the turn you hid them
+    if (o.faceDown && c && o.controller === this.view!.you) {
+      const st = playable ? h('span', { class: 'c-hide-state ready', 'data-testid': 'hidden-ready' }, '▶ Free')
+        : (o as { hiddenTurn?: number }).hiddenTurn === this.view!.state.turn ? h('span', { class: 'c-hide-state wait', 'data-testid': 'hidden-wait' }, 'Next turn') : null;
+      if (st) el.appendChild(st);
+    }
     el.tabIndex = (opt !== undefined || playable || movable || activatable) ? 0 : -1;
     if (opt !== undefined) {
       el.setAttribute('role', 'button'); el.setAttribute('aria-pressed', String(picked)); el.dataset.opt = opt;
@@ -1130,6 +1138,44 @@ export class Board {
       case 'cancel': return 'Cancel';
     }
   }
+  /** Cost of playing a card now, from the view's cost table ("2 Energy + 1 Chaos", "free"). */
+  private costLabel(id: ObjId): string | null {
+    const c = this.view?.costs?.[id]; if (!c) return null;
+    const pw = new Map<string, number>();
+    for (const p of c.power) { const k = p === 'any' ? 'Power' : p.length === 1 ? p[0] : p.join('/'); pw.set(k, (pw.get(k) ?? 0) + 1); }
+    const parts = [c.energy ? `${c.energy} Energy` : '', ...[...pw].map(([k, n]) => `${n} ${k}`)].filter(Boolean);
+    return parts.length ? parts.join(' + ') : 'free';
+  }
+  /**
+   * Menu items for playing a card (user 2026-11-30: "make hidden card more intuitive when played … very clunky … easy to
+   * misclick"). A card that can also be hidden gets two labelled groups — "Play now — <cost>" and "Hide face down — 1 Power" —
+   * with a line saying what hiding does; a face-down card of yours reads "Play from hiding — free".
+   */
+  playItems(id: ObjId, acts: Action[]): PopItem[] {
+    const o = this.obj(id); const name = this.card(o)?.name ?? 'card';
+    const done = (a: Action) => () => { this.selHand = null; this.act(a); };
+    const hides = acts.some(a => a.type === 'hide');
+    const cost = this.costLabel(id);
+    if (o?.faceDown) return acts.map(a => {
+      const to = a.type === 'playCard' && typeof a.destination === 'number' ? this.bfName(a.destination) : null;
+      return { label: `Play from hiding${cost === 'free' || !cost ? ' — free' : ` — ${cost}`}`, note: `Reveals ${name}${to ? ` at ${to}` : ''}.`, primary: true, onClick: done(a), testid: 'play-from-hiding', title: this.describe(a) };
+    });
+    if (!hides) return acts.map(a => ({ label: this.describe(a), onClick: done(a) }));
+    const kc = this.card(o)?.keywordCosts?.Hidden;
+    const hideCost = kc ? kc.replace(/\[A\]/g, '1 Power').replace(/\[(\d+)\]/g, '$1 Energy').replace(/\[([^\]]+)\]/g, '$1') : '1 Power';
+    const playNow = acts.filter(a => a.type !== 'hide').map(a => ({
+      section: `Play now${cost ? ` — ${cost}` : ''}`,
+      label: a.type === 'playCard' ? (a.destination === undefined ? 'Play' : a.destination === 'base' ? 'To your base' : `To ${this.bfName(a.destination)}`) : this.describe(a),
+      onClick: done(a), testid: a.type === 'playCard' ? `play-to-${a.destination ?? 'any'}` : undefined, title: this.describe(a),
+    }));
+    const hideNow = acts.filter((a): a is Extract<Action, { type: 'hide' }> => a.type === 'hide').map(a => ({
+      section: `Hide face down — ${hideCost}`,
+      label: `Hide at ${this.bfName(a.battlefieldIndex)}`,
+      note: `Stays hidden from your opponent. From the next turn on (yours or theirs), play it from there for free.`,
+      onClick: done(a), testid: `hide-at-${a.battlefieldIndex}`, title: this.describe(a),
+    }));
+    return [...playNow, ...hideNow];
+  }
   abilityLabel(obj: ObjId, i: number): string {
     if (i === 950) return 'Exhaust: add 1 Energy';
     if (i === 951) return 'Recycle: add 1 Power';
@@ -1151,7 +1197,7 @@ export class Board {
     if (this.selHand) {
       const anchor = this.root.querySelector(`[data-obj="${id}"]`) ?? (anchorSel ? this.root.querySelector(anchorSel) : null) ?? el;
       const extra = this.idx.activate.get(id) ?? [];
-      popover(anchor, this.card(this.obj(id))?.name ?? 'Play', [...acts, ...extra].map(a => ({ label: this.describe(a), onClick: () => { this.selHand = null; this.act(a); } })));
+      popover(anchor, this.card(this.obj(id))?.name ?? 'Play', [...this.playItems(id, acts), ...extra.map(a => ({ label: this.describe(a), onClick: () => { this.selHand = null; this.act(a); } }))]);
     }
   }
   private abilityMenu(id: ObjId, el: HTMLElement, alsoMove = false, anchorSel?: string) {
@@ -1168,7 +1214,7 @@ export class Board {
       const id = this.selHand;
       const acts = (this.idx.play.get(id) ?? []).filter(a => (a.type === 'playCard' && (a.destination ?? 'base') === to) || (a.type === 'hide' && a.battlefieldIndex === to));
       if (acts.length === 1) { this.selHand = null; this.act(acts[0]); }
-      else if (acts.length > 1) popover(this.root.querySelector(to === 'base' ? '[data-drop="base"]' : `[data-bf="${to}"]`)!, 'Play how?', acts.map(a => ({ label: this.describe(a), onClick: () => { this.selHand = null; this.act(a); } })));
+      else if (acts.length > 1) popover(this.root.querySelector(to === 'base' ? '[data-drop="base"]' : `[data-bf="${to}"]`)!, `${this.card(this.obj(id))?.name ?? 'Play'} — play how?`, this.playItems(id, acts));
       return;
     }
     if (this.selUnits.size) {

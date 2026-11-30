@@ -2036,6 +2036,16 @@ neural bot), `site-build` (site-port + the built `dist/`). From now on this repo
 - Known flaky UI tests: "Might breakdown lists its sources" and "several units move together" (interactions.test.ts)
   depend on the random scenario game; both pass on reruns.
 
+## 2026-11-30 (evening) — Hard bot: newer net, 96 sims by default, 200 / 400 / 800 options (branch site-next-1130)
+
+- Shipped net: epyc-2 **step 25,750** (an EMA checkpoint; was 9,751). ONNX vs PyTorch on 200 positions: max value diff
+  2.4e-6, same best option 200/200. Same schema (2349895024), so the encoder is unchanged.
+- Default search 32 → **96 sims**. Sims match on fixed deals vs SearchAI (step 9,751): 32 sims 54%, 96 65% (32 vs 96:
+  +8 / −19 deals, p 0.05).
+- New options 200 / 400 / 800 sims (67% / 73% / 83% in the same match; only 800 vs 96 is statistically clear). Their
+  per-decision time limits grow with the budget (`neuralBudget`: sims × 125 ms soft, × 312.5 ms hard; 96 keeps
+  12 s / 30 s), so a slow setting stays the net instead of falling back to the rules bot.
+- Tests no longer hard-code the shipped step (`tests/fixtures/shipped-net.ts` reads assets/ai/riftnet.json).
 ## 2026-11-30 — hand hover at the board preview size
 
 - The hovered hand card is the size of a board card's hover preview (`.card.size-xl`: up to 300px, shrunk to fit), not the
@@ -2062,3 +2072,11 @@ neural bot), `site-build` (site-port + the built `dist/`). From now on this repo
 - Still in the code: the rules bot answers a decision the net can't (model failure / timeout) so a game never stalls;
   the search AI stays in the bundle (worker host) but nothing in the UI can select it.
 - Tests updated: bot-level, bot-decks, neural-bot, hard-game-upload (a hotseat game isn't uploaded), mulligan-steady.
+
+## 2026-11-30 — Hidden cards and Select all
+
+- Clicking a card with Hidden now opens a grouped menu: **Play now — <cost>** (To your base / To <battlefield>) and **Hide face down — 1 Power** (Hide at <battlefield>, with a one-line explanation). The hand zoom and hover preview close while a menu is open, so they can't cover it.
+- Your face-down cards carry a badge: **Next turn** on the turn you hid them, **▶ Free** once they can be played. Clicking one then offers a single **Play from hiding — free** choice that names the card and battlefield.
+- **Select all** on a battlefield is now a small chip in the box's bottom-left corner. It no longer reserves 50px under your units, which had shrunk them to tiny cards.
+- Popover buttons carry the full action description as a tooltip (the UI test driver matches on it).
+- Tests: tests/ui/hidden-cards.test.ts (views in tests/fixtures/views/hide-*.json).

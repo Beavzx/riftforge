@@ -78,13 +78,12 @@ export function pairedDeals(picker: DeckPicker, rng: () => number, games: number
 }
 
 /**
- * env.legendPayment: can this decklist ever give its player an Add source the auto-payer skips while a rune can pay
+ * env.legendPayment: does this decklist start the game with an Add source the auto-payer skips while a rune can pay
  * (payment.ts autoPayPlain: an Add ability with no resource cost is used ahead of runes only when it is exhaust-only,
- * has no other cost and is not on a unit)? Mordekaiser's legend Iron Revenant (banish from trash) and Gold tokens (kill
- * this) qualify. A static check over the player's own decklist: legend, champion, main deck, and the tokens their
- * text creates ("... Gold gear token ..."), also from the deck's own battlefields. Only seats that pass get a payment
- * step; for the others it would be a forced auto every time. Not covered: a source the opponent's cards give you (none
- * in the current pool). Memoised per DeckList object.
+ * has no other cost and is not on a unit)? Only the legend and the chosen champion are checked: sources present from
+ * the start. Mordekaiser's legend Iron Revenant (banish from trash) qualifies. Main-deck cards and tokens (Gold from
+ * Pyke, ...) are left out on purpose: they rarely give a real choice (Vex: 1 in 144 payment steps) and every payment
+ * step costs engine actions. Seats that fail keep auto-pay. Memoised per DeckList object.
  */
 export function deckHasSkippedAddSource(deck: DeckList, db: Record<CardId, CardDef>): boolean {
   const hit = SKIPPED_ADD_MEMO.get(deck);
@@ -95,15 +94,7 @@ export function deckHasSkippedAddSource(deck: DeckList, db: Record<CardId, CardD
 }
 const SKIPPED_ADD_MEMO = new WeakMap<DeckList, boolean>();
 function skippedAddSourceNow(deck: DeckList, db: Record<CardId, CardDef>): boolean {
-  const ids = new Set<CardId>([deck.legend, deck.champion, ...deck.main].filter(Boolean) as CardId[]);
-  // token makers: the deck's cards and its own battlefields (a battlefield's text can create tokens too)
-  const makers = [...ids, ...(deck.battlefields ?? [])];
-  const tokens = Object.values(db).filter(c => c.supertypes?.includes('Token') && c.type !== 'Battlefield');
-  for (const id of makers) {
-    const text = db[id]?.text ?? '';
-    for (const t of tokens) if (new RegExp(`\\b${t.name.replace(/[^A-Za-z ]/g, '')}\\b[^.]*\\btoken`, 'i').test(text)) ids.add(t.id);
-  }
-  for (const id of ids) {
+  for (const id of [deck.legend, deck.champion].filter(Boolean) as CardId[]) {
     for (const ab of getScript(id)?.abilities ?? []) {
       if (ab.kind !== 'activated' || !ab.isAdd || !ab.produces || (ab.section ?? 'rules') !== 'rules') continue;
       if ((ab.cost.energy ?? 0) > 0 || (ab.cost.power ?? []).length > 0) continue;   // not usable while paying

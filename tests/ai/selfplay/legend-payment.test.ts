@@ -164,11 +164,11 @@ test('on: Mordekaiser self-play games run with payment choices for the net, bots
   assert.ok(net.manualPay.length > 0 && net.manualPay.every(m => m[0] && !m[1]));
 });
 
-test('deckHasSkippedAddSource: only decklists that can produce an Add source the auto-payer skips', () => {
+test('deckHasSkippedAddSource: only a legend / champion Add source the auto-payer skips counts', () => {
   const db = cardDb();
   const at = (n: string) => loadDeckFile(D + n + '.json').deck;
   assert.equal(deckHasSkippedAddSource(at('home-mordekaiser'), db), true, 'Iron Revenant');
-  assert.equal(deckHasSkippedAddSource(at('home-vex'), db), true, 'Pyke plays Gold gear tokens');
+  assert.equal(deckHasSkippedAddSource(at('home-vex'), db), false, 'Pyke\'s Gold (main deck / token) is not checked');
   assert.equal(deckHasSkippedAddSource(at('home-azir'), db), false);
   assert.equal(deckHasSkippedAddSource(at('home-rek-sai'), db), false);
 });

@@ -52,12 +52,11 @@ time (a rune-saving legend plan exists in 26–28% of Mordekaiser's payments; ru
 With `env.legendPayment: true`:
 - `playGame` creates the game with `GameSetup.manualPay` on for a seat only if its agent is not an engine bot
   (`Agent.autoPay`: EngineBotAgent, gen-bot-games' RecordingBotAgent; the rules bot and SearchAI keep auto-pay) **and**
-  its own decklist can produce such a source (`deckHasSkippedAddSource` in decks.ts): a static check of the legend,
-  champion, main deck and the tokens their text (or the deck's battlefields) creates ("... Gold gear token ..."), for an
-  Add ability with no resource cost that auto-pay doesn't use ahead of runes (an extra cost, no [T], or on a unit). Every
-  other seat would only ever get a forced auto, about 20% more engine actions per game for nothing, so it keeps
-  auto-pay and plays exactly as with the switch off. Not covered: a source the opponent's cards give you (none in the
-  pool). In the 2026-11-30 pool: Mordekaiser (legend) and Vex (Pyke plays Gold) qualify; Azir and Rek'Sai don't.
+  its legend or chosen champion is such a source (`deckHasSkippedAddSource` in decks.ts: an Add ability with no
+  resource cost that auto-pay doesn't use ahead of runes: an extra cost, no [T], or on a unit). Only sources present
+  from the start count; main-deck cards and tokens (Gold from Pyke) are left out on purpose: Vex got 1 real choice in
+  144 payment steps for ~10% more engine actions. Every other seat keeps auto-pay and plays exactly as with the
+  switch off. In the 2026-11-30 pool only Mordekaiser qualifies.
   `GameResult.repro.manualPay` records the seats, so an error repro is complete.
 - Every paid cost of those seats is then an engine `payment` decision (after targets, Accelerate, Repeat etc., so the
   plan fits the final cost). The factored layer's `payment: 'addSaving'` mode (`addSavingPlans` in factored.ts) offers
@@ -70,5 +69,6 @@ With `env.legendPayment: true`:
 - The standalone legend activation stays offered. With the switch on it is mostly redundant (the payment step also
   covers Accelerate's [A]); hiding it is a possible follow-up once the payment rows have been trained.
 
-**Would matter again with:** other Add abilities with extra costs or restrictions in a new deck: they are picked up
-automatically (anything in the payment decision's `data.adds`). Converters (Ancient Henge) stay reached through auto.
+**Would matter again with:** a deck whose Gold / other costed Add sources come from main-deck cards often enough to
+matter (widen `deckHasSkippedAddSource`); within a qualifying seat every usable source in the payment decision's
+`data.adds` is offered. Converters (Ancient Henge) stay reached through auto.

@@ -1592,6 +1592,9 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
 - **epyc-2 step 20,500 eval** (same fixed deals): SearchAI 63–17 (78.8%, best so far; deal by deal vs step 19,000:
   +10 / −9), rules bot 114–6 (95%), 9–11 against step 19,000. Training games vs SearchAI per 4-hour bin: 56, 61%;
   +6.2 Elo/h since the 19:33 restart (z 5.6), +6.2 over the run (z 14.7).
+- **epyc-2 step 22,000 eval** (same fixed deals): SearchAI 61–19 (76.3%; deal by deal vs step 20,500: +9 / −11),
+  rules bot 111–9, 7–13 against step 20,500 (the previous-checkpoint matches since step 8,750 total 85–95, 47%: noise).
+  Training games vs SearchAI per 4-hour bin: 61, 61%; +5.8 Elo/h since the restart (z 6.3).
 - **Root-candidate match** (home PC 2026-11-30, `docs/runs/home-considered-match-2026-11-30.md`; step 9,751 vs
   SearchAI, the same 100 deals): 32 sims 54% (vs 96 sims +8 / −19, p 0.05: the website default gives up about 11
   points); 32m4 61% (+23/−16 vs 32, p 0.34), 32m8 48% (+11/−17, p 0.35), 96m4 69% (+15/−11, p 0.56), 96m8 71%

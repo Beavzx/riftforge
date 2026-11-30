@@ -961,9 +961,9 @@ export class Board {
     playSfx('hover');
     const r = el.getBoundingClientRect();
     const hw = parseFloat(getComputedStyle(el).width) || r.width;
-    // user 2026-11-29: "the cards in hand can just be the same size as the cards in base or battlefield size when hovered" —
-    // the zoom matches a unit card on the board (base / battlefield), fully visible above the hand (was 68% of the screen)
-    const W = Math.max(hw, this.boardCardWidth());
+    // user 2026-11-30: "the cards in hand … should be the same size as the azir in my base there when i hover" — the zoom is
+    // the size of the hover preview of a card on the board (.card.size-xl, up to 300px), rising from the card's spot
+    const W = Math.max(hw, previewCardWidth());
     const z = el.cloneNode(true) as HTMLElement;
     z.removeAttribute('data-obj'); z.removeAttribute('tabindex'); z.setAttribute('aria-hidden', 'true');
     z.classList.add('hand-zoom'); z.classList.remove('marked');
@@ -972,14 +972,6 @@ export class Board {
     z.style.setProperty('--w', W + 'px');
     document.body.appendChild(z);
     this.zoomEl = z;
-  }
-
-  /** Width of a unit card on the board: a card in a base or at a battlefield if there is one, else the zones' card size. */
-  private boardCardWidth(): number {
-    const c = this.root.querySelector<HTMLElement>('.zone.base .zone-cards .card, .bf .bf-units .card');
-    const w = c ? parseFloat(getComputedStyle(c).width) || c.offsetWidth : 0;   // layout width (exhausted cards are rotated)
-    if (w >= 24) return w;
-    return Math.min(window.innerHeight * 0.126, window.innerWidth * 0.076) / 1.4;   // --zw (styles.css .game)
   }
 
   /** Might breakdown lines for the zoom ("+2 Bulwark Hymn (this turn)", "+1 buff", "+3 Assault (attacking)"...). */
@@ -1382,6 +1374,16 @@ export type { CardDef, Decision };
 export { reducedMotion };
 
 /** Sound on/off (remembered). */
+/** Width of the hover preview's card (.card.size-xl in styles.css: up to 300px, shrunk to fit the window), measured from
+ *  the stylesheet so the hand zoom and the board preview always match. */
+function previewCardWidth(): number {
+  const probe = h('div', { class: 'card size-xl', style: { position: 'fixed', visibility: 'hidden', left: '-9999px', top: '0' } });
+  document.body.appendChild(probe);
+  const w = parseFloat(getComputedStyle(probe).width) || probe.offsetWidth;
+  probe.remove();
+  return w >= 60 ? w : Math.min(300, window.innerWidth * 0.74, (window.innerHeight - 40) / 1.4);
+}
+
 function soundToggle(): HTMLElement {
   // User 2026-11-29: volume slider. The button opens a small panel: mute/unmute + a volume slider (remembered).
   const icon = () => (!sfxEnabled() || sfxVolume() === 0 ? '🔇' : sfxVolume() < 0.4 ? '🔉' : '🔊');

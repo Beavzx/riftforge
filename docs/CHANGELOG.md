@@ -2035,3 +2035,10 @@ neural bot), `site-build` (site-port + the built `dist/`). From now on this repo
   (onnxruntime-node for Node tests and benches still comes from npm.)
 - Known flaky UI tests: "Might breakdown lists its sources" and "several units move together" (interactions.test.ts)
   depend on the random scenario game; both pass on reruns.
+
+## 2026-11-30 — hand hover at the board preview size
+
+- The hovered hand card is the size of a board card's hover preview (`.card.size-xl`: up to 300px, shrunk to fit), not the
+  resting size of a board card (user: "should be the same size as the azir in my base there when i hover" — the 11-29 change
+  misread "same size as the cards in base"). `previewCardWidth()` in `src/ui/board.ts` measures it from the stylesheet;
+  the test compares the hand zoom with a real board preview.

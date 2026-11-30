@@ -919,3 +919,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .sealed-runes { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sealed-runes .rune-step { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line2); border-radius: 8px; padding: 2px 4px; }
 .sealed-runes .rune-step .btn.small { min-width: 28px; padding: 2px 6px; }
+
+/* redraws of the same decision (a pick in the mulligan / a multi-select prompt): no fade-in, the glow keeps its phase */
+.prompt.steady { animation: none; }
+.card.targetable, .rune.opt > .card, .chain-item.ci-opt .ci-card { animation-delay: var(--pulse-phase, 0ms); }

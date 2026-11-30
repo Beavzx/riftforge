@@ -140,8 +140,8 @@ test('one-click abilities: clicking a rune exhausts it for energy at once; right
   await page.context().close();
 });
 
-// user 2026-11-29: "the cards in hand can just be the same size as the cards in base or battlefield size when hovered"
-test('hand hover shows the card in place at board-card size (fully visible, on screen, no zoom panel)', { timeout: 120_000 }, async () => {
+// user 2026-11-30: hand cards zoom to the size of a board card's hover preview ("the same size as the azir in my base … when i hover")
+test('hand hover zooms the card in place to the board preview size (on screen, no zoom panel)', { timeout: 120_000 }, async () => {
   const g = await scenario(`v.pending.kind === 'mainAction' && v.state.players[v.you].hand.length >= 3`);
   assert.ok(g);
   const { page } = g!;
@@ -153,13 +153,22 @@ test('hand hover shows the card in place at board-card size (fully visible, on s
     await c.hover(); await page.waitForTimeout(250);
     const after = (await page.locator('.hand-zoom').boundingBox())!;
     assert.equal(await page.locator('.hand-zoom').evaluate(e => getComputedStyle(e).pointerEvents), 'none', 'the zoom never blocks clicks');
-    const board = await page.evaluate(() => { const c = document.querySelector('.zone.base .zone-cards .card, .bf .bf-units .card') as HTMLElement | null; return c ? parseFloat(getComputedStyle(c).width) : Math.min(innerHeight * 0.126, innerWidth * 0.076) / 1.4; });
-    const hand = await c.evaluate(e => parseFloat(getComputedStyle(e).width));
-    assert.ok(Math.abs(after.width - Math.max(board, hand)) < 2, `zoom ${after.width}px vs board card ${board}px / hand card ${hand}px`);
-    assert.ok(after.y + after.height <= 800 + 1 && after.height > before.height * 0.6, 'the whole card shows above the hand');
+    // the board preview of the same card (hover it on the table): same width
+    const xl = await page.evaluate(() => { const p = document.createElement('div'); p.className = 'card size-xl'; document.body.appendChild(p); const w = parseFloat(getComputedStyle(p).width); p.remove(); return w; });
+    assert.ok(Math.abs(after.width - xl) < 2, `zoom ${after.width}px vs board preview card ${xl}px`);
+    assert.ok(after.height >= before.height * 1.75, `zoomed ${after.height / before.height}× (height; the resting card is rotated)`);
     assert.ok(after.x >= 0 && after.y >= 0 && after.x + after.width <= 1280 + 1 && after.y + after.height <= 800 + 1, `on screen ${JSON.stringify(after)}`);
     assert.equal(await page.locator('.preview').count(), 0, 'no separate zoom panel');
     await page.mouse.move(640, 300);
+  }
+  const unit = page.locator('.table .zone.base .zone-cards .card, .table .bf .bf-units .card').first();
+  if (await unit.count()) {
+    await unit.hover(); await page.waitForTimeout(250);
+    const pv = await page.locator('.preview > .card').boundingBox();
+    await page.mouse.move(640, 300);
+    await cards.nth(0).hover(); await page.waitForTimeout(250);
+    const hz = (await page.locator('.hand-zoom').boundingBox())!;
+    if (pv) assert.ok(Math.abs(hz.width - pv.width) < 2, `hand zoom ${hz.width}px = board preview ${pv.width}px`);
   }
   await page.context().close();
 });

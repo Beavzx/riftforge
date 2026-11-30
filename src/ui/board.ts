@@ -277,6 +277,20 @@ export class Board {
     // payment, the battlefield for damage); big decisions float over the battlefields. Phones: compact
     // prompts dock in a bar above the hand.
     const promptEl = this.spectator() || ctxKind ? null : renderPrompt(this);
+    // user 2026-11-30: "when selecting a card in mulligan its like the ui blinks and refreshes" — each pick redraws the
+    // board, which replayed the panel's fade-in, every selection badge's pop and the option glow's pulse. A redraw of the
+    // same decision is "steady": no fade-in, only the newly picked badge pops, the glow keeps its phase (--pulse-phase).
+    const promptKey = v.pending ? `${v.pending.kind}|${v.pending.player}|${v.pending.prompt ?? ''}|${(v.pending.options ?? []).map(o => o.id).join(',')}` : '';
+    const steady = !!promptEl && promptKey === this.lastPromptKey;
+    if (promptEl && steady) {
+      promptEl.classList.add('steady');
+      for (const bd of promptEl.querySelectorAll<HTMLElement>('.sel-badge')) {
+        const opt = bd.parentElement?.dataset.opt;
+        if (opt && this.lastPromptSel.includes(opt)) bd.style.animation = 'none';
+      }
+    }
+    this.lastPromptKey = promptEl ? promptKey : ''; this.lastPromptSel = [...this.pui.sel];
+    this.root.style.setProperty('--pulse-phase', `-${Math.round(performance.now() % 1600)}ms`);
     const waiting = !!promptEl && promptEl.classList.contains('waiting');
     if (promptEl && waiting) hud.querySelector('.hud-status')?.replaceChildren(promptEl);
     else if (promptEl && !wide && promptEl.classList.contains('min')) dock.appendChild(promptEl);
@@ -952,6 +966,10 @@ export class Board {
     return h('div', { class: 'hand-wrap' }, more, h('div', { class: 'hand', style: { '--overlap': String(overlap) }, 'aria-label': `Your hand, ${n} cards` }, cards));
   }
 
+  /** Last rendered decision (kind|player|prompt|option ids) and its selection: a redraw of the same one doesn't re-animate. */
+  private lastPromptKey = '';
+  private lastPromptSel: string[] = [];
+
   /** In-place zoom of a hand card: a larger, non-interactive copy rising from the card's spot (kept on screen).
    *  The real card keeps its small hit area, so moving the pointer up to the board isn't blocked. */
   private zoomEl: HTMLElement | null = null;
@@ -961,9 +979,9 @@ export class Board {
     playSfx('hover');
     const r = el.getBoundingClientRect();
     const hw = parseFloat(getComputedStyle(el).width) || r.width;
-    // user 2026-11-29: "the cards in hand can just be the same size as the cards in base or battlefield size when hovered" —
-    // the zoom matches a unit card on the board (base / battlefield), fully visible above the hand (was 68% of the screen)
-    const W = Math.max(hw, this.boardCardWidth());
+    // user 2026-11-30: "the cards in hand … should be the same size as the azir in my base there when i hover" — the zoom is
+    // the size of the hover preview of a card on the board (.card.size-xl, up to 300px), rising from the card's spot
+    const W = Math.max(hw, previewCardWidth());
     const z = el.cloneNode(true) as HTMLElement;
     z.removeAttribute('data-obj'); z.removeAttribute('tabindex'); z.setAttribute('aria-hidden', 'true');
     z.classList.add('hand-zoom'); z.classList.remove('marked');
@@ -972,14 +990,6 @@ export class Board {
     z.style.setProperty('--w', W + 'px');
     document.body.appendChild(z);
     this.zoomEl = z;
-  }
-
-  /** Width of a unit card on the board: a card in a base or at a battlefield if there is one, else the zones' card size. */
-  private boardCardWidth(): number {
-    const c = this.root.querySelector<HTMLElement>('.zone.base .zone-cards .card, .bf .bf-units .card');
-    const w = c ? parseFloat(getComputedStyle(c).width) || c.offsetWidth : 0;   // layout width (exhausted cards are rotated)
-    if (w >= 24) return w;
-    return Math.min(window.innerHeight * 0.126, window.innerWidth * 0.076) / 1.4;   // --zw (styles.css .game)
   }
 
   /** Might breakdown lines for the zoom ("+2 Bulwark Hymn (this turn)", "+1 buff", "+3 Assault (attacking)"...). */
@@ -1382,6 +1392,16 @@ export type { CardDef, Decision };
 export { reducedMotion };
 
 /** Sound on/off (remembered). */
+/** Width of the hover preview's card (.card.size-xl in styles.css: up to 300px, shrunk to fit the window), measured from
+ *  the stylesheet so the hand zoom and the board preview always match. */
+function previewCardWidth(): number {
+  const probe = h('div', { class: 'card size-xl', style: { position: 'fixed', visibility: 'hidden', left: '-9999px', top: '0' } });
+  document.body.appendChild(probe);
+  const w = parseFloat(getComputedStyle(probe).width) || probe.offsetWidth;
+  probe.remove();
+  return w >= 60 ? w : Math.min(300, window.innerWidth * 0.74, (window.innerHeight - 40) / 1.4);
+}
+
 function soundToggle(): HTMLElement {
   // User 2026-11-29: volume slider. The button opens a small panel: mute/unmute + a volume slider (remembered).
   const icon = () => (!sfxEnabled() || sfxVolume() === 0 ? '🔇' : sfxVolume() < 0.4 ? '🔉' : '🔊');

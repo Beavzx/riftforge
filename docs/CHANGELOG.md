@@ -2046,3 +2046,29 @@ neural bot), `site-build` (site-port + the built `dist/`). From now on this repo
   per-decision time limits grow with the budget (`neuralBudget`: sims × 125 ms soft, × 312.5 ms hard; 96 keeps
   12 s / 30 s), so a slow setting stays the net instead of falling back to the rules bot.
 - Tests no longer hard-code the shipped step (`tests/fixtures/shipped-net.ts` reads assets/ai/riftnet.json).
+## 2026-11-30 — hand hover at the board preview size
+
+- The hovered hand card is the size of a board card's hover preview (`.card.size-xl`: up to 300px, shrunk to fit), not the
+  resting size of a board card (user: "should be the same size as the azir in my base there when i hover" — the 11-29 change
+  misread "same size as the cards in base"). `previewCardWidth()` in `src/ui/board.ts` measures it from the stylesheet;
+  the test compares the hand zoom with a real board preview.
+
+## 2026-11-30 — no blink when picking in the mulligan
+
+- Each pick in a multi-select prompt (mulligan, "choose up to N") redraws the board, which replayed the panel's fade-in,
+  every selection badge's pop and the option glow's pulse — the "blink" (user: "when selecting a card in mulligan its like
+  the ui blinks and refreshes"). A redraw of the same decision now marks the panel `.steady` (no fade-in), only the new
+  pick's badge pops, and the glow keeps its phase (`--pulse-phase`). Test: `tests/ui/mulligan-steady.test.ts`.
+
+## 2026-11-30 — Hard bot only, trained-net decks only
+
+- User: "remove the searchai and rules bot out of the client so people can only play against hard ai on the trained decks
+  so remove the bologna decks also". The home screen no longer has a difficulty choice: Versus bot and bot-vs-bot are
+  always "Hard — trained net" (`App.botLevel = 'neural'`; a stored Easy/Normal is ignored). The bot's deck is "Random
+  trained-net deck" or one of the 4 trained-net decks (`App.botDecks`, `resolveBotDeck`; a stored non-net choice falls
+  back to random). The 20 Demacia League Bologna lists are gone from every picker and the deck builder
+  (`App.tournaments = []`; `tournamentDecks()` stays for tools/tests). "AI plan" marks removed. The deck builder lists
+  the trained-net decks as read-only ("edits create a copy").
+- Still in the code: the rules bot answers a decision the net can't (model failure / timeout) so a game never stalls;
+  the search AI stays in the bundle (worker host) but nothing in the UI can select it.
+- Tests updated: bot-level, bot-decks, neural-bot, hard-game-upload (a hotseat game isn't uploaded), mulligan-steady.

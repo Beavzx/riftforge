@@ -30,7 +30,7 @@ export class DeckBuilder {
         h('div', { class: 'row' }, h('button', { class: 'btn small primary', onClick: () => this.newDeck(), 'data-testid': 'new-deck' }, 'New / Import'))),
       ...this.all().flatMap((d, i, all) => {
         // BOT-DECKS: group headings (starters, tournament decks, the player's own)
-        const grp = (x: SavedDeck) => (x.tournament ? 'Tournament decks (AI-trained)' : x.starter ? 'Starter decks' : 'My decks');
+        const grp = (x: SavedDeck) => (x.tournament ? 'Tournament decks (AI-trained)' : x.netPool ? 'Trained-net decks' : x.starter ? 'Starter decks' : 'My decks');
         const head = i === 0 || grp(all[i - 1]) !== grp(d) ? h('div', { class: 'faint', 'data-testid': 'deck-group', style: { fontSize: '11px', textTransform: 'uppercase', letterSpacing: '.05em', marginTop: i ? '8px' : '0' } }, grp(d)) : null;
         return head ? [head, this.item(d)] : [this.item(d)];
       }));
@@ -139,7 +139,7 @@ export class DeckBuilder {
     nameIn.addEventListener('change', () => { d.name = nameIn.value.trim() || d.name; this.persist(); this.render(); });
     return h('div', { class: 'panel col' },
       h('div', { class: 'row' }, nameIn,
-        ro ? h('span', { class: 'pill' }, `${d.tournament ? 'Tournament' : 'Starter'} deck — edits create a copy`) : null,
+        ro ? h('span', { class: 'pill' }, `${d.tournament ? 'Tournament' : d.netPool ? 'Trained-net' : 'Starter'} deck — edits create a copy`) : null,
         this.planOf(d) ? h('span', { class: 'pill', title: 'The search AI has a game plan for this legend' }, 'AI plan') : null),
       h('div', { class: v.ok ? 'ok' : 'err', 'data-testid': 'deck-valid' }, v.ok ? '✓ Legal deck' : `Not legal yet (${v.errors.length} issue${v.errors.length === 1 ? '' : 's'}):`),
       !v.ok ? h('ul', { class: 'issues' }, v.errors.slice(0, 12).map(e => h('li', { class: 'err' }, e))) : null,
@@ -158,7 +158,7 @@ export class DeckBuilder {
         } }, '🎨 Alt arts'),
         h('button', { class: 'btn small', onClick: () => this.exportDeck(d) }, 'Export'),
         h('button', { class: 'btn small', onClick: () => mutate(() => { /* copy */ }) , disabled: !ro }, 'Make editable copy'),
-        h('button', { class: 'btn small', onClick: () => { const copy: SavedDeck = { ...structuredClone(d), id: uid(), name: d.name + ' (copy)', starter: undefined, tournament: undefined, updated: Date.now() }; this.decks.unshift(copy); this.cur = copy; this.persist(); this.render(); } }, 'Duplicate'),
+        h('button', { class: 'btn small', onClick: () => { const copy: SavedDeck = { ...structuredClone(d), id: uid(), name: d.name + ' (copy)', starter: undefined, tournament: undefined, netPool: undefined, updated: Date.now() }; this.decks.unshift(copy); this.cur = copy; this.persist(); this.render(); } }, 'Duplicate'),
         !ro ? h('button', { class: 'btn small danger', onClick: async () => { if (await confirmDialog('Delete deck?', `Delete “${d.name}”?`, 'Delete')) { this.decks = this.decks.filter(x => x !== d); this.cur = this.all()[0] ?? null; this.persist(); this.render(); } } }, 'Delete') : null),
       sec('Legend', deck.legend ? 1 : 0, deck.legend ? [line(deck.legend, 1, 'legend')] : []),
       sec('Chosen champion', deck.champion ? 1 : 0, deck.champion ? [line(deck.champion, 1, 'champion')] : []),

@@ -43,6 +43,20 @@ are in `docs/agents/*.md`; read the relevant one before changing an area.
    (`tools/behaviour-trend.py --run runs/epyc-2`), bot rollback fix; evals use per-game rng (a new eval series from
    step 23,841) and add `searchai:4x`. Stage 2 (the four `env.*` move filters, off) is due about a day later, after a
    paired A/B; when it goes on, set `TRAINING_FILTERS` in `src/ai/selfplay/nn-evaluator.ts` to match.
+   **State on 2026-11-30 22:45 (handover notes):**
+   - Stage 2 is prepared on branch `stage2-ready` (the five move filters incl. `equipGuard` on, the coach's
+     TRAINING_FILTERS matched). It is decided by the overnight paired match in the EPYC session's scratchpad
+     (`stage2ab/run.sh`: step 25,750 vs SearchAI on a CPU inference server, port 47110, filters off vs on; results
+     `off.json` / `on.json`). Merge `stage2-ready` (dropping any filter that failed), then restart epyc-2 (~18:00
+     2026-12-01) with an events.jsonl marker; `searchai:strong` replaces `searchai:4x` at the same restart (config on
+     main already).
+   - epyc-3 is built and integrated on `feat/epyc-3` (spec `docs/ai/epyc-3-spec.md`, switch-over runbook TRAINING.md
+     §11 on that branch). Remaining before the switch: the home-PC GPU trial (`docs/runs/home-e3-trial-2026-12-01.md`,
+     bundle `~/handoff/e3-trial-26500.tar`) and the A/B night (`docs/runs/home-e3-ab-2026-11-30.md`, bundle
+     `~/handoff/ab-epyc-2-26500.tar.zst`). Home-PC queue: card-keyed edges match
+     (`docs/runs/home-edge-keys-match-2026-11-30.md`, bundle `~/handoff/sims-match-25750.tar`) → trial → A/B.
+   - Website: a newer net (step 25,750), 96 sims by default and 200/400/800 options are on branches
+     `site-next-1130` / `site-build-next-1130`, not live; Jonathon decides when.
    - The box has **one RTX 3060 Ti 8 GB** (sm_86), not several 5070 Tis: `inference.gpus: [0]`, 2 servers, and the
      trainer shares the same card. ~3,700 games/h. More workers (192/240, using SMT) gave +1%; the GPU is not the
      limit either. Engine speed is now the throughput lever on this box.

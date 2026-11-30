@@ -19,7 +19,12 @@ from riftzero.config import check_eval_opponents, is_eval_opponent, load_config,
 
 # Keys another package adds to resolve() at their default values (each package keeps resolved.json as it was when its
 # switch is off, so this stays empty unless one of them can't). {dotted.path: default value}
-NEW_DEFAULT_KEYS: dict = {}
+# keys added after the golden was recorded, present at their (off) defaults; the golden itself stays as recorded
+NEW_DEFAULT_KEYS: dict = {
+    "search.edgeKeys": "object", "search.edgePriorFill": True,          # card-keyed edges (main d7a3810)
+    "evalSearch.edgeKeys": "object", "evalSearch.edgePriorFill": True,
+    "env.equipGuard": False,                                             # Azir Equip filter (main d7a3810)
+}
 
 
 def _norm(x):

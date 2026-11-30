@@ -60,7 +60,7 @@ if (!V2) {
       copyFileSync(src.te, join(dir, 'data/card-text-embeddings.json'));
       const code = `import('${join(ROOT, 'src/ai/encode/index.ts')}').then(m => { const s = m.schema(); const st = m.staticTable();
         process.stdout.write(JSON.stringify({ s, sha: require('node:crypto').createHash('sha256').update(new Uint8Array(st.rows.buffer, st.rows.byteOffset, st.rows.byteLength)).digest('hex') })); })`;
-      const env = { ...process.env, RIFTFORGE_ROOT: dir }; delete env.RIFTFORGE_SCHEMA; delete env.RIFTFORGE_CARD_EFFECTS; delete env.RIFTFORGE_CARD_TEXT_EMB;
+      const env: NodeJS.ProcessEnv = { ...process.env, RIFTFORGE_ROOT: dir }; delete env.RIFTFORGE_SCHEMA; delete env.RIFTFORGE_CARD_EFFECTS; delete env.RIFTFORGE_CARD_TEXT_EMB;
       const r = spawnSync(process.execPath, ['--import', 'tsx', '-e', code], { cwd: ROOT, env, encoding: 'utf8' });
       assert.equal(r.status, 0, r.stderr);
       const out = JSON.parse(r.stdout);

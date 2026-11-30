@@ -39,7 +39,7 @@ export interface NNDecision { action: Action; steps: NNAnalysis[] }
  *  decisions, which a reviewed game has only if the reviewed player's GameSetup.manualPay was on; a net trained with it
  *  on still evaluates auto-paid games normally. */
 export const TRAINING_FILTERS: EnvFilters = { hideRuneActions: true, autoPassOwnChain: false, legendPayment: false,
-  autoAcceptFree: false, hideIdleAdds: false, dedupOptions: false };
+  autoAcceptFree: false, hideIdleAdds: false, dedupOptions: false, equipGuard: false };
 
 /** FactoredEnv's choices also carry the sub-choice node and which of its options are offered (after the filters). */
 type FChoices = Choices & { node: FNode; map: number[] };

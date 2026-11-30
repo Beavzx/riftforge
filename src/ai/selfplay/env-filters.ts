@@ -1,8 +1,10 @@
-// SELFPLAY: three optional self-play move filters for FactoredEnv (docs/ai/selfplay-action-filters.md, sections 4-6).
+// SELFPLAY: four optional self-play move filters for FactoredEnv (docs/ai/selfplay-action-filters.md, sections 4-7).
 //
 //   autoAcceptFree  answer "yes" to a whitelisted free "you may" prompt (Gloomist's draw) when nothing can make it bad
 //   hideIdleAdds    hide a standalone Add activation (Iron Revenant, Gold, Seals, ...) while nothing offered could spend it
 //   dedupOptions    offer one option per group of options that are identical from the acting player's view
+//   equipGuard      hide a paid Equip that recycles a rune while the rune deck still delays the curve, when it buys
+//                   nothing this turn (exhausted unit in base) or, with a Weaponmaster legend (Azir), is the 2nd this turn
 //
 // Each returns indices into the sub-choice's options (a subset of `map`, in the same order) and never uses anything the
 // acting player can't see. FactoredEnv.choices keeps the unfiltered list whenever a filter would leave nothing.
@@ -10,6 +12,7 @@ import type { Action, GameState, ObjId, PlayerId } from '../../engine/types.ts';
 import type { ActivatedAbility } from '../../engine/abilities.ts';
 import { abilityByIndex, allAbilities, chars } from '../../engine/chars.ts';
 import { hiddenIdsFor } from '../../engine/hidden-ids.ts';
+import { equipCostFor } from '../../engine/play.ts';
 import type { SubChoice } from '../env/factored.ts';
 
 const isRune = (a: Action | undefined): boolean => !!a && a.type === 'activate' && (a.abilityIndex === 950 || a.abilityIndex === 951);
@@ -300,4 +303,124 @@ export function dedupFilter(g: GameState, actor: PlayerId, c: SubChoice, map: nu
   if (best.size === map.length) return map;
   const keep = new Set(best.values());
   return map.filter(i => keep.has(i));
+}
+
+// ================================================================ 4. equipGuard
+
+/** A recycle only delays the rune curve while the rune deck holds at least this many runes: with 0 or 1 left, the
+ *  recycled rune comes back with the next channel (2 a turn), so paying power then costs nothing in later turns. */
+export const EQUIP_GUARD_MIN_RUNE_DECK = 2;
+
+/** Legends whose units get Weaponmaster (CR 821.1.c.3: attaching costs the Equip cost minus one power, so Equip [C] is
+ *  free): unattached Equipment is picked up for free by the next such unit, so paying a rune for it can wait. */
+export const WEAPONMASTER_LEGENDS: Record<string, string> = {
+  'sfd-197-221': 'Azir, Emperor of the Sands (Sand Soldiers have Weaponmaster; [1],[T]: a Sand Soldier once an Equipment was played this turn; Guards!, Arise! make more)',
+};
+
+/** Cards that can still get the actor's exhausted units out of base this turn (or ready them), so an Equipment on such
+ *  a unit may fight this turn. `on` says when the card counts: in play under the actor's control (ready = also not
+ *  exhausted), or in the actor's hand / champion zone / own facedown (Azir: only if the actor can pay [4] + Accelerate's
+ *  [1] now, else he can't attack this turn). Checked against the 2026-11-30 home pool. */
+export const BASE_EXIT_CARDS: Record<string, { why: string; on: ('ready' | 'board' | 'hand' | 'facedown' | 'affordable')[] }> = {
+  'sfd-177-221': { why: 'Azir: when he attacks, any of your token units (exhausted ones in base too) may move to his battlefield', on: ['ready', 'affordable'] },
+  'ogn-199-298': { why: 'Tideturner (Hidden): swaps itself with a unit you control at another location (a base unit into a battlefield)', on: ['hand', 'facedown'] },
+  'sfd-180-221': { why: 'Fiora: a unit of yours that becomes Mighty may be readied for [C] (an Equipment can make it Mighty)', on: ['board', 'hand'] },
+};
+
+function baseExitVisible(g: GameState, actor: PlayerId): boolean {
+  const pl = g.players[actor];
+  let energy = -1;
+  for (const id in g.objects) {
+    const o = g.objects[id];
+    const e = BASE_EXIT_CARDS[o.cardId];
+    if (!e) continue;
+    const board = (o.zone === 'base' || o.zone === 'battlefield') && o.controller === actor && !o.faceDown;
+    const hand = o.owner === actor && (o.zone === 'hand' || o.zone === 'championZone');
+    if (board && (e.on.includes('board') || (e.on.includes('ready') && !o.exhausted))) return true;
+    if (hand && e.on.includes('hand')) return true;
+    if (o.zone === 'facedown' && o.controller === actor && e.on.includes('facedown')) return true;
+    if (hand && e.on.includes('affordable')) {
+      if (energy < 0) energy = pl.pool.energy + pl.runesInPlay.filter(r => !g.objects[r]?.exhausted).length;
+      if (energy >= (g.cards[o.cardId]?.energy ?? 0) + 1) return true;
+    }
+  }
+  return false;
+}
+
+/** Would paying this Equip recycle a rune that the rune deck then holds back for turns? (power in the cost, no power
+ *  in the pool to pay it, and a rune deck that still delays the curve) */
+function equipRecycles(g: GameState, actor: PlayerId, gear: ObjId, unit: ObjId): boolean {
+  const pl = g.players[actor];
+  if (pl.runeDeck.length < EQUIP_GUARD_MIN_RUNE_DECK) return false;
+  const c = equipCostFor(g, actor, gear, unit);
+  if (!c || !c.power.length) return false;
+  let pool = 0;
+  for (const v of Object.values(pl.pool.power)) pool += v ?? 0;
+  for (const r of pl.poolRestricted ?? []) if (r.kind === 'power') pool += r.amount;
+  return pool === 0;
+}
+
+/** Equip activations (ability 900) the actor made this turn (the engine's once-per-turn usage, cleared each turn). */
+function equipsThisTurn(g: GameState, actor: PlayerId): number {
+  let n = 0;
+  for (const k in g.ex.usage) {
+    if (!k.endsWith('#act:900')) continue;
+    const o = g.objects[k.slice(0, k.indexOf('#'))];
+    if (o && o.controller === actor) n += g.ex.usage[k];
+  }
+  return n;
+}
+
+const isEquipAct = (a: Action | undefined, actor: PlayerId): a is Extract<Action, { type: 'activate' }> =>
+  !!a && a.type === 'activate' && a.abilityIndex === 900 && a.player === actor;
+
+/**
+ * Paid Equips that recycle a rune for nothing this turn. A power cost recycles a rune (payment exhausts a ready rune
+ * first, so only the rune itself is lost), and while the rune deck holds 2+ runes that rune is missing from the curve
+ * for turns. Hidden, while such an Equip would recycle (no power in the pool, rune deck >= 2):
+ *  (a) every player: an Equip onto an exhausted unit in base — it can't move, attack or defend a battlefield this turn,
+ *      and the same Equip costs the same next turn (the Equipment stays on the board even if the unit dies), unless a
+ *      BASE_EXIT_CARDS card is visible. At the target step those units are hidden; at the main decision the Equip
+ *      activation is hidden when every unit it could go on is such a unit;
+ *  (b) a player whose legend is in WEAPONMASTER_LEGENDS (Azir): a second Equip activation in the same turn — Weaponmaster
+ *      units attach Equipment for free, so a backlog of unattached gear is picked up over the next turns without runes.
+ * Free Equips, Equips paid from power already in the pool, and every Equip once the rune deck holds 0-1 runes are kept.
+ */
+export function equipGuardFilter(g: GameState, actor: PlayerId, c: SubChoice, map: number[]): number[] {
+  const d = g.pending;
+  if (!d || d.player !== actor || c.kind !== 'engine' || c.step !== 0) return map;
+  const idle = (u: ObjId) => { const o = g.objects[u]; return !!o && o.zone === 'base' && o.exhausted; };
+  let exit: boolean | null = null;
+  const anyExit = () => (exit ??= baseExitVisible(g, actor));
+  // the target step of an Equip in progress: "Equip <gear> to" (its chain item is on top, not yet paid)
+  if (d.inStep) {
+    const top = g.chain[g.chain.length - 1];
+    if (d.kind !== 'chooseTargets' || !top || !top.pending || top.abilityIndex !== 900 || top.controller !== actor || top.source !== d.source) return map;
+    const hide = new Set<number>();
+    for (const i of map) {
+      const a = c.options[i].action;
+      if (a?.type !== 'choose' || a.optionIds.length !== 1) continue;
+      const u = a.optionIds[0];
+      if (idle(u) && equipRecycles(g, actor, top.source, u) && !anyExit()) hide.add(i);
+    }
+    return hide.size ? map.filter(i => !hide.has(i)) : map;
+  }
+  if (d.kind !== 'mainAction') return map;
+  const equips = map.filter(i => isEquipAct(c.options[i].action, actor));
+  if (!equips.length) return map;
+  const legend = g.objects[g.players[actor].legend];
+  const capped = !!legend && !!WEAPONMASTER_LEGENDS[legend.cardId] && equipsThisTurn(g, actor) >= 1;
+  const units: ObjId[] = [];
+  for (const id in g.objects) {
+    const o = g.objects[id];
+    if ((o.zone === 'base' || o.zone === 'battlefield') && o.controller === actor && !o.faceDown && !o.attachedTo && chars(g, id).type === 'Unit') units.push(id);
+  }
+  const hide = new Set<number>();
+  for (const i of equips) {
+    const gear = (c.options[i].action as Extract<Action, { type: 'activate' }>).obj;
+    const targets = units.filter(u => u !== gear);
+    if (!targets.length || !targets.every(u => equipRecycles(g, actor, gear, u))) continue;
+    if (capped || (targets.every(idle) && !anyExit())) hide.add(i);
+  }
+  return hide.size ? map.filter(i => !hide.has(i)) : map;
 }

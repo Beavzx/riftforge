@@ -28,8 +28,9 @@ DEFAULTS: dict = {
     # legendPayment (default off): the net's seats choose "auto-pay" or "pay using an Add source" (Mordekaiser's legend)
     # when that recycles fewer runes than auto-pay (audit 2026-11-30 finding 1); bots still auto-pay.
     # autoAcceptFree / hideIdleAdds / dedupOptions (2026-11-30 audit): built, off until a restart turns them on
+    # equipGuard (audit behaviour#3, Azir's rune-recycling Equips): built, off until a paired A/B says otherwise
     "env": {"kind": "factored", "hideRuneActions": True, "autoPassOwnChain": False, "legendPayment": False,
-            "autoAcceptFree": False, "hideIdleAdds": False, "dedupOptions": False},
+            "autoAcceptFree": False, "hideIdleAdds": False, "dedupOptions": False, "equipGuard": False},
     "target": {"pointsShaping": 0.0},
     "inference": {"backend": "torch", "host": "127.0.0.1", "basePort": 47000, "gpus": [0], "serversPerGpu": 1, "maxBatch": 256, "batchTimeoutMs": 2.0,
                   "dtype": "bf16", "reloadEverySec": 20, "memoryFraction": 0.3,

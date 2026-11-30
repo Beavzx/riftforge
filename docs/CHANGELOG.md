@@ -1767,3 +1767,33 @@ full suite; fuzzer; mock smoke; home-PC trial; optional level 4.
 
 **Launch** *(after the switch)*: epyc-2 stopped at step —; surgery hash —; step-0 eval (`epyc2` —/40, `searchai` —/40,
 `searchai:strong` —/40, bot —/20); first `fresh_*`; games/h vs epyc-2; frame bytes per position; eval duration.
+- **Eval opponent `searchai:strong`** (`src/ai/selfplay/opponents.ts` `STRONG_SEARCHAI`, `evalSearchAiOptions`):
+  SearchAI with a wider turn planner (beam 8, k0 10, k 7) that also simulates the opponent's reply for its 3 best
+  lines, budgets turn 520 / replan 240 / turn total 1360. `tools/ai-bench.ts --vs ai`, 200 games on the meta decks vs
+  default SearchAI: **60.5% (95% CI 53.6–67.0, about +74 Elo)** at about 3.6x the time per decision. A cheaper
+  reply-only variant (2x budgets + reply 3) scored 58.5% (51.6–65.1) at 2.4x. Replaces `searchai:4x` in
+  `config/train-epyc-2.yaml` from the next restart (stage 2); `searchai:4x` stays available but is not a stronger
+  opponent.
+- **`env.equipGuard`** (default off; audit behaviour#3, Azir's rune-recycling Equips; `src/ai/selfplay/env-filters.ts`
+  `equipGuardFilter`, docs/ai/selfplay-action-filters.md section 7). Every Equip in the pool costs [C], paid by
+  recycling a rune; the net's Azir telemetry shows 5.4 / 5.2 / 4.2 runes in play at turns 4 / 6 / 8 (other decks rise).
+  While an Equip would recycle a rune (no power in the pool, rune deck 2+): hides Equip onto an exhausted unit in base
+  (all decks; exceptions when Azir, Tideturner or Fiora could still bring the unit into a fight), and a second paid
+  Equip in a turn for Weaponmaster legends (Azir). Replays of 18 recorded net-vs-SearchAI games: all 55 net Azir Equips
+  recycled a rune, only 4 while the legend's free Weaponmaster Soldier was on offer; the filter hides 18 and redirects
+  14 targets. 32 paired uniform-search games: Azir Equips per turn 0.88 → 0.43, runes at turns 4/6/8 4.9/5.2/7.0 →
+  5.6/7.5/8.6; Vex unchanged. Off byte-identical (tested). Decided by tomorrow's stage-2 paired match.
+- **Card-keyed search edges, opt-in** (`search.edgeKeys: card`, `search.edgePriorFill`; `src/ai/selfplay/edge-keys.ts`).
+  Below the root, objects hidden from the root actor (or created after the root) are keyed by card instead of object
+  id, each decision behind an edge gets its own node, and (prior-fill) options a node has not priced get the net's
+  priors from one evaluation, which ends the simulation. Root and default (`object`) unchanged (golden test).
+  `tools/edge-mix.ts` (rules-bot positions, training env, HashEvaluator), simulations through a mixed edge, node or
+  unpriced option: object 33% at 96 sims / 74% at 800; card 0% / 0% but shallower (mean path 2.9 vs 3.6 edges);
+  card without prior-fill 26.5% (only unpriced options), path 3.5. Key cost ~0.06–0.08 ms per simulation. Motivated
+  by the facedown weakness (telemetry: the net attacks into opposing facedown cards 0.71 times a game and conquers
+  14%; SearchAI 0.34 and 26%). Paired match: `scripts/sims-match.sh <bundle> "96 96c 96k 800 800c 800k"`
+  (c = card keys, k = card keys without prior-fill), or `tools/train-eval.ts --mine-edge-keys card
+  [--mine-edge-prior-fill 0]`. Off in training until a paired match shows a gain.
+- Checks on the merge (main + both): full suite 9,475 / 9,478 (the `sharp` and RJ#906 todos, and the known flaky
+  "several units move together", 3/3 alone), fuzz 200 games 0 new repros, perf-golden 664/664 hashes equal to main
+  878171e.

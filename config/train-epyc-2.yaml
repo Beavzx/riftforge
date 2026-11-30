@@ -98,8 +98,8 @@ train:
 eval:
   everyCheckpoints: 6   # every 1,500 steps (~2.7 h at epyc-2's ~550 steps/h: forced decisions are no longer recorded, so fewer positions per game)
   gamesPerOpponent: 40
-  gamesByOpponent: { bot: 60, searchai: 80, "searchai:4x": 40, best: 20 }   # 2026-11-30: + SearchAI at 4x budget (the net beats default SearchAI ~79%); bot 120 -> 60 (won 92-95%, little information) to keep the eval near its 2.7 h slot. Earlier:   # SearchAI is now the yardstick that matters (65% at step 3,000): 80 games → ±11 points, not ±15; best 20 (non-regression check). Same eval time. Takes effect at the next restart (2026-11-29)
-  opponents: [searchai, "searchai:4x", best, bot]
+  gamesByOpponent: { bot: 60, searchai: 80, "searchai:strong": 40, best: 20 }   # 2026-11-30: + a stronger SearchAI (searchai:strong, +74 Elo over default; searchai:4x was not stronger, CHANGELOG); bot 120 -> 60 (won 92-95%, little information) to keep the eval near its 2.7 h slot. Earlier:   # SearchAI is now the yardstick that matters (65% at step 3,000): 80 games → ±11 points, not ±15; best 20 (non-regression check). Same eval time. Takes effect at the next restart (2026-11-29)
+  opponents: [searchai, "searchai:strong", best, bot]   # takes effect at the next restart
   rngPerGame: true      # each eval game its own search stream: same deal + same weights = same game (audit). New eval series from the 2026-11-30 restart
   concurrentGames: 8
   dealSeed: 1           # every eval plays the same deals (paired comparison between checkpoints; per-game results in step-*.json). From 2026-11-29 ~19:30

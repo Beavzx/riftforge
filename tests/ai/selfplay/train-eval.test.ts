@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_CAPS, DEFAULT_SEARCH, type ResolvedConfig } from '../../../src/ai/selfplay/config.ts';
-import { scaledSearchAiOptions, searchAiMult } from '../../../src/ai/selfplay/opponents.ts';
+import { evalSearchAiOptions, scaledSearchAiOptions, searchAiMult, STRONG_SEARCHAI } from '../../../src/ai/selfplay/opponents.ts';
 import { SEARCH_DEFAULTS } from '../../../src/ai/search.ts';
 
 const ROOT = join(import.meta.dirname, '../../..');
@@ -47,6 +47,14 @@ test('searchai:<m>x: parses the multiplier and scales the four engine-step budge
   assert.deepEqual([SEARCH_DEFAULTS.turnNodes, SEARCH_DEFAULTS.replanNodes, SEARCH_DEFAULTS.turnBudget, SEARCH_DEFAULTS.maxNodes], [130, 60, 340, 30]);
 });
 
+test('searchai:strong: the benchmarked wide planner with reply simulation, on top of eval.searchAi', () => {
+  assert.deepEqual(STRONG_SEARCHAI, { turnNodes: 520, replanNodes: 240, turnBudget: 1360, planner: { beam: 8, k0: 10, k: 7, replyTop: 3 } });
+  assert.deepEqual(evalSearchAiOptions('searchai:strong', { seed: 2, planner: { depth: 5 } }),
+    { seed: 2, turnNodes: 520, replanNodes: 240, turnBudget: 1360, planner: { depth: 5, beam: 8, k0: 10, k: 7, replyTop: 3 } });
+  assert.deepEqual(evalSearchAiOptions('searchai:4x', {}), scaledSearchAiOptions({}, 4));
+  for (const other of ['searchai', 'bot', 'best', 'searchai:weak']) assert.equal(evalSearchAiOptions(other, {}), null, other);
+});
+
 test('eval.rngPerGame: sharded and unsharded evals give the same games, and a rerun replays them', { timeout: 900_000 }, () => {
   const dir = runDir({ rngPerGame: true }, 12);
   try {
@@ -80,5 +88,23 @@ test('searchai:4x plays as an eval opponent, sharded too', { timeout: 900_000 },
     assert.equal(one['searchai:4x'].length, 4);
     assert.ok(one['searchai:4x'].every(g => g.turns > 0));
     assert.deepEqual(two['searchai:4x'], one['searchai:4x']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('--mine-edge-keys card: only the net\'s search changes; sharded runs replay it; a bad value is refused', { timeout: 900_000 }, () => {
+  const dir = runDir({ rngPerGame: true }, 10);
+  try {
+    const obj = evalRun(dir, 'obj.json', ['--opponents', 'bot', '--procs', '1', '--concurrent', '2', '--mine-sims', '12']);
+    const card = evalRun(dir, 'card.json', ['--opponents', 'bot', '--procs', '1', '--concurrent', '2', '--mine-sims', '12', '--mine-edge-keys', 'card']);
+    const card2 = evalRun(dir, 'card2.json', ['--opponents', 'bot', '--procs', '2', '--mine-sims', '12', '--mine-edge-keys', 'card']);
+    assert.equal(card.bot.length, 4);
+    assert.deepEqual(card2.bot, card.bot, 'sharding passes --mine-edge-keys on');
+    const explicit = evalRun(dir, 'obj2.json', ['--opponents', 'bot', '--procs', '1', '--concurrent', '2', '--mine-sims', '12', '--mine-edge-keys', 'object']);
+    assert.deepEqual(explicit.bot, obj.bot, "'object' is the default");
+    assert.throws(() => evalRun(dir, 'bad.json', ['--opponents', 'bot', '--procs', '1', '--mine-edge-keys', 'cards']));
+    const nofill = evalRun(dir, 'k.json', ['--opponents', 'bot', '--procs', '1', '--concurrent', '2', '--mine-sims', '12', '--mine-edge-keys', 'card', '--mine-edge-prior-fill', '0']);
+    const nofill2 = evalRun(dir, 'k2.json', ['--opponents', 'bot', '--procs', '2', '--mine-sims', '12', '--mine-edge-keys', 'card', '--mine-edge-prior-fill', '0']);
+    assert.deepEqual(nofill2.bot, nofill.bot, 'sharding passes --mine-edge-prior-fill on');
+    assert.throws(() => evalRun(dir, 'bad2.json', ['--opponents', 'bot', '--procs', '1', '--mine-edge-prior-fill', 'no']));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

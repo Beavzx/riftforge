@@ -326,16 +326,22 @@ file imported for writing (the tool imports `src/engine/index.ts` read-only).
 
 **Script: `tools/card-text-embed.py`** (run once by hand; not used at training time).
 
-- Model: `sentence-transformers/all-MiniLM-L6-v2` (Apache-2.0, 384-d, ~90 MB), pinned by Hugging Face commit revision;
-  loaded from `safetensors` only, no `trust_remote_code`. Downloaded into its own empty directory
+- Model: `thenlper/gte-small` (MIT, 384-d, ~67 MB; MTEB STS 82.1 / clustering 44.9 against MiniLM's 78.9 / 42.4),
+  pinned to commit `17e1f347d17fe144873b1201da91788898c639cd`; fallback `sentence-transformers/all-MiniLM-L6-v2` at
+  `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`. Chosen by a Fable review (2026-11-30); the gain over MiniLM is small and
+  generic-English evidence only, so the checks below decide whether vectors are committed at all. Loaded from
+  `safetensors` only (as fp32), no `trust_remote_code`. Downloaded into its own empty directory
   (`~/.cache/riftforge-embed/<revision>/`), run with `python -I` from a separate venv (`.venv-embed`, gitignored) so the
-  training venv is untouched. Mean pooling + L2 normalisation done in the script (no `sentence-transformers` runtime
-  dependency beyond `transformers` + torch CPU). CPU fp32, `torch.use_deterministic_algorithms(True)`, one thread.
-- Input text per card: `"{type}. {keywords joined}. {text} {attachedText}"` with the symbol normalisation of
-  `tools/analyze-cards.ts` ([T]/[E] → "exhaust", [S]/[M] → "Might", [A] → "any power", [C] → "own-domain power",
-  [n] → "n energy"). The card name is excluded (identity is the embedding row's job). Empty rules text → zero vector and
-  `textEmb:none = 1`.
-- Reduction: PCA to 32 dimensions fitted once on all cards with text (float64 SVD; each component's sign fixed so its
+  training venv is untouched. Mean pooling + L2 normalisation in the script (`transformers` + torch CPU only). CPU fp32,
+  `torch.use_deterministic_algorithms(True)`, one thread.
+- Input text per card: the card's **`reminderText`** (it spells out keyword meanings inline, e.g. "[Disarm] (When I
+  attack, give an enemy unit here -1 [S] this turn.)"; 1,088 cards have it; fall back to `text`), plus `attachedText`.
+  Normalisation: the symbol map of `tools/analyze-cards.ts` ([T]/[E] → "exhaust", [S]/[M] → "Might", [A]/[C] → power,
+  [n] → "n energy"), [>] → ":", remaining brackets stripped; self-reference rewritten ("I"/"me" → "this unit" / "this
+  gear" by type, "here" → "at this battlefield"). **No name, type or keyword prefix** (those are one-hot columns already;
+  a type prefix would become the top PCA component). Digits kept (magnitudes live in the `fx:*` columns). One vector per
+  card. Empty rules text → zero vector and `textEmb:none = 1`.
+- Reduction: PCA to 32 dimensions (16 if the neighbour-retention check below allows) fitted once on all cards with text (float64 SVD; each component's sign fixed so its
   largest-magnitude loading is positive), outputs divided by the standard deviation of component 0, rounded to 1e-4.
   Mean and components are stored in `data/card-text-pca.json` and **never refitted**.
 - Output `data/card-text-embeddings.json` (the existing hook's format, `{dim, vectors}`, plus `model`, `revision`,
@@ -348,6 +354,17 @@ file imported for writing (the tool imports `src/engine/index.ts` read-only).
 - Tests: `python/tests/test_card_text_embed.py` checks the JSON against its recorded hashes and the PCA file, dimension
   32, unit-variance of component 0 within 1e-3; it does not need the model (marked to skip the re-embed check when the
   model directory is absent).
+
+- **Gate before the vectors are committed** (CPU, minutes; Fable review): (1) a neighbour sanity list, top-5 neighbours
+  of ~30 probe cards plus pair tests (sim("deal 3 to a unit", "deal 2 to a unit") > sim(draw 1, discard 1)); (2) beat
+  the free baseline: mean Jaccard overlap of `fx:*` verb sets between each card and its 5 text neighbours must exceed
+  TF-IDF + SVD's, otherwise commit the TF-IDF/SVD vectors instead (no download, trivially deterministic); (3)
+  redundancy: cross-validated ridge from [v1 static + fx columns] to the text dimensions; R² above ~0.8 means text adds
+  little (keep it anyway, flagged); neighbour retention 384-d → 32-d ≥ 0.6. (4) The decisive test, in the §5.4
+  harness: arms with and without the text columns, both with `cardIdDropout`, k held-out cards mapped to the unknown
+  index at test time; compare value corr / policy CE on positions containing them. Run before trusting text features
+  for a wider pool. Note: with only ~85 trained cards in the pool, text columns cannot be shown to generalise yet;
+  a probe of epyc-2's `card_emb` rows against text was uninformative (Fable ran it) and is not a valid check.
 
 ### 4.5 Static table hash
 
@@ -596,12 +613,15 @@ The A/B bundle (WP5) goes to the home PC as soon as the harness passes its mock 
 | fastNoise off reduces variety of visited positions | 25% of moves keep noise; watch policy entropy and per-matchup counts; revert by worker restart |
 | `searchai:strong` and default SearchAI share code and habits | The anchor is a non-hand-written yardstick |
 
-## 11. Open questions for Jonathon
+## 11. Decisions on the open questions (Jonathon, 2026-11-30)
 
-1. **When to stop epyc-2.** It still climbs (~+6 Elo/h on training games). Switching costs about 20 h until epyc-3's
-   window is full of its own data; the gain is the new inputs. Suggested: as soon as gates and the home-PC trial pass.
-2. **Eval cadence.** Accept ~2.4 h evals every ~2.7 h, or move to every 8 checkpoints (~3.6 h) for slack?
-3. **Text-embedding model.** `all-MiniLM-L6-v2` (Apache-2.0, 90 MB) is proposed; any preference (e.g. `bge-small-en-v1.5`,
-   130 MB)?
-4. **Process-level schema switch.** This spec keeps v1 as main's default so epyc-2 stays runnable from main. Agreed, or
-   should main switch to v2 outright after launch (simpler code, no rollback to epyc-2 from main)?
+1. **When to stop epyc-2:** as soon as the gates and the home-PC trial pass (epyc-3 starts from its final weights).
+2. **Eval cadence:** keep every 6 checkpoints (~2.7 h). Spacing evals out would give self-play only ~1.5% more CPU; the
+   launcher waits for a running eval, so evals never pile up; measurements are the scarce thing.
+3. **Text-embedding model:** `thenlper/gte-small`, with the preprocessing and gate in §4.4 (Fable review).
+4. **Schema default:** v1 stays main's default until epyc-3 has run stably for a few days; then main switches to v2 and
+   the v1 path is removed.
+
+Also decided: the Mordekaiser filters (`legendPayment`, `hideIdleAdds`) go on in epyc-2's stage 2 and are inherited;
+an Azir paid-Equip filter (`env.equipGuard`) and card-keyed tree edges (`search.edgeKeys`) are being built on their own
+branches and tested on epyc-2 first (they need no schema change); epyc-3 inherits whatever passes.

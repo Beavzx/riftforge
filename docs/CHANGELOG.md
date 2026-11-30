@@ -1726,3 +1726,7 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
 - Checks on the merge (main + both): full suite 9,475 / 9,478 (the `sharp` and RJ#906 todos, and the known flaky
   "several units move together", 3/3 alone), fuzz 200 games 0 new repros, perf-golden 664/664 hashes equal to main
   878171e.
+- **epyc-2 step 25,500 eval** (new series): SearchAI 65–15 (81.3%, best so far; deal by deal vs step 23,841: +12 / −7),
+  `searchai:4x` 30–10, 13–7 against `best`, rules bot 57–3. Training games vs SearchAI per 2-hour bin since the 17:58
+  restart: 64, 64, 70%; whole run +6.1 Elo/h (z 19.6). EMA at step 26,750: fresh value MSE 0.573 vs raw 0.593, fresh
+  policy CE 0.963 vs 0.974 (1.012 at the restart); held-out value MSE 0.590 vs 0.600.

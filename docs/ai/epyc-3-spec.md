@@ -286,7 +286,7 @@ values, and throws after 300 calls): 1,053 of 1,103 cards in `cards.json` have a
 1,218 abilities (552 triggered, 271 spell, 119 static, 116 activated, 49 costMod, 41 rule, 24 replacement, 23 playRule,
 20 asPlay, 3 other); 959 have an effect closure; **735 (77%) recorded at least one verb, 88 threw**. Top verbs: draw 116,
 giveMight 102, createToken 91, deal 70, ready 64, kill 47, buff 36, delay 35, giveKeyword 31, move 27, channel 25.
-Script: `/tmp/claude-1002/-home-jonathonbeavers-riftforge/bec6864c-f05d-4048-aae0-4df9fbdcb1a4/scratchpad/e3/spy.ts`.
+The prototype script was a throwaway (not kept); WP2 rebuilds it as the extractor.
 
 **Extractor: `tools/card-effects.ts` → `data/card-effect-features.json`** (committed; `{version, extractor_sha256,
 names: string[], rows: {[cardId]: number[]}, misses: {[cardId]: string}}`). Per card, over its script's abilities
@@ -475,7 +475,7 @@ link with epyc-2's 80-game series only in count (the first 40 deals are the same
 
 1. Wait for the current epyc-2 eval to finish. Note the newest checkpoint `step_N.pt` (EMA weights in `model`).
 2. `scripts/stop.sh` (epyc-2). Check `pgrep -af 'riftzero|selfplay'` is empty.
-3. In `/home/jonathonbeavers/riftforge`: `git pull`, `npm install`, `npx tsc -p .`.
+3. In `~/riftforge`: `git pull`, `npm install`, `npx tsc -p .`.
 4. `RIFTFORGE_SCHEMA=2 node --import tsx tools/train-schema.ts --out runs/epyc-3` (the launcher also does this).
 5. `python -m riftzero.surgery --from runs/epyc-2/ckpt/step_N.pt --old-schema runs/epyc-2/schema.json --new-schema
    runs/epyc-3/schema.json --out runs/epyc-3/init/epyc2-final-v2.pt` (CPU, < 1 min; runs exactness level 2 on 32

@@ -14,9 +14,18 @@ from riftzero.config import load_config, resolve  # noqa: E402
 
 
 def test_switches_default_off_and_absent_from_resolved_config():
-    for name in ("train.yaml", "train-epyc-2.yaml", "smoke.yaml"):
+    # configs that don't set the switches (train-epyc-2.yaml turns them on since the 2026-11-30 restart)
+    for name in ("train.yaml", "smoke.yaml"):
         r = resolve(load_config(ROOT / "config" / name))
         assert "rngPerGame" not in r["eval"] and "telemetry" not in r and "harness" not in r, name
+
+
+def test_epyc2_runs_audit_stage_1():
+    r = resolve(load_config(ROOT / "config" / "train-epyc-2.yaml"))
+    assert r["eval"]["rngPerGame"] is True and r["telemetry"] == {"behaviour": True} and r["harness"] == {"botRollbackFix": True}
+    assert "searchai:4x" in r["eval"]["opponents"]
+    # stage 2 (the move filters) is not on yet
+    assert not any(r["env"].get(k) for k in ("legendPayment", "autoAcceptFree", "hideIdleAdds", "dedupOptions"))
 
 
 def test_switches_reach_resolved_config():

@@ -5,7 +5,7 @@
 // expanded as another decision, or an edge with no network prior (any of them = "mixed"), the mean path length,
 // evaluations and time per simulation, and how often the two modes pick the same move.
 //
-//   nice -n 19 node --import tsx tools/edge-mix.ts [--sims 96] [--positions 60] [--games 6] [--eval hash|uniform] [--modes object,card]
+//   nice -n 19 node --import tsx tools/edge-mix.ts [--sims 96] [--positions 60] [--games 6] [--eval hash|uniform] [--modes object,card,card-nofill]
 import { applyAction, chooseAction, createGame } from '../src/engine/index.ts';
 import type { GameState } from '../src/engine/types.ts';
 import { makeRng } from '../src/engine/rng.ts';
@@ -20,7 +20,9 @@ import { join } from 'node:path';
 
 function arg(n: string, d: string) { const i = process.argv.indexOf(`--${n}`); return i >= 0 ? process.argv[i + 1] : d; }
 const SIMS = Number(arg('sims', '96')), NPOS = Number(arg('positions', '60')), GAMES = Number(arg('games', '6'));
-const EVAL = arg('eval', 'hash'), MODES = arg('modes', 'object,card').split(',') as ('object' | 'card')[];
+const EVAL = arg('eval', 'hash'), MODES = arg('modes', 'object,card').split(',');
+// modes: object, card, card-nofill (card keys with search.edgePriorFill false)
+const modeCfg = (m: string) => m === 'card-nofill' ? { edgeKeys: 'card' as const, edgePriorFill: false } : { edgeKeys: m as 'object' | 'card' };
 const ENV_FILTERS = { hideRuneActions: true };
 
 const decks = ['home-azir', 'home-vex', 'home-rek-sai', 'home-mordekaiser'].map(n => loadDeckFile(join(ROOT, 'decks', `${n}.json`)));
@@ -66,7 +68,7 @@ async function main() {
     choices[mode] = [];
     for (let i = 0; i < ps.length; i++) {
       const ev = EVAL === 'uniform' ? new UniformEvaluator(0, 0.3) : new HashEvaluator();
-      const mcts = new Mcts(env, ev, { ...DEFAULT_SEARCH, fullSims: SIMS, edgeKeys: mode }, DEFAULT_CAPS);
+      const mcts = new Mcts(env, ev, { ...DEFAULT_SEARCH, fullSims: SIMS, ...modeCfg(mode) }, DEFAULT_CAPS);
       mcts.probe = probe;
       const s = env.root(ps[i]); const actor = env.actor(s)!; const ch = env.choices(s, actor);
       const t0 = performance.now();

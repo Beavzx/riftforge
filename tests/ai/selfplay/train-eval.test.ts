@@ -102,5 +102,9 @@ test('--mine-edge-keys card: only the net\'s search changes; sharded runs replay
     const explicit = evalRun(dir, 'obj2.json', ['--opponents', 'bot', '--procs', '1', '--concurrent', '2', '--mine-sims', '12', '--mine-edge-keys', 'object']);
     assert.deepEqual(explicit.bot, obj.bot, "'object' is the default");
     assert.throws(() => evalRun(dir, 'bad.json', ['--opponents', 'bot', '--procs', '1', '--mine-edge-keys', 'cards']));
+    const nofill = evalRun(dir, 'k.json', ['--opponents', 'bot', '--procs', '1', '--concurrent', '2', '--mine-sims', '12', '--mine-edge-keys', 'card', '--mine-edge-prior-fill', '0']);
+    const nofill2 = evalRun(dir, 'k2.json', ['--opponents', 'bot', '--procs', '2', '--mine-sims', '12', '--mine-edge-keys', 'card', '--mine-edge-prior-fill', '0']);
+    assert.deepEqual(nofill2.bot, nofill.bot, 'sharding passes --mine-edge-prior-fill on');
+    assert.throws(() => evalRun(dir, 'bad2.json', ['--opponents', 'bot', '--procs', '1', '--mine-edge-prior-fill', 'no']));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

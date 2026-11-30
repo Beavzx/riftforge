@@ -23,7 +23,9 @@ DEFAULTS: dict = {
                # edgeKeys: how the tree below the root keys options and nodes (src/ai/selfplay/edge-keys.ts). "object" = the
                # search before 2026-11-30; "card" = hidden/new objects keyed by card, one node per decision behind an edge,
                # unpriced options get the net's priors. Opt-in, untested in training; evalSearch inherits it unless set there
-               "edgeKeys": "object"},
+               # edgePriorFill (card keys only): price unseen options below the root with one net evaluation; False = flat
+               # default prior as with "object"
+               "edgeKeys": "object", "edgePriorFill": True},
     "evalSearch": {"fullSims": 64},
     # move filters (docs/ai/selfplay-action-filters.md): on by default since 2026-11-29; a run that wants the raw
     # option list sets them false
@@ -148,6 +150,8 @@ def resolve(cfg: dict) -> dict:
     for name, sc in (("search", search), ("evalSearch", eval_search)):
         if sc.get("edgeKeys", "object") not in EDGE_KEYS:
             raise ValueError(f"{name}.edgeKeys must be one of {', '.join(EDGE_KEYS)} (got {sc.get('edgeKeys')!r})")
+        if not isinstance(sc.get("edgePriorFill", True), bool):
+            raise ValueError(f"{name}.edgePriorFill must be true or false (got {sc.get('edgePriorFill')!r})")
     return {
         "runName": cfg["run"]["name"], "runDir": str(rd), "repoRoot": str(REPO_ROOT), "seed": int(cfg["run"]["seed"]),
         "decks": {

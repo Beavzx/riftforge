@@ -202,3 +202,24 @@ test('card keys: rolled-back options stay masked at the root and below it', asyn
     assert.equal(r.policy[k], 0, 'rolled-back option kept policy mass');
   }
 });
+
+test('edgePriorFill false: card keys never run a prior-fill evaluation, stay deterministic, and meet flat priors as object keys do', async () => {
+  let flat = 0, fills = 0;
+  for (const g of hidden) {
+    for (const kind of ['engine', 'factored'] as const) {
+      const on = await probed(g, kind, { edgeKeys: 'card' }, 64);
+      if (!on) continue;
+      fills += on.probe.newOptionEvals;
+      const off = (await probed(g, kind, { edgeKeys: 'card', edgePriorFill: false }, 64))!;
+      assert.equal(off.probe.newOptionEvals, 0, 'prior-fill evaluation with edgePriorFill false');
+      assert.ok(off.r.evals <= off.r.sims + 1, 'at most one evaluation per simulation (expansions) plus the root');
+      flat += off.probe.flatPrior;
+      for (const cards of off.probe.edgeCards.values()) assert.equal(cards.size, 1, 'card keys still one card per edge');
+      assert.equal(off.probe.nodeMismatch, 0);
+      const again = (await probed(g, kind, { edgeKeys: 'card', edgePriorFill: false }, 64))!;
+      assert.deepEqual(Array.from(again.r.visits), Array.from(off.r.visits));
+      assert.equal(again.r.choice, off.r.choice);
+    }
+  }
+  assert.ok(fills > 0 && flat > 0, `prior-fill on: ${fills} fills; off: ${flat} flat-prior selections (the switch matters)`);
+});

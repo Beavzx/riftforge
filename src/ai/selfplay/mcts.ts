@@ -20,7 +20,8 @@
 // search.edgeKeys (edge-keys.ts): 'object' (default) keys the tree below the root by the env's option keys (engine object
 // ids) with one child node per edge. 'card' keys hidden or new objects by card, gives each decision behind an edge its
 // own node (edge.children by decision signature), and prices options a visited node has not seen with one network
-// evaluation (that evaluation ends the simulation, like an expansion). The root is the same in both modes.
+// evaluation (that evaluation ends the simulation, like an expansion; search.edgePriorFill false turns this part off, and
+// unpriced options then get the flat default prior as in 'object'). The root is the same in both modes.
 import type { GameState, PlayerId } from '../../engine/types.ts';
 import { encodeObservation, type EncodedActions, type Observation } from '../encode/index.ts';
 import { RollbackError, type Choices, type SearchEnv } from './env.ts';
@@ -243,7 +244,7 @@ export class Mcts<S> {
           break;
         }
         if (pr && depth > 0) pr.nodeVisit(node, g, actor, ch);
-        if (depth > 0) {
+        if (depth > 0 && this.cfg.edgePriorFill !== false) {
           // options this node has never priced (another world's hand, another legal set): one evaluation here gives them
           // the network's priors and its value ends the simulation, so PUCT never meets a flat-prior option below the root
           let missing = false;

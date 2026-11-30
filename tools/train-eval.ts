@@ -5,7 +5,7 @@
 // slot 2 (older protocol) falls back to slot 0.
 // Opponents: best = the same search with the best checkpoint (slot 1); searchai = the hand-built SearchAI (src/ai);
 // bot = the engine's rules bot; searchai:strong = SearchAI with a wider planner and reply simulation (about +74 Elo,
-// opponents.ts STRONG_SEARCHAI); --mine-sims / --mine-considered / --mine-edge-keys change only the net's search (paired
+// opponents.ts STRONG_SEARCHAI); --mine-sims / --mine-considered / --mine-edge-keys / --mine-edge-prior-fill change only the net's search (paired
 // budget or search-variant matches, scripts/sims-match.sh); searchai:<m>x = SearchAI with m times its engine-step budgets (turnNodes, replanNodes,
 // turnBudget, maxNodes; on top of eval.searchAi), an eval-only yardstick (e.g. searchai:4x; pipeline audit 2026-11-30).
 // eval.rngPerGame (default off): each game k gets its own search rng from (run seed, deal key, k) instead of one rng
@@ -88,13 +88,16 @@ async function main() {
   // --mine-sims N: the net's simulations per decision (default evalSearch.fullSims)
   // --mine-considered M: the net's Gumbel root candidates (default evalSearch.maxConsidered); only the net changes
   // --mine-edge-keys object|card: the net's search.edgeKeys (src/ai/selfplay/edge-keys.ts; default evalSearch.edgeKeys)
-  const mineEdgeKeys = arg('mine-edge-keys');
+  // --mine-edge-prior-fill 0|1: the net's search.edgePriorFill (card keys only; default evalSearch.edgePriorFill)
+  const mineEdgeKeys = arg('mine-edge-keys'), minePriorFill = arg('mine-edge-prior-fill');
+  if (minePriorFill !== undefined && minePriorFill !== '0' && minePriorFill !== '1') throw new Error(`--mine-edge-prior-fill must be 0 or 1 (got ${minePriorFill})`);
   if (mineEdgeKeys !== undefined && mineEdgeKeys !== 'object' && mineEdgeKeys !== 'card') throw new Error(`--mine-edge-keys must be object or card (got ${mineEdgeKeys})`);
   const mineSearch = {
     ...cfg.evalSearch,
     ...(arg('mine-sims') ? { fullSims: Number(arg('mine-sims')) } : {}),
     ...(arg('mine-considered') ? { maxConsidered: Number(arg('mine-considered')) } : {}),
     ...(mineEdgeKeys ? { edgeKeys: mineEdgeKeys as 'object' | 'card' } : {}),
+    ...(minePriorFill !== undefined ? { edgePriorFill: minePriorFill === '1' } : {}),
   };
   const caps = { ...cfg.caps, maxTurns: maxTurnsAt(cfg.caps, step) };
   // drawn before any agent uses rng, so the deals are the same for every opponent and reproducible per step
@@ -177,6 +180,7 @@ async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, 
       ...(arg('slot') ? ['--slot', arg('slot')!] : []), ...(arg('mine-sims') ? ['--mine-sims', arg('mine-sims')!] : []),
       ...(arg('mine-considered') ? ['--mine-considered', arg('mine-considered')!] : []),
       ...(arg('mine-edge-keys') ? ['--mine-edge-keys', arg('mine-edge-keys')!] : []),
+      ...(arg('mine-edge-prior-fill') ? ['--mine-edge-prior-fill', arg('mine-edge-prior-fill')!] : []),
       ...(arg('env') ? ['--env', arg('env')!] : []), ...(arg('scratch') ? ['--scratch', arg('scratch')!] : [])];
     const c = spawn(process.execPath, [...process.execArgv, process.argv[1], ...a], { stdio: 'inherit' });
     c.on('exit', code => resolve(code ?? 1));

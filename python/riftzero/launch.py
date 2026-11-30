@@ -29,6 +29,7 @@ from pathlib import Path
 
 import yaml
 
+from . import checkpoints as _ck
 from .checkpoints import atomic_copy, ckpt_dir, list_steps, pin_eval
 from .config import ANCHOR_OPPONENTS, REPO_ROOT, encoder_schema, load_config, write_resolved
 from .elo import record_eval
@@ -173,7 +174,15 @@ def install_anchor(run_dir: Path, src: str) -> str:
     if not sp.is_file():
         raise SystemExit(f"eval.anchor {sp} not found (epyc-3: run the surgery first, docs/ai/epyc-3-spec.md §7.2)")
     h = _sha256(sp)
-    atomic_copy(sp, dst)
+    # the copy itself: checkpoints.install_anchor (WP3, the servers' side of slot 3) when present; same rules
+    ck_install = getattr(_ck, "install_anchor", None)
+    if ck_install is not None:
+        try:
+            ck_install(run_dir, sp)
+        except (OSError, RuntimeError) as e:
+            raise SystemExit(f"eval.anchor: {e}") from e
+    else:
+        atomic_copy(sp, dst)
     (dst.with_name("anchor.json")).write_text(json.dumps({"source": str(sp), "sha256": h, "copied": time.time()}, indent=1))
     return f"anchor: copied {sp} -> ckpt/anchor.pt (sha256 {h[:12]}), slot {ANCHOR_SLOT}"
 

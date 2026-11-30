@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import net from 'node:net';
@@ -94,12 +94,14 @@ test('train-eval refuses an unknown opponent and a schema mismatch before playin
   } finally { rmSync(dir, { recursive: true, force: true }); rmSync(v2, { recursive: true, force: true }); }
 });
 
-// ---- slot 3 on the mock inference server (WP3: mock_backend n_slots 4; --mock-slot-value answers value = slot × 0.1)
+// ---- slot 3 on the mock inference server (WP3: the mock serves slot 3 and advertises 4 slots only when the run has
+// ckpt/anchor.pt; --mock-slot-value answers value = slot × 0.1)
 const VENV_PY = join(ROOT, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 const PY = existsSync(VENV_PY) ? VENV_PY : process.platform === 'win32' ? 'python' : 'python3';
 const hasPy = spawnSync(PY, ['-c', 'import numpy, yaml'], { encoding: 'utf8' }).status === 0;
-const mockSlots = hasPy ? Number(spawnSync(PY, ['-c', 'from riftzero.mock_backend import MockBackend; print(MockBackend.n_slots)'],
-  { encoding: 'utf8', env: { ...process.env, PYTHONPATH: join(ROOT, 'python') } }).stdout.trim() || 0) : 0;
+// 4 with WP3's mock (anchor=True); a mock without anchor support fails the probe (0) and the test is skipped
+const mockSlots = hasPy ? Number(spawnSync(PY, ['-c', 'from riftzero.mock_backend import MockBackend; print(MockBackend(anchor=True).n_slots)'],
+  { encoding: 'utf8', env: { ...process.env, PYTHONPATH: join(ROOT, 'python') } }).stdout.trim() || 0) || 0 : 0;
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -108,7 +110,18 @@ function freePort(): Promise<number> {
   });
 }
 
-test('mock server: the anchor slot (3) answers with its own model', {
+async function mockServer(dir: string, port: number): Promise<ChildProcess> {
+  const srv = spawn(PY, ['-m', 'riftzero.infer_server', '--run', dir, '--port', String(port), '--backend', 'mock', '--mock-slot-value'],
+    { cwd: ROOT, env: { ...process.env, PYTHONPATH: join(ROOT, 'python') }, stdio: ['ignore', 'pipe', 'pipe'] });
+  await new Promise<void>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('server did not start')), 20000);
+    srv.stdout!.on('data', d => { if (String(d).includes('serving')) { clearTimeout(t); resolve(); } });
+    srv.on('exit', c => { clearTimeout(t); reject(new Error(`server exited ${c}`)); });
+  });
+  return srv;
+}
+
+test('mock server: the anchor slot (3) answers with its own model; without anchor.pt the eval fails at connect', {
   skip: !hasPy ? 'python3 with numpy+pyyaml not available' : mockSlots < 4 ? `mock backend offers ${mockSlots} slots: needs WP3's anchor slot` : false,
 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rfrun-anchor-'));
@@ -118,14 +131,18 @@ test('mock server: the anchor slot (3) answers with its own model', {
     assert.equal(r.status, 0, r.stderr);
     const cfg = spawnSync(PY, ['-c', `import json,sys; sys.path.insert(0, ${JSON.stringify(join(ROOT, 'python'))}); from riftzero.config import DEFAULTS; print(json.dumps(DEFAULTS))`], { encoding: 'utf8' });
     writeFileSync(join(dir, 'config.json'), cfg.stdout);
+    // no ckpt/anchor.pt: 3 slots advertised, and the anchor opponent is refused at connect time
+    const port0 = await freePort();
+    srv = await mockServer(dir, port0);
+    const c0 = await InferenceClient.connect({ port: port0, retries: 5 });
+    assert.equal(c0.nSlots, 3);
+    assert.throws(() => anchorSlot(c0), /no anchor slot/);
+    await c0.close(); srv.kill();
+    // with ckpt/anchor.pt (the launcher's eval.anchor copy): 4 slots, slot 3 answers
+    mkdirSync(join(dir, 'ckpt'), { recursive: true });
+    writeFileSync(join(dir, 'ckpt', 'anchor.pt'), 'mock anchor');
     const port = await freePort();
-    srv = spawn(PY, ['-m', 'riftzero.infer_server', '--run', dir, '--port', String(port), '--backend', 'mock', '--mock-slot-value'],
-      { cwd: ROOT, env: { ...process.env, PYTHONPATH: join(ROOT, 'python') }, stdio: ['ignore', 'pipe', 'pipe'] });
-    await new Promise<void>((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error('server did not start')), 20000);
-      srv!.stdout!.on('data', d => { if (String(d).includes('serving')) { clearTimeout(t); resolve(); } });
-      srv!.on('exit', c => { clearTimeout(t); reject(new Error(`server exited ${c}`)); });
-    });
+    srv = await mockServer(dir, port);
     const c = await InferenceClient.connect({ port, retries: 5 });
     assert.ok(c.nSlots >= 4);
     const g = samplePositions(4, 1)[0]; const p = g.pending!.player; const legal = getLegalActions(g, p);

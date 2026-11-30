@@ -38,6 +38,11 @@ are in `docs/agents/*.md`; read the relevant one before changing an area.
    recycling its own runes through the bare rune abilities (~3 in play vs the bot's 5–7). Filter alone, same weights:
    bot 60% → 82%. epyc-2 step 3,000: bot 87%, SearchAI 65% (epyc-1: 56%, 12.5%). Before adding decks to a pool,
    read docs/ai/selfplay-action-filters.md. Summary: reports/Overnight summary 2026-11-29.md (not in git).
+   **2026-11-30 17:58: restarted at step 23,841 with stage 1 of the pipeline-audit fixes** (`feat/audit-fixes`, merged;
+   CHANGELOG section of that name): published weights are now an EMA (0.999), `fresh_*` metrics, behaviour telemetry
+   (`tools/behaviour-trend.py --run runs/epyc-2`), bot rollback fix; evals use per-game rng (a new eval series from
+   step 23,841) and add `searchai:4x`. Stage 2 (the four `env.*` move filters, off) is due about a day later, after a
+   paired A/B; when it goes on, set `TRAINING_FILTERS` in `src/ai/selfplay/nn-evaluator.ts` to match.
    - The box has **one RTX 3060 Ti 8 GB** (sm_86), not several 5070 Tis: `inference.gpus: [0]`, 2 servers, and the
      trainer shares the same card. ~3,700 games/h. More workers (192/240, using SMT) gave +1%; the GPU is not the
      limit either. Engine speed is now the throughput lever on this box.

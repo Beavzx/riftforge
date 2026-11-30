@@ -1586,6 +1586,20 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
 - **epyc-2 step 17,500 eval** (same fixed deals): SearchAI 62–18 (77.5%, best so far; deal by deal vs step 16,000:
   +14 / −10), rules bot 111–9 (92.5%), 12–8 against step 16,000. The six evals on these deals (steps 9,751–17,500):
   58, 58, 57, 61, 58, 62 of 80; first three 72.1%, last three 75.4%, consistent with the slow training-game climb.
+- **epyc-2 step 19,000 eval** (same fixed deals): SearchAI 62–18 (77.5%; deal by deal vs step 17,500: +11 / −11),
+  rules bot 111–9, 11–9 against step 17,500. Training games vs SearchAI per 4-hour bin: 54, 56, 58% (partial);
+  +5.4 Elo/h since the 19:33 restart (z 4.0), +6.0 over the run (z 13.1).
+- **epyc-2 step 20,500 eval** (same fixed deals): SearchAI 63–17 (78.8%, best so far; deal by deal vs step 19,000:
+  +10 / −9), rules bot 114–6 (95%), 9–11 against step 19,000. Training games vs SearchAI per 4-hour bin: 56, 61%;
+  +6.2 Elo/h since the 19:33 restart (z 5.6), +6.2 over the run (z 14.7).
+- **epyc-2 step 22,000 eval** (same fixed deals): SearchAI 61–19 (76.3%; deal by deal vs step 20,500: +9 / −11),
+  rules bot 111–9, 7–13 against step 20,500 (the previous-checkpoint matches since step 8,750 total 85–95, 47%: noise).
+  Training games vs SearchAI per 4-hour bin: 61, 61%; +5.8 Elo/h since the restart (z 6.3).
+- **Root-candidate match** (home PC 2026-11-30, `docs/runs/home-considered-match-2026-11-30.md`; step 9,751 vs
+  SearchAI, the same 100 deals): 32 sims 54% (vs 96 sims +8 / −19, p 0.05: the website default gives up about 11
+  points); 32m4 61% (+23/−16 vs 32, p 0.34), 32m8 48% (+11/−17, p 0.35), 96m4 69% (+15/−11, p 0.56), 96m8 71%
+  (+20/−14, p 0.39), 400m8 77% (+12/−8, p 0.50). No candidate count is a measurable change; all variant rows
+  pooled +81/−66 (p 0.25). Search settings stay as they are. Resolving a ~5-point effect would need ~500 paired deals.
 - **Search-budget match** (home PC, night of 2026-11-29; `scripts/sims-match.sh`, net step 9,751 vs SearchAI, 100
   seat-swapped deals on `eval.dealSeed` 1): 96 sims 65–35, 200 sims 67–33, 400 sims 73–27, 800 sims 83–17. Deal by
   deal vs 96 sims: +13/−11 (p 0.84), +15/−7 (p 0.13), +24/−6 (p 0.0014, exact sign test). Only 800 sims is a real
@@ -1599,3 +1613,86 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
   option `--mine-considered M`, which changes only the net's search; the default is unchanged. A plain row is compared deal by deal
   with the 96-sim row, an `NmM` row with the plain N row. Tested here on a small 8 / 8m4 / 8m2 match. Handoff:
   `docs/runs/home-considered-match-2026-11-30.md` (32, 96m8, 32m8, 32m4, 96m4, 400m8 on step 9,751's deals).
+
+## 2026-11-30 — Pipeline-audit fixes, all behind switches (branch feat/audit-fixes)
+
+Steps 1 and 2 of the suggested order in `docs/audits/2026-11-30-pipeline-audit.md`. **Every change is off by
+default, and with all switches off the branch reproduces `main` exactly:** `tools/perf-golden.sh check` against a
+baseline recorded on `main` 878171e (64 self-play + 600 engine games, every hash equal), plus per-change tests that
+games, shards, evals and trainer checkpoints are identical with the switch off. No engine change, no encoder or
+schema change (schema hash unchanged; checkpoints load as before). Built by four agents in parallel on `af/py`,
+`af/harness`, `af/env`, `af/pay`, merged and reviewed here.
+
+**Trainer** (`python/riftzero/train.py`, `dataset.py`; tests `python/tests/test_train_options.py`)
+- `train.emaDecay` (0 = off; 0.999 suggested; audit finding 3): publishes an exponential moving average of the
+  weights instead of the last optimiser step; the optimiser keeps training the raw weights. Until 1/(1−decay)
+  updates the average is the plain mean since it started, so switching it on at a restart (e.g. epyc-2) starts from
+  the current weights. Checkpoint keys: `model` = the served weights (the average when on), `model_raw` = the
+  trained weights, `ema` = `{decay, updates}`; with it off the file is as before. Every reader (servers, best/eval
+  pinning, export, `initFrom`, sims-match) reads `model`, so all get the average unchanged. Held-out metrics are for
+  the average, with `held_raw_*` for the raw weights. About 24 MB more per checkpoint.
+- `train.freshCheck` (+ `freshCheckFrac` 0.25, `freshCheckMaxPerRefresh` 512): scores a share of each refresh's new
+  positions with the published net before the trainer steps on them (prequential) and logs `fresh_pi_ce`,
+  `fresh_v_mse`, `fresh_v_corr`, per-stage splits and `fresh_n` at each checkpoint. Reason: the frozen held-out set's
+  policy targets come from steps 600–8,700, so `held_pi_ce` cannot show policy progress (audit). Own RNG, no
+  gradient: trained weights identical with it on (tested). Not yet plotted on the dashboard.
+
+**Harness and evals** (`src/ai/selfplay/{game,telemetry,opponents,worker}.ts`, `tools/train-eval.ts`)
+- `telemetry.behaviour`: per finished game and seat, `workers/wNNN-behaviour.jsonl` gets attacks into battlefields
+  with an opposing facedown card / defended / empty (with conquer counts and might advantage), Equip uses, runes in
+  play by own turn, leaving a held battlefield at 6+ points, every "you may" prompt offered vs accepted (Gloomist),
+  standalone Adds and unspent resources (an upper estimate). Observes only (tested: same games and shards on vs
+  off). Summary: `tools/behaviour-trend.py --run runs/<name> [--bin 4] [--since HH:MM]`. No win-rate tables.
+- `eval.rngPerGame`: each eval game gets its own search stream from (seed, deal key, k), so the same deal on the
+  same weights replays the same game whatever the sharding (audit: same-deal correlation was 0.30). Turning it on
+  starts a new eval series: mark it in `events.jsonl`. New `--backend inproc-hash` (a deterministic fake net) for
+  testing it.
+- `harness.botRollbackFix`: an engine bot's rolled-back action now reaches the bot (the game continues from the
+  engine's rolled-back state, which the rules bot and SearchAI read) instead of the harness masking an arbitrary
+  option (audit: 0.7–1% of bot games, Vex with an unpayable Baron Nashor). With it on, bot games match the plain
+  engine loop move for move.
+- Eval-only opponent `searchai:<m>x`, e.g. `searchai:4x` (4 times SearchAI's engine-step budgets; about 80 Elo
+  stronger per the audit). Add it to `eval.opponents`; the net now scores ~79% against default SearchAI.
+
+**Move filters** (`src/ai/selfplay/env-filters.ts`, `factored-env.ts`; `docs/ai/selfplay-action-filters.md`
+sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.test.ts`)
+- `env.legendPayment` (audit finding 1): the auto-payer never spends Mordekaiser's legend (Iron Revenant) while a
+  rune can pay. With it on, net seats whose legend or champion has such an Add source get the engine's own payment
+  decision (`GameSetup.manualPay`) and choose between auto-pay and an engine-validated plan that uses the source and
+  recycles fewer runes (forced auto otherwise). Done at the payment step, not on the play action, because Accelerate
+  and other in-step choices fix the cost later. Bots keep auto-pay; in the current pool only Mordekaiser qualifies.
+  About 15% more engine actions in games with a Mordekaiser net seat; others identical. `GameResult.repro` records
+  `manualPay`. The payment rows are untrained: switch on at a restart and check the Mordekaiser trend.
+- `env.autoAcceptFree`: answers "yes" to whitelisted free "you may" prompts. The list has one entry, Gloomist's
+  "Exhaust Gloomist to draw 1?" (declined in 31% of prompts), and only with 10+ cards in the deck (drawing from an
+  empty deck burns out), no other activated ability on the source, and no Zero Point Inflection in play. The other
+  124 optional scripts were checked and left out, with reasons in the doc.
+- `env.hideIdleAdds`: hides standalone non-rune Add activations (Iron Revenant, Gold, Seals) in top-level windows
+  while nothing offered could spend them; conservative (kept whenever a matching play is offered, with 4+ Adds, or
+  while a card that triggers on Adds is visible). Fired at 4% of decisions in a sample.
+- `env.dedupOptions`: keeps one option per group that is the same action with interchangeable objects (copies in
+  hand, identical units or targets), judged on game state (the object's record, modifiers, characteristics,
+  attachments, and every reference to it), never on encoder rows. Hidden objects, deck cards, payment and ordering
+  choices are never merged; the lowest ids are kept. Removed 5.3% of options in a sample (audit: 4.6%); all 413
+  removed options led to the same visible game as their kept twin.
+- Filters cost about +3 / +16 / +145 µs per decision (about 1% of search). Like the rune filter, they also apply to
+  bot and SearchAI seats in evals (a filter that leaves one option plays it without asking the bot). If a run turns
+  any of them on, change `TRAINING_FILTERS` (`src/ai/selfplay/nn-evaluator.ts`, the coach) to match.
+
+**Suggested deployment** (Jonathon's call; each a restart of epyc-2 with weights kept, `initFrom` or resume):
+1. `train.emaDecay: 0.999`, `train.freshCheck: true`, `telemetry.behaviour: true`, `harness.botRollbackFix: true`,
+   `eval.rngPerGame: true` and `searchai:4x` in `eval.opponents`. Eval cost: 80 default-SearchAI games take about
+   48 min today, and a 4x SearchAI game is slower than that (four times its search per move), so expect +1–2 h per
+   eval with 80 games; 40 games, or dropping the 20 games against `best`, keeps it near today's cadence. Mark the
+   eval-series break in `events.jsonl`.
+2. About a day later, once telemetry has a baseline: the four move filters, ideally after a paired A/B with
+   `tools/train-eval.ts --env '{...}'` on fixed deals.
+- **epyc-2 step 23,841 eval** (first of the new series: per-game eval rng, EMA restart point): SearchAI 60–20 (75%),
+  `searchai:4x` 32–8 (80%), 11–9 against `best`, rules bot 58–2. **`searchai:4x` is not a stronger opponent:**
+  measured on 90 main-phase positions, 4x budgets take only 1.63x the time per move and change the move in 4 of 90,
+  because SearchAI's turn planner is limited by its width (beam 4, k0 7, k 5), not its node budget. Its 40 games took
+  22 min, the same per game as default SearchAI. Testing wider planner settings with `tools/ai-bench.ts` (vs default
+  SearchAI, 200 games) before choosing a replacement.
+- **First fresh-data and EMA readings** (step 24,200): on positions the trainer had not yet seen, the averaged weights
+  score value MSE 0.579 / corr 0.645 / policy CE 1.012 against 0.590 / 0.637 / 1.020 for the raw weights; on the
+  frozen held-out set 0.5960 vs 0.5971.

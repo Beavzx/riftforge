@@ -5,6 +5,9 @@
 // With `selfplay.opponents` set, a share of the games puts the net against a fixed opponent (opponents.ts); each of
 // those appends one line to runs/<name>/workers/wNNN-opponents.jsonl:
 //   {"t": <unix s>, "opp": "best"|"bot"|"searchai", "seat": <net's seat>, "result": "win"|"loss"|"draw"|"timeout"|"error", "turns": N, "ms": N}
+// With `telemetry.behaviour` on (default off), every finished game also appends one line to
+// runs/<name>/workers/wNNN-behaviour.jsonl (telemetry.ts BehaviourLine: per seat, facedown attacks, Equip, runes by
+// turn, leaving a held battlefield at 6+ points, optional prompts, standalone Adds); tools/behaviour-trend.py reads them.
 // SIGTERM/SIGINT or a runs/<name>/STOP file: abandons in-progress games, publishes the open shard, exits 0.
 import { mkdirSync, renameSync, writeFileSync, appendFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -26,6 +29,7 @@ import { DeckPicker, filterWarnings } from './decks.ts';
 import { Aborted } from './game.ts';
 import { drawOpponent, netResult, opponentMix, playTrainingGame } from './opponents.ts';
 import { ShardWriter } from './shards.ts';
+import { BehaviourObserver } from './telemetry.ts';
 import { GLOBAL } from '../encode/index.ts';
 
 const GA = GLOBAL.at as Record<string, number>;
@@ -75,6 +79,9 @@ async function main() {
   const oppPath = join(statsDir, `w${String(id).padStart(3, '0')}-opponents.jsonl`);
   const logOpponent = (kind: string, seat: number, result: string, turns: number, ms: number) =>
     appendFileSync(oppPath, JSON.stringify({ t: Date.now() / 1000, opp: kind, seat, result, turns, ms: Math.round(ms) }) + '\n');
+  const behaviourPath = join(statsDir, `w${String(id).padStart(3, '0')}-behaviour.jsonl`);
+  const behaviour = !!cfg.telemetry?.behaviour;
+  const botRollbackFix = !!cfg.harness?.botRollbackFix;
   try { st.matchups = JSON.parse(readFileSync(statsPath, 'utf8')).matchups ?? {}; } catch { /* first start */ }
   const writeStats = () => {
     st.updated = Date.now(); st.evals = ev.count; st.positions = shards.positions;
@@ -91,9 +98,11 @@ async function main() {
       const caps = { ...cfg.caps, maxTurns: maxTurnsAt(cfg.caps, trainerStep(runDir)) };
       const firstPlayer = rng() < 0.5 ? 0 : 1;
       const { kind, netSeat } = drawOpponent(mix, rng);   // draws nothing in pure self-play (the default)
+      const observer = behaviour ? new BehaviourObserver() : undefined;
       try {
         const { r, positions, sims } = await playTrainingGame({ env, ev, search: cfg.search, caps, rng, decks, seed, firstPlayer, kind, netSeat,
-          pointsShaping: cfg.target.pointsShaping, searchAiOptions: mix.searchAiOptions, shouldStop: () => stopping });
+          pointsShaping: cfg.target.pointsShaping, searchAiOptions: mix.searchAiOptions, shouldStop: () => stopping,
+          ...(observer ? { observer } : {}), ...(botRollbackFix ? { botRollbackFix } : {}) });
         st.rollbacks += r.rollbacks ?? 0; st.maxTurns = caps.maxTurns;
         st.games++; st.decisions += r.decisions; st.sims += sims; st.turns += r.turns; st.lastGameMs = r.ms;
         if (netSeat !== null) { st.vsFixed++; logOpponent(kind, netSeat, netResult(r, netSeat), r.turns, r.ms); }
@@ -123,6 +132,10 @@ async function main() {
           row[0] += gl[GA['me:runesInPlay']] * 12; row[1] += gl[GA['opp:runesInPlay']] * 12; row[2]++;
         }
         shards.addGame(positions);
+        if (observer) {
+          const who: [string, string] = netSeat === null ? ['nn', 'nn'] : netSeat === 0 ? ['nn', kind] : [kind, 'nn'];
+          try { appendFileSync(behaviourPath, JSON.stringify(observer.line(r, { opp: kind, netSeat, who })) + '\n'); } catch { /* telemetry is best effort */ }
+        }
       } catch (e) {
         if (e instanceof Aborted) return;
         st.errors++;

@@ -318,7 +318,8 @@ export class App {
     const choice: (string | null)[] = fromHash ? [null, null] : mode === 'bot' ? [null, this.botDeck] : mode === 'botvbot' ? this.botvbotDecks.slice() : [null, null];
     const fixed: (SavedDeck | undefined)[] = fromHash ? [decks[0], decks[1] ?? decks[0]]
       : [mode === 'botvbot' ? undefined : me, mode === 'hotseat' ? this.deckById(picked('deck-p2') ?? '') ?? decks[1] ?? decks[0] : undefined];
-    const levels: BotLevel[] = mode === 'bot' ? ['rules', 'neural'] : mode === 'botvbot' ? ['neural', 'neural'] : ['rules', 'rules'];
+    // the #autoplay-… dev/test hook (not on any menu) keeps the quick rules bot so whole games finish in the smoke tests
+    const levels: BotLevel[] = fromHash ? ['rules', 'rules'] : mode === 'bot' ? ['rules', 'neural'] : mode === 'botvbot' ? ['neural', 'neural'] : ['rules', 'rules'];
     const resolve = () => [0, 1].map(i => choice[i] != null ? this.resolveBotDeck(choice[i]!) : fixed[i]);
     const [a, b] = resolve();
     if (!a || !b) { toast('No legal decks available.', 'bad'); return; }

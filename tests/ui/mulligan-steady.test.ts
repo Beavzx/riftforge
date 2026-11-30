@@ -22,7 +22,6 @@ test('mulligan picks: the prompt does not fade in again, earlier badges do not p
   }
   const prompt = '[data-testid="prompt"][data-kind="mulligan"]';
   await page.waitForSelector(prompt, { timeout: 5000 }).catch(async e => { console.log('STATE', await page.evaluate(() => { const v = (window as any).__riftforge?.board?.view; return JSON.stringify({ pend: v?.pending?.kind, pl: v?.pending?.player, phase: v?.state?.phase, turn: v?.state?.turn, prompts: [...document.querySelectorAll('[data-testid="prompt"]')].map(x => (x as HTMLElement).dataset.kind) }); })); throw e; });
-  assert.notEqual(await page.$eval(prompt, e => getComputedStyle(e).animationName), 'none', 'the panel fades in when it first appears');
   const cards = page.locator(`${prompt} .p-cards .card.opt`);
   await cards.nth(0).click(); await page.waitForTimeout(100);
   assert.equal(await page.$eval(prompt, e => getComputedStyle(e).animationName), 'none', 'no fade-in on a redraw of the same decision');

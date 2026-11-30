@@ -31,7 +31,8 @@ export interface ServeOptions {
   gpu?: number;
   /** default: a free port chosen by the OS */
   port?: number;
-  /** torch threads on the CPU (default: half the cores, at most 8) */
+  /** torch threads on the CPU. Given: it wins over an OMP_NUM_THREADS in the caller's environment. Default: the
+   *  caller's OMP_NUM_THREADS, else half the cores, at most 4 (see serverEnv) */
   threads?: number;
   /** default: $RIFTFORGE_PYTHON, else <repo>/.venv/bin/python, else python3 */
   python?: string;
@@ -111,6 +112,26 @@ export function writeServeDir(dir: string, checkpoint: string, o: { device: Devi
   try { symlinkSync(checkpoint, link); } catch { copyFileSync(checkpoint, link); }
 }
 
+/** Default torch threads for a CPU server: half the cores, at most 4. More is not safer: measured on the EPYC with
+ *  every core busy (2026-11-30, medium model, one request at a time), 8 threads answered in 155-290 ms where 1 to 4
+ *  threads took 23-43 ms, because a preempted thread stalls the other seven at every parallel region. */
+export const defaultCpuThreads = (cores = cpus().length) => Math.max(1, Math.min(4, Math.floor(cores / 2)));
+
+/** The environment the server process gets. `cpu` hides the GPUs. Unless the GPU is demanded, the torch thread count
+ *  is set: an explicit `threads` always (also over an OMP_NUM_THREADS the caller's shell exports), otherwise the
+ *  caller's own setting is kept and only a missing one gets the default. */
+export function serverEnv(base: NodeJS.ProcessEnv, device: Device, threads?: number, cores = cpus().length): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base, PYTHONPATH: join(ROOT, 'python') + (base.PYTHONPATH ? `:${base.PYTHONPATH}` : '') };
+  if (device === 'cpu') env.CUDA_VISIBLE_DEVICES = '';
+  if (device !== 'gpu') {
+    if (threads !== undefined) {
+      if (!(Number.isInteger(threads) && threads >= 1)) throw new Error(`--threads must be a whole number of at least 1 (got ${threads})`);
+      env.OMP_NUM_THREADS = env.MKL_NUM_THREADS = String(threads);
+    } else { const n = String(defaultCpuThreads(cores)); env.OMP_NUM_THREADS ??= n; env.MKL_NUM_THREADS ??= n; }
+  }
+  return env;
+}
+
 export async function startServer(o: ServeOptions): Promise<Served> {
   const log = o.log ?? (() => {});
   let device = o.device ?? 'auto';
@@ -121,18 +142,13 @@ export async function startServer(o: ServeOptions): Promise<Served> {
       device = 'cpu';
     }
   }
+  const env = serverEnv(process.env, device, o.threads);   // before anything is created: a bad --threads leaves nothing behind
   const checkpoint = resolveCheckpoint(o.net, o.step);
   const sha256 = await sha256File(checkpoint);
   const port = o.port ?? await freePort();
   const dir = mkdtempSync(join(tmpdir(), 'riftforge-coach-'));
   writeServeDir(dir, checkpoint, { device, gpu: o.gpu ?? 0 });
   const logFile = join(dir, 'server.log');
-  const env: NodeJS.ProcessEnv = { ...process.env, PYTHONPATH: join(ROOT, 'python') + (process.env.PYTHONPATH ? `:${process.env.PYTHONPATH}` : '') };
-  if (device === 'cpu') env.CUDA_VISIBLE_DEVICES = '';
-  if (device !== 'gpu') {
-    const n = String(o.threads ?? Math.max(1, Math.min(8, Math.floor(cpus().length / 2))));
-    env.OMP_NUM_THREADS ??= n; env.MKL_NUM_THREADS ??= n;
-  }
   const fd = openSync(logFile, 'a');
   const args = ['-m', 'riftzero.infer_server', '--run', dir, '--port', String(port), '--backend', o.backend ?? 'torch', '--stats-every', '1',
     ...(o.gpu !== undefined ? ['--gpu', String(o.gpu)] : [])];

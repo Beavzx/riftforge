@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { applyAction, chooseAction, createGame } from '../../../src/engine/index.ts';
 import type { GameState } from '../../../src/engine/types.ts';
 import { cardDb } from '../../../tools/sim-lib.ts';
-import { NNCoach } from '../../../src/ai/selfplay/nn-evaluator.ts';
+import { NNCoach, TRAINING_FILTERS } from '../../../src/ai/selfplay/nn-evaluator.ts';
 import { UniformEvaluator } from '../../../src/ai/selfplay/evaluator.ts';
 import { FactoredEnv, isRuneAction } from '../../../src/ai/selfplay/factored-env.ts';
 import { DEFAULT_SEARCH } from '../../../src/ai/selfplay/config.ts';
@@ -31,7 +31,7 @@ function positions(seed: number, n: number): GameState[] {
 
 test('NNCoach offers the training option list (no bare rune abilities) and completes decisions as legal engine actions', async () => {
   const coach = new NNCoach(new UniformEvaluator(0, 0.3), 1, { ...DEFAULT_SEARCH, fullProb: 1, fullSims: 8 });
-  const train = new FactoredEnv({}, { hideRuneActions: true });
+  const train = new FactoredEnv({}, TRAINING_FILTERS);   // the coach must offer exactly what self-play offers
   let checked = 0, multiStep = 0;
   for (const g of [3, 4, 5].flatMap(seed => positions(seed, 400).filter((_, i) => i % 3 === 0))) {
     const p = g.pending!.player;

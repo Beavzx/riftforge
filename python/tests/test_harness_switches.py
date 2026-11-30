@@ -24,8 +24,8 @@ def test_epyc2_runs_audit_stage_1():
     r = resolve(load_config(ROOT / "config" / "train-epyc-2.yaml"))
     assert r["eval"]["rngPerGame"] is True and r["telemetry"] == {"behaviour": True} and r["harness"] == {"botRollbackFix": True}
     assert "searchai:strong" in r["eval"]["opponents"]
-    # stage 2 (the move filters) is not on yet
-    assert not any(r["env"].get(k) for k in ("legendPayment", "autoAcceptFree", "hideIdleAdds", "dedupOptions", "equipGuard"))
+    # stage 2 (2026-12-01): the move filters are on
+    assert all(r["env"].get(k) for k in ("legendPayment", "autoAcceptFree", "hideIdleAdds", "dedupOptions", "equipGuard"))
 
 
 def test_switches_reach_resolved_config():

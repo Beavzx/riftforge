@@ -42,7 +42,13 @@ env:
   kind: factored
   hideRuneActions: true    # bare rune abilities hidden (SearchAI / bot / coach never use them); payments still tap runes
   autoPassOwnChain: false  # kept off: a real response exists in 35% of own-chain windows (review), the policy decides
-  legendPayment: false     # audit 2026-11-30 #1: true = the net may pay with Mordekaiser's legend instead of recycling a rune (docs/ai/selfplay-action-filters.md §3); turn on only at a restart
+  # stage 2 of the audit fixes (2026-12-01 restart; docs/ai/selfplay-action-filters.md sections 3-7). Decided by the
+  # overnight paired match (step 25,750 vs SearchAI, 100 deals x 2 seats, filters off vs on): see CHANGELOG
+  legendPayment: true      # Mordekaiser: pay with the legend instead of recycling a rune (audit finding 1)
+  autoAcceptFree: true     # Gloomist's free draw, 10+ cards in deck
+  hideIdleAdds: true       # no standalone Add while nothing offered could spend it
+  dedupOptions: true       # one option per group of truly identical options
+  equipGuard: true         # Azir: no paid Equip onto an exhausted base unit; one paid Equip a turn (Weaponmaster legends)
 
 search:
   algorithm: gumbel

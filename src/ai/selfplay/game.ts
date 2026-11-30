@@ -6,7 +6,7 @@ import type { CapsConfig, SearchConfig } from './config.ts';
 import { RollbackError, type Choices, type SearchEnv } from './env.ts';
 import type { Evaluator } from './evaluator.ts';
 import { Mcts } from './mcts.ts';
-import type { NamedDeck } from './decks.ts';
+import { deckHasSkippedAddSource, type NamedDeck } from './decks.ts';
 import type { Position } from './shards.ts';
 
 /** An agent's answer: an option index into the choices, or a whole engine action (engine-level bots). */
@@ -64,7 +64,8 @@ export interface GameResult {
   turns: number; actions: number; decisions: number; points: number[]; victoryScore: number; rollbacks?: number;
   decks: [string, string];
   error?: string;
-  repro?: { seed: number; decks: [string, string]; firstPlayer: PlayerId };
+  /** manualPay: present only when env.legendPayment gave a seat the payment step (GameSetup.manualPay) */
+  repro?: { seed: number; decks: [string, string]; firstPlayer: PlayerId; manualPay?: boolean[] };
   ms: number;
 }
 
@@ -76,11 +77,13 @@ export async function playGame<S>(o: {
 }): Promise<GameResult> {
   const t0 = performance.now();
   const names: [string, string] = [o.decks[0].name, o.decks[1].name];
-  const base = { decks: names, repro: { seed: o.seed, decks: names, firstPlayer: o.firstPlayer } };
+  // env.legendPayment: search agents whose own decklist can produce an Add source the auto-payer skips (Mordekaiser's
+  // legend, Gold) choose how to pay (a 'payment' decision per paid cost, forced auto unless that source saves a rune);
+  // other seats and engine bots keep the auto-payer
+  const mp = o.env.payChoice ? o.agents.map((a, i) => !a.autoPay && deckHasSkippedAddSource(o.decks[i].deck, cardDb())) : undefined;
+  const manualPay = mp?.some(x => x) ? mp : undefined;
+  const base = { decks: names, repro: { seed: o.seed, decks: names, firstPlayer: o.firstPlayer, ...(manualPay ? { manualPay } : {}) } };
   let g: GameState;
-  // env.legendPayment: search agents choose how to pay (a 'payment' decision per paid cost, forced auto unless an Add
-  // source saves a rune); engine bots keep the auto-payer
-  const manualPay = o.env.payChoice ? o.agents.map(a => !a.autoPay) : undefined;
   try {
     g = createGame({ seed: o.seed, cardDb: cardDb(), battlefieldSelection: 'random', firstPlayer: o.firstPlayer, enforceBanlist: false,
       players: [{ name: names[0], deck: o.decks[0].deck }, { name: names[1], deck: o.decks[1].deck }], ...(manualPay ? { manualPay } : {}) });

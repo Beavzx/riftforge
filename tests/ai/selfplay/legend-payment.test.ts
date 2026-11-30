@@ -12,7 +12,8 @@ import type { Choices, SearchEnv } from '../../../src/ai/selfplay/env.ts';
 import { UniformEvaluator } from '../../../src/ai/selfplay/evaluator.ts';
 import { EngineBotAgent, playGame, SearchAgent, type Agent } from '../../../src/ai/selfplay/game.ts';
 import { DEFAULT_CAPS, DEFAULT_SEARCH } from '../../../src/ai/selfplay/config.ts';
-import { loadDeckFile } from '../../../src/ai/selfplay/decks.ts';
+import { deckHasSkippedAddSource, loadDeckFile, type NamedDeck } from '../../../src/ai/selfplay/decks.ts';
+import { cardDb } from '../../../tools/sim-lib.ts';
 import { encodeObservation } from '../../../src/ai/encode/index.ts';
 import { chooseAction } from '../../../src/engine/index.ts';
 import { makeRng } from '../../../src/engine/rng.ts';
@@ -102,6 +103,7 @@ test('nothing to save → only auto (a forced step): no power cost, a spell (leg
 
 const D = join(import.meta.dirname, '../../../decks/');
 const mord = loadDeckFile(D + 'home-mordekaiser.json');
+const azir = loadDeckFile(D + 'home-azir.json');
 const fast = { ...DEFAULT_SEARCH, fullSims: 4, fastSims: 2, fullProb: 0.5, maxConsidered: 4 };
 
 class Spy implements Agent<FState> {
@@ -115,10 +117,10 @@ class Spy implements Agent<FState> {
   rolledBack() { this.inner.rolledBack?.(); }
 }
 
-async function selfPlay(env: FactoredEnv, seed: number) {
+async function selfPlay(env: FactoredEnv, seed: number, decks: [NamedDeck, NamedDeck] = [mord, mord]) {
   const agent = new SearchAgent('nn', env, new UniformEvaluator(), fast, { ...DEFAULT_CAPS, maxTurns: 14 }, { record: true, noise: true, rng: makeRng(seed) });
   const spy = new Spy(agent);
-  const r = await playGame({ env, agents: [spy, spy], decks: [mord, mord], seed, firstPlayer: 0, caps: { ...DEFAULT_CAPS, maxTurns: 14 } });
+  const r = await playGame({ env, agents: [spy, spy], decks, seed, firstPlayer: 0, caps: { ...DEFAULT_CAPS, maxTurns: 14 } });
   return { r, spy, agent };
 }
 
@@ -160,4 +162,33 @@ test('on: Mordekaiser self-play games run with payment choices for the net, bots
   const r = await playGame({ env, agents: [net, bot], decks: [mord, mord], seed: 9, firstPlayer: 0, caps: { ...DEFAULT_CAPS, maxTurns: 10 } });
   assert.notEqual(r.status, 'error', r.error ?? '');
   assert.ok(net.manualPay.length > 0 && net.manualPay.every(m => m[0] && !m[1]));
+});
+
+test('deckHasSkippedAddSource: only decklists that can produce an Add source the auto-payer skips', () => {
+  const db = cardDb();
+  const at = (n: string) => loadDeckFile(D + n + '.json').deck;
+  assert.equal(deckHasSkippedAddSource(at('home-mordekaiser'), db), true, 'Iron Revenant');
+  assert.equal(deckHasSkippedAddSource(at('home-vex'), db), true, 'Pyke plays Gold gear tokens');
+  assert.equal(deckHasSkippedAddSource(at('home-azir'), db), false);
+  assert.equal(deckHasSkippedAddSource(at('home-rek-sai'), db), false);
+});
+
+test('on: a net seat whose deck has no such source gets no manualPay and plays exactly as with the switch off', async () => {
+  // Azir mirror: nobody gets the payment step, so the game is the off game
+  for (const seed of [5, 6]) {
+    const off = await selfPlay(new FactoredEnv({}, { hideRuneActions: true }), seed, [azir, azir]);
+    const on = await selfPlay(new FactoredEnv({}, { hideRuneActions: true, legendPayment: true }), seed, [azir, azir]);
+    assert.notEqual(off.r.status, 'error', off.r.error ?? '');
+    assert.deepEqual({ ...on.r, ms: 0 }, { ...off.r, ms: 0 });
+    assert.equal(on.r.repro?.manualPay, undefined);
+    assert.ok(on.spy.manualPay.every(m => !m[0] && !m[1]));
+    assert.deepEqual(on.spy.offered.map(c => c.keys), off.spy.offered.map(c => c.keys));
+    assert.equal(on.agent.positions.length, off.agent.positions.length);
+    for (let i = 0; i < off.agent.positions.length; i++) assert.deepEqual(on.agent.positions[i].policy, off.agent.positions[i].policy);
+  }
+  // Azir vs Mordekaiser: only the Mordekaiser seat gets it, and the repro records it
+  const { r, spy } = await selfPlay(new FactoredEnv({}, { hideRuneActions: true, legendPayment: true }), 5, [azir, mord]);
+  assert.notEqual(r.status, 'error', r.error ?? '');
+  assert.deepEqual(r.repro?.manualPay, [false, true]);
+  assert.ok(spy.manualPay.every(m => !m[0] && m[1]));
 });

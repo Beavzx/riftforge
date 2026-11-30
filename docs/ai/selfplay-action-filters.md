@@ -50,8 +50,15 @@ only way to save a rune with the legend is to activate it as a separate move fir
 time (a rune-saving legend plan exists in 26–28% of Mordekaiser's payments; rules-bot A/B: 55.0% vs 47.0%).
 
 With `env.legendPayment: true`:
-- `playGame` creates the game with `GameSetup.manualPay` on for every seat whose agent is not an engine bot
-  (`Agent.autoPay`: EngineBotAgent, gen-bot-games' RecordingBotAgent). The rules bot and SearchAI keep auto-pay.
+- `playGame` creates the game with `GameSetup.manualPay` on for a seat only if its agent is not an engine bot
+  (`Agent.autoPay`: EngineBotAgent, gen-bot-games' RecordingBotAgent; the rules bot and SearchAI keep auto-pay) **and**
+  its own decklist can produce such a source (`deckHasSkippedAddSource` in decks.ts): a static check of the legend,
+  champion, main deck and the tokens their text (or the deck's battlefields) creates ("... Gold gear token ..."), for an
+  Add ability with no resource cost that auto-pay doesn't use ahead of runes (an extra cost, no [T], or on a unit). Every
+  other seat would only ever get a forced auto, about 20% more engine actions per game for nothing, so it keeps
+  auto-pay and plays exactly as with the switch off. Not covered: a source the opponent's cards give you (none in the
+  pool). In the 2026-11-30 pool: Mordekaiser (legend) and Vex (Pyke plays Gold) qualify; Azir and Rek'Sai don't.
+  `GameResult.repro.manualPay` records the seats, so an error repro is complete.
 - Every paid cost of those seats is then an engine `payment` decision (after targets, Accelerate, Repeat etc., so the
   plan fits the final cost). The factored layer's `payment: 'addSaving'` mode (`addSavingPlans` in factored.ts) offers
   `auto` plus, per set of Add sources, the plan from `enumeratePayments` (engine-validated) that recycles the fewest

@@ -6,6 +6,7 @@ Record:      u32 recBytes | u32 obsBytes | RFO1 frame | f32 z | f32 q | u32 nA |
 """
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import zlib
@@ -67,7 +68,7 @@ class ReplayWindow:
 
     def __init__(self, shard_dir: str | Path, capacity: int, schema_hash: int | None = None, seed: int = 0,
                  preseen: set[str] | None = None, holdout_every: int = 0, holdout_keep: int = 4096,
-                 frozen_dir: str | Path | None = None, holdout_after: int = 0):
+                 frozen_dir: str | Path | None = None, holdout_after: int = 0, fresh_frac: float = 0.0, fresh_cap: int = 512):
         """`preseen`: shard names already counted before a resume — loaded into the window but not counted again.
         `holdout_every` N > 0: one new shard file in N (by a hash of its name) never enters the window; its newest
         `holdout_keep` positions are kept in `held` to measure loss on games the net was not trained on. Whole files are
@@ -80,7 +81,12 @@ class ReplayWindow:
 
         `holdout_after`: start holding files out only after this many new positions arrived in this process. The first
         shards after a (re)start are the workers' fastest, i.e. shortest and most lopsided, games (review 2026-11-29:
-        held-out MSE read 0.51 then 0.76 as the set grew); files before that go to training as usual."""
+        held-out MSE read 0.51 then 0.76 as the set grew); files before that go to training as usual.
+
+        `fresh_frac` > 0 (train.freshCheck): of the positions each refresh() adds to the window from files new to this
+        process, a random `fresh_frac` (at most `fresh_cap` per refresh) are also put in `fresh`, for the trainer to
+        score before its next step (a prequential check: the net has not trained on them yet). The choice uses its own
+        generator, so the training sample stream (`rng`) is the same with the check on or off."""
         self.preseen = set(preseen or ())
         self.holdout_after = int(holdout_after)
         self.new_positions = 0   # positions from files new to this process (not preseen)
@@ -109,6 +115,9 @@ class ReplayWindow:
         self.seen: set[str] = set()
         self.total_positions = 0
         self.rng = np.random.default_rng(seed)
+        self.fresh_frac, self.fresh_cap = float(fresh_frac), int(fresh_cap)
+        self.fresh: list[Record] = []
+        self.fresh_rng = np.random.default_rng([int(seed), 0x46524553]) if self.fresh_frac > 0 else None
 
     def refresh(self) -> int:
         """Load shards that appeared since the last call. Returns the number of new positions."""
@@ -121,6 +130,7 @@ class ReplayWindow:
                 self.seen.add(p.name)
             files = files[-cap_files:]
         n = 0
+        new_recs: list[Record] = []
         for p in files:
             self.seen.add(p.name)
             if p.name in self.frozen_names:   # already in the (reloaded) frozen held-out set: never trained on
@@ -138,7 +148,14 @@ class ReplayWindow:
             if p.name not in self.preseen:
                 n += len(recs)
                 self.new_positions += len(recs)
+                if self.fresh_rng is not None:
+                    new_recs.extend(recs)
         self.total_positions += n
+        if new_recs:
+            k = min(len(new_recs), max(0, self.fresh_cap), math.ceil(self.fresh_frac * len(new_recs)))
+            if k > 0:
+                idx = np.sort(self.fresh_rng.choice(len(new_recs), size=k, replace=False))
+                self.fresh.extend(new_recs[i] for i in idx)
         return n
 
     def _add_held(self, p: Path, recs: list[Record]) -> None:

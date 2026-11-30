@@ -35,7 +35,17 @@ DEFAULTS: dict = {
               "minLrFrac": 0.1, "weightDecay": 1e-4, "valueWeight": 1.0, "gradClip": 1.0, "minPositions": 20000,
               "replayPositions": 400000, "maxSampleReuse": 4.0, "ckptEverySteps": 1000, "keepCheckpoints": 20,
               "logEverySteps": 50, "ampDtype": "bf16", "compile": False, "keepShardFiles": 2000, "holdoutEvery": 50, "holdoutKeep": 4096, "holdoutFreeze": False, "holdoutAfterPositions": 0, "valueTargetQ": 0.0,
-              "allowCpu": False, "maxBadSteps": 10},
+              "allowCpu": False, "maxBadSteps": 10,
+              # weight averaging (pipeline audit 2026-11-30, finding 3): publish an exponential moving average of the
+              # weights instead of the last raw step; the optimizer keeps training the raw weights. 0 = off. Suggested
+              # when on: 0.999 (~1,000-step horizon; averaging the last 4-8 epyc-2 checkpoints, 1,000-2,000 steps,
+              # recovered 2.1-2.5% of held-out value error). Turning it on when resuming starts the average from the
+              # current weights. Checkpoint keys: "model" = the average (served), "model_raw" = trained, "ema" = counters
+              "emaDecay": 0.0,
+              # prequential check: score a random freshCheckFrac (<= freshCheckMaxPerRefresh per 10 s refresh) of each
+              # batch of new positions with the published net before it trains on them; logged at each checkpoint as
+              # fresh_* in metrics.jsonl (policy targets are current, unlike the frozen held-out set's). Off by default
+              "freshCheck": False, "freshCheckFrac": 0.25, "freshCheckMaxPerRefresh": 512},
     "eval": {"everyCheckpoints": 5, "gamesPerOpponent": 20, "opponents": ["best", "searchai", "bot"], "concurrentGames": 4, "dealSeed": None,
              "gating": {"enabled": False, "threshold": 0.55}, "searchAi": {}},
 }

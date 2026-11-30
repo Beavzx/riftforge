@@ -9,10 +9,13 @@ catches up). Checkpoints every train.ckptEverySteps; resumes from ckpt/latest.pt
 SIGINT/SIGTERM or when runs/<name>/STOP appears, and on errors (try/finally).
 Safety: refuses to run without CUDA unless train.allowCpu; a non-finite loss or gradient skips the step, and
 train.maxBadSteps (10) in a row stop the trainer without publishing a checkpoint; fp16 uses a GradScaler.
+Options (off by default): train.emaDecay > 0 publishes a moving average of the weights (WeightEMA) instead of the raw
+ones; train.freshCheck scores new positions before they are trained on (FreshScores, fresh_* in metrics.jsonl).
 """
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import math
 import os
@@ -51,49 +54,140 @@ def lr_lambda(tc: dict):
 STAGES = ((0, 4), (4, 8), (8, 12), (12, 999))   # turn buckets for the held-out value, by game stage
 
 
-def held_out_score(model, recs, max_entities, dev, amp, hide_cols=None, turn_col=None) -> dict | None:
-    """Loss on held-out games (whole shard files that never entered the replay window): the honest value / policy
-    loss. The training loss is measured on positions the net has already trained on, and can fall by memorising games."""
-    if len(recs) < 512:
-        return None
-    V, Z, CE, T = [], [], [], []
-    was = model.training
-    model.eval()
+def score_records_multi(models, recs, max_entities, dev, amp, hide_cols=None, turn_col=None) -> list | None:
+    """Forward `recs` through each of `models` with no gradient (eval mode, restored afterwards; each batch is collated
+    once) and return per model the per-position tensors (value, z, policy cross-entropy, turn or None), or None on a
+    CUDA out-of-memory."""
+    out = [([], [], [], []) for _ in models]
+    was = [m.training for m in models]
+    for m in models:
+        m.eval()
     try:
         with torch.no_grad(), torch.autocast(dev.type, dtype=amp, enabled=amp is not None):
             for i in range(0, len(recs), 256):
                 b = batch_to_torch(make_batch(recs[i:i + 256], max_entities, hide_cols), dev)
-                v, lg = forward_batch(model, b)
-                lp = Fn.log_softmax(lg.float(), dim=-1).masked_fill(~b["action_mask"], 0.0)
-                CE.append((-(b["pi"] * lp).sum(-1)).cpu()); V.append(v.float().cpu()); Z.append(b["z"].cpu())
-                if turn_col is not None:
-                    T.append((b["global"][:, turn_col].float() * 30).round().cpu())   # obs.ts: turn clipped at 30, /30
+                for model, (V, Z, CE, T) in zip(models, out):
+                    v, lg = forward_batch(model, b)
+                    lp = Fn.log_softmax(lg.float(), dim=-1).masked_fill(~b["action_mask"], 0.0)
+                    CE.append((-(b["pi"] * lp).sum(-1)).cpu()); V.append(v.float().cpu()); Z.append(b["z"].cpu())
+                    if turn_col is not None:
+                        T.append((b["global"][:, turn_col].float() * 30).round().cpu())   # obs.ts: turn clipped at 30, /30
     except Exception as e:
         if not is_oom(e):
             raise
         return None
     finally:
-        model.train(was)
-    V, Z, CE = torch.cat(V), torch.cat(Z), torch.cat(CE)
-    def corr_of(v, z):
-        return float(torch.corrcoef(torch.stack([v, z]))[0, 1]) if len(v) > 2 and v.std() > 0 and z.std() > 0 else 0.0
-    out = {"held_v_mse": float(((V - Z) ** 2).mean()), "held_v_corr": corr_of(V, Z), "held_pi_ce": float(CE.mean()), "held_n": len(recs)}
-    if T:   # by game stage (review 2026-11-29: the overall number hides an early game with almost no signal)
-        T = torch.cat(T)
+        for m, w in zip(models, was):
+            m.train(w)
+    return [(torch.cat(V), torch.cat(Z), torch.cat(CE), (torch.cat(T) if T else None)) for V, Z, CE, T in out]
+
+
+def score_records(model, recs, max_entities, dev, amp, hide_cols=None, turn_col=None):
+    """score_records_multi for one model: (value, z, policy cross-entropy, turn or None), or None on out-of-memory."""
+    s = score_records_multi([model], recs, max_entities, dev, amp, hide_cols, turn_col)
+    return None if s is None else s[0]
+
+
+def _corr(v, z) -> float:
+    return float(torch.corrcoef(torch.stack([v, z]))[0, 1]) if len(v) > 2 and v.std() > 0 and z.std() > 0 else 0.0
+
+
+def summarize_scores(V, Z, CE, T, prefix: str = "held_", stages: bool = True) -> dict:
+    """{prefix}v_mse / v_corr / pi_ce / n, and with `stages` the value corr and mse by game stage (STAGES)."""
+    out = {f"{prefix}v_mse": float(((V - Z) ** 2).mean()), f"{prefix}v_corr": _corr(V, Z), f"{prefix}pi_ce": float(CE.mean()),
+           f"{prefix}n": len(V)}
+    if stages and T is not None:   # by game stage (review 2026-11-29: the overall number hides an early game with almost no signal)
         for lo, hi in STAGES:
             m = (T >= lo) & (T < hi)
             if int(m.sum()) >= 100:
                 tag = f"t{lo}_{hi}" if hi < 999 else f"t{lo}p"
-                out[f"held_v_corr_{tag}"] = corr_of(V[m], Z[m])
-                out[f"held_v_mse_{tag}"] = float(((V[m] - Z[m]) ** 2).mean())
+                out[f"{prefix}v_corr_{tag}"] = _corr(V[m], Z[m])
+                out[f"{prefix}v_mse_{tag}"] = float(((V[m] - Z[m]) ** 2).mean())
     return out
 
 
-def save_checkpoint(run_dir: Path, model, opt, sched, state: dict, keep: int) -> None:
+def held_out_score(model, recs, max_entities, dev, amp, hide_cols=None, turn_col=None) -> dict | None:
+    """Loss on held-out games (whole shard files that never entered the replay window): the honest value / policy
+    loss. The training loss is measured on positions the net has already trained on, and can fall by memorising games."""
+    if len(recs) < 512:
+        return None
+    s = score_records(model, recs, max_entities, dev, amp, hide_cols, turn_col)
+    return None if s is None else summarize_scores(*s)
+
+
+RAW_KEYS = ("v_mse", "v_corr", "pi_ce")   # with weight averaging on, the raw weights' numbers are logged too (held_raw_*)
+
+
+class FreshScores:
+    """Prequential check (train.freshCheck): new positions scored by the published net when they arrive, before it has
+    trained on them. Unlike the frozen held-out set, the policy targets are current, so policy progress shows. Scores
+    accumulate until `summary()` is asked for at a checkpoint with at least `min_n` positions; then they reset."""
+
+    def __init__(self, min_n: int = 512):
+        self.min_n = min_n
+        self.parts: list = []      # (V, Z, CE, T) of the published net
+        self.raw: list = []        # (V, CE) of the raw weights (weight averaging only)
+
+    def add(self, pub, raw=None) -> None:
+        if pub is None:
+            return
+        self.parts.append(pub)
+        if raw is not None:
+            self.raw.append((raw[0], raw[2]))
+
+    def n(self) -> int:
+        return sum(len(p[0]) for p in self.parts)
+
+    def summary(self) -> dict | None:
+        if self.n() < self.min_n:
+            return None
+        V, Z, CE = (torch.cat([p[i] for p in self.parts]) for i in range(3))
+        T = torch.cat([p[3] for p in self.parts]) if all(p[3] is not None for p in self.parts) else None
+        out = summarize_scores(V, Z, CE, T, prefix="fresh_")
+        if self.raw and sum(len(r[0]) for r in self.raw) == len(V):
+            RV, RCE = torch.cat([r[0] for r in self.raw]), torch.cat([r[1] for r in self.raw])
+            out.update({"fresh_raw_v_mse": float(((RV - Z) ** 2).mean()), "fresh_raw_v_corr": _corr(RV, Z),
+                        "fresh_raw_pi_ce": float(RCE.mean())})
+        self.parts, self.raw = [], []
+        return out
+
+
+class WeightEMA:
+    """Exponential moving average of the model weights (train.emaDecay > 0): updated after every optimiser step, and
+    the copy that is published (checkpoint key "model"); the optimiser keeps training the raw weights ("model_raw").
+
+    Until 1 / (1 - decay) updates have been made since the average was started, it is the plain mean of the weights
+    since then (decay_k = min(decay, k / (k + 1))): a fresh run is not held back by its random initial weights, and
+    switching it on mid-run starts from the current weights. Buffers are copied, not averaged (RiftNet's only buffer,
+    the static card table, is constant)."""
+
+    def __init__(self, model: torch.nn.Module, decay: float, updates: int = 0):
+        self.decay, self.updates = float(decay), int(updates)
+        self.model = copy.deepcopy(model)
+        self.model.requires_grad_(False)
+
+    @torch.no_grad()
+    def update(self, model: torch.nn.Module) -> None:
+        self.updates += 1
+        d = min(self.decay, self.updates / (self.updates + 1))
+        for e, p in zip(self.model.parameters(), model.parameters()):
+            e.lerp_(p.detach(), 1.0 - d)      # e = d e + (1 - d) p
+        for e, b in zip(self.model.buffers(), model.buffers()):
+            e.copy_(b)
+
+
+def save_checkpoint(run_dir: Path, model, opt, sched, state: dict, keep: int, ema: WeightEMA | None = None) -> None:
+    """Checkpoint keys: "model" = the weights to serve (what infer_server, export, initFrom and build_from_checkpoint
+    load); with weight averaging on that is the average, "model_raw" holds the trained weights the optimizer state
+    belongs to and "ema" = {"decay", "updates"}. Without it the file is as before (no "model_raw" / "ema")."""
     d = ckpt_dir(run_dir)
     step = state["step"]
-    ck = {"model": model.state_dict(), "model_cfg": model.cfg, "schema_hash": model.cfg["schema_hash"], "step": step,
+    ck = {"model": (ema.model if ema is not None else model).state_dict(), "model_cfg": model.cfg,
+          "schema_hash": model.cfg["schema_hash"], "step": step,
           "optimizer": opt.state_dict(), "scheduler": sched.state_dict(), "state": state, "time": time.time()}
+    if ema is not None:
+        ck["model_raw"] = model.state_dict()
+        ck["ema"] = {"decay": ema.decay, "updates": ema.updates}
     tmp = d / f"step_{step}.pt.tmp"
     torch.save(ck, tmp)
     os.replace(tmp, d / f"step_{step}.pt")
@@ -137,13 +231,24 @@ def main(argv=None):
     latest = d / "latest.pt"
     init_from = tc.get("initFrom")
     state = {"step": 0, "samples": 0, "positions_seen": 0, "seen_shards": []}
+    ema_decay = float(tc.get("emaDecay", 0.0) or 0.0)
+    if not 0.0 <= ema_decay < 1.0:
+        raise SystemExit(f"[train] train.emaDecay must be in [0, 1) (got {ema_decay}); 0 = off")
+    ema_sd, ema_updates = None, 0   # the average stored in the checkpoint being resumed, if any
     if latest.exists():
         ck = torch.load(latest, map_location="cpu", weights_only=False)
         if int(ck["schema_hash"]) != schema.schema_hash:
             raise SystemExit(f"[train] checkpoint schema {ck['schema_hash']} != run schema {schema.schema_hash}: the encoder changed. "
                              f"Start a new run (run.name) — or initFrom an old run only after re-checking compatibility.")
         model = RiftNet(ck["model_cfg"], schema.card_static)
-        model.load_state_dict(ck["model"])
+        if "model_raw" in ck:   # written with weight averaging on: "model" is the average, "model_raw" what was trained
+            model.load_state_dict(ck["model_raw"])
+            ema_sd, ema_updates = ck["model"], int((ck.get("ema") or {}).get("updates", 0))
+            if not ema_decay:
+                print("[train] the checkpoint has averaged weights but train.emaDecay is 0: training continues from the raw "
+                      "weights, and those are published from now on", flush=True)
+        else:
+            model.load_state_dict(ck["model"])
         state.update(ck.get("state", {}))
         print(f"[train] resumed from step {state['step']}", flush=True)
     else:
@@ -152,12 +257,20 @@ def main(argv=None):
             if int(ck["schema_hash"]) != schema.schema_hash:
                 raise SystemExit(f"[train] initFrom {init_from}: schema {ck['schema_hash']} != run schema {schema.schema_hash}")
             model = RiftNet(ck["model_cfg"], schema.card_static)
-            model.load_state_dict(ck["model"])
+            model.load_state_dict(ck["model"])   # the served weights (the average, if that run had weight averaging on)
             print(f"[train] initialised from {init_from} (step {ck.get('step')}); optimizer reset", flush=True)
         else:
             model = RiftNet(model_config(schema, mc.get("size", "small"), **{k: mc.get(k) for k in ("d_model", "layers", "heads", "ff")}), schema.card_static)
         ck = None
     model.to(dev)
+    ema = None
+    if ema_decay:   # weight averaging: the average is what gets published; the optimizer trains the raw weights
+        ema = WeightEMA(model, ema_decay, ema_updates if ema_sd is not None else 0)
+        if ema_sd is not None:
+            ema.model.load_state_dict(ema_sd)
+        print(f"[train] weight averaging on: decay {ema_decay:g}, "
+              + (f"continuing the stored average ({ema.updates} updates)" if ema_sd is not None else "average starts from the current weights"),
+              flush=True)
     print(f"[train] model {model.cfg['size']} d={model.cfg['d_model']} L={model.cfg['layers']} params={count_params(model)/1e6:.2f}M on {dev}", flush=True)
     opt = torch.optim.AdamW(model.parameters(), lr=float(tc["lr"]), weight_decay=float(tc["weightDecay"]), betas=(0.9, 0.99))
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda(tc))
@@ -176,7 +289,7 @@ def main(argv=None):
     fwd_model = torch.compile(model) if tc.get("compile") else model
 
     if not latest.exists():
-        save_checkpoint(run_dir, model, opt, sched, state, int(tc["keepCheckpoints"]))
+        save_checkpoint(run_dir, model, opt, sched, state, int(tc["keepCheckpoints"]), ema)
         promote_best(run_dir, 0)
         print("[train] wrote initial checkpoint step 0 (latest + best)", flush=True)
 
@@ -184,7 +297,9 @@ def main(argv=None):
                           preseen=set(state.get("seen_shards", [])), holdout_every=int(tc.get("holdoutEvery", 0)),
                           holdout_keep=int(tc.get("holdoutKeep", 4096)),
                           frozen_dir=(run_dir / "holdout") if tc.get("holdoutFreeze") else None,
-                          holdout_after=int(tc.get("holdoutAfterPositions", 0)))
+                          holdout_after=int(tc.get("holdoutAfterPositions", 0)),
+                          fresh_frac=float(tc.get("freshCheckFrac", 0.25)) if tc.get("freshCheck") else 0.0,
+                          fresh_cap=int(tc.get("freshCheckMaxPerRefresh", 512)))
     window.total_positions = int(state.get("positions_seen", 0))
     # options self-play no longer offers (env.hideRuneActions): also hidden in older shards still in the window
     turn_col = schema.index("global", "turn")
@@ -193,6 +308,8 @@ def main(argv=None):
         print(f"[train] hiding bare rune options in training batches (action columns {hide_cols})", flush=True)
     pre = Prefetcher(window, int(tc["batchSize"]), schema.max_entities, min_len=int(tc["minPositions"]), hide_cols=hide_cols)
     guard = BadStepGuard(int(tc.get("maxBadSteps", 10)))
+    fresh_acc = FreshScores() if tc.get("freshCheck") else None
+    pub_model = ema.model if ema is not None else model   # the weights self-play gets
 
     tb = None
     try:
@@ -230,6 +347,7 @@ def main(argv=None):
     steps_this_run = 0
     oom_in_row = 0
     held: dict = {}
+    fresh: dict = {}   # train.freshCheck: the newest prequential measurement, repeated on every row like `held`
     print(f"[train] waiting for {tc['minPositions']} positions before training", flush=True)
     publish = True   # final checkpoint on exit (not after a non-finite abort: those weights must not reach self-play)
     try:
@@ -241,6 +359,13 @@ def main(argv=None):
                 state["positions_seen"] = window.total_positions
                 state["seen_shards"] = sorted(window.seen)
                 last_refresh = now
+                if fresh_acc is not None:   # score the new positions now, before the next optimiser step can train on them
+                    with pre.lock:
+                        recs, window.fresh = window.fresh, []
+                    sc = score_records_multi([pub_model] + ([model] if ema is not None else []), recs, schema.max_entities,
+                                             dev, amp, hide_cols, turn_col) if recs else None
+                    if sc:
+                        fresh_acc.add(sc[0], sc[1] if ema is not None else None)
             if len(window) < int(tc["minPositions"]) or state["samples"] - state["reuse_s0"] + bs > reuse * max(1, window.total_positions):
                 time.sleep(1.0)
                 continue
@@ -303,6 +428,8 @@ def main(argv=None):
             scaler.update()
             sched.step()
             guard.good()
+            if ema is not None:
+                ema.update(model)
             state["step"] += 1
             state["samples"] += bs
             steps_this_run += 1
@@ -318,11 +445,11 @@ def main(argv=None):
                        "buffer": len(window), "positions_seen": window.total_positions, "samples": state["samples"],
                        "samples_per_s": (state["samples"] - last_log_samples) / max(1e-6, dt),
                        "reuse": (state["samples"] - state["reuse_s0"]) / max(1, window.total_positions), "skipped_steps": guard.total,
-                       "grad_norm": float(gn), "device": str(dev), **held}
+                       "grad_norm": float(gn), "device": str(dev), **held, **fresh}
                 metrics.write(json.dumps(row) + "\n"); metrics.flush()
                 if tb:
                     for k, v in row.items():
-                        if k not in ("t", "step", "device", "held_n"):
+                        if k not in ("t", "step", "device", "held_n", "fresh_n"):
                             tb.add_scalar(f"train/{k}", v, step)
                 print(f"[train] step {step} loss {row['loss']:.4f} (pi {row['loss_policy']:.4f} v {row['loss_value']:.4f}) "
                       f"buffer {len(window)} reuse {row['reuse']:.2f}", flush=True)
@@ -331,21 +458,38 @@ def main(argv=None):
             if step % int(tc["ckptEverySteps"]) == 0:
                 with pre.lock:
                     recs = list(window.held)
-                held = held_out_score(model, recs, schema.max_entities, dev, amp, hide_cols, turn_col) or held
+                if ema is None:
+                    held = held_out_score(model, recs, schema.max_entities, dev, amp, hide_cols, turn_col) or held
+                else:   # the published weights are the average; the raw ones are logged for contrast (held_raw_*)
+                    sc = score_records_multi([pub_model, model], recs, schema.max_entities, dev, amp, hide_cols, turn_col) \
+                        if len(recs) >= 512 else None
+                    if sc:
+                        raw = summarize_scores(*sc[1], prefix="held_raw_", stages=False)
+                        held = {**summarize_scores(*sc[0]), **{f"held_raw_{k}": raw[f"held_raw_{k}"] for k in RAW_KEYS}}
+                if fresh_acc is not None:
+                    fresh_new = fresh_acc.summary()
+                    if fresh_new:
+                        fresh = fresh_new
+                        print(f"[train] new positions before training ({fresh['fresh_n']}): value mse {fresh['fresh_v_mse']:.3f} "
+                              f"(corr {fresh['fresh_v_corr']:.2f}), policy CE {fresh['fresh_pi_ce']:.3f}"
+                              + (f"; raw weights: value mse {fresh['fresh_raw_v_mse']:.3f}, policy CE {fresh['fresh_raw_pi_ce']:.3f}"
+                                 if "fresh_raw_v_mse" in fresh else ""), flush=True)
                 if held:
                     print(f"[train] held-out games ({held['held_n']} positions): value mse {held['held_v_mse']:.3f} "
-                          f"(corr {held['held_v_corr']:.2f}), policy CE {held['held_pi_ce']:.3f}", flush=True)
+                          f"(corr {held['held_v_corr']:.2f}), policy CE {held['held_pi_ce']:.3f}"
+                          + (f"; raw weights: value mse {held['held_raw_v_mse']:.3f}, policy CE {held['held_raw_pi_ce']:.3f}"
+                             if "held_raw_v_mse" in held else ""), flush=True)
                     stages = [(k[len("held_v_corr_"):], v) for k, v in held.items() if k.startswith("held_v_corr_")]
                     if stages:
                         print("[train] held-out value corr by turn: " + ", ".join(f"{k} {v:.2f}" for k, v in stages), flush=True)
-                save_checkpoint(run_dir, model, opt, sched, state, int(tc["keepCheckpoints"]))
+                save_checkpoint(run_dir, model, opt, sched, state, int(tc["keepCheckpoints"]), ema)
                 window.prune_files(int(tc.get("keepShardFiles", 0)))
             if max_steps and steps_this_run >= max_steps:
                 break
     finally:
         pre.close()
         if publish:
-            save_checkpoint(run_dir, model, opt, sched, state, int(tc["keepCheckpoints"]))
+            save_checkpoint(run_dir, model, opt, sched, state, int(tc["keepCheckpoints"]), ema)
             print(f"[train] stopped at step {state['step']} (checkpoint saved)", flush=True)
         metrics.close()
         if tb:

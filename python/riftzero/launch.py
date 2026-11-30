@@ -10,10 +10,13 @@ eval.everyCheckpoints checkpoints (node tools/train-eval.ts → elo.csv), writes
 Stop: Ctrl-C here, or `python -m riftzero.stop --run runs/<name>` from another terminal (creates runs/<name>/STOP; every
 process finishes cleanly and the trainer saves a final checkpoint). Starting again with the same run name resumes.
 Logs: runs/<name>/logs/*.log.
+Every child gets RIFTFORGE_SCHEMA = encoder.schema (default 1). With eval.anchor set, the file is copied once to
+ckpt/anchor.pt (served as slot 3, eval opponent `epyc2`) and never rewritten while the run lives.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -26,8 +29,8 @@ from pathlib import Path
 
 import yaml
 
-from .checkpoints import list_steps, pin_eval
-from .config import REPO_ROOT, load_config, write_resolved
+from .checkpoints import atomic_copy, ckpt_dir, list_steps, pin_eval
+from .config import ANCHOR_OPPONENTS, REPO_ROOT, encoder_schema, load_config, write_resolved
 from .elo import record_eval
 
 
@@ -128,6 +131,69 @@ def servers_serving(run_dir: Path, ports: list[int], slot: int, step: int) -> bo
     return True
 
 
+def servers_loaded(run_dir: Path, ports: list[int], slot: int) -> bool:
+    """Every inference server's stats file reports a model loaded in `slot` (any step)."""
+    for port in ports:
+        try:
+            st = json.loads((Path(run_dir) / "servers" / f"s{port}.json").read_text())
+        except (OSError, ValueError):
+            return False
+        if str(slot) not in (st.get("slotSteps") or {}):
+            return False
+    return True
+
+
+def _sha256(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+ANCHOR_SLOT = 3   # torch_backend.py / mock_backend.py SLOT_FILES (3, "anchor.pt"); src/ai/selfplay/client.ts SLOT_ANCHOR
+
+
+def install_anchor(run_dir: Path, src: str) -> str:
+    """eval.anchor → ckpt/anchor.pt, once per run: the anchor is the run's fixed yardstick, so an installed one is never
+    replaced (the servers load it once; their mtime check would pick up a rewrite). Refuses (SystemExit) when the source
+    is missing on first install, or differs from the installed file. Writes ckpt/anchor.json {source, sha256, copied}.
+    Returns a line for the launch log."""
+    dst = ckpt_dir(run_dir) / "anchor.pt"
+    sp = Path(src)
+    if not sp.is_absolute():
+        sp = REPO_ROOT / sp
+    if dst.exists():
+        h = _sha256(dst)
+        if sp.is_file() and _sha256(sp) != h:
+            raise SystemExit(f"eval.anchor {sp} differs from the installed {dst} (sha256 {h[:12]}). The anchor is fixed for "
+                             f"the life of a run; to change it on purpose, delete {dst} (that starts a new anchor series: mark "
+                             f"it in events.jsonl)")
+        return f"anchor: keeping ckpt/anchor.pt (sha256 {h[:12]}), slot {ANCHOR_SLOT}"
+    if not sp.is_file():
+        raise SystemExit(f"eval.anchor {sp} not found (epyc-3: run the surgery first, docs/ai/epyc-3-spec.md §7.2)")
+    h = _sha256(sp)
+    atomic_copy(sp, dst)
+    (dst.with_name("anchor.json")).write_text(json.dumps({"source": str(sp), "sha256": h, "copied": time.time()}, indent=1))
+    return f"anchor: copied {sp} -> ckpt/anchor.pt (sha256 {h[:12]}), slot {ANCHOR_SLOT}"
+
+
+def check_anchor_schema(run_dir: Path) -> str | None:
+    """The servers refuse a checkpoint whose schema differs from the run's (torch_backend._load); check the anchor here so
+    a wrong file stops the launch with a clear message instead of a server crash loop. Needs torch (skipped without)."""
+    try:
+        import torch  # noqa: PLC0415 (the mock backend runs without torch)
+    except ImportError:
+        return None
+    ck = torch.load(ckpt_dir(run_dir) / "anchor.pt", map_location="cpu", weights_only=False)
+    run_hash = int(json.loads((Path(run_dir) / "schema.json").read_text())["schemaHash"])
+    if int(ck.get("schema_hash", -1)) != run_hash:
+        raise SystemExit(f"ckpt/anchor.pt has schema {ck.get('schema_hash')} but the run's schema is {run_hash}: the anchor "
+                         f"must be a checkpoint of this schema (epyc-3: the surgered file, not epyc-2's own step_N.pt)")
+    sur = ck.get("surgery") or {}
+    return f"anchor: step {ck.get('step')}" + (f", surgered from {sur.get('from')} (step {sur.get('from_step')})" if sur else "")
+
+
 def find_node() -> str:
     node = shutil.which("node") or shutil.which("node.exe")
     if not node:
@@ -147,6 +213,10 @@ class Launcher:
         self.py = sys.executable
         self.env = dict(os.environ, PYTHONPATH=str(REPO_ROOT / "python") + os.pathsep + os.environ.get("PYTHONPATH", ""),
                         RIFTFORGE_ROOT=str(REPO_ROOT), PYTHONUNBUFFERED="1")
+        # encoder schema for every child (workers, schema export, evals, trainer, servers); src/ai/encode reads it once
+        self.schema_version = encoder_schema(cfg)
+        self.env["RIFTFORGE_SCHEMA"] = str(self.schema_version)
+        self.anchor_eval = any(o in ANCHOR_OPPONENTS for o in cfg["eval"]["opponents"] or [])
         self.backend = cfg["inference"]["backend"]
         self.trainer: Child | None = None
         self.servers: list[Child] = []
@@ -195,7 +265,13 @@ class Launcher:
                              capture_output=True, text=True)
         if out.returncode != 0:
             raise SystemExit(f"schema export failed:\n{out.stdout}\n{out.stderr}")
-        self.say(f"encoder schema {out.stdout.strip()}")
+        self.say(f"encoder schema {out.stdout.strip()} (RIFTFORGE_SCHEMA={self.schema_version})")
+        if self.cfg["eval"].get("anchor"):
+            self.say(install_anchor(self.rd, self.cfg["eval"]["anchor"]))
+            if self.backend != "mock":
+                msg = check_anchor_schema(self.rd)
+                if msg:
+                    self.say(msg)
         host = self.r["servers"]["host"]
         for p in self.r["servers"]["ports"]:
             if not port_free(host, p):
@@ -304,7 +380,8 @@ class Launcher:
                 self.start_eval(p["step"])
                 self.eval_pending = None
             elif time.time() - p["since"] > 3 * float(self.cfg["inference"]["reloadEverySec"]) + 30:
-                self.say(f"inference servers did not load eval.pt (step {p['step']}) in time; skipping this eval")
+                self.say(f"inference servers did not load eval.pt (step {p['step']})" + (" and anchor.pt (slot 3)" if self.anchor_eval else "")
+                         + " in time; skipping this eval")
                 self.last_eval_step = p["step"]
                 self.eval_pending = None
             return
@@ -315,6 +392,9 @@ class Launcher:
             newest = steps[-1] if steps else 0
             k = int(self.cfg["train"]["ckptEverySteps"])
             step = newest if newest > 0 and newest >= max(0, self.last_eval_step) + every * k else None
+            # eval.atStart: the first checkpoint (step 0) once per run, before anything else
+            if ev.get("atStart") and self.last_eval_step < 0 and steps and steps[0] == 0 and not (self.rd / "eval" / "step-0.json").exists():
+                step = 0
         if step is None or step == self.last_eval_step:
             return
         if self.backend == "mock":
@@ -330,7 +410,9 @@ class Launcher:
         self.eval_pending = {"step": step, "since": time.time()}
 
     def servers_serving_eval(self, step: int) -> bool:
-        return servers_serving(self.rd, self.r["servers"]["ports"], 2, step)
+        """eval.pt (slot 2) is step N on every server, and the anchor (slot 3) is loaded when it plays."""
+        ports = self.r["servers"]["ports"]
+        return servers_serving(self.rd, ports, 2, step) and (not self.anchor_eval or servers_loaded(self.rd, ports, ANCHOR_SLOT))
 
     def start_eval(self, step: int):
         ev = self.cfg["eval"]
@@ -338,7 +420,8 @@ class Launcher:
         self.eval = Child("eval", self.node_cmd("tools/train-eval.ts", "--run", self.rd, "--step", step, "--port", self.r["servers"]["ports"][0]),
                           self.logs / "eval.log", self.env)
         self.eval.start()
-        self.say(f"evaluating step {step} vs {', '.join(ev['opponents'])} ({ev['gamesPerOpponent']} games each)")
+        by = ev.get("gamesByOpponent") or {}
+        self.say(f"evaluating step {step} vs " + ", ".join(f"{o} ({by.get(o, ev['gamesPerOpponent'])})" for o in ev["opponents"]))
 
     def worker_stats(self) -> dict:
         tot = {"games": 0, "ok": 0, "timeouts": 0, "errors": 0, "positions": 0, "decisions": 0, "sims": 0, "evals": 0, "rollbacks": 0}

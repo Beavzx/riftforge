@@ -5,6 +5,7 @@ import copy
 import json
 import math
 import os
+import re
 from pathlib import Path
 
 import yaml
@@ -53,7 +54,16 @@ DEFAULTS: dict = {
     "eval": {"everyCheckpoints": 5, "gamesPerOpponent": 20, "opponents": ["best", "searchai", "bot"], "concurrentGames": 4, "dealSeed": None,
              "gating": {"enabled": False, "threshold": 0.55}, "searchAi": {},
              # rngPerGame: each eval game gets its own search rng (results independent of sharding); off = shared rng
-             "rngPerGame": False},
+             "rngPerGame": False,
+             # anchor (epyc-3): a frozen checkpoint the launcher copies once to ckpt/anchor.pt, served as slot 3 and played
+             # by the eval opponent `epyc2` (alias `anchor`). Required when either name is in eval.opponents
+             "anchor": None,
+             # atStart (epyc-3): also evaluate the run's first checkpoint (step 0, the initFrom weights) once, as the
+             # launch check (vs the anchor it is a mirror match) and the "before" reading; off = first eval after `every`
+             "atStart": False},
+    # encoder schema version (epyc-3 spec §3.1): the launcher sets RIFTFORGE_SCHEMA for every child from it. 1 = the
+    # schema epyc-1/epyc-2 use; 2 = additive v2 (new columns appended). A run must keep its schema for its whole life
+    "encoder": {"schema": 1},
     # behaviour: workers append per-game behaviour counts to workers/wNNN-behaviour.jsonl (src/ai/selfplay/telemetry.ts)
     "telemetry": {"behaviour": False},
     # botRollbackFix: an engine bot's rolled-back action is reported to the bot instead of masking an arbitrary option
@@ -116,6 +126,38 @@ def opponent_weights(w: dict | None) -> dict:
     return {k: v / total for k, v in out.items()}
 
 
+ANCHOR_OPPONENTS = ("epyc2", "anchor")
+
+
+def is_eval_opponent(name: str) -> bool:
+    """Names tools/train-eval.ts plays (same list as its isEvalOpponent): best, searchai, bot, searchai:strong,
+    searchai:<m>x (m > 0), epyc2 / anchor (the frozen slot-3 net), and the side-experiment names raw and net:<sims>."""
+    if name in ("best", "searchai", "bot", "searchai:strong", "raw", *ANCHOR_OPPONENTS) or re.fullmatch(r"net:\d+", name):
+        return True
+    m = re.fullmatch(r"searchai:(\d+(?:\.\d+)?)x", name)
+    return bool(m) and float(m.group(1)) > 0
+
+
+def check_eval_opponents(ev: dict) -> None:
+    """eval.opponents: every name known, and eval.anchor set when the anchor plays. Raises ValueError."""
+    names = [str(o) for o in ev.get("opponents") or []]
+    bad = [n for n in names if not is_eval_opponent(n)]
+    if bad:
+        raise ValueError(f"eval.opponents: unknown opponent(s) {', '.join(bad)} (use best, searchai, bot, searchai:strong, "
+                         f"searchai:<m>x, epyc2 / anchor, raw, net:<sims>)")
+    if any(n in ANCHOR_OPPONENTS for n in names) and not ev.get("anchor"):
+        raise ValueError("eval.opponents has the anchor (epyc2 / anchor) but eval.anchor is not set: point it at the frozen "
+                         "checkpoint (epyc-3: the surgered runs/epyc-3/init/epyc2-final-v2.pt)")
+
+
+def encoder_schema(cfg: dict) -> int:
+    """encoder.schema (1 or 2; absent = 1)."""
+    v = (cfg.get("encoder") or {}).get("schema", 1)
+    if isinstance(v, bool) or v not in (1, 2):
+        raise ValueError(f"encoder.schema must be 1 or 2 (got {v!r})")
+    return int(v)
+
+
 def threads() -> int:
     return os.cpu_count() or 4
 
@@ -130,6 +172,8 @@ def run_dir(cfg: dict) -> Path:
 def resolve(cfg: dict) -> dict:
     """The JSON the Node side reads (src/ai/selfplay/config.ts ResolvedConfig)."""
     sp, inf = cfg["selfplay"], cfg["inference"]
+    check_eval_opponents(cfg["eval"])
+    schema = encoder_schema(cfg)
     opp = sp.get("opponents") or {}
     n_servers = max(1, len(inf["gpus"] or [0])) * max(1, int(inf.get("serversPerGpu", 1))) if inf["backend"] != "mock" else 1
     workers = sp["workers"]
@@ -161,6 +205,8 @@ def resolve(cfg: dict) -> dict:
         # off (the default) leaves resolved.json as it was; the Node side reads an absent key as off
         **({"telemetry": {"behaviour": True}} if (cfg.get("telemetry") or {}).get("behaviour") else {}),
         **({"harness": {"botRollbackFix": True}} if (cfg.get("harness") or {}).get("botRollbackFix") else {}),
+        # schema 1 (the default) leaves resolved.json as it was; tools/train-eval.ts checks it against RIFTFORGE_SCHEMA
+        **({"encoder": {"schema": schema}} if schema != 1 else {}),
         "opponents": {"weights": opponent_weights(opp.get("weights")), "searchAiOptions": opp.get("searchAiOptions") or {}},
     }
 

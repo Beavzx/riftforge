@@ -1,0 +1,111 @@
+{
+ "_note": "resolve(config/train-epyc-2.yaml) before epyc-3 (feat/epyc-3 b09acf8), repo root as <ROOT>; eval.opponents and eval.gamesByOpponent left out (main's searchai:strong change edits them; test_harness_switches covers them)",
+ "resolved": {
+  "runName": "epyc-2",
+  "runDir": "<ROOT>/runs/epyc-2",
+  "repoRoot": "<ROOT>",
+  "seed": 1,
+  "decks": {
+   "mode": "pool",
+   "allowMirror": true,
+   "pool": [
+    "<ROOT>/decks/home-azir.json",
+    "<ROOT>/decks/home-vex.json",
+    "<ROOT>/decks/home-rek-sai.json",
+    "<ROOT>/decks/home-mordekaiser.json"
+   ],
+   "me": null,
+   "opponents": []
+  },
+  "caps": {
+   "maxTurns": 60,
+   "maxTurnsAnneal": {
+    "to": 40,
+    "startStep": 20000,
+    "endStep": 60000
+   },
+   "timeoutShaping": 0.2,
+   "maxActions": 1500,
+   "maxMainPerTurn": 40
+  },
+  "search": {
+   "algorithm": "gumbel",
+   "fullSims": 96,
+   "fastSims": 24,
+   "fullProb": 0.25,
+   "fastNoise": true,
+   "maxConsidered": 16,
+   "cVisit": 50,
+   "cScale": 1.0,
+   "cPuct": 1.5,
+   "dirichletAlpha": 0.3,
+   "dirichletFrac": 0.25,
+   "temperatureMoves": 12,
+   "forcedStepCap": 64
+  },
+  "evalSearch": {
+   "algorithm": "gumbel",
+   "fullSims": 96,
+   "fastSims": 96,
+   "fullProb": 1.0,
+   "fastNoise": true,
+   "maxConsidered": 16,
+   "cVisit": 50,
+   "cScale": 1.0,
+   "cPuct": 1.5,
+   "dirichletAlpha": 0.3,
+   "dirichletFrac": 0.25,
+   "temperatureMoves": 12,
+   "forcedStepCap": 64
+  },
+  "workers": {
+   "count": 120,
+   "concurrentGames": 4,
+   "gamesPerShard": 8,
+   "statsEverySec": 10
+  },
+  "servers": {
+   "host": "127.0.0.1",
+   "ports": [
+    47000,
+    47001,
+    47002,
+    47003
+   ]
+  },
+  "env": {
+   "kind": "factored",
+   "hideRuneActions": true,
+   "autoPassOwnChain": false,
+   "legendPayment": false,
+   "autoAcceptFree": false,
+   "hideIdleAdds": false,
+   "dedupOptions": false
+  },
+  "target": {
+   "pointsShaping": 0.0
+  },
+  "eval": {
+   "gamesPerOpponent": 40,
+   "concurrentGames": 8,
+   "searchAiOptions": {},
+   "dealSeed": 1,
+   "rngPerGame": true
+  },
+  "telemetry": {
+   "behaviour": true
+  },
+  "harness": {
+   "botRollbackFix": true
+  },
+  "opponents": {
+   "weights": {
+    "self": 0.85,
+    "best": 0.05,
+    "bot": 0.05,
+    "searchai": 0.05
+   },
+   "searchAiOptions": {}
+  }
+ }
+}

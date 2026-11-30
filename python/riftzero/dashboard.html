@@ -10,7 +10,7 @@
   --page: #f9f9f9; --surface-1: #ffffff; --border: rgba(11,11,11,0.10);
   --text-primary: #191919; --text-secondary: #666666;
   --grid: #e7e7e7; --axis: #c2c2c2;
-  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #8e5bd8; --series-5: #c9a100;
   --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d; --neutral: #9c9c9c;
   --win: 37,125,224; --loss: 236,70,71;   /* rgb for the matchup washes (blue = row deck wins, red = loses) */
 }
@@ -20,7 +20,7 @@
     --page: #0b0b0b; --surface-1: #191919; --border: rgba(255,255,255,0.10);
     --text-primary: #efefef; --text-secondary: #9c9c9c;
     --grid: #303030; --axis: #474747;
-    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #a57ae6; --series-5: #d6b031;
     --win: 51,140,237; --loss: 235,98,99;
   }
 }
@@ -29,7 +29,7 @@
   --page: #0b0b0b; --surface-1: #191919; --border: rgba(255,255,255,0.10);
   --text-primary: #efefef; --text-secondary: #9c9c9c;
   --grid: #303030; --axis: #474747;
-  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888;
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #a57ae6; --series-5: #d6b031;
   --win: 51,140,237; --loss: 235,98,99;
 }
 * { box-sizing: border-box; }
@@ -203,6 +203,9 @@ const OPP = [  // fixed slot per opponent: colour follows the entity
   { key: "searchai", name: "SearchAI", color: "var(--series-1)" },
   { key: "bot", name: "Rules bot", color: "var(--series-2)" },
   { key: "best", name: "Previous best", color: "var(--series-3)" },
+  { key: "epyc2", name: "epyc-2 (frozen)", color: "var(--series-4)" },     // the anchor net, slot 3 (eval.anchor)
+  { key: "anchor", name: "Anchor (frozen)", color: "var(--series-4)" },
+  { key: "searchai:strong", name: "SearchAI strong", color: "var(--series-5)" },
 ];
 const SVGNS = "http://www.w3.org/2000/svg";
 let DATA = null;
@@ -508,10 +511,14 @@ function renderTiles(d) {
   tile("Elo vs SearchAI", lastSa ? signed(lastSa.elo) : "—", lastSa
     ? `95% range ${signed(lastSa.lo)} to ${signed(lastSa.hi)} · ${lastSa.wins}-${lastSa.losses}-${lastSa.draws} at step ${compact(lastSa.step)}${sa.length > 1 ? ` · previous ${signed(sa[sa.length - 2].elo)}` : ""}`
     : `First eval at about step ${compact(every)} (every ${d.config.evalEveryCheckpoints || 3} checkpoints)`);
+  // the frozen anchor (epyc-3: epyc-2's final net): 50% = no better than where the run started
+  const an = d.evals.filter(e => e.opponent === "epyc2" || e.opponent === "anchor"), lastAn = an[an.length - 1];
+  if (lastAn) tile("Score vs epyc-2 (frozen)", pct(lastAn.score), `${lastAn.wins}-${lastAn.losses}-${lastAn.draws} at step ${compact(lastAn.step)}`
+    + (lastAn.scoreLo != null ? ` · 95% ${pct(lastAn.scoreLo)}–${pct(lastAn.scoreHi)}` : "") + (an.length > 1 ? ` · previous ${pct(an[an.length - 2].score)}` : ""));
   tile("Trainer step", last ? compact(last.step) : "0", last ? `${compact(last.samples_per_s || 0)} samples/s · reuse ${fix(last.reuse, 2)}` : `waiting for ${compact(d.config.minPositions || 10000)} positions`);
   const es = d.evalSchedule || {}, clock = s => new Date((d.now + s) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   if (es.running) {
-    const r = es.running, opp = Object.entries(r.byOpponent).map(([o, n]) => `${o} ${n}/${r.gamesPerOpponent}`).join(" · ");
+    const r = es.running, opp = Object.entries(r.byOpponent).map(([o, n]) => `${o} ${n}/${(r.gamesByOpponent || {})[o] ?? r.gamesPerOpponent}`).join(" · ");
     tile("Eval running", `${r.done}/${r.total} games`, `step ${compact(r.step)} · ` + (r.eta != null ? `about ${dur(r.eta)} left (≈${clock(r.eta)})${r.weighted ? "" : " · rough: no earlier eval to calibrate"}` : "measuring pace…") + ` · ${opp}`);
   } else if (es.nextStep !== undefined) {
     const when = es.startsIn == null ? "—" : es.startsIn < 60 ? "due now" : `in ${dur(es.startsIn)}`;
@@ -539,7 +546,7 @@ function renderElo(d) {
   const rows = evals.slice().reverse().map(e => [compact(e.step), (OPP.find(o => o.key === e.opponent) || { name: e.opponent }).name, `${e.wins}-${e.losses}-${e.draws}`, signed(e.elo), `${signed(e.lo)} to ${signed(e.hi)}`]);
   lineChart(document.getElementById("eloChart"), {
     series, height: 280, markers: true, endLabels: true, clamp: [-800, 800], yFmt: signed, xTitle: "trainer step",
-    refs: [{ y: 0, label: "even", align: "left" }], label: "Elo against the rules bot and SearchAI over trainer steps",
+    refs: [{ y: 0, label: "even", align: "left" }], label: "Elo against the fixed eval opponents over trainer steps",
     events: eventMarks(d), eventsExtend: true,
     empty: "No evals yet. The first one runs after a few checkpoints; this chart fills in from there.",
     table: rows.length ? details("Table view", tableHtml(["Step", "Opponent", "W-L-D", "Elo", "95% range"], rows, [0, 3])) : "",

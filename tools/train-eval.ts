@@ -8,19 +8,24 @@
 // turnBudget, maxNodes; on top of eval.searchAi), an eval-only yardstick (e.g. searchai:4x; pipeline audit 2026-11-30).
 // eval.rngPerGame (default off): each game k gets its own search rng from (run seed, deal key, k) instead of one rng
 // shared by every game of the process, so a game's result does not depend on sharding or concurrency.
+// epyc2 (generic name: anchor) = a frozen network, ckpt/anchor.pt served from slot 3 (eval.anchor; epyc-3 spec §3.5),
+// with the same eval search as the net (no noise): a yardstick that does not move with training. The run's
+// launcher copies the file once; a server without slot 3 is refused rather than answering from another slot.
+// Every name is checked before any game starts (isEvalOpponent; python/riftzero/config.py checks the same list).
 // Games are played in pairs (src/ai/selfplay/decks.ts pairedDeals): both games of a pair
 // use the same decks, seed and first player with the seats swapped, and every opponent gets the same deals. Timeouts
 // are counted (they also score as draws) and results are broken down by matchup (net's deck vs opponent's deck).
 // Writes runs/<name>/eval/step-<step>.json.
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { GameState } from '../src/engine/types.ts';
 import { chooseAction } from '../src/engine/index.ts';
 import { SearchAI, type SearchOptions } from '../src/ai/index.ts';
 import { makeRng, seedToState } from '../src/engine/rng.ts';
 import { loadResolved, maxTurnsAt } from '../src/ai/selfplay/config.ts';
 import { makeEnv, type SearchEnv } from '../src/ai/selfplay/env.ts';
-import { evalSlot, InferenceClient, SLOT_BEST } from '../src/ai/selfplay/client.ts';
+import { anchorSlot, evalSlot, InferenceClient, SLOT_ANCHOR, SLOT_BEST } from '../src/ai/selfplay/client.ts';
 import { HashEvaluator, UniformEvaluator, type Evaluator } from '../src/ai/selfplay/evaluator.ts';
 import { DeckPicker, pairedDeals } from '../src/ai/selfplay/decks.ts';
 import { EngineBotAgent, playGame, SearchAgent, type Agent } from '../src/ai/selfplay/game.ts';
@@ -39,6 +44,30 @@ function progress(runDir: string, step: number, o: Record<string, unknown>) {
 /** eval.rngPerGame: game k's own search stream, from the run seed, the deal key and k only. */
 function gameRngSeed(seed: number, dealKey: number, k: number): number {
   return (seedToState(seed * 31 + dealKey) ^ Math.imul(k + 1, 0x9e3779b1)) >>> 0;
+}
+
+/** The anchor opponent's names: `epyc2` (epyc-3's yardstick, epyc-2's final net) and the generic `anchor`. */
+export const ANCHOR_OPPONENTS: readonly string[] = ['epyc2', 'anchor'];
+
+/** Eval opponents this tool plays: best, searchai, bot, searchai:strong, searchai:<m>x (m > 0), epyc2 / anchor, and the
+ *  side-experiment names raw and net:<sims>. Same list as python/riftzero/config.py check_eval_opponents. */
+export function isEvalOpponent(name: string): boolean {
+  if (['best', 'searchai', 'bot', 'searchai:strong', 'raw', ...ANCHOR_OPPONENTS].includes(name) || /^net:\d+$/.test(name)) return true;
+  const m = /^searchai:(\d+(?:\.\d+)?)x$/.exec(name);
+  return !!m && Number(m[1]) > 0;
+}
+
+/** Throws on an unknown opponent name, before any game is played (a typo would otherwise fail hours into an eval). */
+export function checkEvalOpponents(names: string[]): void {
+  const bad = names.filter(n => !isEvalOpponent(n));
+  if (bad.length) throw new Error(`unknown eval opponent(s) ${bad.join(', ')} (use best, searchai, bot, searchai:strong, searchai:<m>x, epyc2 / anchor, raw, net:<sims>)`);
+}
+
+/** The run's encoder schema (resolved.json `encoder.schema`, absent = 1) must be the one this process encodes
+ *  (RIFTFORGE_SCHEMA, read once at module load by src/ai/encode; the launcher sets it for every child). */
+export function checkSchemaEnv(cfg: { runName?: string; encoder?: { schema?: number } }, env: string | undefined = process.env.RIFTFORGE_SCHEMA): void {
+  const want = Number(cfg.encoder?.schema ?? 1), have = Number(env || 1);
+  if (want !== have) throw new Error(`run ${cfg.runName ?? ''} uses encoder schema ${want} but this process encodes schema ${have}: run it with RIFTFORGE_SCHEMA=${want} (the launcher sets it)`);
 }
 
 function arg(n: string, d?: string) { const i = process.argv.indexOf(`--${n}`); return i >= 0 ? process.argv[i + 1] : d; }
@@ -60,6 +89,8 @@ async function main() {
   if (arg('env')) cfg.env = { ...cfg.env, ...JSON.parse(arg('env')!) };
   const step = Number(arg('step', '0'));
   const opponents = (arg('opponents') ?? cfg.eval.opponents.join(',')).split(',').filter(Boolean);
+  checkEvalOpponents(opponents);
+  checkSchemaEnv(cfg as { runName?: string; encoder?: { schema?: number } });
   // games per opponent: --games (all opponents) > eval.gamesByOpponent[opp] > eval.gamesPerOpponent. Bot games are cheap,
   // so the bot can get more of them for a tighter score (epyc-1: 120 bot, 40 for the others)
   const byOpp = (cfg.eval as { gamesByOpponent?: Record<string, number> }).gamesByOpponent ?? {};
@@ -83,6 +114,8 @@ async function main() {
   // --slot best: play the best-slot weights instead of the pinned eval.pt (a side experiment that must not depend on
   // the launcher re-pinning eval.pt mid-run)
   const mineSlot = arg('slot') === 'best' ? SLOT_BEST : evalSlot(ev);
+  // the frozen anchor net (slot 3); checked once, so an old server fails the eval at once instead of every game
+  const anchor = opponents.some(o => ANCHOR_OPPONENTS.includes(o)) ? anchorSlot(ev) : SLOT_ANCHOR;
   // --mine-sims N: the net's simulations per decision (default evalSearch.fullSims)
   // --mine-considered M: the net's Gumbel root candidates (default evalSearch.maxConsidered); only the net changes
   const mineSearch = {
@@ -113,6 +146,8 @@ async function main() {
         const mine = new SearchAgent('latest', env, ev, mineSearch, caps, { record: false, noise: false, slot: mineSlot, rng });
         let theirs: Agent<any>;
         if (opp === 'best') theirs = new SearchAgent('best', env, ev, cfg.evalSearch, caps, { record: false, noise: false, slot: SLOT_BEST, rng });
+        // the anchor: the same eval search (evalSearch, both sides at its fullSims), weights from slot 3
+        else if (ANCHOR_OPPONENTS.includes(opp)) theirs = new SearchAgent(opp, env, ev, cfg.evalSearch, caps, { record: false, noise: false, slot: anchor, rng });
         // net:N = the same weights with N simulations per decision; raw = net:0 (the policy's top move, no search)
         else if (opp === 'raw' || /^net:\d+$/.test(opp)) {
           const sims = opp === 'raw' ? 0 : Number(opp.slice(4));
@@ -202,4 +237,6 @@ async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, 
   process.exit(0);
 }
 
-main().catch(e => { console.error(`[eval] fatal: ${(e as Error).stack ?? e}`); process.exit(2); });
+// run only as a script (sharded children too), not when a test imports the helpers above
+const isMain = (() => { try { return !!process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (isMain) main().catch(e => { console.error(`[eval] fatal: ${(e as Error).stack ?? e}`); process.exit(2); });

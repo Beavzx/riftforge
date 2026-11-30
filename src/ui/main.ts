@@ -3,10 +3,10 @@ import type { DeckList, PlayerId, PlayerView } from '../engine/types';
 import { chooseBotAction } from './mock';
 import { h, clear, store, uid, append } from './dom';
 import { type CardDb, loadCardDb } from './cards';
-import { type SavedDeck, loadDecks, starterDecks, deckSummary, tournamentDecks, netDecks, pickBotDeck, RANDOM_TOURNAMENT } from './decks';
+import { type SavedDeck, loadDecks, starterDecks, deckSummary, netDecks, pickBotDeck, RANDOM_TOURNAMENT } from './decks';
 import { DeckBuilder } from './deckbuilder';
 import { Board } from './board';
-import { LocalSession, parseBotLevel, type GameSession, type BotLevel } from '../net/session';
+import { LocalSession, type GameSession, type BotLevel } from '../net/session';
 import { Lobby, normCode, randomCode, type LobbyState, HostSession, loadHostSave, clearHostSave } from '../net/online';
 import { getRoom } from '../net/room';
 import { Directory, type OpenGame } from '../net/directory';
@@ -63,21 +63,15 @@ export class App {
   botvbotDecks: string[] = (() => { const v = store.get<string[]>('riftforge.botDeck.botvbot', []); return [0, 1].map(i => (Array.isArray(v) && typeof v[i] === 'string' && v[i]) || RANDOM_TOURNAMENT); })();
   /** tests: random source for "Random tournament deck" */
   rnd: () => number = Math.random;
-  /** BOT-UPGRADE: bot difficulty (Easy = rules bot, Normal = search AI; default Normal), remembered like other prefs */
-  botLevel: BotLevel = parseBotLevel(store.get<string>('riftforge.botLevel', 'search'));
-  botvbotLevels: BotLevel[] = (() => { const v = store.get<string[]>('riftforge.botvbotLevels', ['search', 'search']); return [0, 1].map(i => parseBotLevel(Array.isArray(v) ? v[i] : undefined)); })();
+  /** user 2026-11-30: "remove the searchai and rules bot out of the client so people can only play against hard ai on the
+   *  trained decks" — the only bot is Hard (the trained net), always on a trained-net deck. (The rules bot still answers a
+   *  decision the net can't — model failure / timeout — so a game never stalls; it can't be chosen.) */
+  botLevel: BotLevel = 'neural';
+  botvbotLevels: BotLevel[] = ['neural', 'neural'];
   /** NEURAL-BOT: the Hard bot's search per sub-choice (simulations; 0 = the network's policy alone), remembered */
   neuralSims: number = (() => { const v = Number(store.get<number>('riftforge.neuralSims', NEURAL_SIMS_DEFAULT)); return NEURAL_SIMS.some(([n]) => n === v) ? v : NEURAL_SIMS_DEFAULT; })();
   /** tests: worker script of the search AI (null = main thread) */
   aiWorkerUrl: string | null = 'ai-worker.js';
-  levelSelect(id: string, label: string, value: BotLevel, on: (v: BotLevel) => void): HTMLSelectElement {
-    const sel = h('select', { id, 'data-testid': id, 'aria-label': label, style: { width: '100%' } },
-      h('option', { value: 'rules', selected: value === 'rules' }, 'Easy — rules bot'),
-      h('option', { value: 'search', selected: value === 'search' }, 'Normal — search AI'),
-      h('option', { value: 'neural', selected: value === 'neural' }, 'Hard — trained net')) as HTMLSelectElement;
-    sel.addEventListener('change', () => on(parseBotLevel(sel.value)));
-    return sel;
-  }
   /** NEURAL-BOT: the Hard bot's thinking budget (shown while a Hard level is picked) */
   neuralSimsSelect(id: string, visible: () => boolean): { el: HTMLElement; refresh: () => void } {
     const sel = h('select', { id, 'data-testid': id, 'aria-label': 'Trained net search', style: { width: '100%' } },
@@ -126,7 +120,9 @@ export class App {
     this.root.append(h('div', { class: 'screen' }, h('div', { class: 'hero' }, h('h1', null, 'Riftforge'), h('p', null, 'Loading cards…'))));
     [this.db] = await Promise.all([loadCardDb(), loadImageManifest()]);
     this.starters = [];   // user 2026-11-28: starter decks removed (tournament decks + your own)
-    this.tournaments = tournamentDecks();
+    // user 2026-11-30: "remove the bologna decks" — the 20 Demacia League Bologna lists are no longer offered anywhere in
+    // the client (decks: the 4 trained-net decks, your own and sealed ones). tournamentDecks() stays for tools/tests.
+    this.tournaments = [];
     this.netDecks = netDecks();
     getRoom().then(r => {
       this.roomAvailable = !!r; this.roomChecked = true; if (this.screen === 'home') this.render();
@@ -186,7 +182,7 @@ export class App {
     const scr = h('main', { class: 'screen' });
     this.root.append(scr);
     if (this.screen === 'home') this.home(scr);
-    else if (this.screen === 'decks') new DeckBuilder(scr, this.db, [...this.starters, ...this.tournaments], () => { /* decks changed */ }, d => this.planOf(d), d => this.openSealed(d as SealedDeck));
+    else if (this.screen === 'decks') new DeckBuilder(scr, this.db, [...this.starters, ...this.tournaments, ...this.netDecks], () => { /* decks changed */ }, () => null, d => this.openSealed(d as SealedDeck));
     else if (this.screen === 'lobby') this.lobbyScreen(scr);
     else if (this.screen === 'history') historyScreen(scr);
     else if (this.screen === 'sealed') sealedScreen(scr, this.db, this.sealedOpts ?? {});
@@ -212,7 +208,7 @@ export class App {
   /** Deck <option>s grouped: starters, tournament decks (AI-trained), the player's own decks; decks whose legend has an
    *  AI game plan are marked "AI plan" (data-plan). BOT-DECKS */
   deckOptions(decks: SavedDeck[]): HTMLElement[] {
-    const opt = (d: SavedDeck) => { const plan = this.planOf(d); return h('option', { value: d.id, dataset: plan ? { plan } : {} }, d.name + (plan ? '  · AI plan' : '')); };
+    const opt = (d: SavedDeck) => h('option', { value: d.id }, d.name);   // (no "AI plan" marks: the search AI is gone, 2026-11-30)
     const groups: [string, SavedDeck[]][] = [['Starter decks', decks.filter(d => d.starter && !d.tournament && !d.netPool)],
       ['Tournament decks (AI-trained)', decks.filter(d => d.tournament)], ['Trained-net decks', decks.filter(d => d.netPool)], ['My decks', decks.filter(d => !d.starter && !d.tournament)]];
     return groups.filter(([, ds]) => ds.length).map(([label, ds]) => h('optgroup', { label, 'data-group': label }, ds.map(opt)));
@@ -225,30 +221,26 @@ export class App {
     sel.addEventListener('change', () => store.set('riftforge.deck.' + id, sel.value));
     return sel;
   }
-  /** BOT-DECKS: a bot's-deck picker — "Random tournament deck" (default; one with an AI plan, chosen per game) or any
-   *  legal deck — with a note when the chosen deck's legend has no AI game plan (Normal only: Easy never uses plans). */
-  botDeckPicker(id: string, label: string, value: string, level: () => BotLevel, on: (v: string) => void): { el: HTMLElement; refresh: () => void } {
-    const decks = this.legalDecks();
+  /** The bot's deck: "Random trained-net deck" (default, one of the decks the net learned with, chosen per game) or one of
+   *  those decks (user 2026-11-30: the bot only plays the trained-net decks). */
+  botDeckPicker(id: string, label: string, value: string, on: (v: string) => void): { el: HTMLElement; refresh: () => void } {
+    const decks = this.botDecks();
     const sel = h('select', { id, 'data-testid': id, 'aria-label': label, style: { width: '100%' } },
-      h('option', { value: RANDOM_TOURNAMENT }, 'Random tournament deck  · AI plan'), this.deckOptions(decks)) as HTMLSelectElement;
+      h('option', { value: RANDOM_TOURNAMENT }, 'Random trained-net deck'), this.deckOptions(decks)) as HTMLSelectElement;
     sel.value = value === RANDOM_TOURNAMENT || decks.some(d => d.id === value) ? value : RANDOM_TOURNAMENT;
     const note = h('div', { class: 'faint', 'data-testid': id + '-note', style: { fontSize: '12px' } });
-    const refresh = () => {
-      const d = sel.value === RANDOM_TOURNAMENT ? undefined : this.deckById(sel.value);
-      const noPlan = !!d && level() === 'search' && !this.planOf(d);
-      const offPool = !!d && level() === 'neural' && !d.netPool;
-      note.textContent = noPlan ? 'No AI game plan for this legend — the bot will play it with general search only'
-        : offPool ? 'The trained net has only played its 4 training decks — expect weaker play with this one'
-        : sel.value === RANDOM_TOURNAMENT ? (level() === 'neural' ? 'One of the 4 decks the trained net learned with, picked each game' : 'A tournament deck the AI was trained with, picked each game') : '';
-      note.classList.toggle('warn', noPlan || offPool); note.dataset.noplan = noPlan ? '1' : '';
-      note.style.display = note.textContent ? '' : 'none';
-    };
+    const refresh = () => { note.textContent = sel.value === RANDOM_TOURNAMENT ? `One of the ${decks.length} decks the trained net learned with, picked each game` : ''; note.style.display = note.textContent ? '' : 'none'; };
     sel.addEventListener('change', () => { on(sel.value); refresh(); });
     refresh();
     return { el: h('div', { class: 'col', style: { gap: '2px' } }, sel, note), refresh };
   }
-  /** a bot's-deck choice resolved to a legal deck (RANDOM_TOURNAMENT: a fresh pick each call) */
-  resolveBotDeck(choice: string, level: BotLevel = 'search'): SavedDeck | undefined { return pickBotDeck(choice, this.legalDecks(), d => !!this.planOf(d), this.rnd, level === 'neural'); }
+  /** the decks the bot may play: the trained-net decks (legal ones) */
+  botDecks(): SavedDeck[] { const legal = new Set(this.legalDecks().map(d => d.id)); return this.netDecks.filter(d => legal.has(d.id)); }
+  /** a bot's-deck choice resolved to a trained-net deck (RANDOM_TOURNAMENT, or a stored choice that isn't one: a fresh pick) */
+  resolveBotDeck(choice: string): SavedDeck | undefined {
+    const decks = this.botDecks();
+    return decks.find(d => d.id === choice) ?? pickBotDeck(RANDOM_TOURNAMENT, decks, () => true, this.rnd, true);
+  }
   deckById(id: string) { return this.allDecks().find(d => d.id === id); }
 
   optionsRow(editable: boolean, o: MatchOptions, set: (p: Partial<MatchOptions>) => void): HTMLElement {
@@ -271,11 +263,11 @@ export class App {
     nameIn.addEventListener('change', () => { this.name = nameIn.value.trim().slice(0, 24) || this.name; store.set('riftforge.name', this.name); this.dir?.setName(this.name); });
     const myDeck = this.deckSelect('deck-me', 'Your deck');
     const p2Deck = this.deckSelect('deck-p2', 'Player 2 deck', decks[1]?.id);
-    const botDeck = this.botDeckPicker('bot-deck', "Bot's deck", this.botDeck, () => this.botLevel, v => { this.botDeck = v; store.set('riftforge.botDeck', v); });
-    const bvbDecks = [0, 1].map(i => this.botDeckPicker(`botvbot-deck-${i}`, `Bot ${i ? 'Cinder' : 'Ember'} deck`, this.botvbotDecks[i], () => this.botvbotLevels[i],
+    const botDeck = this.botDeckPicker('bot-deck', "Bot's deck", this.botDeck, v => { this.botDeck = v; store.set('riftforge.botDeck', v); });
+    const bvbDecks = [0, 1].map(i => this.botDeckPicker(`botvbot-deck-${i}`, `Bot ${i ? 'Cinder' : 'Ember'} deck`, this.botvbotDecks[i],
       v => { this.botvbotDecks[i] = v; store.set('riftforge.botDeck.botvbot', this.botvbotDecks); }));
-    const botSims = this.neuralSimsSelect('bot-sims', () => this.botLevel === 'neural');
-    const bvbSims = this.neuralSimsSelect('botvbot-sims', () => this.botvbotLevels.includes('neural'));
+    const botSims = this.neuralSimsSelect('bot-sims', () => true);
+    const bvbSims = this.neuralSimsSelect('botvbot-sims', () => true);
     const codeIn = h('input', { type: 'text', class: 'code-input', placeholder: 'CODE', maxlength: 8, 'aria-label': 'Room code', 'data-testid': 'join-code' }) as HTMLInputElement;
     const rejoin = store.get<{ code: string; at: number } | null>('riftforge.lastRoom', null);
     append(scr, [
@@ -287,10 +279,8 @@ export class App {
         h('button', { class: 'btn small', onClick: () => this.go('decks') }, 'Edit decks'),
         h('div', { style: { flexBasis: '100%', display: 'flex', justifyContent: 'center', gap: '14px', flexWrap: 'wrap' } }, this.optionsRow(true, this.opts, p => this.setOpts(p)), this.payPrefRow())),
       h('div', { class: 'grid-modes' },
-        h('div', { class: 'panel mode-card' }, h('h3', null, 'Versus bot'), h('p', null, 'Practice against the built-in bot.'),
+        h('div', { class: 'panel mode-card' }, h('h3', null, 'Versus bot'), h('p', null, 'Practice against the trained net (Hard), playing one of the decks it learned with.'),
           h('label', { for: 'bot-deck' }, 'Bot’s deck'), botDeck.el,
-          h('label', { for: 'bot-level' }, 'Difficulty'),
-          this.levelSelect('bot-level', 'Bot difficulty', this.botLevel, v => { this.botLevel = v; store.set('riftforge.botLevel', v); botDeck.refresh(); botSims.refresh(); }),
           botSims.el,
           h('button', { class: 'btn primary', 'data-testid': 'play-bot', disabled: !decks.length, onClick: () => this.startLocal('bot') }, 'Play vs bot')),
         h('div', { class: 'panel mode-card' }, h('h3', null, 'Online'), h('p', null, this.roomAvailable ? 'Host a game, or join one from the list.' : (this.roomChecked ? 'Online play isn’t available in this view. Open the page signed in to Claude, from a link the owner shared with you directly (not the public link), then reload.' : 'Connecting to online play…')),
@@ -310,8 +300,7 @@ export class App {
           h('label', { for: 'deck-p2' }, 'Player 2 deck (Player 1 uses your deck)'), p2Deck,
           h('button', { class: 'btn', 'data-testid': 'play-hotseat', disabled: !decks.length, onClick: () => this.startLocal('hotseat') }, 'Start hotseat'),
           [0, 1].map(i => h('div', { class: 'col', style: { gap: '4px' } },
-            h('label', { class: 'row', style: { gap: '8px', flexWrap: 'nowrap' } }, h('span', { style: { minWidth: '4.2em' } }, i ? 'Cinder' : 'Ember'),
-              this.levelSelect(`botvbot-level-${i}`, `Bot ${i ? 'Cinder' : 'Ember'} difficulty`, this.botvbotLevels[i], v => { this.botvbotLevels[i] = v; store.set('riftforge.botvbotLevels', this.botvbotLevels); bvbDecks[i].refresh(); bvbSims.refresh(); })),
+            h('label', { class: 'row', style: { gap: '8px', flexWrap: 'nowrap' }, for: `botvbot-deck-${i}` }, h('span', { style: { minWidth: '4.2em' } }, i ? 'Cinder' : 'Ember'), 'Hard — trained net'),
             bvbDecks[i].el)),
           bvbSims.el,
           h('button', { class: 'btn small', 'data-testid': 'play-botvbot', disabled: !decks.length, onClick: () => this.startLocal('botvbot') }, 'Watch bot vs bot'))),
@@ -329,8 +318,8 @@ export class App {
     const choice: (string | null)[] = fromHash ? [null, null] : mode === 'bot' ? [null, this.botDeck] : mode === 'botvbot' ? this.botvbotDecks.slice() : [null, null];
     const fixed: (SavedDeck | undefined)[] = fromHash ? [decks[0], decks[1] ?? decks[0]]
       : [mode === 'botvbot' ? undefined : me, mode === 'hotseat' ? this.deckById(picked('deck-p2') ?? '') ?? decks[1] ?? decks[0] : undefined];
-    const levels: BotLevel[] = mode === 'bot' ? ['rules', this.botLevel] : mode === 'botvbot' ? this.botvbotLevels.slice() : ['rules', 'rules'];
-    const resolve = () => [0, 1].map(i => choice[i] != null ? this.resolveBotDeck(choice[i]!, levels[i]) : fixed[i]);
+    const levels: BotLevel[] = mode === 'bot' ? ['rules', 'neural'] : mode === 'botvbot' ? ['neural', 'neural'] : ['rules', 'rules'];
+    const resolve = () => [0, 1].map(i => choice[i] != null ? this.resolveBotDeck(choice[i]!) : fixed[i]);
     const [a, b] = resolve();
     if (!a || !b) { toast('No legal decks available.', 'bad'); return; }
     const names: [string, string] = mode === 'bot' ? [this.name, 'Forge Bot'] : mode === 'botvbot' ? ['Bot Ember', 'Bot Cinder'] : [this.name + ' (P1)', this.name + ' (P2)'];

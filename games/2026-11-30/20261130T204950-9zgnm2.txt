@@ -1,0 +1,331 @@
+Player: Player 854
+Player deck: Kai'sa
+Bot deck: Trained-net deck — Vex, Gloomist (Jonathon's list)
+Sims: 32
+Net step: 9751
+Status: finished
+Result: player won
+Turns: 15
+Date: 2026-11-30 (2026-11-30T21:02:42.258Z)
+
+[T0] Game created
+[T0] Battlefield: Void Gate
+[T0] Battlefield: Bandle Tree
+[T0] Roll for first choice: Player 854 rolls 17, Forge Bot rolls 20 — Forge Bot chooses who goes first
+[T0] Forge Bot goes first
+[T0] Forge Bot draws 4
+[T0] Player 854 draws 4
+[T0] Forge Bot draws 2
+[T0] Forge Bot mulligans 2
+[T0] Player 854 draws 2
+[T0] Player 854 mulligans 2
+[T0] The game begins
+[T1] --- Turn 1: Forge Bot ---
+[T1] Forge Bot channels 2 runes
+[T1] Forge Bot draws 1
+[T2] --- Turn 2: Player 854 ---
+[T2] Player 854 channels 3 runes
+[T2] Player 854 draws 1
+[T2] Trained net (step 9751): 80% to win · 32 sims
+[T2] Player 854 pays 2
+[T2]   ↳ 2 Energy: exhausted 2 runes (2 Fury) · now 1/3 runes ready
+[T2] Player 854 plays Watchful Sentry to base
+[T3] --- Turn 3: Forge Bot ---
+[T3] Forge Bot channels 2 runes
+[T3] Forge Bot draws 1
+[T3] Forge Bot pays 3
+[T3]   ↳ 3 Energy: exhausted 3 runes (2 Chaos, 1 Calm) · now 1/4 runes ready
+[T3] Forge Bot plays Pyke to base
+[T3] Trained net (step 9751): 66% to win · 32 sims
+[T4] --- Turn 4: Player 854 ---
+[T4] Player 854 channels 2 runes
+[T4] Player 854 draws 1
+[T4] Trained net (step 9751): 81% to win · 32 sims
+[T4] Watchful Sentry moves to Void Gate
+[T4] Showdown at Void Gate
+[T4] Player 854 takes control of Void Gate
+[T4] Player 854 conquers Void Gate
+[T4] Player 854 gains 1 point (conquer) -> 1
+[T4] Player 854 pays 4
+[T4]   ↳ 4 Energy: exhausted 4 runes (2 Mind, 2 Fury) · now 1/5 runes ready
+[T4] Player 854 plays Kai'Sa to base
+[T5] --- Turn 5: Forge Bot ---
+[T5] Forge Bot channels 2 runes
+[T5] Forge Bot draws 1
+[T5] Forge Bot pays 4
+[T5]   ↳ 4 Energy: exhausted 4 runes (3 Chaos, 1 Calm) · now 2/6 runes ready
+[T5] Forge Bot plays Vex to base
+[T5] Trained net (step 9751): 62% to win · 32 sims
+[T5] Pyke moves to Bandle Tree
+[T5] Showdown at Bandle Tree
+[T5] Trained net (step 9751): 68% to win · 32 sims
+[T5] Forge Bot takes control of Bandle Tree
+[T5] Forge Bot conquers Bandle Tree
+[T5] Forge Bot gains 1 point (conquer) -> 1
+[T5] Calm Rune: Forge Bot adds [Calm] (floating)
+[T5] Forge Bot pays A
+[T5]   ↳ 1 Power (1 any): recycled 1 rune (1 Calm) · now 2/5 runes ready
+[T5] Forge Bot hides a card at Bandle Tree
+[T5] Trained net (step 9751): 68% to win · 32 sims
+[T5] Forge Bot pays 2
+[T5]   ↳ 2 Energy: exhausted 2 runes (1 Chaos, 1 Calm) · now 0/5 runes ready
+[T5] Forge Bot plays Teemo to Bandle Tree
+[T5] Trigger: Teemo: When you play me, give me +3 [S] this turn.
+[T5] Trained net (step 9751): 70% to win · 32 sims
+[T5] Resolving Teemo: When you play me, give me +3 [S] this turn.
+[T6] --- Turn 6: Player 854 ---
+[T6] Player 854 holds Void Gate
+[T6] Player 854 gains 1 point (hold) -> 2
+[T6] Player 854 channels 2 runes
+[T6] Player 854 draws 1
+[T6] Trained net (step 9751): 73% to win · 32 sims
+[T6] Mind Rune: Player 854 adds [Mind] (floating)
+[T6] Player 854 pays 7 M
+[T6]   ↳ 7 Energy + 1 Power (1 Mind): exhausted 6 runes (4 Fury, 2 Mind); recycled 1 rune (1 Mind) · now 0/6 runes ready
+[T6] Player 854 plays Thousand-Tailed Watcher to base
+[T6] Trigger: Thousand-Tailed Watcher: When you play me, give enemy units -3 [S] this turn, to a minimum of 1 [S].
+[T6] Forge Bot plays Edge of Night from hiding to Bandle Tree
+[T6] Trigger: Edge of Night: When you play this from face down, attach it to a unit you control here.
+[T6] Trained net (step 9751): 46% to win · 32 sims
+[T6] Resolving Edge of Night: When you play this from face down, attach it to a unit you control here.
+[T6] Edge of Night is attached to Pyke
+[T6] Resolving Thousand-Tailed Watcher: When you play me, give enemy units -3 [S] this turn, to a minimum of 1 [S].
+[T7] --- Turn 7: Forge Bot ---
+[T7] Forge Bot holds Bandle Tree
+[T7] Forge Bot gains 1 point (hold) -> 2
+[T7] Trigger: Gloomist: Draw 1
+[T7] Trained net (step 9751): 70% to win · 32 sims, some steps policy only
+[T7] Resolving Gloomist: Draw 1
+[T7] Forge Bot draws 1
+[T7] Forge Bot channels 2 runes
+[T7] Forge Bot draws 1
+[T7] Forge Bot pays 7
+[T7]   ↳ 7 Energy: exhausted 7 runes (6 Chaos, 1 Calm) · now 0/7 runes ready
+[T7] Forge Bot plays Astral Heron to Bandle Tree
+[T7] Trigger: Astral Heron: When you play your first card each turn, if I'm at a battlefield, the next card you play this turn costs [2][A][A] less.
+[T7] Trained net (step 9751): 80% to win · 32 sims
+[T7] Resolving Astral Heron: When you play your first card each turn, if I'm at a battlefield, the next card you play this turn costs [2][A][A] less.
+[T8] --- Turn 8: Player 854 ---
+[T8] Player 854 holds Void Gate
+[T8] Player 854 gains 1 point (hold) -> 3
+[T8] Player 854 channels 2 runes
+[T8] Player 854 draws 1
+[T8] Trained net (step 9751): 83% to win · 32 sims
+[T8] Daughter of the Void: Player 854 adds [A] (spells only, floating)
+[T8] Player 854 pays 2 M
+[T8]   ↳ 2 Energy + 1 Power (1 Mind): exhausted 2 runes (2 Fury); used Daughter of the Void · now 6/8 runes ready
+[T8] Player 854 plays Smoke Screen
+[T8] Resolving Smoke Screen
+[T8] Mind Rune: Player 854 adds [Mind] (floating)
+[T8] Mind Rune: Player 854 adds [Mind] (floating)
+[T8] Player 854 pays 2 M M
+[T8]   ↳ 2 Energy + 2 Power (2 Mind): recycled 2 runes (2 Mind) · now 4/6 runes ready
+[T8] Player 854 plays Bellows Breath
+[T8] Resolving Bellows Breath
+[T8] Bellows Breath deals 1 to Astral Heron, 1 to Pyke, 1 to Teemo
+[T8] Bellows Breath deals 1 to Astral Heron, 1 to Pyke, 1 to Teemo
+[T8] Pyke, Teemo died
+[T8] Thousand-Tailed Watcher moves to Bandle Tree
+[T8] Showdown at Bandle Tree
+[T8] Combat at Bandle Tree: Player 854 attacks, Forge Bot defends
+[T8] Effect deals 7 to Astral Heron
+[T8] Effect deals 7 to Thousand-Tailed Watcher
+[T8] Thousand-Tailed Watcher, Astral Heron died
+[T8] Kai'Sa moves to Bandle Tree
+[T8] Showdown at Bandle Tree
+[T8] Player 854 takes control of Bandle Tree
+[T8] Player 854 conquers Bandle Tree
+[T8] Player 854 gains 1 point (conquer) -> 4
+[T8] Trigger: Kai'Sa: When I conquer, draw 1.
+[T8] Resolving Kai'Sa: When I conquer, draw 1.
+[T8] Player 854 draws 1
+[T8] Player 854 pays 3
+[T8]   ↳ 3 Energy: exhausted 3 runes (3 Fury) · now 1/6 runes ready
+[T8] Player 854 plays Bilgewater Tracker to Bandle Tree
+[T8] Bilgewater Tracker: When you play me, deal 1 to each of up to 2 units.: Deflect cost declined, removed
+[T9] --- Turn 9: Forge Bot ---
+[T9] Forge Bot channels 2 runes
+[T9] Forge Bot draws 1
+[T9] Forge Bot pays 4
+[T9]   ↳ 4 Energy: exhausted 4 runes (4 Chaos) · now 5/9 runes ready
+[T9] Forge Bot plays Vex to base
+[T9] Trained net (step 9751): 66% to win · 32 sims
+[T9] Chaos Rune: Forge Bot adds [Chaos] (floating)
+[T9] Forge Bot pays C
+[T9]   ↳ 1 Power (1 Chaos): recycled 1 rune (1 Chaos) · now 5/8 runes ready
+[T9] Forge Bot uses Edge of Night: Equip
+[T9] Trained net (step 9751): 76% to win · 32 sims
+[T9] Resolving Edge of Night: Equip
+[T9] Edge of Night is attached to Vex
+[T9] Forge Bot pays 2
+[T9]   ↳ 2 Energy: exhausted 2 runes (1 Calm, 1 Chaos) · now 3/8 runes ready
+[T9] Forge Bot plays Bedeviling Stranger to base
+[T9] Trigger: Bedeviling Stranger: When you play me, choose a battlefield. If there are 4+ units there, you may return an enemy unit there to its owner's hand.
+[T9] Trained net (step 9751): 66% to win · 32 sims
+[T9] Resolving Bedeviling Stranger: When you play me, choose a battlefield. If there are 4+ units there, you may return an enemy unit there to its owner's hand.
+[T9] Vex moves to Void Gate
+[T9] Showdown at Void Gate
+[T9] Combat at Void Gate: Forge Bot attacks, Player 854 defends
+[T9] Trained net (step 9751): 59% to win · 32 sims
+[T9] Effect deals 6 to Watchful Sentry
+[T9] Effect deals 1 to Vex
+[T9] Watchful Sentry died
+[T9] Trigger: Watchful Sentry: Deathknell — Draw 1.
+[T9] Resolving Watchful Sentry: Deathknell — Draw 1.
+[T9] Player 854 draws 1
+[T9] Forge Bot takes control of Void Gate
+[T9] Forge Bot conquers Void Gate
+[T9] Forge Bot gains 1 point (conquer) -> 3
+[T9] Chaos Rune: Forge Bot adds [Chaos] (floating)
+[T9] Forge Bot pays A
+[T9]   ↳ 1 Power (1 any): recycled 1 rune (1 Chaos) · now 3/7 runes ready
+[T9] Forge Bot hides a card at Void Gate
+[T9] Trained net (step 9751): 68% to win · 32 sims
+[T10] --- Turn 10: Player 854 ---
+[T10] Player 854 holds Bandle Tree
+[T10] Player 854 gains 1 point (hold) -> 5
+[T10] Player 854 channels 2 runes
+[T10] Player 854 draws 1
+[T10] Trained net (step 9751): 88% to win · 32 sims
+[T10] Fury Rune: Player 854 adds [Fury] (floating)
+[T10] Player 854 pays 6 F
+[T10]   ↳ 6 Energy + 1 Power (1 Fury): exhausted 5 runes (4 Fury, 1 Mind); recycled 1 rune (1 Fury) · now 2/7 runes ready
+[T10] Player 854 plays Ferrous Forerunner to base
+[T10] Trigger: Vex: Stun it. They can't move it this turn.
+[T10] Trained net (step 9751): 56% to win · 32 sims
+[T10] Resolving Vex: Stun it. They can't move it this turn.
+[T10] Ferrous Forerunner is stunned
+[T11] --- Turn 11: Forge Bot ---
+[T11] Forge Bot holds Void Gate
+[T11] Forge Bot gains 1 point (hold) -> 4
+[T11] Trigger: Gloomist: Draw 1
+[T11] Trained net (step 9751): 87% to win · 32 sims, some steps policy only
+[T11] Trained net (step 9751): 56% to win · 32 sims
+[T11] Resolving Gloomist: Draw 1
+[T11] Forge Bot draws 1
+[T11] Forge Bot channels 2 runes
+[T11] Forge Bot draws 1
+[T11] Forge Bot pays 2
+[T11]   ↳ 2 Energy: exhausted 2 runes (1 Chaos, 1 Calm) · now 7/9 runes ready
+[T11] Forge Bot plays Evelynn to Void Gate
+[T11] Trained net (step 9751): 60% to win · 32 sims
+[T11] Bedeviling Stranger moves to Void Gate
+[T11] Trained net (step 9751): 60% to win · 32 sims
+[T11] Vex moves to base
+[T11] Trained net (step 9751): 49% to win · 32 sims
+[T11] Vex moves to Bandle Tree
+[T11] Showdown at Bandle Tree
+[T11] Combat at Bandle Tree: Forge Bot attacks, Player 854 defends
+[T11] Trained net (step 9751): 38% to win · 32 sims
+[T11] Trained net (step 9751): 39% to win · 32 sims
+[T11] Daughter of the Void: Player 854 adds [A] (spells only, floating)
+[T11] Player 854 pays 1 A
+[T11]   ↳ 1 Energy + 1 Power (1 any): exhausted 1 rune (1 Fury); used Daughter of the Void · now 1/7 runes ready
+[T11] Player 854 plays Stupefy
+[T11] Resolving Stupefy
+[T11] Player 854 draws 1
+[T11] Trained net (step 9751): 36% to win · 32 sims
+[T11] Trained net (step 9751): 36% to win · 32 sims
+[T11] Effect deals 3 to Bilgewater Tracker
+[T11] Effect deals 7 to Vex
+[T11] Bilgewater Tracker, Vex died
+[T11] Trained net (step 9751): 49% to win · 32 sims, some steps policy only
+[T12] --- Turn 12: Player 854 ---
+[T12] Player 854 holds Bandle Tree
+[T12] Player 854 gains 1 point (hold) -> 6
+[T12] Player 854 channels 2 runes
+[T12] Player 854 draws 1
+[T12] Trained net (step 9751): 29% to win · 32 sims
+[T12] Mind Rune: Player 854 adds [Mind] (floating)
+[T12] Player 854 pays 7 M
+[T12]   ↳ 7 Energy + 1 Power (1 Mind): exhausted 6 runes (5 Fury, 1 Mind); recycled 1 rune (1 Mind) · now 2/8 runes ready
+[T12] Player 854 plays Thousand-Tailed Watcher to Bandle Tree
+[T12] Trigger: Thousand-Tailed Watcher: When you play me, give enemy units -3 [S] this turn, to a minimum of 1 [S].
+[T12] Forge Bot plays Tideturner from hiding to Void Gate
+[T12] Trigger: Tideturner: Swap locations with a unit you control
+[T12] Trained net (step 9751): 26% to win · 32 sims
+[T12] Resolving Tideturner: Swap locations with a unit you control
+[T12] Tideturner moves to base
+[T12] Vex moves to Void Gate
+[T12] Resolving Thousand-Tailed Watcher: When you play me, give enemy units -3 [S] this turn, to a minimum of 1 [S].
+[T12] Player 854 pays 2
+[T12]   ↳ 2 Energy: exhausted 2 runes (1 Fury, 1 Mind) · now 0/8 runes ready
+[T12] Player 854 plays Watchful Sentry to base
+[T12] Trigger: Vex: Stun it. They can't move it this turn.
+[T12] Resolving Vex: Stun it. They can't move it this turn.
+[T12] Watchful Sentry is stunned
+[T12] Ferrous Forerunner moves to Void Gate
+[T12] Showdown at Void Gate
+[T12] Combat at Void Gate: Player 854 attacks, Forge Bot defends
+[T12] Chaos Rune: Forge Bot adds [Chaos] (floating)
+[T12] Chaos Rune: Forge Bot adds [Chaos] (floating)
+[T12] Forge Bot pays 2 C C
+[T12]   ↳ 2 Energy + 2 Power (2 Chaos): exhausted 1 rune (1 Chaos); recycled 2 runes (2 Chaos) · now 5/7 runes ready
+[T12] Forge Bot plays Rebuke
+[T12] Trained net (step 9751): 8% to win · 32 sims
+[T12] Resolving Rebuke
+[T12] Returned Ferrous Forerunner to hand
+[T13] --- Turn 13: Forge Bot ---
+[T13] Forge Bot holds Void Gate
+[T13] Forge Bot gains 1 point (hold) -> 5
+[T13] Trigger: Gloomist: Draw 1
+[T13] Trained net (step 9751): 12% to win · 32 sims, some steps policy only
+[T13] Resolving Gloomist: Draw 1
+[T13] Forge Bot draws 1
+[T13] Forge Bot channels 2 runes
+[T13] Forge Bot draws 1
+[T13] Tideturner moves to Bandle Tree
+[T13] Showdown at Bandle Tree
+[T13] Combat at Bandle Tree: Forge Bot attacks, Player 854 defends
+[T13] Trained net (step 9751): 9% to win · 32 sims
+[T13] Forge Bot pays 2
+[T13]   ↳ 2 Energy: exhausted 2 runes (2 Calm) · now 7/9 runes ready
+[T13] Forge Bot plays Discipline
+[T13] Trained net (step 9751): 11% to win · 32 sims
+[T13] Trained net (step 9751): 16% to win · 32 sims
+[T13] Resolving Discipline
+[T13] Forge Bot draws 1
+[T13] Effect deals 4 to Kai'Sa
+[T13] Effect deals 11 to Tideturner
+[T13] Kai'Sa, Tideturner died
+[T13] Trained net (step 9751): 10% to win · 32 sims
+[T13] Forge Bot pays 2
+[T13]   ↳ 2 Energy: exhausted 2 runes (1 Chaos, 1 Calm) · now 5/9 runes ready
+[T13] Forge Bot plays Evelynn to base
+[T13] Trained net (step 9751): 10% to win · 32 sims
+[T13] Forge Bot pays 2
+[T13]   ↳ 2 Energy: exhausted 2 runes (1 Chaos, 1 Calm) · now 3/9 runes ready
+[T13] Forge Bot plays Bedeviling Stranger to base
+[T13] Trigger: Bedeviling Stranger: When you play me, choose a battlefield. If there are 4+ units there, you may return an enemy unit there to its owner's hand.
+[T13] Trained net (step 9751): 14% to win · 32 sims
+[T13] Resolving Bedeviling Stranger: When you play me, choose a battlefield. If there are 4+ units there, you may return an enemy unit there to its owner's hand.
+[T14] --- Turn 14: Player 854 ---
+[T14] Player 854 holds Bandle Tree
+[T14] Player 854 gains 1 point (hold) -> 7
+[T14] Player 854 channels 2 runes
+[T14] Player 854 draws 1
+[T14] Trained net (step 9751): 11% to win · 32 sims
+[T14] Player 854 uses Daughter of the Void: Add [A] (spells only)
+[T14] Daughter of the Void: Player 854 adds [A] (spells only, floating)
+[T14] Mind Rune: Player 854 adds [Mind] (floating)
+[T14] Mind Rune: Player 854 adds [Mind] (floating)
+[T14] Mind Rune: Player 854 adds [Mind] (floating)
+[T14] Player 854 pays 10 M M M M
+[T14]   ↳ 10 Energy + 4 Power (4 Mind): exhausted 7 runes (6 Fury, 1 Mind); recycled 3 runes (3 Mind) · now 0/7 runes ready
+[T14] Player 854 plays Time Warp
+[T14] Resolving Time Warp
+[T14] Player 854 will take an extra turn
+[T14] Banished Time Warp
+[T14] Watchful Sentry moves to Void Gate
+[T14] Showdown at Void Gate
+[T14] Combat at Void Gate: Player 854 attacks, Forge Bot defends
+[T14] Effect deals 1 to Bedeviling Stranger
+[T14] Effect deals 10 to Watchful Sentry
+[T14] Watchful Sentry died
+[T14] Trigger: Watchful Sentry: Deathknell — Draw 1.
+[T14] Resolving Watchful Sentry: Deathknell — Draw 1.
+[T14] Player 854 draws 1
+[T15] --- Turn 15: Player 854 ---
+[T15] Player 854 holds Bandle Tree
+[T15] Player 854 gains 1 point (hold) -> 8
+[T15] Player 854 wins (reached the victory score)

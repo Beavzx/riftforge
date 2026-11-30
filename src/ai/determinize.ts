@@ -80,3 +80,27 @@ export function determinize(real: GameState, p: PlayerId, r: () => number): Game
   if (!base) g.rng = seedToState(seed);
   return g;
 }
+
+/** The object ids whose card identity `determinize(real, p, r)` may change: the ids it resamples (own main deck, the
+ *  other players' hidden hand / main deck / facedown cards, every rune deck). Computed from `real` and `p` only (what
+ *  `p` can see), never from a determinisation, so it is safe to use when keying a search tree (mcts.ts edgeKeys 'card').
+ *  Mirrors the id selection of determinize() exactly; tests/ai/selfplay/edge-keys.test.ts checks it against it. */
+export function resampledIds(real: GameState, p: PlayerId): Set<ObjId> {
+  const revealed = new Set(real.ex.revealed);
+  if (real.pending && real.pending.player === p) {
+    for (const o of real.pending.options ?? []) for (const id of o.objIds ?? []) revealed.add(id);
+    if (real.pending.source) revealed.add(real.pending.source);
+  }
+  const out = new Set<ObjId>();
+  for (const pl of real.players) {
+    if (pl.id === p) { for (const id of pl.mainDeck) if (!revealed.has(id)) out.add(id); }
+    else {
+      for (const id of [...pl.hand, ...pl.mainDeck]) if (!revealed.has(id)) out.add(id);
+      for (const o of Object.values(real.objects)) {
+        if (o.zone === 'facedown' && o.controller === pl.id && o.owner === pl.id && !revealed.has(o.id)) out.add(o.id);
+      }
+    }
+    for (const id of pl.runeDeck) out.add(id);
+  }
+  return out;
+}

@@ -114,6 +114,21 @@ def test_config_resolution(tmp_path):
         assert rr["servers"]["ports"]
 
 
+def test_search_edge_keys(tmp_path):
+    """search.edgeKeys (src/ai/selfplay/edge-keys.ts): 'object' by default in both searches; evalSearch inherits it and can
+    override it alone (a coach / eval-only switch); anything else is refused."""
+    cfg_file = ROOT / "config" / "train.yaml"
+    base = {"run": {"runsDir": str(tmp_path)}}
+    r = resolve(load_config(cfg_file, base))
+    assert r["search"]["edgeKeys"] == "object" and r["evalSearch"]["edgeKeys"] == "object"
+    e = resolve(load_config(cfg_file, {**base, "evalSearch": {"edgeKeys": "card"}}))
+    assert e["search"]["edgeKeys"] == "object" and e["evalSearch"]["edgeKeys"] == "card"
+    c = resolve(load_config(cfg_file, {**base, "search": {"edgeKeys": "card"}}))
+    assert c["search"]["edgeKeys"] == "card" and c["evalSearch"]["edgeKeys"] == "card"
+    with pytest.raises(ValueError, match="edgeKeys"):
+        resolve(load_config(cfg_file, {**base, "search": {"edgeKeys": "cards"}}))
+
+
 def test_elo_and_gating(tmp_path):
     assert elo_from_score(0.5, 10) == 0
     assert elo_from_score(1.0, 10) > 400

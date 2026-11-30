@@ -16,12 +16,18 @@
 //     training target = softmax(logits + σ(completed Q)). Works well at 16–64 simulations.
 //   puct: classic AlphaZero: Dirichlet noise at the root, target = visit distribution, temperature sampling.
 // Below the root both use PUCT with the network priors.
+//
+// search.edgeKeys (edge-keys.ts): 'object' (default) keys the tree below the root by the env's option keys (engine object
+// ids) with one child node per edge. 'card' keys hidden or new objects by card, gives each decision behind an edge its
+// own node (edge.children by decision signature), and prices options a visited node has not seen with one network
+// evaluation (that evaluation ends the simulation, like an expansion). The root is the same in both modes.
 import type { GameState, PlayerId } from '../../engine/types.ts';
 import { encodeObservation, type EncodedActions, type Observation } from '../encode/index.ts';
 import { RollbackError, type Choices, type SearchEnv } from './env.ts';
 import type { Evaluator } from './evaluator.ts';
 import { InferenceError } from './client.ts';
 import { timeoutValues, type CapsConfig, type SearchConfig } from './config.ts';
+import { CardKeyer, SearchProbe } from './edge-keys.ts';
 
 export interface SearchOpts {
   sims: number;
@@ -48,7 +54,12 @@ export interface SearchResult {
   acts: EncodedActions;          // root option encodings
 }
 
-class Edge { N = 0; W = 0; child: Node | null = null; constructor(public prior: number) {} }
+class Edge {
+  N = 0; W = 0; child: Node | null = null;
+  /** edgeKeys 'card': one child per decision signature */
+  children: Map<string, Node> | null = null;
+  constructor(public prior: number) {}
+}
 class Node {
   expanded = false;
   edges = new Map<string, Edge>();
@@ -62,6 +73,13 @@ class Node {
     this.expanded = true;
     keys.forEach((k, i) => this.edges.set(k, new Edge(priors[i])));
     this.defaultPrior = 1 / Math.max(1, keys.length);
+    this.v = valuesFor(actor, value);
+  }
+  /** expand with keys that may repeat (edgeKeys 'card': copies of a card are one option): priors of a key are summed */
+  expandMerged(keys: string[], priors: Float32Array, actor: PlayerId, value: number) {
+    this.expanded = true;
+    keys.forEach((k, i) => { const e = this.edges.get(k); if (e) e.prior += priors[i]; else this.edges.set(k, new Edge(priors[i])); });
+    this.defaultPrior = 1 / Math.max(1, this.edges.size);
     this.v = valuesFor(actor, value);
   }
 }
@@ -96,6 +114,8 @@ function dirichlet(n: number, alpha: number, r: () => number): Float32Array {
 
 export class Mcts<S> {
   evals = 0;
+  /** optional instrumentation of mixed edges / nodes below the root (edge-keys.ts); never changes the search */
+  probe: SearchProbe | null = null;
   constructor(private env: SearchEnv<S>, private ev: Evaluator, private cfg: SearchConfig, private caps: CapsConfig) {}
 
   /** Game result for each player if the state is terminal (win/loss, or a cap draw), else null. */
@@ -145,7 +165,9 @@ export class Mcts<S> {
   }
 
   /** One simulation from the real root state. `rootKey` forces the first move (Gumbel). Returns false if wasted. */
-  private async simulate(root: Node, real: S, rootActor: PlayerId, rootKey: string | null, r: () => number, slot: number): Promise<boolean> {
+  private async simulate(root: Node, real: S, rootActor: PlayerId, rootKey: string | null, r: () => number, slot: number, keyer: CardKeyer | null = null): Promise<boolean> {
+    if (keyer) return this.simulateCard(root, real, rootActor, rootKey, r, slot, keyer);
+    const pr = this.probe; pr?.begin();
     let s: S;
     try { s = this.env.determinize(real, rootActor, r); } catch { return false; }
     let node = root;
@@ -160,16 +182,19 @@ export class Mcts<S> {
         if (!node.expanded) {
           const e = await this.evaluate(s, actor, ch, slot);
           node.expand(ch.keys, softmax(e.logits), actor, e.value);
+          if (pr && depth > 0) pr.nodeExpanded(node, this.env.game(s), actor, ch);
           values = node.v;
           break;
         }
+        if (pr && depth > 0) pr.nodeVisit(node, this.env.game(s), actor, ch);
         let key: string;
         if (depth === 0 && rootKey !== null) { if (!ch.keys.includes(rootKey)) return false; key = rootKey; }
         else key = this.selectKey(node, ch.keys, actor);
         let edge = node.edges.get(key);
-        if (!edge) { edge = new Edge(node.defaultPrior); node.edges.set(key, edge); }
+        if (!edge) { edge = new Edge(node.defaultPrior); node.edges.set(key, edge); pr?.flat.add(edge); }
         const edgeRef = edge;
         if (node.banned.has(key)) return false;
+        if (pr && depth > 0) pr.selection(edge, this.env.game(s), key);
         try { s = this.env.step(s, ch.keys.indexOf(key), ch); }
         catch (e) { if (e instanceof RollbackError) { node.banned.add(key); node.edges.delete(key); return false; } throw e; }
         path.push({ node, edge, actor });
@@ -180,6 +205,78 @@ export class Mcts<S> {
       return false;   // an engine error inside a determinisation: drop this simulation
     }
     for (const { node: n, edge, actor } of path) { edge.N++; edge.W += values![actor]; n.N++; }
+    pr?.end(path.length);
+    return true;
+  }
+
+  /** One simulation with edgeKeys 'card' (edge-keys.ts). Same contract as simulate(). */
+  private async simulateCard(root: Node, real: S, rootActor: PlayerId, rootKey: string | null, r: () => number, slot: number, keyer: CardKeyer): Promise<boolean> {
+    const pr = this.probe; pr?.begin();
+    let s: S;
+    try { s = this.env.determinize(real, rootActor, r); } catch { return false; }
+    let node = root;
+    let inEdge: Edge | null = null;
+    const path: { node: Node; edge: Edge; actor: PlayerId }[] = [];
+    let values: number[] | null = null;
+    try {
+      for (let depth = 0; ; depth++) {
+        const st = this.settle(s);
+        s = st.s;
+        if (st.values) { values = st.values; break; }
+        const actor = st.actor!, ch = st.ch!;
+        const g = this.env.game(s);
+        // the root keeps the env's keys; below it, card keys and one node per decision behind the edge
+        let keys = ch.keys, uniq = ch.keys, first: Map<string, number> | null = null;
+        if (depth > 0) {
+          ({ keys, uniq, first } = keyer.keys(g, ch));
+          const sig = keyer.sig(g, actor, ch);
+          const kids = (inEdge!.children ??= new Map());
+          let child = kids.get(sig);
+          if (!child) kids.set(sig, child = new Node());
+          node = child;
+        }
+        if (!node.expanded) {
+          const e = await this.evaluate(s, actor, ch, slot);
+          node.expandMerged(keys, softmax(e.logits), actor, e.value);
+          if (pr && depth > 0) pr.nodeExpanded(node, g, actor, ch);
+          values = node.v;
+          break;
+        }
+        if (pr && depth > 0) pr.nodeVisit(node, g, actor, ch);
+        if (depth > 0) {
+          // options this node has never priced (another world's hand, another legal set): one evaluation here gives them
+          // the network's priors and its value ends the simulation, so PUCT never meets a flat-prior option below the root
+          let missing = false;
+          for (const k of uniq) if (!node.edges.has(k) && !node.banned.has(k)) { missing = true; break; }
+          if (missing) {
+            const e = await this.evaluate(s, actor, ch, slot);
+            const pri = softmax(e.logits), add = new Map<string, number>();
+            keys.forEach((k, i) => { if (!node.edges.has(k) && !node.banned.has(k)) add.set(k, (add.get(k) ?? 0) + pri[i]); });
+            for (const [k, p] of add) node.edges.set(k, new Edge(p));
+            if (pr) pr.newOptionEvals++;
+            values = valuesFor(actor, e.value);
+            break;
+          }
+        }
+        let key: string;
+        if (depth === 0 && rootKey !== null) { if (!ch.keys.includes(rootKey)) return false; key = rootKey; }
+        else key = this.selectKey(node, uniq, actor);
+        let edge = node.edges.get(key);
+        if (!edge) { edge = new Edge(node.defaultPrior); node.edges.set(key, edge); pr?.flat.add(edge); }
+        if (node.banned.has(key)) return false;
+        const idx = first ? first.get(key)! : ch.keys.indexOf(key);
+        if (pr && depth > 0) pr.selection(edge, g, ch.keys[idx]);
+        try { s = this.env.step(s, idx, ch); }
+        catch (e) { if (e instanceof RollbackError) { node.banned.add(key); node.edges.delete(key); return false; } throw e; }
+        path.push({ node, edge, actor });
+        inEdge = edge;
+      }
+    } catch (e) {
+      if (e instanceof InferenceError) throw e;
+      return false;
+    }
+    for (const { node: n, edge, actor } of path) { edge.N++; edge.W += values![actor]; n.N++; }
+    pr?.end(path.length);
     return true;
   }
 
@@ -190,6 +287,8 @@ export class Mcts<S> {
     const rootEval = await this.evaluate(real, actor, ch, slot);
     const n = ch.n, logits = rootEval.logits;
     const root = new Node();
+    // edgeKeys 'card': built from the real root state and the actor only (what the actor can see), never from a world
+    const keyer = this.cfg.edgeKeys === 'card' ? new CardKeyer(this.env.game(real), actor) : null;
     const priors = softmax(logits);
     root.expand(ch.keys, priors, actor, rootEval.value);
     let sims = 0;
@@ -215,7 +314,7 @@ export class Mcts<S> {
       for (let ph = 0; ph < phases && budget > 0 && cand.length > 0; ph++) {
         const per = Math.max(1, Math.floor(o.sims / (phases * cand.length)));
         for (const i of cand) for (let k = 0; k < per && budget > 0; k++, budget--) {
-          if (await this.simulate(root, real, actor, ch.keys[i], o.rng, slot)) sims++;
+          if (await this.simulate(root, real, actor, ch.keys[i], o.rng, slot, keyer)) sims++;
         }
         if (cand.length > 1) cand = cand.sort((a, b) => score(b) - score(a)).slice(0, Math.ceil(cand.length / 2));
       }
@@ -234,7 +333,7 @@ export class Mcts<S> {
         const d = dirichlet(n, this.cfg.dirichletAlpha, o.rng), f = this.cfg.dirichletFrac;
         ch.keys.forEach((k, i) => { const e = root.edges.get(k); if (e) e.prior = (1 - f) * priors[i] + f * d[i]; });
       }
-      for (let k = 0; k < o.sims; k++) if (await this.simulate(root, real, actor, null, o.rng, slot)) sims++;
+      for (let k = 0; k < o.sims; k++) if (await this.simulate(root, real, actor, null, o.rng, slot, keyer)) sims++;
       const visits = new Float32Array(n); let tot = 0;
       for (let i = 0; i < n; i++) { visits[i] = visitsOf(i); tot += visits[i]; }
       policy = tot > 0 ? visits.map(v => v / tot) : priors.slice();

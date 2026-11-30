@@ -45,18 +45,20 @@ def random_inputs(model, schema, B: int, nE: int, nA: int, seed: int = 0) -> tup
             torch.randn(B, nA, P, generator=g))
 
 
-def verify(path: Path, model, dummy, extra: tuple | None = None) -> None:
-    """Structural check with onnx and a numeric comparison with onnxruntime, when those are installed."""
+def verify(path: Path, model, dummy, extra: tuple | None = None) -> dict | None:
+    """Structural check with onnx and a numeric comparison with onnxruntime, when those are installed. Returns the
+    largest differences seen ({"value": .., "logits": ..}), or None when onnxruntime is missing."""
     try:
         import onnx
         onnx.checker.check_model(str(path))
     except ImportError:
-        return
+        return None
     try:
         import onnxruntime as ort
     except ImportError:
         print("[export] onnx structure OK (install onnxruntime to also compare outputs)")
-        return
+        return None
+    worst = {"value": 0.0, "logits": 0.0}
     sess = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
     names = {i.name for i in sess.get_inputs()}
     for label, inp in (("export dummy", dummy), ("random inputs, other shape", extra)):
@@ -79,6 +81,58 @@ def verify(path: Path, model, dummy, extra: tuple | None = None) -> None:
               f"max |value diff| {dv:.2e}, max |logit diff| {dl:.2e}")
         if dv > 1e-3 or dl > 1e-2 or not same_mask:
             raise SystemExit("[export] ONNX outputs differ from PyTorch — do not use this file")
+        worst = {"value": max(worst["value"], dv), "logits": max(worst["logits"], dl)}
+    return worst
+
+
+def export_onnx(model, schema, out: Path, opset: int = 18, exporter: str = "auto") -> tuple[str, dict | None]:
+    """Export `model` (eval mode) to `out` and verify it (verify()). `schema` gives the input widths (G, F, A, P; for a
+    surgered net the full widths: the side layers are exported as they are). Returns (exporter used, max diffs)."""
+    model.eval()
+    B, nE, nA = 2, 8, 4
+    G, F, A, P = schema.G, schema.F, schema.A, schema.P
+    dummy = (torch.zeros(B, G), torch.zeros(B, nE, F), torch.ones(B, nE, dtype=torch.long), torch.ones(B, nE, dtype=torch.bool),
+             torch.zeros(B, nA, A), torch.ones(B, nA, dtype=torch.bool), torch.full((B, nA, P), -1, dtype=torch.long),
+             torch.zeros(B, nA, P, dtype=torch.long), torch.zeros(B, nA, P))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    final, out = out, out.with_name(out.stem + ".tmp.onnx")   # only replace a previous export once the new one verifies
+    dyn = {"global": {0: "B"}, "entities": {0: "B", 1: "nE"}, "card_idx": {0: "B", 1: "nE"}, "entity_mask": {0: "B", 1: "nE"},
+           "actions": {0: "B", 1: "nA"}, "action_mask": {0: "B", 1: "nA"}, "ptr_idx": {0: "B", 1: "nA"},
+           "ptr_role": {0: "B", 1: "nA"}, "ptr_val": {0: "B", 1: "nA"}, "value": {0: "B"}, "logits": {0: "B", 1: "nA"}}
+    used = None
+    errors = []
+    if exporter in ("auto", "dynamo"):
+        try:
+            Dim = torch.export.Dim
+            Bd, nEd, nAd = Dim("B", min=1, max=65536), Dim("nE", min=1, max=4096), Dim("nA", min=1, max=4096)
+            shapes = {"global_": {0: Bd}, "entities": {0: Bd, 1: nEd}, "card_idx": {0: Bd, 1: nEd}, "entity_mask": {0: Bd, 1: nEd},
+                      "actions": {0: Bd, 1: nAd}, "action_mask": {0: Bd, 1: nAd}, "ptr_idx": {0: Bd, 1: nAd},
+                      "ptr_role": {0: Bd, 1: nAd}, "ptr_val": {0: Bd, 1: nAd}}
+            torch.onnx.export(model, dummy, str(out), input_names=NAMES, output_names=["value", "logits"],
+                              dynamic_shapes=shapes, opset_version=opset, dynamo=True,
+                              external_data=False)   # one self-contained file (the default writes weights to <name>.data)
+            used = "dynamo"
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"dynamo exporter: {type(e).__name__}: {str(e)[:400]}")
+            print(f"[export] dynamo exporter failed ({type(e).__name__}); {'falling back to TorchScript' if exporter == 'auto' else 'giving up'}")
+    if used is None and exporter in ("auto", "torchscript"):
+        try:
+            if hasattr(torch.backends, "mha"):   # the eval-mode MHA fast path op has no ONNX symbolic
+                torch.backends.mha.set_fastpath_enabled(False)
+            torch.onnx.export(model, dummy, str(out), input_names=NAMES, output_names=["value", "logits"], dynamic_axes=dyn,
+                              opset_version=min(opset, 17), dynamo=False)
+            used = "torchscript"
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"torchscript exporter: {type(e).__name__}: {str(e)[:400]}")
+    if used is None:
+        raise SystemExit("[export] ONNX export failed:\n  " + "\n  ".join(errors))
+    try:
+        diffs = verify(out, model, dummy, random_inputs(model, schema, B=3, nE=13, nA=7))
+    except BaseException:
+        out.unlink(missing_ok=True)
+        raise
+    out.replace(final)
+    return used, diffs
 
 
 def main(argv=None):
@@ -94,50 +148,8 @@ def main(argv=None):
     src = ckpt_dir(run_dir) / (a.which if a.which.endswith(".pt") else f"{a.which}.pt")
     ck = torch.load(src, map_location="cpu", weights_only=False)
     model = build_from_checkpoint(ck, schema.card_static).eval()
-    B, nE, nA = 2, 8, 4
-    G, F, A, P = schema.G, schema.F, schema.A, schema.P
-    dummy = (torch.zeros(B, G), torch.zeros(B, nE, F), torch.ones(B, nE, dtype=torch.long), torch.ones(B, nE, dtype=torch.bool),
-             torch.zeros(B, nA, A), torch.ones(B, nA, dtype=torch.bool), torch.full((B, nA, P), -1, dtype=torch.long),
-             torch.zeros(B, nA, P, dtype=torch.long), torch.zeros(B, nA, P))
     out = Path(a.out) if a.out else run_dir / "export" / f"riftnet-{src.stem}.onnx"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    final, out = out, out.with_name(out.stem + ".tmp.onnx")   # only replace a previous export once the new one verifies
-    dyn = {"global": {0: "B"}, "entities": {0: "B", 1: "nE"}, "card_idx": {0: "B", 1: "nE"}, "entity_mask": {0: "B", 1: "nE"},
-           "actions": {0: "B", 1: "nA"}, "action_mask": {0: "B", 1: "nA"}, "ptr_idx": {0: "B", 1: "nA"},
-           "ptr_role": {0: "B", 1: "nA"}, "ptr_val": {0: "B", 1: "nA"}, "value": {0: "B"}, "logits": {0: "B", 1: "nA"}}
-    used = None
-    errors = []
-    if a.exporter in ("auto", "dynamo"):
-        try:
-            Dim = torch.export.Dim
-            Bd, nEd, nAd = Dim("B", min=1, max=65536), Dim("nE", min=1, max=4096), Dim("nA", min=1, max=4096)
-            shapes = {"global_": {0: Bd}, "entities": {0: Bd, 1: nEd}, "card_idx": {0: Bd, 1: nEd}, "entity_mask": {0: Bd, 1: nEd},
-                      "actions": {0: Bd, 1: nAd}, "action_mask": {0: Bd, 1: nAd}, "ptr_idx": {0: Bd, 1: nAd},
-                      "ptr_role": {0: Bd, 1: nAd}, "ptr_val": {0: Bd, 1: nAd}}
-            torch.onnx.export(model, dummy, str(out), input_names=NAMES, output_names=["value", "logits"],
-                              dynamic_shapes=shapes, opset_version=a.opset, dynamo=True,
-                              external_data=False)   # one self-contained file (the default writes weights to <name>.data)
-            used = "dynamo"
-        except Exception as e:  # noqa: BLE001
-            errors.append(f"dynamo exporter: {type(e).__name__}: {str(e)[:400]}")
-            print(f"[export] dynamo exporter failed ({type(e).__name__}); {'falling back to TorchScript' if a.exporter == 'auto' else 'giving up'}")
-    if used is None and a.exporter in ("auto", "torchscript"):
-        try:
-            if hasattr(torch.backends, "mha"):   # the eval-mode MHA fast path op has no ONNX symbolic
-                torch.backends.mha.set_fastpath_enabled(False)
-            torch.onnx.export(model, dummy, str(out), input_names=NAMES, output_names=["value", "logits"], dynamic_axes=dyn,
-                              opset_version=min(a.opset, 17), dynamo=False)
-            used = "torchscript"
-        except Exception as e:  # noqa: BLE001
-            errors.append(f"torchscript exporter: {type(e).__name__}: {str(e)[:400]}")
-    if used is None:
-        raise SystemExit("[export] ONNX export failed:\n  " + "\n  ".join(errors))
-    try:
-        verify(out, model, dummy, random_inputs(model, schema, B=3, nE=13, nA=7))
-    except BaseException:
-        out.unlink(missing_ok=True)
-        raise
-    out = out.replace(final)
+    used, _ = export_onnx(model, schema, out, a.opset, a.exporter)
     meta = {"schemaHash": schema.schema_hash, "step": ck.get("step"), "model_cfg": ck["model_cfg"], "inputs": NAMES,
             "outputs": ["value", "logits"], "exporter": used, "torch": torch.__version__}
     out.with_suffix(".json").write_text(json.dumps(meta, indent=1))

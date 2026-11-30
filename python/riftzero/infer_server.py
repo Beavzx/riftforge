@@ -4,13 +4,15 @@
 
 Protocol: see wire.py. Requests from all connections are pooled and evaluated in dynamic batches (up to
 inference.maxBatch, waiting at most inference.batchTimeoutMs for a batch to fill). Model slots: 0 = latest checkpoint,
-1 = best checkpoint, 2 = the pinned eval checkpoint (missing slots fall back to latest). The torch backend reloads
+1 = best checkpoint, 2 = the pinned eval checkpoint, 3 = the frozen anchor (ckpt/anchor.pt, only when the run has one).
+A request for a slot with no model is answered with an error frame (SlotNotLoaded); only best/eval fall back to latest
+while their file does not exist (torch_backend.py). The torch backend reloads
 newer checkpoints every inference.reloadEverySec, so workers never need restarting when the trainer publishes weights.
 
 Failures are contained per batch: a CUDA out-of-memory error is retried on halves of the batch (down to single
 requests); any other failure answers each affected request with an RFE1 error frame (the client rejects just that
 request) and the server keeps serving. Only MAX_CONSECUTIVE_FAILURES failed batches in a row (a poisoned CUDA context)
-make it exit — the launcher then restarts it.
+make it exit — the launcher then restarts it. A request for an unloaded slot is the client's error and does not count.
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .checkpoints import SlotNotLoaded
 from .schema import load_schema
 from .wire import (ACK_OK, ACK_PROTO_MISMATCH, ACK_SCHEMA_MISMATCH, HELLO_MAGIC, PROTO_VERSION, pack_ack, pack_error,
                    pack_result, parse_obs, with_length)
@@ -112,7 +115,10 @@ class Server:
                 except Exception as e:  # contain it: answer these requests with errors, keep serving
                     self.stats["failedBatches"] += 1
                     self.stats["failedRequests"] += len(obs)
-                    self.consecutive_failures += 1
+                    if isinstance(e, SlotNotLoaded):   # a client asking for a slot nobody loaded: not a sick server
+                        self.stats["badSlotRequests"] = self.stats.get("badSlotRequests", 0) + len(obs)
+                    else:
+                        self.consecutive_failures += 1
                     print(f"[infer] batch of {len(obs)} (slot {slot}) failed ({self.consecutive_failures} in a row): {e!r}", flush=True)
                     msg = f"{type(e).__name__}: {e}"
                     for o, w in group:
@@ -172,7 +178,7 @@ def make_backend(kind: str, run_dir: Path, schema, cfg: dict, gpu: int | None, a
     if kind == "mock":
         from .mock_backend import MockBackend
         return MockBackend(slot_value=bool(getattr(args, "mock_slot_value", False)), fail_first=int(getattr(args, "mock_fail_first", 0) or 0),
-                           oom_above=int(getattr(args, "mock_oom_above", 0) or 0))
+                           oom_above=int(getattr(args, "mock_oom_above", 0) or 0), run_dir=run_dir)
     from .torch_backend import TorchBackend  # imports torch
     return TorchBackend(run_dir, schema, cfg, gpu)
 

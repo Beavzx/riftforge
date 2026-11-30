@@ -35,8 +35,10 @@ export interface NNCandidate { option: NNOption; prior: number; visits: number; 
 export interface NNAnalysis { player: PlayerId; prompt: string; value: number; winProb: number; rootValue: number; best: NNOption; candidates: NNCandidate[]; sims: number }
 export interface NNDecision { action: Action; steps: NNAnalysis[] }
 
-/** The filters self-play trains with (python/riftzero/config.py defaults). */
-export const TRAINING_FILTERS: EnvFilters = { hideRuneActions: true, autoPassOwnChain: false };
+/** The filters self-play trains with (python/riftzero/config.py defaults). legendPayment only changes payment
+ *  decisions, which a reviewed game has only if the reviewed player's GameSetup.manualPay was on; a net trained with it
+ *  on still evaluates auto-paid games normally. */
+export const TRAINING_FILTERS: EnvFilters = { hideRuneActions: true, autoPassOwnChain: false, legendPayment: false };
 
 /** FactoredEnv's choices also carry the sub-choice node and which of its options are offered (after the filters). */
 type FChoices = Choices & { node: FNode; map: number[] };

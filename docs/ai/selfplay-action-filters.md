@@ -40,3 +40,35 @@ Preparations, Not So Fast, Janna, Rengar, Sacrifice, Shen): none needs your own 
 **Would matter again with:** cards that need your *own* spell/ability on the chain — copy/double/redirect your spell,
 "counter a spell" used on your own for value, or a trigger that rewards responding to your own play. Check new decks for
 those before relying on the auto-pass.
+
+## 3. Payment with an Add source the auto-payer skips (`env.legendPayment`, default off)
+
+Not a filter but an added choice (audit 2026-11-30, finding 1). The engine's auto-payer uses an Add ability with an
+extra cost (Mordekaiser's legend Iron Revenant: banish a unit or gear from your trash, [T]: Add [A] for units or gear;
+Gold tokens: kill this, [T]: Add [A]) only when no rune can pay (payment.ts `autoPayPlain`). So without this switch the
+only way to save a rune with the legend is to activate it as a separate move first, which the net did under half the
+time (a rune-saving legend plan exists in 26–28% of Mordekaiser's payments; rules-bot A/B: 55.0% vs 47.0%).
+
+With `env.legendPayment: true`:
+- `playGame` creates the game with `GameSetup.manualPay` on for a seat only if its agent is not an engine bot
+  (`Agent.autoPay`: EngineBotAgent, gen-bot-games' RecordingBotAgent; the rules bot and SearchAI keep auto-pay) **and**
+  its legend or chosen champion is such a source (`deckHasSkippedAddSource` in decks.ts: an Add ability with no
+  resource cost that auto-pay doesn't use ahead of runes: an extra cost, no [T], or on a unit). Only sources present
+  from the start count; main-deck cards and tokens (Gold from Pyke) are left out on purpose: Vex got 1 real choice in
+  144 payment steps for ~10% more engine actions. Every other seat keeps auto-pay and plays exactly as with the
+  switch off. In the 2026-11-30 pool only Mordekaiser qualifies.
+  `GameResult.repro.manualPay` records the seats, so an error repro is complete.
+- Every paid cost of those seats is then an engine `payment` decision (after targets, Accelerate, Repeat etc., so the
+  plan fits the final cost). The factored layer's `payment: 'addSaving'` mode (`addSavingPlans` in factored.ts) offers
+  `auto` plus, per set of Add sources, the plan from `enumeratePayments` (engine-validated) that recycles the fewest
+  runes, and only if it recycles fewer runes than auto-pay and uses an Add source auto-pay doesn't. Otherwise the
+  decision has one option (auto) and is a forced step: no search, nothing recorded.
+- If the legend's cost has a choice (several unit/gear cards in trash), the engine asks which card to banish next.
+- No encoder change: payment answers are pass-through `choose` rows (`dk:payment`, `sub:payment`, and `pay:*` with
+  pointers to the runes for the manual plan); the net has never trained on them, so turn it on at a run (re)start.
+- The standalone legend activation stays offered. With the switch on it is mostly redundant (the payment step also
+  covers Accelerate's [A]); hiding it is a possible follow-up once the payment rows have been trained.
+
+**Would matter again with:** a deck whose Gold / other costed Add sources come from main-deck cards often enough to
+matter (widen `deckHasSkippedAddSource`); within a qualifying seat every usable source in the payment decision's
+`data.adds` is offered. Converters (Ancient Henge) stay reached through auto.

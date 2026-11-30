@@ -52,6 +52,9 @@ export interface SearchEnv<S = GameState> {
   restrict(ch: Choices, keep: number[]): Choices;
   /** a copy of s where everything `p` cannot know is resampled (src/ai/determinize.ts) */
   determinize(s: S, p: PlayerId, r: () => number): S;
+  /** true: search agents' seats are created with GameSetup.manualPay and answer payment decisions through the env
+   *  (FactoredEnv with env.legendPayment); absent / false: every payment is auto-paid */
+  readonly payChoice?: boolean;
 }
 
 const BANNED = new Set(['concede', 'cancel']);
@@ -89,7 +92,7 @@ export class EngineEnv implements SearchEnv<GameState> {
 }
 
 /** env.kind: 'factored' (default: src/ai/env/factored.ts sub-choices, see factored-env.ts) or 'engine' (raw legal list). */
-export async function makeEnv(kind: 'engine' | 'factored', filters: { hideRuneActions?: boolean; autoPassOwnChain?: boolean } = {}): Promise<SearchEnv<any>> {
+export async function makeEnv(kind: 'engine' | 'factored', filters: { hideRuneActions?: boolean; autoPassOwnChain?: boolean; legendPayment?: boolean } = {}): Promise<SearchEnv<any>> {
   if (kind === 'engine') return new EngineEnv();
   const mod = await import('./factored-env.ts');
   return mod.makeFactoredSearchEnv({}, filters);

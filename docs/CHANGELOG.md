@@ -1599,3 +1599,18 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
   option `--mine-considered M`, which changes only the net's search; the default is unchanged. A plain row is compared deal by deal
   with the 96-sim row, an `NmM` row with the plain N row. Tested here on a small 8 / 8m4 / 8m2 match. Handoff:
   `docs/runs/home-considered-match-2026-11-30.md` (32, 96m8, 32m8, 32m4, 96m4, 400m8 on step 9,751's deals).
+- **Win% calibration for the net** (branch `feat/nn-coach`; `tools/calibrate-nn.py`, `python/riftzero/calibration.py`,
+  `src/ai/coach/nn-calibration.ts`, `data/nn-calibration.json`; write-up `docs/ai/nn-calibration.md`). Fitted for
+  epyc-2 step 19,250 on 2,807 self-play games the checkpoint was not trained on (shards its trainer had not loaded),
+  half to fit and half to test, split by game, per turn bucket (0–3, 4–7, 8–11, 12+).
+  - Value head: a raw 75% won 62%. `sigmoid(a + b·logit)` with a −0.12 … −0.32 and b 0.73 … 0.77 takes the test Brier
+    from 0.1570 to 0.1528 and log loss from 0.4706 to 0.4588 (mean predicted 57.1% → 52.5%, actual 52.6%). On the
+    frozen held-out set: log loss 0.4451 → 0.4391.
+  - Search value (self-play's 96 simulations): already honest (worst bin 2.9 points off) and better than the
+    calibrated head (Brier 0.1436 against 0.1528), so it is left as it is. The coach should show the search value;
+    the head only where there is no search. The coach's own 800-simulation value has not been measured:
+    `tools/record-search-values.ts` records the data for that (tested with a stand-in evaluator only).
+  - Turns 0–3: the two decks and who goes first predict as well as the net (Brier 0.2245 against 0.2251).
+  - The loader refuses a calibration fitted for another schema hash. Nothing calls it yet (the coach wiring is next).
+  - Tests: python/tests/test_calibration.py (15), tests/ai/coach/nn-calibration.test.ts (6),
+    tests/ai/selfplay/record-search-values.test.ts (2).

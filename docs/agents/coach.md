@@ -109,3 +109,11 @@ node --import tsx tools/review.ts --sim 25 --decks 02-vex.json,06-kai-sa.json [-
   change has no record.
 - **Big decisions use the AI's candidate generators.** The engine's "choose any number" lists are capped (see the ENUM
   agent's work). A human pick outside the generated set is still scored via `include`.
+
+## Win% from the trained net (2026-11-30)
+
+The calibration for the net's value (the replacement for `winprob.ts` once `NNCoach` is wired into `analyse.ts`) is in
+`src/ai/coach/nn-calibration.ts` and `data/nn-calibration.json`. Results, the file format, the loader calls and how to
+refit: `docs/ai/nn-calibration.md`. Short version: show the search value as the win% (it needs no correction at 96
+simulations), put the raw value head through the `value` calibration wherever there is no search, and say in turns 0–3
+that the number is the matchup.

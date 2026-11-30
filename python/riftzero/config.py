@@ -17,7 +17,10 @@ DEFAULTS: dict = {
     "caps": {"maxTurns": 60, "maxTurnsAnneal": None, "timeoutShaping": 0.2, "maxActions": 1500, "maxMainPerTurn": 40},
     "selfplay": {"workers": "auto", "reserveThreads": 2, "concurrentGames": 4, "gamesPerShard": 4, "statsEverySec": 10,
                  # fixed opponents mixed into self-play; weights None = pure self-play (see opponent_weights)
-                 "opponents": {"weights": None, "searchAiOptions": {}}},
+                 "opponents": {"weights": None, "searchAiOptions": {}},
+                 # recordAux: version-2 shards with a per-record trailer (gameId, ply, oppKind, flags, auxiliary value
+                 # labels; src/ai/selfplay/shards.ts, epyc-3 spec 5.1). Off = version-1 shards, byte-identical to before
+                 "recordAux": False},
     "search": {"algorithm": "gumbel", "fullSims": 64, "fastSims": 16, "fullProb": 0.25, "fastNoise": True, "maxConsidered": 16, "cVisit": 50,
                "cScale": 1.0, "cPuct": 1.5, "dirichletAlpha": 0.3, "dirichletFrac": 0.25, "temperatureMoves": 12, "forcedStepCap": 64},
     "evalSearch": {"fullSims": 64},
@@ -161,6 +164,7 @@ def resolve(cfg: dict) -> dict:
         # off (the default) leaves resolved.json as it was; the Node side reads an absent key as off
         **({"telemetry": {"behaviour": True}} if (cfg.get("telemetry") or {}).get("behaviour") else {}),
         **({"harness": {"botRollbackFix": True}} if (cfg.get("harness") or {}).get("botRollbackFix") else {}),
+        **({"selfplay": {"recordAux": True}} if sp.get("recordAux") else {}),
         "opponents": {"weights": opponent_weights(opp.get("weights")), "searchAiOptions": opp.get("searchAiOptions") or {}},
     }
 

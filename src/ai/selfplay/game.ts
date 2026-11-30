@@ -7,7 +7,7 @@ import { RollbackError, type Choices, type SearchEnv } from './env.ts';
 import type { Evaluator } from './evaluator.ts';
 import { Mcts } from './mcts.ts';
 import { deckHasSkippedAddSource, type NamedDeck } from './decks.ts';
-import type { Position } from './shards.ts';
+import { FLAG_AUX, FLAG_FIXED_OPP, FLAG_POLICY, FLAG_TIMEOUT, N_AUX, type Position } from './shards.ts';
 
 /** An agent's answer: an option index into the choices, or a whole engine action (engine-level bots). */
 export type Pick = number | { action: Action };
@@ -35,13 +35,18 @@ export class SearchAgent<S> implements Agent<S> {
     this.mcts = new Mcts(env, ev, cfg, caps);
   }
   private lastRecorded = false;
-  async choose(_env: SearchEnv<S>, s: S, actor: PlayerId, ch: Choices, moveNumber: number): Promise<Pick> {
+  async choose(env: SearchEnv<S>, s: S, actor: PlayerId, ch: Choices, moveNumber: number): Promise<Pick> {
     const full = (!this.o.record && !this.o.playoutCap) || this.o.rng() < this.cfg.fullProb;
     const noise = this.o.noise && (full || this.cfg.fastNoise !== false);
     const res = await this.mcts.search(s, actor, ch, { sims: full ? this.cfg.fullSims : this.cfg.fastSims, noise, rng: this.o.rng, slot: this.o.slot, moveNumber });
     this.sims += res.sims; this.searches++;
     this.lastRecorded = this.o.record && full;
-    if (this.lastRecorded) this.positions.push({ obs: res.obs, acts: res.acts, actor, policy: res.policy, q: res.value });
+    if (this.lastRecorded) {
+      // turn, ply, points, v0 and logits feed the shard v2 trailer (selfplay.recordAux); a version-1 record ignores them
+      const g = env.game(s);
+      this.positions.push({ obs: res.obs, acts: res.acts, actor, policy: res.policy, q: res.value,
+        turn: g.turn, ply: g.actionCount, pts: g.players.map(p => p.points), v0: res.rootValue, logits: res.logits });
+    }
     return res.choice;
   }
   rolledBack() { if (this.lastRecorded) { this.positions.pop(); this.lastRecorded = false; } }
@@ -107,6 +112,9 @@ export async function playGame<S>(o: {
   observer?: GameObserver;
   /** harness.botRollbackFix (default off): see rolledBackState above */
   botRollbackFix?: boolean;
+  /** selfplay.recordAux: filled with both players' points at the first decision of each turn (turn → points), for
+   *  assignAux. Only written to, never read: the game is the same with or without it. */
+  pointsByTurn?: Map<number, number[]>;
 }): Promise<GameResult> {
   const t0 = performance.now();
   const names: [string, string] = [o.decks[0].name, o.decks[1].name];
@@ -138,7 +146,10 @@ export async function playGame<S>(o: {
       if (gg.turn > o.caps.maxTurns || gg.actionCount >= o.caps.maxActions) return done('timeout');
       const actor = o.env.actor(s);
       if (actor === null) return done('error', 'no pending decision and no winner');
-      if (gg.turn !== lastTurn) { lastTurn = gg.turn; mainThisTurn = 0; }
+      if (gg.turn !== lastTurn) {
+        lastTurn = gg.turn; mainThisTurn = 0;
+        if (o.pointsByTurn && !o.pointsByTurn.has(gg.turn)) o.pointsByTurn.set(gg.turn, gg.players.map(p => p.points));
+      }
       const pd = gg.pending!;
       if (pd.kind === 'mainAction' && !pd.inStep) mainThisTurn++;
       const forceEndTurn = mainThisTurn > o.caps.maxMainPerTurn;
@@ -196,6 +207,59 @@ export function assignOutcome(positions: Position[], r: GameResult, shaping: num
     const diff = Math.max(-1, Math.min(1, ((r.points[p.actor] ?? 0) - (r.points[1 - p.actor] ?? 0)) / Math.max(1, r.victoryScore)));
     const z = r.winner === null ? timeoutShaping * diff : (p.actor === r.winner ? 1 : -1);
     p.z = (1 - shaping) * z + shaping * diff;
+  }
+  return positions;
+}
+
+/** KL(policy || softmax(logits)) over the root options: how far search moved from the network's prior. NaN without
+ *  logits. Options with policy 0 add nothing; a prior of 0 (a -Infinity logit) with policy > 0 is floored at 1e-12. */
+export function priorKL(policy: Float32Array, logits: Float32Array | undefined): number {
+  if (!logits || logits.length !== policy.length) return Number.NaN;
+  let mx = -Infinity;
+  for (const x of logits) if (x > mx) mx = x;
+  if (!Number.isFinite(mx)) return Number.NaN;
+  let z = 0;
+  for (const x of logits) z += Math.exp(x - mx);
+  let kl = 0;
+  for (let i = 0; i < policy.length; i++) {
+    const pi = policy[i];
+    if (pi > 0) kl += pi * Math.log(pi / Math.max(Math.exp(logits[i] - mx) / z, 1e-12));
+  }
+  return Math.max(0, kl);
+}
+
+/** selfplay.recordAux (epyc-3 spec section 5.1): the shard v2 trailer of each recorded position, from the finished
+ *  game. Auxiliary value labels, from the position's actor (`me`) against the other seat (`opp`):
+ *    fdiff     clip((myFinal − oppFinal) / victoryScore, −1, 1)
+ *    pts2_*    clip(points scored from this position to the first decision of turn t+2, 4) / 4
+ *    pts4_*    the same to turn t+4, clip 8, / 8
+ *    turnsLeft clip((finalTurn − t) / 20, 0, 1)
+ *  t is the position's turn; points "at turn T" come from `pointsByTurn` (playGame's snapshot at the first decision of
+ *  each turn), the first snapshot at turn ≥ T (a turn without a decision has none), else the final points (the game
+ *  ended, won or by timeout, before T). Points scored are clipped at 0 from below. These are training targets only:
+ *  future outcomes, never an input. An error game gets no labels (FLAG_AUX clear; its positions are dropped anyway). */
+export function assignAux(positions: Position[], r: GameResult, pointsByTurn: Map<number, number[]>,
+  meta: { gameId: number; oppKind: number; fixedOpponent?: boolean }): Position[] {
+  const turns = [...pointsByTurn.keys()].sort((a, b) => a - b);
+  const at = (t: number): number[] => { for (const k of turns) if (k >= t) return pointsByTurn.get(k)!; return r.points; };
+  const vs = Math.max(1, r.victoryScore);
+  const base = (meta.fixedOpponent ? FLAG_FIXED_OPP : 0) | (r.status === 'timeout' ? FLAG_TIMEOUT : 0);
+  for (const p of positions) {
+    const me = p.actor, op = 1 - p.actor;
+    const aux = new Float32Array(N_AUX);
+    let flags = base;
+    if (p.policy.some(x => x > 0)) flags |= FLAG_POLICY;
+    if (r.status !== 'error' && p.turn !== undefined && p.pts) {
+      const now = p.pts, fin = r.points;
+      const gain = (x: number[], i: number, h: number) => Math.min(Math.max((x[i] ?? 0) - (now[i] ?? 0), 0), h) / h;
+      const t2 = at(p.turn + 2), t4 = at(p.turn + 4);
+      aux[0] = Math.max(-1, Math.min(1, ((fin[me] ?? 0) - (fin[op] ?? 0)) / vs));
+      aux[1] = gain(t2, me, 4); aux[2] = gain(t2, op, 4);
+      aux[3] = gain(t4, me, 8); aux[4] = gain(t4, op, 8);
+      aux[5] = Math.max(0, Math.min(1, (r.turns - p.turn) / 20));
+      flags |= FLAG_AUX;
+    }
+    p.trailer = { flags, gameId: meta.gameId, oppKind: meta.oppKind, priorKL: priorKL(p.policy, p.logits), aux };
   }
   return positions;
 }

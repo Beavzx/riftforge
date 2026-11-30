@@ -95,6 +95,9 @@ export interface ResolvedConfig {
   telemetry?: { behaviour?: boolean };
   /** harness.botRollbackFix: an engine bot's rolled-back action is reported to the bot (game.ts). Absent = off */
   harness?: { botRollbackFix?: boolean };
+  /** selfplay.recordAux: workers write version-2 shards (shards.ts trailer: gameId, ply, oppKind, flags, auxiliary
+   *  value labels). Absent = off (version-1 shards, byte-identical to before) */
+  selfplay?: { recordAux?: boolean };
   /** fixed opponents mixed into self-play; absent in runs started before it existed (= pure self-play) */
   opponents?: OpponentsConfig;
 }

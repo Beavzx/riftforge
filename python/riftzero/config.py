@@ -34,7 +34,10 @@ DEFAULTS: dict = {
     "inference": {"backend": "torch", "host": "127.0.0.1", "basePort": 47000, "gpus": [0], "serversPerGpu": 1, "maxBatch": 256, "batchTimeoutMs": 2.0,
                   "dtype": "bf16", "reloadEverySec": 20, "memoryFraction": 0.3,
                   "allowCpu": False, "maxServerRestarts": 5},
-    "model": {"size": "small"},
+    # epyc-3 (WP3, docs/ai/epyc-3-spec.md §5.1, §5.3): aux = auxiliary value outputs of a freshly built net (a surgered
+    # or resumed net keeps its checkpoint's model_cfg); cardIdDropout = training-mode card-identity dropout (a model
+    # attribute, not in model_cfg, so a restart can turn it on for a resumed run; the trainer sets it)
+    "model": {"size": "small", "aux": 0, "cardIdDropout": 0.0},
     "train": {"gpu": 0, "batchSize": 256, "lr": 3e-4, "warmupSteps": 500, "schedule": "cosine", "totalSteps": 200000,
               "minLrFrac": 0.1, "weightDecay": 1e-4, "valueWeight": 1.0, "gradClip": 1.0, "minPositions": 20000,
               "replayPositions": 400000, "maxSampleReuse": 4.0, "ckptEverySteps": 1000, "keepCheckpoints": 20,

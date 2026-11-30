@@ -1,8 +1,10 @@
 """Encoder schema of a run (written by tools/train-schema.ts into runs/<name>/)."""
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +31,18 @@ class Schema:
     def index(self, kind: str, name: str) -> int:
         """Column of a named feature: kind in {'global', 'entity', 'action'} (schema.json `<kind>.names`)."""
         return self.raw[kind]["names"].index(name)
+
+    def names(self, layout: str) -> list[str]:
+        """Feature names of a layout: 'G' (global), 'F' (entity), 'A' (action) or 'S' (static card table)."""
+        if layout == "S":
+            return list(self.raw["cards"].get("staticNames", []))
+        return list(self.raw[{"G": "global", "F": "entity", "A": "action"}[layout]]["names"])
+
+    @cached_property
+    def table_sha256(self) -> str:
+        """sha256 of the static card table as loaded (the bytes of card_static.f32). Static values are not in the
+        schema hash (spec §4.5): checkpoints record this and loaders warn when it differs."""
+        return hashlib.sha256(np.ascontiguousarray(self.card_static, dtype="<f4").tobytes()).hexdigest()
 
 
 def load_schema(run_dir: str | Path) -> Schema:

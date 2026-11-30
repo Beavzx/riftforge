@@ -189,6 +189,16 @@ a    = act_proj(A[..., :A0]) + act_x(A[..., A0:]) + pooled + hg
 **Run-time guard.** At an `initFrom` of a checkpoint with a `surgery` key, the trainer asserts that every `*_x` weight is
 zero and that the 32 fixture sums match `check` (CPU fp32, exact); otherwise it refuses to write checkpoint 0.
 
+*Implementation note (WP3).* (1) The base input layers are built at the base widths (`Linear(G0, d)` etc.) and the
+side layers, then the aux head, are created after every existing module, so a model without the options is today's
+model including its initialisation RNG stream (checked against main's `model.py`: identical state dict and outputs).
+(2) The 32 `check` positions are synthetic (seeded, valid masks/pointers/card indices) and rebuilt from the surgered
+checkpoint's `model_cfg` alone (`surgery.check_inputs`), so the guard needs no fixture file; real frames can be added to
+the tool's own level-2 run with `--frames <v1 .rfs>` (random values in the new columns). The sums are computed with
+one CPU thread. (3) WP5's guard is `riftzero.surgery.guard(model, ck)` (raises `SurgeryError`). (4) The checkpoint also
+carries a top-level `card_table_sha256` (§4.5); the surgery additionally refuses when both runs have `card_index.json`
+and the card ids differ, and warns when the old static columns of the two tables differ (level 2 then fails).
+
 ### 3.4 Exactness test
 
 | Level | What | Data | Pass |
@@ -210,6 +220,13 @@ shards cannot be used because shards store frames, not states.
 Level 1 is the authority that the change is additive; level 2 is the authority that surgery is exact. Both run in CI
 (`npm test`, pytest); level 2 runs on a synthetic old checkpoint always and on `runs/epyc-2/ckpt/latest.pt` when present.
 
+*Implementation note (WP3).* `python/tests/test_epyc3_surgery.py` runs level 2 on positions from the run's `holdout/`
+shards (v1 frames, up to `RIFTFORGE_E3_POSITIONS`, default 2,000) plus 256 synthetic ones, with random finite values in
+the new columns: any finite values must leave the outputs unchanged, so this covers the net side completely; pairs of
+real v1/v2 frames from WP1's fixture can be passed to `surgery.level2(old, new, [(v1, v2), ...])` once their format is
+fixed. The checkpoint path is `RIFTFORGE_E3_CKPT` (default `runs/epyc-2/ckpt/latest.pt`); the new schema is WP1's
+`schema-v2.json` when present and additive, else a synthetic widening with the §3.2 column counts.
+
 ### 3.5 Anchor slot
 
 - `TorchBackend.SLOT_FILES` gains `(3, "anchor.pt")`; `client.ts` gains `SLOT_ANCHOR = 3`. Same for `mock_backend.py`.
@@ -222,6 +239,17 @@ Level 1 is the authority that the change is additive; level 2 is the authority t
   `slot: SLOT_ANCHOR`. Both sides search at 96 simulations.
 - Memory: one more medium model per server (~19 MB fp32 on the GPU); the 3060 Ti's `memoryFraction: 0.15` per server
   has room.
+
+*Implementation note (WP3).* Strict, with two legacy fallbacks kept because live paths rely on them: slot 1
+(`best.pt`) and slot 2 (`eval.pt`) are answered by slot 0 **while their file does not exist** (sims-match bundles have
+no `eval.pt` and `train-eval.ts` asks for slot 2 whenever a server offers 3 slots; some bundles have no `best.pt`). A
+slot whose file exists but was written after the last reload (e.g. `best.pt` a moment after `latest.pt` at a run's
+start) is loaded on demand. Slot 3 and unknown slots never fall back: `SlotNotLoaded` → RFE1 error frame. Such errors do
+not count toward the server's 50-consecutive-failures exit (`infer_server.py`, a file §8 assigned to nobody; three
+lines). Advertised `nSlots` is 4 only when `anchor.pt` is loaded, else 3 as today (so v1 runs and the existing TS test
+see no change). The launcher (WP6) installs the anchor with `riftzero.checkpoints.install_anchor(run_dir, path)`:
+copies once, keeps an identical existing file untouched, refuses a different one. The mock backend serves slot 3 when
+`ckpt/anchor.pt` exists (value 0.3 with `--mock-slot-value`).
 
 ### 3.6 Fallback if something cannot be additive or exact
 
@@ -396,6 +424,10 @@ script fix, a new embedding) is invisible to `schemaHash()`.
   once ~500k positions exist (L+5 h).
 - **Out:** mixing aux into the search value.
 
+*Implementation note (WP3).* `riftzero.model.AUX_NAMES` gives the order; `forward(..., return_aux=True)` and
+`forward_batch(model, t, return_aux=True)` return `(value, logits, aux)` with `aux` (B, 6) fp32 (None without the
+head). `pts*` outputs are linear (labels are in [0, 1]). At step 0 they are 0, 0, 0, 0, 0, 0.5.
+
 ### 5.2 Cold start (no buffer carries over)
 
 epyc-2's shards and held-out set use v1 frames; zero-padding the new columns would teach that "no target, no usage,
@@ -425,6 +457,12 @@ exact weights. That window is also the clean before/after reading for `fastNoise
 | `train.bfSwapProb` (0) | Swap the two battlefield slots' columns (column map from `schema*.json` `bfSlotColumns`, written by `tools/encode-schema.ts` outside the hashed names; proven by a TS test that swaps a cloned state physically, B §3.3) | A/B rule C passes |
 | `model.cardIdDropout` (0) | Training mode only: an entity's `card_emb` index → 1 with this probability; the static lookup keeps the true index (the mask is applied inside `forward`, not in collate, because both lookups share `cidx`, `model.py:89-90`) | A/B rule D passes |
 | `train.ckptEverySteps` | scaled with reuse (250 × reuse/1.5) so the eval cadence stays ~2.7 h | With any reuse change |
+
+*Implementation note (WP3), `cardIdDropout`.* A constructor argument and attribute (`RiftNet(..., card_id_dropout=p)`,
+`model.card_id_dropout = p`), not a `model_cfg` key: a resumed or surgered run builds its net from the checkpoint's
+`model_cfg`, so a config key stored there could not be turned on at L+5 d. The trainer (WP5) sets the attribute from
+`model.cardIdDropout` (default 0 in `config.py`). Padding rows (index 0) are never dropped; at rate 0 no random numbers
+are drawn.
 
 ### 5.4 Offline A/B on the home PC (RTX 5070 Ti)
 

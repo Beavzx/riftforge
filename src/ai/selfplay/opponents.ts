@@ -24,9 +24,13 @@ import type { SearchEnv } from './env.ts';
 import type { Evaluator } from './evaluator.ts';
 import type { NamedDeck } from './decks.ts';
 import type { Position } from './shards.ts';
-import { assignOutcome, EngineBotAgent, playGame, SearchAgent, type Agent, type GameObserver, type GameResult } from './game.ts';
+import { assignAux, assignOutcome, EngineBotAgent, playGame, SearchAgent, type Agent, type GameObserver, type GameResult } from './game.ts';
 
 export type { OpponentKind } from './config.ts';
+
+/** Shard v2 `oppKind` tag (shards.ts trailer; python/riftzero/dataset.py OPP_KINDS): the net's opponent in the game.
+ *  Fixed values: append new kinds, never renumber. */
+export const OPP_KIND_TAG: Readonly<Record<OpponentKind, number>> = { self: 0, best: 1, bot: 2, searchai: 3 };
 
 /** The kinds with weight > 0 (OPPONENT_KINDS order) and their cumulative probabilities. */
 export interface OpponentMix { kinds: OpponentKind[]; cum: number[]; searchAiOptions: SearchOptions }
@@ -79,6 +83,9 @@ export async function playTrainingGame(o: {
   searchAiOptions?: SearchOptions; shouldStop?: () => boolean;
   /** telemetry.behaviour (observes only) and harness.botRollbackFix: passed to playGame */
   observer?: GameObserver; botRollbackFix?: boolean;
+  /** selfplay.recordAux: fill each position's shard v2 trailer (game.ts assignAux) with this `gameId` (shards.ts
+   *  gameIdOf). Draws no random number: the game is the same with or without it. */
+  recordAux?: boolean; gameId?: number;
 }): Promise<TrainingGame> {
   const net = new SearchAgent('nn', o.env, o.ev, o.search, o.caps, { record: true, noise: true, rng: o.rng });
   let agents: [Agent<any>, Agent<any>] = [net, net];
@@ -88,9 +95,11 @@ export async function playTrainingGame(o: {
     opp = makeOpponent(o.kind, o);
     agents = o.netSeat === 0 ? [net, opp] : [opp, net];
   }
+  const pointsByTurn = o.recordAux ? new Map<number, number[]>() : undefined;
   const r = await playGame({ env: o.env, agents, decks: o.decks, seed: o.seed, firstPlayer: o.firstPlayer, caps: o.caps, shouldStop: o.shouldStop,
-    observer: o.observer, botRollbackFix: o.botRollbackFix });
+    observer: o.observer, botRollbackFix: o.botRollbackFix, ...(pointsByTurn ? { pointsByTurn } : {}) });
   const positions = assignOutcome(net.positions, r, o.pointsShaping, o.caps.timeoutShaping);
+  if (pointsByTurn) assignAux(positions, r, pointsByTurn, { gameId: o.gameId ?? 0, oppKind: OPP_KIND_TAG[o.kind], fixedOpponent: o.kind !== 'self' });
   return { kind: o.kind, netSeat: o.kind === 'self' ? null : o.netSeat, r, positions, sims: net.sims + (opp instanceof SearchAgent ? opp.sims : 0) };
 }
 

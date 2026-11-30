@@ -476,6 +476,17 @@ script fix, a new embedding) is invisible to `schemaHash()`.
   back-filled labels on epyc-2 shards (`tools/backfill-aux.py`, approximate, flag 4); confirm on epyc-3's exact labels
   once ~500k positions exist (L+5 h).
 - **Out:** mixing aux into the search value.
+- **Implementation note (WP4, as built).** Definitions the text above leaves open:
+  - "First decision of turn T" = the first pending decision `playGame`'s loop meets in turn T (forced ones included).
+    "Points at turn T" = the first snapshot at a turn ≥ T (a turn without a decision has none), else the final points.
+    Points scored are clipped at 0 from below as well. Error games get no labels (flag 1 clear).
+  - `ply` = `g.actionCount` at the decision (clipped at 65535); `turn` = `g.turn` (clipped at 255); `v0` = the root's
+    raw network value (`SearchResult.rootValue`, actor's view); `priorKL` = KL(π_search ‖ softmax(root logits)).
+  - Flag 2 = the policy target has positive mass. Flag 4 is never set by the workers (back-fills only).
+  - `oppKind`: self 0, best 1, bot 2, searchai 3 (`opponents.ts` `OPP_KIND_TAG`; append only).
+  - `gameId`: the worker's counter is carried over in its stats file (+64 after a restart, for games started after
+    the last write). The guaranteed-unique game key is (shard file, `gameId`): a game is written into one file.
+  - Config key `selfplay.recordAux` (default false); `resolve()` writes `"selfplay": {"recordAux": true}` only when on.
 
 *Implementation note (WP3).* `riftzero.model.AUX_NAMES` gives the order; `forward(..., return_aux=True)` and
 `forward_batch(model, t, return_aux=True)` return `(value, logits, aux)` with `aux` (B, 6) fp32 (None without the
@@ -497,6 +508,12 @@ no Legion" holds in 12–26% of positions where it is false. So epyc-3 starts wi
 | `train.holdoutAfterPositions`, `holdoutKeep`, `holdoutFreeze` | 150k, 16,384, true | New frozen set, as epyc-2 |
 | `train.freshCheck` | true | Prequential policy and value readings from the first refresh |
 | `train.replayPositions` | 2,000,000 | ~85 GB RSS with v2 frames; fills in ~18 h |
+
+Implementation note (WP4, reader side): `ReplayWindow(..., per_position_cap=K)` counts draws per window slot (draws
+within one batch included); a draw at the cap is redrawn (up to 3 rounds, then filled exactly from the remaining
+allowance). If the records under the cap cannot fill a batch, `sample()` returns None and the `Prefetcher` waits for new
+shards (counted in `cap_waits`). Counts reset when a slot is overwritten; once the window is full the cap does not
+apply. K = 0 keeps the old sample stream exactly. WP5 wires `train.perPositionCap` to it.
 
 During the first ~2.3 h (fill to 200k, then 250 steps to the first published checkpoint) self-play runs on epyc-2's
 exact weights. That window is also the clean before/after reading for `fastNoise: false` (§7.3).

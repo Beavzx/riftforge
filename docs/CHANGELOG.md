@@ -1681,7 +1681,9 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
 
 **Suggested deployment** (Jonathon's call; each a restart of epyc-2 with weights kept, `initFrom` or resume):
 1. `train.emaDecay: 0.999`, `train.freshCheck: true`, `telemetry.behaviour: true`, `harness.botRollbackFix: true`,
-   `eval.rngPerGame: true` and `searchai:4x` in `eval.opponents` (eval cost: +80 SearchAI games is about +50 min per
-   eval). Mark the eval-series break in `events.jsonl`.
+   `eval.rngPerGame: true` and `searchai:4x` in `eval.opponents`. Eval cost: 80 default-SearchAI games take about
+   48 min today, and a 4x SearchAI game is slower than that (four times its search per move), so expect +1–2 h per
+   eval with 80 games; 40 games, or dropping the 20 games against `best`, keeps it near today's cadence. Mark the
+   eval-series break in `events.jsonl`.
 2. About a day later, once telemetry has a baseline: the four move filters, ideally after a paired A/B with
    `tools/train-eval.ts --env '{...}'` on fixed deals.

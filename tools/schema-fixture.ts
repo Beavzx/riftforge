@@ -314,5 +314,26 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(`schema v${ENCODER_VERSION}: ${r.checked} positions, ${r.binChecked} byte frames, ${r.errors.length} mismatches (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
     for (const e of r.errors.slice(0, 20)) console.log('  ' + e);
     process.exit(r.errors.length ? 1 : 0);
-  } else console.error('usage: schema-fixture.ts --record [--games N] [--procs P] | --check');
+  } else if (process.argv.includes('--bench')) {
+    // encode cost per observation in this process's schema (spec §8.1: v2 <= 1.15 x v1): encodeObservation for the actor
+    // + the factored root options, over the fixture positions, thread CPU time, best of --reps passes
+    const f = loadFixture(); const states: GameState[] = [];
+    const byGame = new Map<number, number[]>();
+    for (const p of f.positions) { let l = byGame.get(p.g); if (!l) byGame.set(p.g, l = []); l.push(p.ply); }
+    for (const [gi, plies] of byGame) replay(f, gi, plies, (_p, g) => states.push(g));
+    const cpu = () => { const c = (process as unknown as { threadCpuUsage(): NodeJS.CpuUsage }).threadCpuUsage(); return (c.user + c.system) / 1000; };
+    const pass = (withActs: boolean) => {
+      const t0 = cpu();
+      for (const g of states) {
+        const p = g.pending!.player; const o = encodeObservation(g, p);
+        if (withActs) ENV.choices(ENV.root(g), p).encode(o);
+      }
+      return (cpu() - t0) / states.length;
+    };
+    for (const g of states) { ENV.choices(ENV.root(g), g.pending!.player); }   // warm the factored nodes (cached on the state wrapper only)
+    pass(true); pass(false);
+    let obs = Infinity, both = Infinity;
+    for (let r = 0; r < arg('--reps', 5); r++) { obs = Math.min(obs, pass(false)); both = Math.min(both, pass(true)); }
+    console.log(JSON.stringify({ schema: ENCODER_VERSION, positions: states.length, encodeObservationMs: +obs.toFixed(4), withFactoredOptionsMs: +both.toFixed(4) }));
+  } else console.error('usage: schema-fixture.ts --record [--games N] [--procs P] | --check | --bench [--reps R]');
 }

@@ -1592,3 +1592,7 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
   halving gives each first-round candidate 1 simulation at 96 sims (8 of the 96 are unused) and uses half of a 32-sim
   budget on that first round (`src/ai/selfplay/mcts.ts:206-218`). Next: test `maxConsidered` 8 at 96 and 4–8 at 32 sims
   on the same deals; set the coach to 800 sims; keep training at 96.
+- **`scripts/sims-match.sh`: `NmM` budgets** (N sims with `maxConsidered` M), via a new `tools/train-eval.ts`
+  option `--mine-considered M`, which changes only the net's search; the default is unchanged. A plain row is compared deal by deal
+  with the 96-sim row, an `NmM` row with the plain N row. Tested here on a small 8 / 8m4 / 8m2 match. Handoff:
+  `docs/runs/home-considered-match-2026-11-30.md` (32, 96m8, 32m8, 32m4, 96m4, 400m8 on step 9,751's deals).

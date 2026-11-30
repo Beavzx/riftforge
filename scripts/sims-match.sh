@@ -6,10 +6,12 @@
 #   scripts/sims-match.sh <bundle-dir> [sims list] [games] [procs]
 #   scripts/sims-match.sh runs/sims-match-9751 "96 200 400 800" 100      # defaults
 #   OVERNIGHT=1 scripts/sims-match.sh ...      # run in tmux session `sims` and return
+#   scripts/sims-match.sh runs/sims-match-9751 "32 32m8 96m8"            # NmM: N sims with maxConsidered M (default 16)
 #
 # <bundle-dir> is a run directory with resolved.json, config.json, schema.json, card_index.json, card_static.f32 and
-# ckpt/{latest,best}.pt (made on the EPYC by tools/make-sims-bundle.sh). Writes <bundle>/sims-<N>.json per budget
-# and <bundle>/summary.txt.
+# ckpt/{latest,best}.pt (made on the EPYC by tools/make-sims-bundle.sh). Writes <bundle>/sims-<N>.json (or
+# sims-<N>m<M>.json) per budget and <bundle>/summary.txt. A plain N row is compared deal by deal with the 96-sim row
+# (or the first plain row); an NmM row with the plain N row when there is one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 B=${1:?bundle dir}; SIMS=${2:-96 200 400 800}; GAMES=${3:-100}; PROCS=${4:-$(( $(nproc) - 2 ))}
@@ -52,29 +54,39 @@ echo "server up on $PORT; step $STEP; budgets: $SIMS; $GAMES games each vs Searc
 
 summary() {
   "$PY" - "$B" <<'EOF' | tee "$B/summary.txt"
-import glob, json, math, os, sys
+import glob, json, math, os, re, sys
 b = sys.argv[1]; rows = []
 for f in glob.glob(os.path.join(b, "sims-*.json")):
-    n = int(os.path.basename(f)[5:-5]); r = json.load(open(f))["results"][0]; rows.append((n, r))
-rows.sort()
+    mt = re.fullmatch(r"sims-(\d+)(?:m(\d+))?\.json", os.path.basename(f))
+    if not mt: continue
+    n, m = int(mt[1]), int(mt[2]) if mt[2] else None
+    rows.append(((n, m or 0), f"{n}m{m}" if m else str(n), json.load(open(f))["results"][0]))
+rows.sort(key=lambda x: x[0])
+pg_of = lambda r: {g["k"]: g["result"] for g in r.get("perGame", [])}
+plain = {key[0]: (label, r) for key, label, r in rows if key[1] == 0}
+ref0 = plain.get(96) or (next(iter(plain.values())) if plain else None)
 step = open(os.path.join(b, "ckpt", "step.txt")).read().strip() if os.path.exists(os.path.join(b, "ckpt", "step.txt")) else "?"
 print(f"net step {step} at each search budget vs SearchAI, same seat-swapped deals (eval.dealSeed)")
-base = {g["k"]: g["result"] for g in rows[0][1].get("perGame", [])} if rows else {}
-for n, r in rows:
+for (n, mc), label, r in rows:
     w, l, d = r["wins"], r["losses"], r["draws"]; m = w + l + d; p = (w + 0.5 * d) / max(1, m)
     z = 1.96; c = (p + z * z / (2 * m)) / (1 + z * z / m); h = z * math.sqrt(p * (1 - p) / m + z * z / (4 * m * m)) / (1 + z * z / m)
     elo = 400 * math.log10(p / (1 - p)) if 0 < p < 1 else float("nan")
-    pg = {g["k"]: g["result"] for g in r.get("perGame", [])}
+    ref = plain.get(n) if mc else ref0
+    pg = pg_of(r); base = pg_of(ref[1]) if ref else {}
     flips = (sum(1 for k, v in pg.items() if v == "W" and base.get(k) == "L"), sum(1 for k, v in pg.items() if v == "L" and base.get(k) == "W"))
-    print(f"  {n:5d} sims: {w}-{l}-{d}  {100 * p:5.1f}% (95% {100 * (c - h):.0f}-{100 * (c + h):.0f}%)  {elo:+.0f} Elo"
+    tag = f"{n} sims" + (f" m{mc}" if mc else "")
+    print(f"  {tag:>12}: {w}-{l}-{d}  {100 * p:5.1f}% (95% {100 * (c - h):.0f}-{100 * (c + h):.0f}%)  {elo:+.0f} Elo"
           f"  avg turns {r['avgTurns']:.1f}  {r['sec'] / 60:.0f} min"
-          + (f"  vs {rows[0][0]} sims, same deals: +{flips[0]} / -{flips[1]}" if n != rows[0][0] else ""))
+          + (f"  vs {ref[0]} sims, same deals: +{flips[0]} / -{flips[1]}" if ref and ref[0] != label else ""))
 EOF
 }
 for S in $SIMS; do
+  [[ $S =~ ^([0-9]+)(m([0-9]+))?$ ]] || { echo "bad budget '$S' (want N or NmM)"; exit 1; }
+  N=${BASH_REMATCH[1]}; M=${BASH_REMATCH[3]}
   [ -f "$B/sims-$S.json" ] && { echo "sims $S: done already"; continue; }
   echo "[$(date +%H:%M)] sims $S ..."
-  nice -n 5 node --import tsx tools/train-eval.ts --run "$B" --step "$STEP" --opponents searchai --games "$GAMES" --mine-sims "$S" \
+  nice -n 5 node --import tsx tools/train-eval.ts --run "$B" --step "$STEP" --opponents searchai --games "$GAMES" --mine-sims "$N" \
+    ${M:+--mine-considered "$M"} \
     --slot best --port "$PORT" --procs "$PROCS" --scratch "$B/logs" --out "$B/sims-$S.json" > "$B/logs/sims-$S.log" 2>&1 \
     || { echo "sims $S failed: $B/logs/sims-$S.log"; tail -5 "$B/logs/sims-$S.log"; continue; }
   summary

@@ -73,7 +73,12 @@ async function main() {
   // the launcher re-pinning eval.pt mid-run)
   const mineSlot = arg('slot') === 'best' ? SLOT_BEST : evalSlot(ev);
   // --mine-sims N: the net's simulations per decision (default evalSearch.fullSims)
-  const mineSearch = arg('mine-sims') ? { ...cfg.evalSearch, fullSims: Number(arg('mine-sims')) } : cfg.evalSearch;
+  // --mine-considered M: the net's Gumbel root candidates (default evalSearch.maxConsidered); only the net changes
+  const mineSearch = {
+    ...cfg.evalSearch,
+    ...(arg('mine-sims') ? { fullSims: Number(arg('mine-sims')) } : {}),
+    ...(arg('mine-considered') ? { maxConsidered: Number(arg('mine-considered')) } : {}),
+  };
   const caps = { ...cfg.caps, maxTurns: maxTurnsAt(cfg.caps, step) };
   // drawn before any agent uses rng, so the deals are the same for every opponent and reproducible per step
   const deals = pairedDeals(picker, rng, games, 1_000_000 + dealKey * 1000);
@@ -147,6 +152,7 @@ async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, 
       '--concurrent', String(lanes), '--shard', String(i), '--shards', String(procs), '--port', String(ports[i % ports.length]),
       '--out', join(tmp, `${i}.json`), ...(arg('backend') ? ['--backend', arg('backend')!] : []),
       ...(arg('slot') ? ['--slot', arg('slot')!] : []), ...(arg('mine-sims') ? ['--mine-sims', arg('mine-sims')!] : []),
+      ...(arg('mine-considered') ? ['--mine-considered', arg('mine-considered')!] : []),
       ...(arg('env') ? ['--env', arg('env')!] : []), ...(arg('scratch') ? ['--scratch', arg('scratch')!] : [])];
     const c = spawn(process.execPath, [...process.execArgv, process.argv[1], ...a], { stdio: 'inherit' });
     c.on('exit', code => resolve(code ?? 1));

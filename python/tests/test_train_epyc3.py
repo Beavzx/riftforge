@@ -630,6 +630,7 @@ def _guard_run(tmp_path, name, ck, new_d):
     cfg = deep_merge(DEFAULTS, {"run": {"seed": 1}, "model": {"size": "tiny"}, "env": {"hideRuneActions": False},
                                 "train": {"allowCpu": True, "initFrom": str(f), "minPositions": 10**9, "keepCheckpoints": 10}})
     (rd / "config.json").write_text(json.dumps(cfg))
+    (rd / "STOP").touch()   # the trainer writes checkpoint 0 (or refuses) and stops without waiting for positions
     return rd
 
 
@@ -638,7 +639,7 @@ def test_surgery_guard_accepts_the_tool_output_and_refuses_tampering(tmp_path, n
     from riftzero import train
     ck, new_d = _surgered(tmp_path)
     rd = _guard_run(tmp_path, "ok", ck, new_d)
-    T.run_trainer(rd, 0)
+    T.run_trainer(rd, 1)
     c0 = T.ck(rd, "step_0.pt")
     assert T.same_sd(c0["model"], ck["model"]) and c0.get("card_table_sha256") == ck["card_table_sha256"]
     for name, key in (("side", "ent_x.weight"), ("base", "ent_proj.weight")):
@@ -646,7 +647,7 @@ def test_surgery_guard_accepts_the_tool_output_and_refuses_tampering(tmp_path, n
         bad["model"][key][0, 0] += 1e-3
         rd = _guard_run(tmp_path, name, bad, new_d)
         with pytest.raises(SystemExit, match="refused"):
-            T.run_trainer(rd, 0)
+            T.run_trainer(rd, 1)
         assert not (rd / "ckpt" / "step_0.pt").exists() and not (rd / "ckpt" / "latest.pt").exists()
     assert train.surgery_guard({"model": {}}, None) == ""
 

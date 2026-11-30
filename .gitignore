@@ -4,6 +4,7 @@ dist/
 tests/ui/shots/
 /runs/
 .venv/
+.venv-embed/
 __pycache__/
 *.pyc
 *.rfs.tmp

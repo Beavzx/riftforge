@@ -322,6 +322,18 @@ changes: regenerate deliberately; a running run is pinned by its own `card_stati
 Imperial Decree: `fx:delay`; a battlefield; a rune; Sand Soldier's creator: `fx:token`; …); coverage ≥ 90%; no engine
 file imported for writing (the tool imports `src/engine/index.ts` read-only).
 
+*Implementation note (WP2, 2026-11-30).* Built as specified, with these choices: (a) each effect runs under four variants
+(may/mayPay yes/no × situational yes/no queries as given / inverted: turn, combat, keyword, hand size, Legion plays, …), plus
+one extra run per further "choose one" option, union taken; (b) the stub world is a fresh mutable object per run (writes to
+it are recorded, e.g. `exhausted = false` → `fx:ready`) rather than one frozen object, equally deterministic; (c) delayed /
+reflexive abilities are followed with the data the effect passed to `ctx.delay` / `ctx.reflexive`; replacement `apply`
+closures are run for verbs but are not in the coverage denominator; (d) `fx:req:*` also reads custom dependencies,
+conditions and `playIf` by the query they ask (`playedThisTurn` → Legion, `xp` → Level, …), and an effect that reads the
+plays of this turn sets `fx:req:legion`; (e) four extra columns: `fx:addlCost`, `fx:entersReady`, `fx:toHand` (a card put
+into hand from deck/trash), `fx:otherVerb` (a recorded verb without its own column). Result: 95 columns, 908 of 957 effect
+abilities (94.9%) with a verb; the 41 cards with a miss are mostly bookkeeping triggers and Show Off / naming `asPlay`
+choices. The JSON also carries a `coverage` object. `fx:req:mighty` and `fx:tgt:fromHand` are all zero on today's cards.
+
 ### 4.4 Card text embeddings
 
 **Script: `tools/card-text-embed.py`** (run once by hand; not used at training time).
@@ -365,6 +377,15 @@ file imported for writing (the tool imports `src/engine/index.ts` read-only).
   index at test time; compare value corr / policy CE on positions containing them. Run before trusting text features
   for a wider pool. Note: with only ~85 trained cards in the pool, text columns cannot be shown to generalise yet;
   a probe of epyc-2's `card_emb` rows against text was uninformative (Fable ran it) and is not a valid check.
+
+*Implementation note (WP2, 2026-11-30).* Gate run on 1,088 cards with text (15 without): pair tests 5/5 pass; mean Jaccard
+model PCA-32 0.370 vs TF-IDF+SVD-32 0.364 (raw: model 0.399, TF-IDF 0.407; random 0.042), so the model vectors are committed;
+neighbour retention 384 → 32 0.669 (top-5), 384 → 16 0.506, so 32 dims; ridge CV R² from [v1 static + fx] 0.64 (not
+redundant). Preprocessing choices beyond the text above: "my" → "this unit's", "I'm" → "this unit is", "from/to/than here"
+→ "… this battlefield", `[>>]` → ":", adjacent symbols get a space ("[1][A]" → "1 energy power"), and in `attachedText`
+"I"/"me" → "the equipped unit" (the host speaks). One card per forward pass (no padding, so a vector does not depend on
+its batch). Cards with empty text are listed in the file's `none` array and have no entry in `vectors`; `staticTable()`
+sets `textEmb:none = 1` for them. Commands: `tools/card-text-embed.py run [--write]` and `update` (subcommands, not a flag).
 
 ### 4.5 Static table hash
 

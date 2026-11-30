@@ -1592,6 +1592,11 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
 - **epyc-2 step 20,500 eval** (same fixed deals): SearchAI 63–17 (78.8%, best so far; deal by deal vs step 19,000:
   +10 / −9), rules bot 114–6 (95%), 9–11 against step 19,000. Training games vs SearchAI per 4-hour bin: 56, 61%;
   +6.2 Elo/h since the 19:33 restart (z 5.6), +6.2 over the run (z 14.7).
+- **Root-candidate match** (home PC 2026-11-30, `docs/runs/home-considered-match-2026-11-30.md`; step 9,751 vs
+  SearchAI, the same 100 deals): 32 sims 54% (vs 96 sims +8 / −19, p 0.05: the website default gives up about 11
+  points); 32m4 61% (+23/−16 vs 32, p 0.34), 32m8 48% (+11/−17, p 0.35), 96m4 69% (+15/−11, p 0.56), 96m8 71%
+  (+20/−14, p 0.39), 400m8 77% (+12/−8, p 0.50). No candidate count is a measurable change; all variant rows
+  pooled +81/−66 (p 0.25). Search settings stay as they are. Resolving a ~5-point effect would need ~500 paired deals.
 - **Search-budget match** (home PC, night of 2026-11-29; `scripts/sims-match.sh`, net step 9,751 vs SearchAI, 100
   seat-swapped deals on `eval.dealSeed` 1): 96 sims 65–35, 200 sims 67–33, 400 sims 73–27, 800 sims 83–17. Deal by
   deal vs 96 sims: +13/−11 (p 0.84), +15/−7 (p 0.13), +24/−6 (p 0.0014, exact sign test). Only 800 sims is a real

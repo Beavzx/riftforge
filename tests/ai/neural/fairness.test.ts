@@ -20,6 +20,7 @@ import { nodeNeuralLoader } from '../../../src/ai/neural/node-loader.ts';
 import { AiHost, AI_PROTOCOL, type FromAi, type ToAi } from '../../../src/ai/host.ts';
 import { LocalSession } from '../../../src/net/session.ts';
 import { checkViewIds, idTokens } from '../../fixtures/invariants.ts';
+import { SHIPPED_STEP } from '../../fixtures/shipped-net.ts';
 
 const db = JSON.parse(readFileSync(new URL('../../../data/cards.json', import.meta.url), 'utf8')) as Record<CardId, CardDef>;
 const deckDir = new URL('../../../decks/', import.meta.url);
@@ -176,10 +177,10 @@ test('neural fairness: worker messages carry no hidden identities; protocol 2 ne
     }
     const acts = RecordingWorker.replies.filter(r => r.type === 'action') as Extract<FromAi, { type: 'action' }>[];
     assert.ok(acts.length >= 10);
-    for (const r of acts) { assert.ok(r.stats.neural, 'neural stats'); assert.equal(r.stats.neural!.step, 9751); assert.ok(r.stats.neural!.winProb! >= 0 && r.stats.neural!.winProb! <= 1); }
+    for (const r of acts) { assert.ok(r.stats.neural, 'neural stats'); assert.equal(r.stats.neural!.step, SHIPPED_STEP); assert.ok(r.stats.neural!.winProb! >= 0 && r.stats.neural!.winProb! <= 1); }
     console.log(`neural fairness: ${decides} decide + ${observes} observe messages checked, ${acts.length} answers, AI fallbacks ${s.aiFallbacks}`);
     assert.equal(s.aiFallbacks, 0);
-    assert.ok(s.state.log.some(e => /^Trained net \(step 9751\): \d+% to win · 4 sims/.test(e.text)), 'the network\'s estimate is in the log');
+    assert.ok(s.state.log.some(e => new RegExp(`^Trained net \\(step ${SHIPPED_STEP}\\): \\d+% to win · 4 sims`).test(e.text)), 'the network\'s estimate is in the log');
     s.close();
   } finally { g.Worker = saved; RecordingWorker.session = null; RecordingWorker.sent = []; RecordingWorker.replies = []; }
 });

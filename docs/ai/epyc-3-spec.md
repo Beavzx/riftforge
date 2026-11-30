@@ -146,6 +146,26 @@ No other action column is needed: option rows already gather their pointed entit
 columns, exact list = the `names` array of `data/card-effect-features.json`), then `textEmb:0`…`textEmb:31` and
 `textEmb:none` (§4.4). Card rows (1,105) and the 512 spare embedding rows are unchanged.
 
+*Implementation note (WP1, 2026-11-30).* Built as specified (G 181, F 129, A 153; S = 154 + 95 `fx:*` + 32 `textEmb:*` +
+`textEmb:none` = 282 with WP2's files of `e3/wp2` 8892b10; schema hash 965422224), with these choices: (a) `usedThisTurn`
+also counts `B8:<id>#<epoch>:…` keys (`src/cards/helpers/B8.ts` `markThisTurn`, the same per-object per-turn memory);
+(b) `ans:picked` reads option ids as object ids only: the answered decisions are not kept in the state (only
+`ex.unit.base` + actions), and target / card choices use object ids as option ids (`targets.ts` `chooseGroup`,
+`context.ts` `chooseCards`), so destination / number answers count in `pending:answered` but mark no row; (c) a
+"visible" target is one with a `known = 1` row: `tgt:n` counts chain items (an item naming the same row in two groups
+counts once), `chain:tgtMine/Opp/Hidden` count target mentions (a destination `base` has no row and counts as hidden);
+(d) `link:*` needs both rows known; `delayed:ref` uses the same visible-source set as the globals; (e) `textEmb:none` = 1
+for the card ids in the embedding file's `none` array (WP2's format; cards in neither list get zeros and 0); (f) under v2
+a missing `data/card-effect-features.json` or `card-text-embeddings.json` is an error, not a silent narrower table
+(`RIFTFORGE_CARD_EFFECTS` / `RIFTFORGE_CARD_TEXT_EMB` override the paths; tests use stub files when the real ones are
+absent); (g) §4.5: `cards.tableSha256` is written only into v2 schemas (`schema-v2.json`, a v2 run's `schema.json`), since
+v1's `schema.json` must stay byte-identical; v2 schemas also carry `baseDims`, `cards.staticSources` (file + sha256) and
+`bfSlotColumns` (none hashed). `bfSlotColumns` is derived from the names (`bf{i}:*`, `showdown:bf{i}`, `loc:bf{i}`,
+`dest:bf{i}`); the physical-swap TS test of B §3.3 is not built (WP5 can derive the same map from v1 names for the
+A/Bs). Measured encode cost (`tools/schema-fixture.ts --bench`, fixture positions, best of 5, 3 alternating runs on the
+busy EPYC): `encodeObservation` v1 0.423–0.448 ms, v2 0.462–0.477 ms (+7% mean, worst pair 1.13x); with the factored
+root options 1.42 vs 1.40 ms (no difference).
+
 **Size.** At ~70 entity rows per position the frame grows by about 21 × 70 × 4 ≈ 5.9 KB (36 → ~42 KB, +16%; read the
 real figure from the first shards). Trainer RAM at 2.0M positions: ~73 → ~85 GB of 503 GB. GPU trainer memory at
 batch 256: +~0.2 GB. No change to MAX_ENTITIES, MAX_PTRS or PTR_ROLES.
@@ -206,6 +226,18 @@ zero and that the 32 fixture sums match `check` (CPU fp32, exact); otherwise it 
 a used once-per-turn ability. The positions are rebuilt by replay (determinism), so only the 64-frame byte fixture
 (~2.3 MB) and the seed list go into git. "Held-out" here means positions no checkpoint trained on; epyc-2's held-out
 shards cannot be used because shards store frames, not states.
+
+*Implementation note (WP1, 2026-11-30).* Recorded on main's v1 encoder (src/ai/encode equal to main 16643a7) before any
+encoder change: 48 games (24 bot vs SearchAI, 24 SearchAI vs SearchAI, seeds 7000–7047, epyc-2 caps with `maxTurns` 40),
+7,868 decision states, 2,000 kept (chainTgt 308, answered 100, token 1,354, equip 1,165, usedOPT 561; categories in
+`tools/schema-fixture.ts` `categories()`). Deviations: (a) the games store whole actions, not indices into
+`getLegalActions` (SearchAI answers with payment plans not always in the enumerated list, and a replay without
+`getLegalActions` per step is much faster); the decklists are embedded; (b) besides the 64 byte frames
+(`v1-main.bin`, 2.27 MB) every one of the 2,000 positions stores the sha256 of three v1 frames recorded on main (F1
+actor + factored root options with epyc-2's env filters, F2 actor + `encodeActions` of the engine's legal list, F3 the
+other player's view), so "v1 = main bytes" is checked on all 2,000 positions, not only 64; the v2 check cuts the
+extension columns and compares with the same hashes. Files: `tests/ai/encode/fixtures/v1-positions.json.gz` (140 KB),
+`v1-main.bin`; test `tests/ai/encode/schema-v2.test.ts` (~30 s per schema version).
 
 Level 1 is the authority that the change is additive; level 2 is the authority that surgery is exact. Both run in CI
 (`npm test`, pytest); level 2 runs on a synthetic old checkpoint always and on `runs/epyc-2/ckpt/latest.pt` when present.

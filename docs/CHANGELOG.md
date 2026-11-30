@@ -1614,3 +1614,58 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
   - The loader refuses a calibration fitted for another schema hash. Nothing calls it yet (the coach wiring is next).
   - Tests: python/tests/test_calibration.py (15), tests/ai/coach/nn-calibration.test.ts (6),
     tests/ai/selfplay/record-search-values.test.ts (2).
+
+## 2026-11-30 — Coach: the trained net as the evaluator (branch feat/nn-coach)
+
+CLAUDE.md next step 3. The hand-tuned evaluation stays the default; with `--net` or `--server` a review's numbers come
+from the network's search. Write-up, options and limits: `docs/agents/coach.md`; sample: `docs/agents/coach-sample-net.md`.
+
+- **`src/ai/coach/analyse.ts`: evaluator choice.** `analyse()` is unchanged. New `analyseNet(state, p, { nn, sims,
+  calibration, lineSims }, opts)` and `analyseWith(state, p, { net })` (no `net` = the heuristic). The net path:
+  - reduces the position to what the player can know first (`publicState`: `determinize(..., { canonical: true })`
+    puts every group of cards the player cannot tell apart in a fixed order), and reads nothing else;
+  - searches with `NNCoach` (same factored options and move filters as self-play), default 800 simulations, no noise;
+  - shows the search value through `calibrate(cal, v, turn, 'search')`, and the value head through its own
+    calibration where there is no search (a forced move);
+  - reports a factored decision as one move: the net's choice is followed through the sub-choices to an engine
+    action, the move played is located in the same option tree (`pathTo`), and its cost is summed over the sub-choices;
+  - searches the move played again on its own when the Gumbel search gave it fewer simulations than its choice
+    (`NNCoach.analyse(..., { only })`), so cost compares two values with the same amount of search behind them;
+  - ranks the options in the search's own order (its choice, then by sequential-halving round, then by value);
+  - merges identical copies of a card in hand into one option;
+  - marks turns where the decklists carry at least half of the net's skill (`matchupShare`, turns 0–3 today).
+- **`src/ai/selfplay/nn-evaluator.ts`**: `NNCoach.options(state)`, `advance(state, player, optionId)` and
+  `analyse(..., { only: [ids] })` (a search restricted to some root options). `analyseDecision` behaves as before.
+- **`src/ai/determinize.ts`**: optional 4th argument `{ canonical: true }` (sort instead of shuffle, fixed RNG, the
+  random function is not called). Without it the function is the same code path as before (same draws from the RNG).
+- **`tools/review.ts`**: `--net <checkpoint.pt | run or bundle dir>` starts an inference server for the review and
+  stops it by PID; `--server [host:]port` uses a running one; `--sims` (800 on a GPU, 64 on the CPU), `--device
+  auto|gpu|cpu`, `--procs`, `--concurrent`, `--line-sims`, `--server-port`, `--python`, `--threads`, `--gpu`, `--step`.
+  `--decks` also takes paths from the repo root (`decks/home-vex.json`). The net review keeps the sections of the
+  heuristic one and adds win chance before and after each decision, the net's ranking with simulations, the rank of
+  the move played, the net's line and cautions (deck outside the pool, list differs from the pool list, other
+  checkpoint than the calibration's, budget not checked against results).
+- **`tools/coach-server.ts`** (new): builds a private serve directory (schema files from this build, the checkpoint
+  linked in, `batchTimeoutMs` 0.2, no reloads), free port by default, waits for the handshake, reports step and device
+  from the server's stats file, kills the child on any exit of the tool. `--device auto` uses the CPU when the GPU is
+  already more than half full (`nvidia-smi`), so a review started next to a training run does not take its memory.
+- **`tools/coach-noise.ts`** (new) and `data/coach-net-noise.json`: every decision of a record searched twice with
+  different seeds; the review header quotes the entry nearest its budget and marks costs under its 90th percentile.
+  Measured here on the CPU with step 19,250, one game: at 96 simulations a cost moved by 0.3 points in the median
+  and 4.0 at the 90th percentile between two searches (40 decisions; the net's choice was the same in 73%).
+- **Tests**: `tests/ai/coach/nn-review.test.ts` (8), seven of them with a stand-in network that hashes its inputs. Complete review of
+  a recorded game; warnings; calibration sources; a multi-unit move as one move; the heuristic review's JSON and
+  markdown hashes from before this change (byte-identical); `analyseWith`; and a twin game that differs only in cards
+  seat 0 cannot see (an opponent hand card and a deck card swap identities, two cards of seat 0's deck swap): same
+  views and observations at every step, identical review. That test fails when `publicState` is taken out.
+  Still green: `coach.test.ts` 11, `nn-calibration.test.ts` 6, `nn-coach.test.ts` 2, `record-search-values.test.ts` 2,
+  `leak.test.ts` 2, `mcts.test.ts` 8. The eighth test in the new file runs the
+  command itself with the mock inference backend (server started, two worker processes, server gone afterwards).
+  All of `tests/ai/**` (168 tests before the eighth was added) passes; `npx tsc -p .` shows only the three `sharp` errors that unmodified
+  `main` has on this box.
+- **Run with the real net** (epyc-2 step 19,250, CPU, this box): `tools/review.ts --sim 25 --decks
+  decks/home-vex.json,decks/home-mordekaiser.json --net step_19250.pt --device cpu --sims 64 --procs 2`: server up in
+  about 5 s, 40 decisions, server stopped and its directory removed. About 35–65 ms per simulation on the busy box.
+- **Not done**: nothing ran on a GPU; the 800-simulation search value is still not checked against results
+  (`tools/record-search-values.ts`); speed on the home PC is not measured; the full suite and the fuzzer were not run
+  (no engine file changed; `determinize`'s default path is covered by the SearchAI golden hash and the self-play tests).

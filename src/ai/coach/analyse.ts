@@ -10,6 +10,11 @@
 //    the opponent's next turn (the opponent's cards there are SAMPLED, not known);
 //  - hand reads aggregate many determinizations (src/ai/coach/handreads.ts).
 // analyse() never mutates its input and never touches a SearchAI instance, so it does not change how the AI plays.
+//
+// EVALUATOR CHOICE. analyse() above is the hand-tuned evaluation (the default, unchanged). analyseNet() asks the
+// trained network instead, through NNCoach (src/ai/selfplay/nn-evaluator.ts: the same factored options and move
+// filters as self-play) with a search budget, and reports calibrated win chances (nn-calibration.ts).
+// analyseWith(state, p, { net }) picks between them. See the second half of this file.
 import type { Action, Decision, GameState, PlayerId } from '../../engine/types.ts';
 import { applyAction, getLegalActions, validateAction } from '../../engine/index.ts';
 import { makeRng } from '../../engine/rng.ts';
@@ -24,6 +29,9 @@ import { mainCandidates, topMain, inStepCandidates, settle, fastPolicy, isMana, 
 import { labelAction, describeSituation } from './labels.ts';
 import { handReads, type HandReads } from './handreads.ts';
 import { winProb } from './winprob.ts';
+import { isFState, type NNAnalysis, type NNChoice, type NNCoach } from '../selfplay/nn-evaluator.ts';
+import type { FState } from '../selfplay/factored-env.ts';
+import { calibrate, loadNNCalibration, matchupShare, type NNCalibration } from './nn-calibration.ts';
 
 export interface AnalyseOptions {
   /** determinized worlds per candidate (default 2) */
@@ -256,4 +264,364 @@ export function analyse(state: GameState, p: PlayerId, opts: AnalyseOptions = {}
   const line = best ? expectedLine(worlds[0], p, firstSteps.get(keyOf(best.action)) ?? [{ a: best.action }], o.pvOpponentSteps, unseen) : [];
   const reads = o.handSamples > 0 ? handReads(state, p, o.handSamples, o.seed + 17) : null;
   return { ...base, candidates: results, best, expectedLine: line, handReads: reads, trivial: false, nodes, ms: performance.now() - t0 };
+}
+
+// ================================================================ the trained net as the evaluator
+//
+// analyseNet(state, p, net, opts) answers the same question as analyse() with the network's search:
+//  - the position is first reduced to what p can know (publicState: every card p cannot see is put in a fixed order),
+//    and everything else here reads only that. The search resamples the hidden cards itself, exactly as in self-play;
+//  - the root (sub-)choice is searched with `net.sims` simulations and no exploration noise. The win chance of the
+//    position is the search value, calibrated ('search' source); a forced move has no search and uses the value head
+//    through its own calibration ('value' source);
+//  - the net's move is its best option followed through the sub-choices of a factored decision (multi-unit moves,
+//    "choose any number", damage splits) to one engine Action, so a decision is reported as ONE move;
+//  - the move in opts.include[0] (the move that was played) is located in the same option tree. Where it leaves the
+//    net's choice, its cost is the win chance of the net's option minus that of the played option at that sub-choice.
+//    The Gumbel search gives options it drops early only a handful of simulations, so when the played option got
+//    fewer than the net's choice it is searched again on its own with as many simulations as the choice had: the two
+//    numbers then rest on the same amount of search;
+//  - the ranking is the search's own: its choice first, then the options in the order sequential halving dropped them
+//    (more simulations = survived longer), by value within a round.
+// Values are for p, the player about to act; nothing here evaluates from the other seat.
+// Not in this file: explanations. The labels (labels.ts) say what a move does; the net only says how good it is.
+
+/** The net as the coach's evaluator. */
+export interface NetEvaluator {
+  /** NNCoach over an inference server (NNCoach.connect) or over any Evaluator */
+  nn: NNCoach;
+  /** simulations per (sub-)choice. Default 800: on the same weights 800 beat 96 by about 18 points against SearchAI
+   *  (CHANGELOG, search-budget match). */
+  sims?: number;
+  /** default: data/nn-calibration.json (loadNNCalibration: refuses a file fitted for another encoder schema) */
+  calibration?: NNCalibration;
+  /** simulations per move of the expected line (default sims / 8, between 8 and 96); 0 = no line */
+  lineSims?: number;
+}
+export const NET_DEFAULT_SIMS = 800;
+/** a stage counts as "mostly the matchup" when the two decklists alone reach this share of the net's skill there */
+export const MATCHUP_SHARE_EARLY = 0.5;
+
+export interface NetCandidate {
+  id: string; label: string;
+  /** set when the option is a whole engine Action (not a step of a factored decision) */
+  action?: Action;
+  /** search value of the option for p in [-1, 1]; null = the search never tried it */
+  score: number | null;
+  /** calibrated win probability for p after this option; null with score */
+  winProb: number | null;
+  /** the policy head's probability of the option, before search */
+  prior: number;
+  /** simulations behind `score` */
+  visits: number;
+  /** position in the net's ranking, 1 = its choice */
+  rank: number;
+  /** the net's choice at this (sub-)choice */
+  choice?: boolean;
+  /** (the first step of) the move passed in `include` */
+  included?: boolean;
+  /** `score` comes from a search of this option alone (see the notes above) */
+  focused?: boolean;
+  /** identical copies of a card in hand merged into this row (visits and prior summed, value averaged by visits) */
+  copies?: number;
+}
+
+/** One sub-choice on the way to the played move, where there was something to choose. */
+export interface NetStep { prompt: string; options: number; played: string; best: string; cost: number }
+
+export interface NetAnalysis {
+  evaluator: 'net';
+  player: PlayerId; turn: number;
+  decision: { kind: string; prompt: string; inStep: boolean };
+  situation: string;
+  /** value of the position for p in [-1, 1] and its calibrated win probability (NaN when it is not p's decision) */
+  evalNow: number; winProbNow: number;
+  /** where evalNow comes from: the search, or the value head alone (forced move: nothing to search) */
+  source: 'search' | 'value';
+  /** the value head alone, calibrated: far from winProbNow = looking ahead changed the picture */
+  staticWinProb: number;
+  /** the root (sub-)choice, in the net's ranking */
+  candidates: NetCandidate[];
+  /** the net's move, followed through the sub-choices to one engine Action */
+  best: { label: string; action: Action; score: number | null; winProb: number; subChoices: number } | null;
+  /** the move in `include` */
+  played: {
+    label: string; action: Action;
+    /** false: the net's option list does not offer this move (see `note`); it has no score */
+    found: boolean; score: number | null; winProb: number | null;
+    /** rank of (the first step of) the move among `options` root options */
+    rank: number | null; options: number;
+    /** win probability lost against the net's move (0 when it is the net's move) */
+    cost: number;
+    steps: NetStep[]; note?: string;
+  } | null;
+  /** set in the early turns, where the estimate is mostly the deck matchup (nn-calibration matchupShare) */
+  early: { lo: number; hi: number | null; share: number } | null;
+  expectedLine: LineStep[];
+  handReads: HandReads | null;
+  trivial: boolean;
+  /** simulations run (all searches of this decision) */
+  sims: number; simsPerChoice: number;
+  ms: number;
+}
+
+let CAL: NNCalibration | null = null;
+const defaultCalibration = (): NNCalibration => CAL ??= loadNNCalibration();
+
+/** `state` as `p` knows it: every group of cards p cannot tell apart is in a fixed order and the RNG is fixed
+ *  (determinize, canonical). Two games that differ only in what p cannot see give the same result. */
+export function publicState(state: GameState, p: PlayerId): GameState {
+  return determinize(state, p, () => 0, { canonical: true });
+}
+
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** Two options that do the same thing with identical copies of a card in hand (play or hide it the same way, or pick
+ *  it in a "choose" decision): one move to a player. */
+function sameCard(g: GameState, a: Action | undefined, b: Action | undefined): boolean {
+  if (!a || !b || a.type !== b.type) return false;
+  if (a.type === 'playCard' || a.type === 'hide') return g.objects[a.obj]?.zone === 'hand' && looseKey(g, a) === looseKey(g, b);
+  if (a.type !== 'choose' || b.type !== 'choose' || a.data !== undefined || b.data !== undefined) return false;
+  const key = (ids: string[]) => ids.map(id => { const o = g.objects[id]; return o && o.zone === 'hand' ? `${o.cardId}@hand${o.owner}` : `#${id}`; }).sort().join(',');
+  return a.optionIds.some(id => g.objects[id]?.zone === 'hand') && key(a.optionIds) === key(b.optionIds);
+}
+const sameMove = (g: GameState, a: Action, b: Action) => sameJson(a, b) || (a.type === b.type && looseKey(g, a) === looseKey(g, b));
+
+/** The option of `c` that is, or leads towards, the engine action `a` (null: this choice cannot reach it). */
+function towards(g: GameState, c: NNChoice, a: Action): string | null {
+  // the very action; else the same move on the same object (another payment); else an equivalent one (another copy)
+  const obj = (x: Action) => x.type === 'playCard' || x.type === 'activate' || x.type === 'hide' ? x.obj : null;
+  const whole = c.options.find(o => o.action && sameJson(o.action, a))
+    ?? c.options.find(o => o.action && obj(o.action) === obj(a) && sameMove(g, o.action, a))
+    ?? c.options.find(o => o.action && sameMove(g, o.action, a));
+  if (whole) return whole.id;
+  const follow = (want: string[]) => {
+    const picked = c.partial.picked ?? [];
+    if (picked.some(x => !want.includes(x))) return null;
+    const rest = want.filter(x => !picked.includes(x));
+    return (rest.length ? c.options.find(o => !o.isDone && rest.includes(o.id)) : c.options.find(o => o.isDone))?.id ?? null;
+  };
+  if (a.type === 'move') {
+    if (c.kind === 'engine') return c.options.find(o => !o.action && o.value === a.to)?.id ?? null;
+    if (c.kind === 'moveUnits' && c.partial.destination === a.to) return follow(a.units);
+  }
+  if (a.type === 'choose' && c.kind === 'pickCards') return follow(a.optionIds);
+  if (a.type === 'assignDamage' && c.kind === 'assignDamage' && c.partial.current) {
+    const v = a.assignment[c.partial.current] ?? 0;
+    return c.options.find(o => o.value === v)?.id ?? null;
+  }
+  return null;
+}
+
+/** The sub-option ids that build `a` from the start of the decision, or null when the net's options do not offer it. */
+function pathTo(nn: NNCoach, root: FState, p: PlayerId, a: Action): string[] | null {
+  let s = root;
+  const path: string[] = [];
+  try {
+    for (let k = 0; k < 64; k++) {
+      const id = towards(s.g, nn.options(s, p), a);
+      if (id === null) return null;
+      path.push(id);
+      const nx = nn.advance(s, p, id);
+      if (!isFState(nx)) return sameMove(s.g, nx, a) ? path : null;
+      s = nx;
+    }
+  } catch { /* the layer refused a step: not offered */ }
+  return null;
+}
+
+/** Sequential halving's own order: the choice, then by simulations (within 25% = the same round), value, prior. */
+function rankCandidates(cs: (NetCandidate & { searchVisits: number })[]): void {
+  const byVisits = cs.slice().sort((x, y) => y.searchVisits - x.searchVisits);
+  const tier = new Map<string, number>();
+  let t = 0, top = byVisits[0]?.searchVisits ?? 0;
+  for (const c of byVisits) { if (c.searchVisits < 0.75 * top) { t++; top = c.searchVisits; } tier.set(c.id, t); }
+  cs.sort((x, y) => (y.choice ? 1 : 0) - (x.choice ? 1 : 0) || tier.get(x.id)! - tier.get(y.id)!
+    || (y.score ?? -2) - (x.score ?? -2) || y.prior - x.prior || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
+  cs.forEach((c, i) => { c.rank = i + 1; });
+}
+
+export async function analyseNet(state: GameState, p: PlayerId, net: NetEvaluator, opts: AnalyseOptions = {}): Promise<NetAnalysis> {
+  const t0 = performance.now();
+  const nn = net.nn, cal = net.calibration ?? defaultCalibration();
+  const simsPer = Math.max(2, Math.floor(net.sims ?? NET_DEFAULT_SIMS));
+  const seed = opts.seed ?? DEFAULTS.seed;
+  const pub = publicState(state, p);   // from here on only `pub` is read
+  const d = pub.pending, turn = pub.turn;
+  const wp = (v: number) => calibrate(cal, v, turn, 'search').winProb;
+  const share = matchupShare(cal, turn);
+  const base: NetAnalysis = {
+    evaluator: 'net', player: p, turn, decision: { kind: d?.kind ?? 'none', prompt: d?.prompt ?? '', inStep: !!d?.inStep },
+    situation: describeSituation(pub, p), evalNow: NaN, winProbNow: NaN, source: 'value', staticWinProb: NaN, candidates: [], best: null,
+    played: null, early: share && share.skillShare !== null && share.skillShare >= MATCHUP_SHARE_EARLY ? { lo: share.lo, hi: share.hi, share: share.skillShare } : null,
+    expectedLine: [], handReads: null, trivial: true, sims: 0, simsPerChoice: simsPer, ms: 0,
+  };
+  const done = (x: Partial<NetAnalysis>): NetAnalysis => ({ ...base, ...x, ms: performance.now() - t0 });
+  // a value is that of the player about to act: another player's decision is not evaluated from p's seat
+  if (!d || d.player !== p || pub.winner !== null) return done({});
+  const root = nn.options(pub, p);
+  const forced = async (): Promise<NetAnalysis> => {
+    const e = await nn.evaluate(pub, p);
+    const w = calibrate(cal, e.value, turn, 'value').winProb;
+    const only = root.options[0];
+    const cands: NetCandidate[] = only ? [{ id: only.id, label: only.action ? labelAction(pub, only.action, d) : only.label, ...(only.action ? { action: only.action } : {}),
+      score: null, winProb: null, prior: 1, visits: 0, rank: 1, choice: true }] : [];
+    return done({ evalNow: e.value, winProbNow: w, staticWinProb: w, candidates: cands });
+  };
+  if (root.options.length === 0) return done({});
+  if (root.options.length <= 1 || d.kind === 'payment') return forced();
+
+  // one analysis per (sub-)choice visited, shared by the net's path and the played path
+  const cache = new Map<string, Promise<NNAnalysis>>();
+  let simsUsed = 0;
+  const at = (s: FState): Promise<NNAnalysis> => {
+    const k = s.path.join('>');
+    let a = cache.get(k);
+    if (!a) { a = nn.analyse(s, p, { sims: simsPer, seed: seed + 7919 * s.path.length }).then(x => { simsUsed += x.sims; return x; }); cache.set(k, a); }
+    return a;
+  };
+  const a0 = await at(root.state);
+  if (a0.sims === 0) return forced();
+
+  // the net's move: its choice at every sub-choice
+  let s: FState = root.state, bestAction: Action | null = null, subChoices = 0;
+  for (let k = 0; k < 64 && !bestAction; k++) {
+    const a = await at(s);
+    if (a.candidates.length > 1) subChoices++;
+    const nx = nn.advance(s, p, a.best.id);
+    if (isFState(nx)) s = nx; else bestAction = nx;
+  }
+  if (!bestAction) throw new Error('the net\'s decision did not complete in 64 sub-choices');
+  const qOf = (a: NNAnalysis, id: string) => a.candidates.find(c => c.option.id === id) ?? null;
+  const bestQ = qOf(a0, a0.best.id)?.q ?? null;
+  const bestWin = wp(bestQ ?? a0.value);
+
+  // the played move
+  const include = (opts.include ?? []).find(a => a.type !== 'cancel' && a.type !== 'concede' && validateAction(pub, a) === null) ?? null;
+  let played: NetAnalysis['played'] = null;
+  let focus: { id: string; q: number; visits: number } | null = null;   // the played root option, searched on its own
+  let playedRoot: string | null = null;
+  if (include) {
+    const label = labelAction(pub, include, d);
+    const path = pathTo(nn, root.state, p, include);
+    if (!path) {
+      played = { label, action: include, found: false, score: null, winProb: null, rank: null, options: root.options.length, cost: 0, steps: [],
+        note: 'the move played is not in the net\'s option list (the bare rune abilities and outcome-equivalent variants are left out of it): not scored' };
+    } else {
+      playedRoot = path[0];
+      let sp: FState = root.state, cost = 0, lastQ: number | null = null, unscored = false;
+      const steps: NetStep[] = [];
+      for (let k = 0; k < path.length; k++) {
+        const a = await at(sp);
+        const mine = qOf(a, path[k])!, top = qOf(a, a.best.id)!;
+        // another copy of the card the net plays is the net's move
+        const same = path[k] === a.best.id || sameCard(pub, mine.option.action, top.option.action);
+        let q = same ? top.q : mine.q;
+        if (!same && a.sims > 0 && (q === null || mine.visits < 0.8 * top.visits)) {
+          const f = await nn.analyse(sp, p, { sims: Math.max(2, top.visits), seed: seed + 104729 + k, only: [path[k]] });
+          simsUsed += f.sims;
+          const fq = f.candidates[0]?.q ?? null;
+          if (fq !== null && f.sims > 0) { q = fq; if (k === 0) focus = { id: path[k], q: fq, visits: f.candidates[0].visits }; }
+        }
+        if (a.sims > 0 && q === null) unscored = true;
+        const stepCost = same || q === null || top.q === null ? 0 : Math.max(0, wp(top.q) - wp(q));
+        cost += stepCost;
+        if (a.sims > 0) {
+          lastQ = q;
+          const name = (id: string) => { const o = qOf(a, id)!.option; return o.action ? labelAction(pub, o.action, d) : o.label; };
+          steps.push({ prompt: a.prompt, options: a.candidates.length, played: name(path[k]), best: name(a.best.id), cost: stepCost });
+        }
+        const nx = nn.advance(sp, p, path[k]);
+        if (isFState(nx)) sp = nx;
+      }
+      cost = Math.min(1, cost);
+      // one sub-choice: the played option's own value. Several: the net's move minus what the steps lost, so the
+      // numbers shown add up (each step's loss is measured inside one search).
+      const win = unscored ? null : steps.length <= 1 && lastQ !== null ? wp(lastQ) : Math.max(0, bestWin - cost);
+      played = { label, action: include, found: true, score: unscored ? null : lastQ, winProb: win, rank: null, options: root.options.length,
+        cost: unscored ? 0 : cost, steps,
+        ...(unscored ? { note: 'the move played could not be scored (the engine refused it in every sampled world)' } : {}) };
+    }
+  }
+
+  const cands = a0.candidates.map(c => {
+    const f = focus && focus.id === c.option.id ? focus : null;
+    const q = f ? f.q : c.q;
+    const out: NetCandidate & { searchVisits: number } = {
+      id: c.option.id, label: c.option.action ? labelAction(pub, c.option.action, d) : c.option.label, ...(c.option.action ? { action: c.option.action } : {}),
+      score: q, winProb: q === null ? null : wp(q), prior: c.prior, visits: f ? f.visits : c.visits, rank: 0, searchVisits: c.visits,
+    };
+    if (c.option.id === a0.best.id) out.choice = true;
+    if (c.option.id === playedRoot) out.included = true;
+    if (f) out.focused = true;
+    return out;
+  });
+  // identical copies of a hand card: one row
+  for (let i = 0; i < cands.length; i++) for (let j = cands.length - 1; j > i; j--) {
+    const x = cands[i], y = cands[j];
+    if (!sameCard(pub, x.action, y.action)) continue;
+    const keepY = !x.choice && (y.choice || (!x.included && y.included));
+    const [k, o] = keepY ? [y, x] : [x, y];
+    const n = k.visits + o.visits;
+    if (!k.focused && !o.focused) k.score = n > 0 ? ((k.score ?? 0) * k.visits + (o.score ?? 0) * o.visits) / n : null;
+    else if (o.focused && !k.focused && !k.choice) { k.score = o.score; k.focused = true; }
+    k.winProb = k.score === null ? null : wp(k.score);
+    k.visits = n; k.prior += o.prior; k.searchVisits = Math.max(k.searchVisits, o.searchVisits);
+    k.copies = (k.copies ?? 1) + (o.copies ?? 1);
+    if (o.choice) k.choice = true;
+    if (o.included) k.included = true;
+    cands[i] = k; cands.splice(j, 1);
+  }
+  rankCandidates(cands);
+  const candidates: NetCandidate[] = cands.map(({ searchVisits: _v, ...c }) => { void _v; return c; });
+  if (played) played.options = candidates.length;
+  if (played?.found) played.rank = candidates.find(c => c.included)?.rank ?? null;
+  const best = { label: labelAction(pub, bestAction, d), action: bestAction, score: bestQ, winProb: bestWin, subChoices };
+  const lineSims = net.lineSims ?? Math.max(8, Math.min(96, Math.round(simsPer / 8)));
+  const line = lineSims > 0 ? await netLine(pub, p, net, bestAction, { sims: lineSims, seed: seed + 31, oppSteps: opts.pvOpponentSteps ?? DEFAULTS.pvOpponentSteps }) : [];
+  const hs = opts.handSamples ?? DEFAULTS.handSamples;
+  return done({
+    evalNow: a0.value, winProbNow: wp(a0.value), source: 'search', staticWinProb: calibrate(cal, a0.rootValue, turn, 'value').winProb,
+    candidates, best, played, expectedLine: line, handReads: hs > 0 ? handReads(pub, p, hs, seed + 17) : null, trivial: false, sims: simsUsed,
+  });
+}
+
+/**
+ * The net's line after `first`: p's move is applied in ONE sampled world (the opponent's hidden cards are drawn from
+ * their decklist, p's own deck is reshuffled), then the net plays both seats at `sims` simulations per move, each from
+ * its own seat, until p's next turn starts or `oppSteps` opponent moves are shown. An illustration, not a forecast.
+ */
+export async function netLine(state: GameState, p: PlayerId, net: NetEvaluator, first: Action,
+  o: { sims?: number; seed?: number; oppSteps?: number; maxDecisions?: number } = {}): Promise<LineStep[]> {
+  const pub = publicState(state, p);
+  const sims = Math.max(2, o.sims ?? Math.max(8, Math.min(96, Math.round((net.sims ?? NET_DEFAULT_SIMS) / 8)))), seed = o.seed ?? 1;
+  const unseen = new Set(pub.players[p].mainDeck);
+  const out: LineStep[] = [];
+  let g: GameState;
+  try { g = determinize(pub, p, makeRng(seed)); } catch { return out; }
+  let oppShown = 0, seenOppTurn = g.activePlayer !== p;
+  for (let i = 0; i < (o.maxDecisions ?? 40) && g.winner === null; i++) {
+    const d = g.pending;
+    if (!d) break;
+    if (g.activePlayer !== p) seenOppTurn = true;
+    if (i > 0 && seenOppTurn && g.activePlayer === p) break;
+    let a: Action;
+    if (i === 0) a = first;
+    else { try { a = (await net.nn.analyseDecision(g, d.player, { sims, seed: seed + i })).action; } catch { break; } }
+    const label = labelAction(g, a, d), t = g.turn;
+    try { const r = applyAction(g, a); if (r.events.some(e => e.type === 'rollback')) break; g = r.state; } catch { break; }
+    if (a.type === 'pass' || isMana(a)) continue;
+    if (d.player === p) {
+      const obj = a.type === 'playCard' || a.type === 'hide' || a.type === 'activate' ? a.obj : null;
+      out.push({ by: 'you', label: obj && unseen.has(obj) ? `${label} (card drawn in this sample)` : label, turn: t });
+    } else { out.push({ by: 'opponent', label: label + ' (sampled)', turn: t }); if (++oppShown >= (o.oppSteps ?? DEFAULTS.pvOpponentSteps)) break; }
+  }
+  return out;
+}
+
+/** The evaluator choice: the hand-tuned evaluation (default), or the trained net when `opts.net` is given. */
+export function analyseWith(state: GameState, p: PlayerId, opts: AnalyseOptions & { net: NetEvaluator }): Promise<NetAnalysis>;
+export function analyseWith(state: GameState, p: PlayerId, opts?: AnalyseOptions & { net?: undefined }): Promise<Analysis>;
+export function analyseWith(state: GameState, p: PlayerId, opts: AnalyseOptions & { net?: NetEvaluator } = {}): Promise<Analysis | NetAnalysis> {
+  const { net, ...rest } = opts;
+  return net ? analyseNet(state, p, net, rest) : Promise.resolve(analyse(state, p, rest));
 }

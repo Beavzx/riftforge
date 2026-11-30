@@ -110,10 +110,135 @@ node --import tsx tools/review.ts --sim 25 --decks 02-vex.json,06-kai-sa.json [-
 - **Big decisions use the AI's candidate generators.** The engine's "choose any number" lists are capped (see the ENUM
   agent's work). A human pick outside the generated set is still scored via `include`.
 
-## Win% from the trained net (2026-11-30)
+## The trained net as the evaluator (2026-11-30)
 
-The calibration for the net's value (the replacement for `winprob.ts` once `NNCoach` is wired into `analyse.ts`) is in
-`src/ai/coach/nn-calibration.ts` and `data/nn-calibration.json`. Results, the file format, the loader calls and how to
-refit: `docs/ai/nn-calibration.md`. Short version: show the search value as the win% (it needs no correction at 96
-simulations), put the raw value head through the `value` calibration wherever there is no search, and say in turns 0–3
-that the number is the matchup.
+The hand-tuned evaluation is still the default (no option given: same output as before, byte for byte). With a net,
+the review's numbers come from the network's search instead: `analyse.ts` has the evaluator choice, `tools/review.ts`
+the options, `tools/coach-server.ts` starts and stops an inference server for one review.
+
+### Commands
+
+```bash
+# home PC (GPU): one command. --net is a checkpoint file, or a run / bundle directory (its ckpt/best.pt, else latest.pt)
+node --import tsx tools/review.ts game.json --net runs/sims-match-19250
+node --import tsx tools/review.ts game.json --player 1 --net ~/handoff/step_19250.pt --sims 800 --out review
+
+# a server that is already running (never a live training run's ports: its workers share those batches)
+node --import tsx tools/review.ts game.json --server 47100 --slot best --step 19250 --run-name epyc-2
+
+# a box without a free GPU: CPU, fewer simulations (about 35 ms per simulation on the busy EPYC)
+node --import tsx tools/review.ts game.json --net /path/step_19250.pt --device cpu --sims 96 --procs 2
+```
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--net <file or dir>` | start a server for that checkpoint, review, stop it by PID | (none: heuristic review) |
+| `--server [host:]port` | use a running server; `--slot best\|latest\|eval`, `--step N` and `--run-name` say what it holds | slot `best` |
+| `--sims N` | simulations per decision | 800 on a GPU, 64 when the started server is on the CPU |
+| `--device auto\|gpu\|cpu` | `gpu` fails without CUDA; `cpu` hides the GPUs from the server | `auto` |
+| `--procs N`, `--concurrent N` | processes, and decisions in flight per process | half the cores up to 8 (1 on CPU); 4 |
+| `--line-sims N` | simulations per move of the net's line under each listed mistake; 0 = no line | sims / 8, between 8 and 96 |
+| `--server-port`, `--gpu`, `--threads`, `--python`, `--step` | port (default: a free one), GPU index, CPU threads, interpreter, `ckpt/step_N.pt` of a run directory | |
+
+`--net` writes the encoder schema of this build into a temporary directory, links the checkpoint there and serves
+from it, so nothing is written into a run directory and the port cannot collide with a run's. A checkpoint of another
+schema is refused by the server (the error shows its log line), and `data/nn-calibration.json` fitted for another
+schema is refused by the loader. To bring a checkpoint from the EPYC: `tools/make-sims-bundle.sh runs/epyc-2 <step>`,
+copy the tar, unpack it under `runs/`.
+
+### What the review shows
+
+Same sections as the heuristic review (sample: `docs/agents/coach-sample-net.md`), plus:
+
+- **Win chance before and after each decision.** Before: the search value of the position. After: the search value
+  of the move played. Both go through the calibration of the turn's stage (`calibrate(cal, v, turn, 'search')`; today
+  that is the identity, see `docs/ai/nn-calibration.md`). A forced move has no search and uses the value head through
+  its own calibration. A search value of exactly +1 / -1 prints as "won" / "lost".
+- **The net's ranking** of the options with the win chance and the simulations behind each, where the move played
+  ranked, and what it cost. The ranking is the search's own order: its choice, then the options in the order
+  sequential halving dropped them. Options the search never tried are counted, not scored.
+- **One move per decision.** A decision the factored layer splits (multi-unit moves, "choose any number", damage
+  splits) is followed through its sub-choices: the net's move is one engine action, the move played is located in
+  the same option tree, and the cost is the sum of what each sub-choice lost. Identical copies of a card in hand are
+  one option.
+- **Early turns are marked `*`** where `matchupShare` says the two decklists carry at least half of the net's skill
+  (turns 0–3 today), with the matchup win rate from the net's own games and who went first in the header.
+- **Cautions in the header**: a deck whose legend is not in the training pool, a list that differs from the pool
+  list, a checkpoint other than the one the calibration was fitted on (compared by SHA-256 when the file is known),
+  and that the review's simulation budget has not been checked against results (only 96 has).
+- **Search noise.** `data/coach-net-noise.json` (written by `tools/coach-noise.ts`: every decision searched twice
+  with different seeds) gives how far a cost moves between two searches; costs below its 90th percentile are marked
+  "within search noise".
+
+The net says how good a move is, not why. The labels (`labels.ts`) describe what a move does and the situation;
+the review adds no reasons of its own.
+
+### How a decision is analysed (`analyseNet`)
+
+```ts
+import { analyseWith, analyseNet, netLine, publicState } from './src/ai/coach/index.ts';
+import { NNCoach } from './src/ai/selfplay/nn-evaluator.ts';
+const nn = await NNCoach.connect({ port, slot: 1 });
+const an = await analyseWith(state, player, { net: { nn, sims: 800 }, include: [playedMove] });   // no `net`: analyse()
+// an.winProbNow, an.staticWinProb, an.candidates [{ label, winProb, visits, prior, rank, choice?, included? }],
+// an.best { label, action, winProb }, an.played { label, rank, options, cost, winProb, steps[] }, an.early, an.expectedLine
+```
+
+1. `publicState(state, p)`: every group of cards `p` cannot tell apart (opponent's hand and deck, own deck, rune
+   decks) is put in a fixed order and the RNG is fixed (`determinize(..., { canonical: true })`). Everything after
+   this reads only that state, so two games that differ only in hidden cards give the same analysis. The search
+   resamples hidden cards from it as in self-play.
+2. `NNCoach.analyse` searches the root (sub-)choice: `sims` simulations, no noise, the run's Gumbel settings.
+3. The net's move: its choice at each sub-choice until the factored layer returns an engine action.
+4. The move played: located by `pathTo`. Where it leaves the net's choice and got fewer simulations than the choice
+   (the Gumbel search drops most options after a few), it is searched again alone with as many simulations as the
+   choice had (`NNCoach.analyse(..., { only: [id] })`), so the two values rest on the same amount of search.
+5. `netLine` (listed mistakes only): the net's move is applied in one sampled world and the net plays both seats on,
+   each from its own seat, until the reviewed player's next turn.
+
+Values are always those of the player about to act; another player's decision is not evaluated from this seat.
+
+### Tests (`tests/ai/coach/nn-review.test.ts`, 8)
+
+Seven use a stand-in network whose output is a hash of the observation and the encoded options (no server):
+a complete review of a recorded game (ranks, costs, calibration, early-turn marks, the same result when split over
+two worker shares); the warnings; search against value-head calibration and forced moves; a multi-unit move as one
+move; the heuristic review's hashes from before this change; `analyseWith`; and **hidden cards**: a twin game in
+which an opponent hand card and a deck card swap identities and two cards of the reviewed player's own deck swap is
+the same game to seat 0 at every step (`getView`, `encodeObservation`), and its review is identical, JSON and
+markdown. (Without step 1 above that test fails: the searches would sample different worlds.)
+The eighth runs `tools/review.ts --net` as a command with the mock inference backend (`--backend mock`, no torch):
+server started, two worker processes, review written, server process and serve directory gone afterwards.
+
+### Measured on this box (CPU, epyc-2 step 19,250)
+
+- **End to end**: `tools/review.ts --sim 25 --decks decks/home-vex.json,decks/home-mordekaiser.json --net step_19250.pt
+  --device cpu`: server ready about 5 s after start, 40 decisions of a 96-action game in 172 s at 96 simulations
+  (2 processes x 2 decisions, 4 torch threads, all cores busy with self-play), server gone and its directory removed
+  afterwards. Roughly 35–65 ms per simulation here.
+- **Search noise** (`data/coach-net-noise.json`; the same 40 decisions searched twice with different seeds):
+
+  | Simulations | Decisions | Cost, median / 90th percentile | Win chance, median / 90th | Same choice both times |
+  |---|---|---|---|---|
+  | 96 | 40 | 0.3 / 4.0 points | 0.8 / 2.6 points | 73% |
+  | 800 | (running) | | | |
+
+  One game (rules bot against SearchAI, the later half in a lost position where every difference is small), so read
+  these as rough sizes. Re-measure on the home PC at 800 with a few games:
+  `node --import tsx tools/coach-noise.ts g1.json g2.json g3.json --net runs/<bundle> --sims 800 --max 120`.
+
+### Limits
+
+- **800 simulations is not validated against results.** The search value was checked at self-play's 96 simulations.
+  `tools/record-search-values.ts` records what a fit at 800 needs (see `docs/ai/nn-calibration.md`).
+- **"Before" is not "after the best move".** The root search value averages over the moves the policy considers
+  (the Gumbel `v_mix`), so a good move often scores above it. Costs compare move with move and do not use it.
+- **Never run on a GPU here**: the server start, bf16 inference and the 800-simulation default were exercised on the
+  CPU only (`--device cpu`, 64 to 800 simulations).
+- **Speed.** One process does about one decision at a time; `--procs` splits the decisions over processes that share
+  the server. Not measured on the home PC.
+- **The heuristic review is unchanged**, including that its sampled worlds depend on the order of hidden cards
+  (noise, not a leak: `determinize` resamples them). Only the net path goes through `publicState`.
+- **The expected line** is the net playing one sampled world at a small budget: an illustration.
+- The bare rune abilities are not in the net's option list (self-play filter): a decision where one was played is
+  skipped, as in the heuristic review.

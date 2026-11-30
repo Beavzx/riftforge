@@ -258,9 +258,19 @@ train: { initFrom: runs/home-1/ckpt/best.pt, lr: 1.0e-4, warmupSteps: 100, minPo
 ```bash
 scripts/export.sh --run runs/home-1 --which best     # → runs/home-1/export/riftnet-best.onnx (+ schema files)
 ```
-The coach/review tools and in-game sparring use the trained net through `src/ai/selfplay/nn-evaluator.ts`
-(`NNCoach.connect({ port })` → `analyse(state, player)`: every option ranked with win %, visits and the improved
-policy). It talks to an inference server, so run one for the checkpoint you want:
+**Game reviews with the net** (details: `docs/agents/coach.md`): one command starts an inference server for a
+checkpoint, reviews the game and stops the server again.
+```bash
+node --import tsx tools/review.ts game.json --net runs/<run or bundle>          # GPU, 800 simulations per decision
+node --import tsx tools/review.ts game.json --net path/to/step_N.pt --device cpu --sims 96
+```
+Without `--net` (or `--server [host:]port` for a server that is already up) the review uses the hand-tuned
+evaluation as before. Win chances are calibrated with `data/nn-calibration.json` (refit per checkpoint:
+`docs/ai/nn-calibration.md`); `tools/coach-noise.ts` measures how much a cost moves between two searches.
+
+Other tools use the net through `src/ai/selfplay/nn-evaluator.ts` (`NNCoach.connect({ port })` →
+`analyse(state, player)`: every option ranked with value, visits and the improved policy). It talks to an inference
+server, so run one for the checkpoint you want:
 ```bash
 PYTHONPATH=python .venv/bin/python -m riftzero.infer_server --run runs/home-1 --port 47000
 ```

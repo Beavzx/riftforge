@@ -1,0 +1,28 @@
+{
+ "format": "riftforge-coach-noise",
+ "version": 1,
+ "entries": [
+  {
+   "sims": 96,
+   "decisions": 40,
+   "games": 1,
+   "cost": {
+    "median": 0.003440544009208679,
+    "p90": 0.040481135249137906,
+    "mean": 0.011092492286115887
+   },
+   "winProb": {
+    "median": 0.007745731081574614,
+    "p90": 0.02562084999998082,
+    "mean": 0.011598483544634799
+   },
+   "sameChoice": 0.725,
+   "checkpoint": {
+    "step": 19250,
+    "sha256": "3be2a7e1442cd48961eb43cccdeb4900298c46be526a7752513e1cf72e1234d8",
+    "run": "epyc-2"
+   },
+   "date": "2026-11-30"
+  }
+ ]
+}

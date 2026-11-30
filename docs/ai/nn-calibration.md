@@ -128,6 +128,15 @@ Self-play win rates of this net (2,807 games; the player who goes first wins 58.
   four stages (slope intervals of ±0.2), and they were played by weights from a day earlier. It is used as an
   independent check instead.
 
+## Where it is used
+
+`src/ai/coach/analyse.ts` (`analyseNet`) and `tools/review.ts --net / --server`: the review shows the search value
+through the `search` source, the value head through the `value` source for forced moves and as the "without search"
+figure, marks the turns where `matchupShare` is at least 0.5, quotes `matchupPrior` and the first-player rate in the
+header, and warns when the checkpoint served is not this file's (SHA-256 of the checkpoint file when it is known,
+else the step). See `docs/agents/coach.md`. How much a cost moves from one search to the next is a separate
+measurement: `tools/coach-noise.ts` → `data/coach-net-noise.json`.
+
 ## What the search value still needs
 
 The coach will search at about 800 simulations with no root noise. That is a different statistic from self-play's

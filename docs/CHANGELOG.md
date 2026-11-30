@@ -1583,3 +1583,12 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
 - **epyc-2 step 16,000 eval** (same fixed deals): SearchAI 58–22 (72.5%; deal by deal vs step 14,500: +7 / −10),
   rules bot 112–8 (93.3%), 9–11 against step 14,500. Evals since step 9,751 sit at 71–76%, within their ±10 noise.
   Training games vs SearchAI: 54%, then 55% (partial bin); +6.0 Elo/h since the restart (z 2.7), +6.2 over the run.
+- **Search-budget match** (home PC, night of 2026-11-29; `scripts/sims-match.sh`, net step 9,751 vs SearchAI, 100
+  seat-swapped deals on `eval.dealSeed` 1): 96 sims 65–35, 200 sims 67–33, 400 sims 73–27, 800 sims 83–17. Deal by
+  deal vs 96 sims: +13/−11 (p 0.84), +15/−7 (p 0.13), +24/−6 (p 0.0014, exact sign test). Only 800 sims is a real
+  gain: about +18 points, roughly 55 Elo per doubling of sims with no sign of diminishing returns (the per-step
+  increments are within noise). 96-sim row consistent with the EPYC evals on the same deals (z 1.1). Reviewed by
+  Claude and Fable independently; same conclusions. Found while reviewing: with `maxConsidered` 16, sequential
+  halving gives each first-round candidate 1 simulation at 96 sims (8 of the 96 are unused) and uses half of a 32-sim
+  budget on that first round (`src/ai/selfplay/mcts.ts:206-218`). Next: test `maxConsidered` 8 at 96 and 4–8 at 32 sims
+  on the same deals; set the coach to 800 sims; keep training at 96.

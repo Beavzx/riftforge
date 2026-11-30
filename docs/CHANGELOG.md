@@ -2072,3 +2072,11 @@ neural bot), `site-build` (site-port + the built `dist/`). From now on this repo
 - Still in the code: the rules bot answers a decision the net can't (model failure / timeout) so a game never stalls;
   the search AI stays in the bundle (worker host) but nothing in the UI can select it.
 - Tests updated: bot-level, bot-decks, neural-bot, hard-game-upload (a hotseat game isn't uploaded), mulligan-steady.
+
+## 2026-11-30 — Hidden cards and Select all
+
+- Clicking a card with Hidden now opens a grouped menu: **Play now — <cost>** (To your base / To <battlefield>) and **Hide face down — 1 Power** (Hide at <battlefield>, with a one-line explanation). The hand zoom and hover preview close while a menu is open, so they can't cover it.
+- Your face-down cards carry a badge: **Next turn** on the turn you hid them, **▶ Free** once they can be played. Clicking one then offers a single **Play from hiding — free** choice that names the card and battlefield.
+- **Select all** on a battlefield is now a small chip in the box's bottom-left corner. It no longer reserves 50px under your units, which had shrunk them to tiny cards.
+- Popover buttons carry the full action description as a tooltip (the UI test driver matches on it).
+- Tests: tests/ui/hidden-cards.test.ts (views in tests/fixtures/views/hide-*.json).

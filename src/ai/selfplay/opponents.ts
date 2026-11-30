@@ -17,13 +17,14 @@
 import type { GameState, PlayerId } from '../../engine/types.ts';
 import { chooseAction } from '../../engine/index.ts';
 import { SearchAI, type SearchOptions } from '../index.ts';
+import { SEARCH_DEFAULTS } from '../search.ts';
 import { SLOT_BEST } from './client.ts';
 import { OPPONENT_KINDS, opponentWeights, type CapsConfig, type OpponentKind, type OpponentsConfig, type SearchConfig } from './config.ts';
 import type { SearchEnv } from './env.ts';
 import type { Evaluator } from './evaluator.ts';
 import type { NamedDeck } from './decks.ts';
 import type { Position } from './shards.ts';
-import { assignOutcome, EngineBotAgent, playGame, SearchAgent, type Agent, type GameResult } from './game.ts';
+import { assignOutcome, EngineBotAgent, playGame, SearchAgent, type Agent, type GameObserver, type GameResult } from './game.ts';
 
 export type { OpponentKind } from './config.ts';
 
@@ -76,6 +77,8 @@ export async function playTrainingGame(o: {
   decks: [NamedDeck, NamedDeck]; seed: number; firstPlayer: PlayerId;
   kind: OpponentKind; netSeat: PlayerId | null; pointsShaping: number;
   searchAiOptions?: SearchOptions; shouldStop?: () => boolean;
+  /** telemetry.behaviour (observes only) and harness.botRollbackFix: passed to playGame */
+  observer?: GameObserver; botRollbackFix?: boolean;
 }): Promise<TrainingGame> {
   const net = new SearchAgent('nn', o.env, o.ev, o.search, o.caps, { record: true, noise: true, rng: o.rng });
   let agents: [Agent<any>, Agent<any>] = [net, net];
@@ -85,9 +88,24 @@ export async function playTrainingGame(o: {
     opp = makeOpponent(o.kind, o);
     agents = o.netSeat === 0 ? [net, opp] : [opp, net];
   }
-  const r = await playGame({ env: o.env, agents, decks: o.decks, seed: o.seed, firstPlayer: o.firstPlayer, caps: o.caps, shouldStop: o.shouldStop });
+  const r = await playGame({ env: o.env, agents, decks: o.decks, seed: o.seed, firstPlayer: o.firstPlayer, caps: o.caps, shouldStop: o.shouldStop,
+    observer: o.observer, botRollbackFix: o.botRollbackFix });
   const positions = assignOutcome(net.positions, r, o.pointsShaping, o.caps.timeoutShaping);
   return { kind: o.kind, netSeat: o.kind === 'self' ? null : o.netSeat, r, positions, sims: net.sims + (opp instanceof SearchAgent ? opp.sims : 0) };
+}
+
+/** Eval-only stronger SearchAI, tools/train-eval.ts opponent `searchai:<m>x` (pipeline audit 2026-11-30; never a
+ *  self-play opponent): searchai:<m>x → m (e.g. searchai:4x, searchai:2.5x); null for any other name. */
+export function searchAiMult(opp: string): number | null {
+  const m = /^searchai:(\d+(?:\.\d+)?)x$/.exec(opp);
+  return m && Number(m[1]) > 0 ? Number(m[1]) : null;
+}
+
+/** SearchAI options with the engine-step budgets multiplied by `mult` (wall-clock maxMs untouched). */
+export function scaledSearchAiOptions(base: SearchOptions, mult: number): SearchOptions {
+  const o: SearchOptions = { ...base };
+  for (const k of ['turnNodes', 'replanNodes', 'turnBudget', 'maxNodes'] as const) o[k] = Math.max(1, Math.round((base[k] ?? SEARCH_DEFAULTS[k]) * mult));
+  return o;
 }
 
 export type OpponentResult = 'win' | 'loss' | 'draw' | 'timeout' | 'error';

@@ -152,7 +152,21 @@ What to look at:
   1.0 means the value head has learnt nothing. The training `loss_value` sits far lower because the net partly
   remembers games it trained on, and with `train.valueTargetQ` > 0 it is measured against the blended target
   (1 − q) z + q · search value, so it drops at that change and can't be compared across it. The held-out loss is
-  always scored against z.
+  always scored against z. With a frozen set (`train.holdoutFreeze`) its policy targets come from old nets, so
+  `held_pi_ce` shows no policy progress; use `fresh_pi_ce` for that.
+- **New positions before training** (`fresh_*` in metrics.jsonl, only with `train.freshCheck: true`; not on the
+  dashboard yet): a random `train.freshCheckFrac` of each batch of new positions (at most
+  `train.freshCheckMaxPerRefresh` per 10 s refresh) is scored by the published net before it trains on them, and the
+  numbers are logged at each checkpoint (`fresh_pi_ce`, `fresh_v_mse`, `fresh_v_corr`, by game stage, and `fresh_n`
+  positions). The policy targets are current, so `fresh_pi_ce` shows policy progress the frozen set can't. The check
+  changes nothing in training (own random generator, no gradient). The positions are the newest games, not a fixed
+  set, so read the trend, not single readings.
+- **Weight averaging** (`train.emaDecay`, 0 = off; 0.999 suggested): the published net (`latest.pt` and every other
+  checkpoint file self-play, evals, export and `initFrom` read) is an exponential moving average of the weights, not
+  the last optimiser step; the optimiser keeps training the raw weights. Checkpoint keys: `model` = the average,
+  `model_raw` = the trained weights, `ema` = `{decay, updates}`. The held-out and fresh numbers are for the published
+  average, with `held_raw_*` / `fresh_raw_*` for the raw weights. Turning it on at a restart starts the average from
+  the current weights; turning it off resumes the raw weights.
 - **policy entropy** should fall slowly. If it drops to about 0 in the first hours, the run has collapsed: lower
   `train.lr`.
 - **reuse** sits near `train.maxSampleReuse` (4) when the trainer is waiting for self-play, which is normal.

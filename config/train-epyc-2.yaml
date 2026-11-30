@@ -42,6 +42,7 @@ env:
   kind: factored
   hideRuneActions: true    # bare rune abilities hidden (SearchAI / bot / coach never use them); payments still tap runes
   autoPassOwnChain: false  # kept off: a real response exists in 35% of own-chain windows (review), the policy decides
+  legendPayment: false     # audit 2026-11-30 #1: true = the net may pay with Mordekaiser's legend instead of recycling a rune (docs/ai/selfplay-action-filters.md §3); turn on only at a restart
 
 search:
   algorithm: gumbel
@@ -91,12 +92,21 @@ train:
   ckptEverySteps: 250    # 250 × 256 ÷ reuse 1.5 ≈ 43k new positions (~16 min) per self-play net
   keepCheckpoints: 100
   keepShardFiles: 8000   # ~8000 × 8 games × ~40 positions × ~33 KB ≈ 85 GB of shards on disk
+  emaDecay: 0.999        # publish a moving average of the weights (pipeline audit finding 3; ~1,000-step horizon, ~1.5 h). From 2026-11-30 restart
+  freshCheck: true       # score new positions before training on them: fresh_pi_ce / fresh_v_* in metrics (the frozen set's policy targets are stale)
 
 eval:
   everyCheckpoints: 6   # every 1,500 steps (~2.7 h at epyc-2's ~550 steps/h: forced decisions are no longer recorded, so fewer positions per game)
   gamesPerOpponent: 40
-  gamesByOpponent: { bot: 120, searchai: 80, best: 20 }   # SearchAI is now the yardstick that matters (65% at step 3,000): 80 games → ±11 points, not ±15; best 20 (non-regression check). Same eval time. Takes effect at the next restart (2026-11-29)
-  opponents: [searchai, best, bot]
+  gamesByOpponent: { bot: 60, searchai: 80, "searchai:4x": 40, best: 20 }   # 2026-11-30: + SearchAI at 4x budget (the net beats default SearchAI ~79%); bot 120 -> 60 (won 92-95%, little information) to keep the eval near its 2.7 h slot. Earlier:   # SearchAI is now the yardstick that matters (65% at step 3,000): 80 games → ±11 points, not ±15; best 20 (non-regression check). Same eval time. Takes effect at the next restart (2026-11-29)
+  opponents: [searchai, "searchai:4x", best, bot]
+  rngPerGame: true      # each eval game its own search stream: same deal + same weights = same game (audit). New eval series from the 2026-11-30 restart
   concurrentGames: 8
   dealSeed: 1           # every eval plays the same deals (paired comparison between checkpoints; per-game results in step-*.json). From 2026-11-29 ~19:30
   gating: { enabled: false, threshold: 0.55 }
+
+telemetry:
+  behaviour: true       # workers/wNNN-behaviour.jsonl per game (facedown attacks, Equip, runes by turn, retreats at 6+, prompts, Adds); tools/behaviour-trend.py
+
+harness:
+  botRollbackFix: true  # a bot's rolled-back action reaches the bot instead of the harness masking an arbitrary option (audit)

@@ -70,6 +70,8 @@ const DEF: Omit<Opts, 'planner'> = {
   maxCandidates: 6, maxNodes: 30, settleCap: 12, samples: 1, inStepCandidates: 3, responseCandidates: 3, respondInSettle: true,
   turnNodes: 130, replanNodes: 60, turnBudget: 340, usePlans: true, replay: true, legacyEval: false,
 };
+/** SearchAI's default options (read-only), e.g. for scaling its budgets (tools/train-eval.ts searchai:<m>x) */
+export const SEARCH_DEFAULTS: Readonly<typeof DEF> = DEF;
 
 interface Line { steps: PlanStep[]; idx: number; turn: number }
 

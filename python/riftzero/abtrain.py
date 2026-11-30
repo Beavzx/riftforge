@@ -1,0 +1,394 @@
+"""One arm of the epyc-3 offline A/B (docs/ai/epyc-3-spec.md §5.4, docs/runs/home-e3-ab-2026-11-30.md).
+
+    python -m riftzero.abtrain --bundle <ab-bundle> --arms config/ab-arms.yaml --arm <name> [--base <arm>]
+
+Trains one arm from the bundle's init.pt on the bundle's training shards with the live trainer's own pieces
+(train.LossOpts / compute_losses, build_optimizer, WeightEMA, BfSwap, the replay window and make_batch), saves
+<bundle>/ab/ckpt/<arm>.pt (a normal checkpoint: the inference server and tools/train-eval.ts can play it) and scores it
+(riftzero.score) into <bundle>/ab/<arm>.npz + ab/arms/<arm>.json.
+
+Start (`start:` in the arm or its defaults):
+  resume    (default) continue exactly as the live trainer did after init.pt: raw weights, AdamW state (remapped by
+            parameter name when the arm changes the groups or adds a head), scheduler position, EMA average. This is
+            what lets the baseline arm reproduce live.pt (the validity check); an initFrom start would reset the
+            optimizer, rerun the warm-up and restart the average, which live.pt never did.
+  initFrom  as train.initFrom: the published weights, a fresh optimizer and schedule, a fresh average.
+Sampling (`sampling:`):
+  stream    (default) the live loop: the window starts with the bundle's pre-window shards (positions the live
+            window held at init.pt), training shards arrive in order, and a step is taken whenever samples <=
+            maxSampleReuse x positions arrived (the live trainer's pacing rule); each batch is drawn uniformly from the
+            current window.
+  live      as stream, but each batch slot is a new (training-shard) position with probability arrived /
+            train.replayPositions, as in the live window (2M positions, mostly older ones), else a pre-window position:
+            new positions are sampled as often as the live trainer sampled them. Use with a large --pre-hours.
+  uniform   design B's static set: every training position loaded first, reuse x N / batch steps.
+Arm keys: train / model (overrides of the bundle's config), base (an arm, or @bestA = the best rule-A arm from
+ab/best_a.txt or --base), rule (A-E), static (v1 | v2 | v2-notext: the v2 static card table of the bundle, with or
+without the text-embedding columns; needs the epyc-3 model's side projection), heldOutCards (k: card indices whose
+identity embedding is replaced by the unknown row when scoring, §4.4 check 4), start, sampling.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from .config import deep_merge
+from .dataset import BadStepGuard, make_batch
+from .model import RiftNet, batch_to_torch
+from .schema import load_schema
+from .score import (bundle_files, ensure_aux, held_out_cards, hide_cols_of, read_records, save_scores,
+                    score_checkpoint_sets)
+from .train import (AMP, BfSwap, LossOpts, WeightEMA, apply_lr_config, apply_model_opts, batch_extras_to_torch,
+                    build_optimizer, ckpt_layout_names, compute_losses, forward_train, layout_mults, layout_names,
+                    load_optimizer_state, lr_lambda, make_window, model_has_aux)
+
+ARM_KEYS = {"train", "model", "base", "rule", "static", "heldOutCards", "start", "sampling", "stage", "note", "trainSample"}
+NEW_MODULES = ("glob_x", "ent_x", "act_x", "static_x", "aux_head")   # may be missing from init.pt
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# arms file
+# ---------------------------------------------------------------------------------------------------------------------
+
+def load_arms(path: str | Path) -> dict:
+    import yaml
+    raw = yaml.safe_load(Path(path).read_text()) or {}
+    arms = raw.get("arms") or {}
+    if isinstance(arms, list):
+        arms = {a["name"]: {k: v for k, v in a.items() if k != "name"} for a in arms}
+    for n, a in arms.items():
+        bad = set(a or {}) - ARM_KEYS
+        if bad:
+            raise SystemExit(f"[abtrain] arm {n}: unknown keys {sorted(bad)} (use {sorted(ARM_KEYS)})")
+    return {"defaults": raw.get("defaults") or {}, "arms": {n: (a or {}) for n, a in arms.items()}}
+
+
+def resolve_arm(arms: dict, name: str, best_a: str | None, _seen: tuple = ()) -> dict:
+    """The arm's settings: defaults <- its base arm (recursively) <- its own keys. `rule`, `stage` and `heldOutCards`
+    are not inherited. Returns the merged spec plus `reference_arm` (the arm it is compared with)."""
+    if name not in arms["arms"]:
+        raise SystemExit(f"[abtrain] no arm {name!r} in the arms file (have {', '.join(arms['arms'])})")
+    if name in _seen:
+        raise SystemExit(f"[abtrain] arm bases loop: {' -> '.join(_seen + (name,))}")
+    a = arms["arms"][name]
+    base = a.get("base")
+    if base == "@bestA":
+        if not best_a:
+            raise SystemExit(f"[abtrain] arm {name} is built on the best rule-A arm: run stage A and "
+                             "`python -m riftzero.score summary` first (writes ab/best_a.txt), or pass --base")
+        base = best_a
+    spec = resolve_arm(arms, base, best_a, _seen + (name,)) if base else deep_merge({}, arms["defaults"])
+    for k in ("rule", "stage", "heldOutCards", "reference_arm"):
+        spec.pop(k, None)
+    spec = deep_merge(spec, {k: v for k, v in a.items() if k != "base"})
+    spec["reference_arm"] = base if base else (None if name == "baseline" else "baseline")
+    return spec
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# model
+# ---------------------------------------------------------------------------------------------------------------------
+
+def static_table(bundle: Path, schema, which: str) -> tuple[np.ndarray, int]:
+    """(card table, its width) for `static`: v1 = the run's table; v2 / v2-notext = the bundle's schema-v2 table (v1
+    columns first, checked equal), the latter with textEmb:* columns zeroed."""
+    if which in (None, "v1"):
+        return schema.card_static, schema.static_dim
+    if which not in ("v2", "v2-notext"):
+        raise SystemExit(f"[abtrain] static: {which!r} (use v1, v2, v2-notext)")
+    sp, tp = bundle / "schema-v2.json", bundle / "card_static-v2.f32"
+    if not sp.exists() or not tp.exists():
+        raise SystemExit(f"[abtrain] static {which} needs {sp.name} and {tp.name} in the bundle "
+                         "(tools/make-ab-bundle.sh copies them from a checkout with WP1/WP2's v2 card table)")
+    raw = json.loads(sp.read_text())
+    names = list(raw["cards"]["staticNames"])
+    rows, dim = int(raw["cards"]["nRows"]), int(raw["cards"]["staticDim"])
+    t = np.fromfile(tp, "<f4").reshape(rows, dim).copy()
+    S0 = schema.static_dim
+    if rows != schema.card_rows or names[:S0] != list(schema.raw["cards"]["staticNames"]):
+        raise SystemExit("[abtrain] the v2 card table is not an extension of the bundle's v1 table (rows or names differ)")
+    if not np.array_equal(t[:, :S0], schema.card_static):
+        n = int((t[:, :S0] != schema.card_static).any(1).sum())
+        print(f"[abtrain] WARNING: {n} card rows differ from the v1 table in the v1 columns", flush=True)
+    if which == "v2-notext":
+        cols = [i for i, n in enumerate(names) if n.startswith("textEmb:")]
+        if not cols:
+            raise SystemExit("[abtrain] static v2-notext: the v2 table has no textEmb:* columns")
+        t[:, cols] = 0.0
+    return t, dim
+
+
+def load_init(model, sd: dict) -> list[str]:
+    """Copy init.pt's tensors into `model` by name. Missing keys may only belong to the epyc-3 modules (side
+    projections, aux head: they keep their zero / fresh initialisation). Returns the missing keys."""
+    res = model.load_state_dict(sd, strict=False)
+    bad = [k for k in res.missing_keys if k.split(".")[0] not in NEW_MODULES]
+    if bad or res.unexpected_keys:
+        raise SystemExit(f"[abtrain] init.pt does not fit the arm's model: missing {bad}, unexpected {list(res.unexpected_keys)}")
+    return list(res.missing_keys)
+
+
+def build_model(ck: dict, spec: dict, schema, table: np.ndarray, sdim: int, start: str):
+    """The arm's model from init.pt: the checkpoint's config plus the arm's aux head / static width."""
+    mc = spec.get("model") or {}
+    cfg = dict(ck["model_cfg"])
+    if int(mc.get("aux", 0) or 0) and not cfg.get("aux"):
+        cfg["aux"] = int(mc["aux"])
+    if sdim != int(cfg["static_dim"]):
+        bd = dict(cfg.get("base_dims") or {"G": cfg["G"], "F": cfg["F"], "A": cfg["A"], "S": cfg["static_dim"]})
+        cfg["base_dims"], cfg["static_dim"] = bd, sdim
+    model = RiftNet(cfg, table)
+    if cfg.get("aux") and getattr(model, "aux_head", None) is None:
+        raise SystemExit("[abtrain] model.aux needs the epyc-3 model (aux head)")
+    if sdim != schema.static_dim and not hasattr(model, "side_layers"):
+        raise SystemExit("[abtrain] a v2 static table needs the epyc-3 model (side projections)")
+    sd = ck["model_raw"] if (start == "resume" and "model_raw" in ck) else ck["model"]
+    missing = load_init(model, sd)
+    apply_model_opts(model, mc)
+    return model, missing
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# training
+# ---------------------------------------------------------------------------------------------------------------------
+
+def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: int | None = None,
+              log_every: int = 200) -> dict:
+    cfg = json.loads((bundle / "config.json").read_text())
+    cfg = deep_merge(cfg, {"train": spec.get("train") or {}, "model": spec.get("model") or {}})
+    tc, mc = cfg["train"], cfg["model"]
+    seed = int(cfg["run"]["seed"])
+    schema = load_schema(bundle)
+    table, sdim = static_table(bundle, schema, spec.get("static"))
+    start, sampling = spec.get("start", "resume"), spec.get("sampling", "stream")
+    if start not in ("resume", "initFrom") or sampling not in ("stream", "live", "uniform"):
+        raise SystemExit(f"[abtrain] start {start!r} / sampling {sampling!r} (use resume|initFrom, stream|live|uniform)")
+    torch.manual_seed(seed)
+    ck = torch.load(bundle / "init.pt", map_location="cpu", weights_only=False)
+    if int(ck["schema_hash"]) != schema.schema_hash:
+        raise SystemExit(f"[abtrain] init.pt schema {ck['schema_hash']} != bundle schema {schema.schema_hash}")
+    model, missing = build_model(ck, {**spec, "model": mc}, schema, table, sdim, start)
+    lo = LossOpts(tc)
+    if lo.aux_on and not model_has_aux(model):
+        raise SystemExit("[abtrain] train.auxWeight > 0 needs model.aux: 6")
+    model.to(dev)
+    amp = AMP.get(tc.get("ampDtype", "bf16")) if dev.type == "cuda" else None
+    scaler = torch.amp.GradScaler("cuda", enabled=(amp is torch.float16))
+
+    ema_decay = float(tc.get("emaDecay", 0.0) or 0.0)
+    ema = None
+    if ema_decay:
+        resumed_avg = start == "resume" and "model_raw" in ck
+        ema = WeightEMA(model, ema_decay, int((ck.get("ema") or {}).get("updates", 0)) if resumed_avg else 0)
+        if resumed_avg:
+            ema.model.load_state_dict(ck["model"], strict=False)
+    opt, layout = build_optimizer(model, tc)
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda(tc))
+    how = "fresh"
+    if start == "resume" and ck.get("optimizer"):
+        how = load_optimizer_state(opt, ck["optimizer"], model, ckpt_layout_names(ck, model), layout_names(model, layout))
+        sched.load_state_dict(ck["scheduler"])
+        apply_lr_config(opt, sched, tc, layout_mults(layout))
+    print(f"[abtrain] {name}: start {start} (optimizer {how}{'; new: ' + ', '.join(sorted({k.split('.')[0] for k in missing})) if missing else ''}), "
+          f"sampling {sampling}, reuse {float(tc['maxSampleReuse']):g}, lr {float(tc['lr']):g}, value weight {lo.value_weight:g}, "
+          f"groups {'1' if layout is None else ', '.join(f'{k} x{m:g}' for k, m, _ in layout)}, on {dev}", flush=True)
+
+    hide = hide_cols_of(cfg, schema)
+    bs, reuse, clip = int(tc["batchSize"]), float(tc["maxSampleReuse"]), float(tc["gradClip"])
+    bf_prob = float(tc.get("bfSwapProb", 0.0) or 0.0)
+    bfswap = BfSwap(schema.raw)
+    bf_rng = np.random.default_rng([seed, 0x42465357])
+    vs_gen = torch.Generator().manual_seed(seed * 1_000_003 + 0x5653) if lo.value_sample_frac < 1.0 else None
+    # the live window's capacity (stream: older positions drop out as in the run); uniform keeps every position
+    wtc = tc if sampling == "stream" else {**tc, "replayPositions": 1 << 40}
+    window = make_window(bundle / "shards" / ".none", wtc, schema.schema_hash, seed=seed)
+    pre_recs: list = []
+    for f in bundle_files(bundle, "pre"):
+        recs = read_records(f, schema.schema_hash)
+        if sampling == "live":
+            pre_recs.extend(recs)
+        else:
+            window._push(recs)
+    # live: the live window held replayPositions positions, of which only the `arrived` new ones are in the training
+    # shards; a batch slot is a new position with probability arrived / replayPositions, else an older one (here: the
+    # pre-window, which stands in for the rest of the live window)
+    live_cap = max(1, int(tc["replayPositions"]))
+    mix_rng = np.random.default_rng([seed, 0x4C495645])
+    new_recs: list = []
+
+    def draw(n: int):
+        if sampling != "live":
+            return window.sample(n)
+        if not pre_recs:
+            return [new_recs[i] for i in mix_rng.integers(0, len(new_recs), size=n)]
+        is_new = mix_rng.random(n) < min(1.0, len(new_recs) / live_cap)
+        out = [None] * n
+        for k in range(n):
+            src = new_recs if is_new[k] else pre_recs
+            out[k] = src[int(mix_rng.integers(0, len(src)))]
+        return out
+    files = bundle_files(bundle, "train")
+    if not files:
+        raise SystemExit(f"[abtrain] no training shards in {bundle / 'shards' / 'train'}")
+    guard = BadStepGuard(int(tc.get("maxBadSteps", 10)))
+    steps = samples = arrived = 0
+    t0 = time.time()
+    acc = {"loss": 0.0, "pi": 0.0, "v": 0.0, "aux": 0.0, "n": 0}
+
+    def step_once() -> bool:
+        """One step; False when the window cannot give a batch now (perPositionCap: every record at its cap)."""
+        nonlocal steps, samples
+        recs = draw(bs)
+        if recs is None:
+            return False
+        nb = make_batch(recs, schema.max_entities, hide)
+        if lo.aux_on:
+            ensure_aux(nb, recs)
+        if bf_prob > 0:
+            bfswap.apply(nb, bf_rng.random(len(recs)) < bf_prob)
+        b = batch_to_torch(nb, dev)
+        if lo.aux_on:
+            batch_extras_to_torch(nb, b, dev)
+        model.train()
+        with torch.autocast(dev.type, dtype=amp, enabled=amp is not None):
+            value, logits, aux = forward_train(model, b, lo.aux_on)
+        L = compute_losses(value, logits, aux, b, lo, vs_gen)
+        opt.zero_grad(set_to_none=True)
+        samples += bs   # a skipped batch still counts against the reuse budget (no infinite loop on bad data)
+        if not bool(torch.isfinite(L["loss"])):
+            if guard.bad():
+                raise SystemExit(f"[abtrain] {name}: {guard.in_row} non-finite losses in a row")
+            return True
+        scaler.scale(L["loss"]).backward()
+        scaler.unscale_(opt)
+        gn = torch.nn.utils.clip_grad_norm_(model.parameters(), clip)
+        if not torch.isfinite(gn) and not scaler.is_enabled():
+            opt.zero_grad(set_to_none=True)
+            if guard.bad():
+                raise SystemExit(f"[abtrain] {name}: repeated non-finite gradients")
+            return True
+        scaler.step(opt); scaler.update(); sched.step(); guard.good()
+        if ema is not None:
+            ema.update(model)
+        steps += 1
+        acc["loss"] += L["loss"].item(); acc["pi"] += L["pi"].item(); acc["v"] += L["v"].item(); acc["n"] += 1
+        if L["aux"] is not None:
+            acc["aux"] += L["aux"].item()
+        if steps % log_every == 0:
+            n = max(1, acc["n"])
+            print(f"[abtrain] {name}: step {steps} loss {acc['loss'] / n:.4f} (pi {acc['pi'] / n:.4f} v {acc['v'] / n:.4f}"
+                  + (f" aux {acc['aux'] / n:.4f}" if lo.aux_on else "") + f") positions {arrived} window "
+                  f"{len(window) if sampling != 'live' else len(pre_recs) + len(new_recs)} "
+                  f"{steps / max(1e-6, time.time() - t0):.1f} steps/s", flush=True)
+            acc.update(loss=0.0, pi=0.0, v=0.0, aux=0.0, n=0)
+        return True
+
+    def done() -> bool:
+        return max_steps is not None and steps >= max_steps
+
+    if sampling == "uniform":
+        for f in files:
+            recs = read_records(f, schema.schema_hash)
+            window._push(recs)
+            arrived += len(recs)
+        while samples + bs <= reuse * arrived and not done():
+            if not step_once():
+                break
+    else:
+        for f in files:
+            recs = read_records(f, schema.schema_hash)
+            if sampling == "live":
+                new_recs.extend(recs)
+            else:
+                window._push(recs)
+            arrived += len(recs)
+            while samples + bs <= reuse * arrived and not done():
+                if not step_once():   # capped out: wait for the next shard, as the live Prefetcher waits
+                    break
+            if done():
+                break
+    train_sec = time.time() - t0
+    pub = ema.model if ema is not None else model
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "ckpt").mkdir(exist_ok=True)
+    ck_out = {"model": pub.state_dict(), "model_cfg": pub.cfg, "schema_hash": schema.schema_hash,
+              "step": int(ck.get("step", 0) or 0) + steps, "time": time.time(),
+              "ab": {"arm": name, "spec": spec, "steps": steps, "samples": samples, "positions": arrived,
+                     "init_step": ck.get("step"), "start": start, "sampling": sampling}}
+    if "card_table_sha256" in ck and sdim == schema.static_dim:
+        ck_out["card_table_sha256"] = ck["card_table_sha256"]
+    tmp = out / "ckpt" / f".{name}.pt.tmp"
+    torch.save(ck_out, tmp)
+    tmp.replace(out / "ckpt" / f"{name}.pt")
+    print(f"[abtrain] {name}: {steps} steps on {arrived} positions ({samples / max(1, arrived):.2f} samples per position) "
+          f"in {train_sec / 60:.1f} min", flush=True)
+    return {"model": pub, "schema": schema, "cfg": cfg, "steps": steps, "samples": samples, "positions": arrived,
+            "train_sec": train_sec, "amp": amp, "bfswap": bfswap if bfswap.ok else None}
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(prog="riftzero.abtrain")
+    ap.add_argument("--bundle", required=True)
+    ap.add_argument("--arms", default="config/ab-arms.yaml")
+    ap.add_argument("--arm", required=True)
+    ap.add_argument("--base", default=None, help="the best rule-A arm (default: <out>/best_a.txt)")
+    ap.add_argument("--out", default=None, help="default <bundle>/ab")
+    ap.add_argument("--cpu", action="store_true", help="allow training on the CPU (tests, dry runs)")
+    ap.add_argument("--max-steps", type=int, default=None, help="stop after this many steps (tests)")
+    ap.add_argument("--train-sample", type=int, default=20000, help="training positions scored for the memorising gap")
+    ap.add_argument("--no-score", action="store_true")
+    ap.add_argument("--log-every", type=int, default=200)
+    a = ap.parse_args(argv)
+    bundle = Path(a.bundle).resolve()
+    out = Path(a.out).resolve() if a.out else bundle / "ab"
+    arms = load_arms(a.arms)
+    best = a.base or ((out / "best_a.txt").read_text().strip() if (out / "best_a.txt").exists() else None)
+    spec = resolve_arm(arms, a.arm, best)
+    if torch.cuda.is_available():
+        dev = torch.device("cuda:0")
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+    elif a.cpu:
+        dev = torch.device("cpu")
+    else:
+        raise SystemExit("[abtrain] CUDA is not available to torch (pass --cpu for a CPU dry run)")
+    r = train_arm(bundle, a.arm, spec, out, dev, a.max_steps, a.log_every)
+    info = {"arm": a.arm, "rule": spec.get("rule"), "reference_arm": spec.get("reference_arm"), "spec": spec,
+            "steps": r["steps"], "samples": r["samples"], "positions": r["positions"], "train_sec": r["train_sec"]}
+    if not a.no_score:
+        t0 = time.time()
+        k = int(spec.get("heldOutCards", 0) or 0)
+        sets = None
+        hoc = None
+        if k:
+            from .score import TestSet
+            sets = {"test": TestSet(bundle_files(bundle, "test"), r["schema"].raw, r["schema"].schema_hash)}
+            tbl, _ = static_table(bundle, r["schema"], spec.get("static"))
+            hoc = held_out_cards(sets["test"], k, int(r["cfg"]["run"]["seed"]), tbl,
+                                 list(r["schema"].raw["cards"].get("staticNames", [])))
+            n_train = int(spec.get("trainSample", a.train_sample))
+            if n_train:
+                sets["train"] = TestSet(bundle_files(bundle, "train"), r["schema"].raw, r["schema"].schema_hash,
+                                        max_positions=n_train, sample_seed=int(r["cfg"]["run"]["seed"]) + 7)
+        scores, summ, _ = score_checkpoint_sets(r["model"], bundle, r["cfg"], r["schema"], dev, r["amp"],
+                                                int(spec.get("trainSample", a.train_sample)), r["bfswap"], hoc, sets)
+        info.update(summary=summ, score_sec=time.time() - t0, held_out_cards=hoc)
+        save_scores(out, a.arm, scores, info)
+        t = summ.get("test", {})
+        print(f"[abtrain] {a.arm}: unseen value corr {t.get('v_corr', float('nan')):.4f} mse {t.get('v_mse', float('nan')):.4f} "
+              f"policy CE {t.get('pi_ce', float('nan')):.4f} top-1 {t.get('top1', float('nan')):.4f}", flush=True)
+    else:
+        (out / "arms").mkdir(parents=True, exist_ok=True)
+        (out / "arms" / f"{a.arm}.unscored.json").write_text(json.dumps(info, indent=1, default=float))
+
+
+if __name__ == "__main__":
+    main()

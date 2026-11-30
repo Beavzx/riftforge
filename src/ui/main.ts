@@ -15,7 +15,8 @@ import { validateDeck, ENGINE_SOURCE, scriptCount, aiPlanFor } from './engine';
 import { toast, modal } from './overlay';
 import { openGallery } from './gallery';
 import { historyScreen } from './history';
-import { sealedScreen, isSealed, type SealedDeck, SEALED_SET_NAME, PACKS } from './sealed';
+import { gameDoc, uploadGame, netStep, netStepNow, queueGame, flushQueue } from './game-upload';
+import { sealedScreen, isSealed, type SealedDeck, PACKS, sealedSetSelect, sealedSet, setName } from './sealed';
 import { applyTheme, themeToggle } from './theme';
 import { type PrintMap, loadImageManifest } from './art';
 import css from './styles.css';
@@ -54,7 +55,9 @@ export class App {
   private gamesEl: HTMLElement | null = null;
   private gamesHead: HTMLElement | null = null;
   roomChecked = false;
-  lastLocal: { mode: 'hotseat' | 'bot' | 'botvbot'; decks: [DeckList, DeckList]; names: [string, string]; match: MatchState; printings: (PrintMap | undefined)[]; ai: BotLevel[]; reroll?: () => void } | null = null;
+  lastLocal: { mode: 'hotseat' | 'bot' | 'botvbot'; decks: [DeckList, DeckList]; names: [string, string]; match: MatchState; printings: (PrintMap | undefined)[]; ai: BotLevel[]; reroll?: () => void;
+    /** HARD-LOG: deck names, and whether the bot (seat 1) plays a trained-net deck */
+    deckNames?: [string, string]; botNetDeck?: boolean } | null = null;
   /** BOT-DECKS: bot's-deck choices (a deck id or RANDOM_TOURNAMENT, the default), remembered like other prefs */
   botDeck: string = store.get<string>('riftforge.botDeck', RANDOM_TOURNAMENT) || RANDOM_TOURNAMENT;
   botvbotDecks: string[] = (() => { const v = store.get<string[]>('riftforge.botDeck.botvbot', []); return [0, 1].map(i => (Array.isArray(v) && typeof v[i] === 'string' && v[i]) || RANDOM_TOURNAMENT); })();
@@ -297,9 +300,10 @@ export class App {
           h('div', { class: 'join-code' }, h('div', { class: 'faint' }, 'Or join with a code'),
             h('div', { class: 'row' }, codeIn, h('button', { class: 'btn', 'data-testid': 'join-room', disabled: !this.roomAvailable, onClick: () => { const c = normCode(codeIn.value); if (c.length < 4) { toast('Enter the room code.', 'bad'); return; } this.openLobby(c, 'guest'); } }, 'Join'))),
           rejoin && Date.now() - rejoin.at < 3 * 3600_000 && this.roomAvailable ? h('button', { class: 'btn small', onClick: () => this.openLobby(rejoin.code, 'guest') }, `Rejoin room ${rejoin.code}`) : null),
-        h('div', { class: 'panel mode-card' }, h('h3', null, `Sealed — ${SEALED_SET_NAME}`),
-          h('p', null, `Open ${PACKS} ${SEALED_SET_NAME} booster packs and build a 25+ card deck from them. Saved sealed decks appear in your deck list, so you can play them vs the bot or online again later. In an online lobby, "Open packs" lets both players open their own.`),
-          h('button', { class: 'btn primary', 'data-testid': 'sealed-open', disabled: !this.db.list.some(c => c.set === 'rad'), onClick: () => this.openSealed() }, `Open ${PACKS} packs`),
+        h('div', { class: 'panel mode-card' }, h('h3', null, 'Sealed'),
+          h('p', null, `Pick a set, open ${PACKS} of its booster packs and build a 25+ card deck from them. Saved sealed decks appear in your deck list, so you can play them vs the bot or online again later. In an online lobby, "Open packs" lets both players open their own.`),
+          h('div', { class: 'row', style: { gap: '8px' } }, h('label', { for: 'sealed-set' }, 'Set'), (() => { const sel = sealedSetSelect(this.db); sel.id = 'sealed-set'; return sel; })(),
+            h('button', { class: 'btn primary', 'data-testid': 'sealed-open', disabled: !this.db.list.some(c => c.set === sealedSet()), onClick: () => this.openSealed() }, `Open ${PACKS} packs`)),
           (() => { const sd = loadDecks().filter(isSealed) as SealedDeck[]; return sd.length ? h('div', { class: 'col', style: { gap: '4px' } }, h('span', { class: 'faint' }, 'Your sealed decks:'),
             sd.slice(0, 6).map(d => h('div', { class: 'row', style: { gap: '6px' } }, h('span', { class: 'grow', style: { fontSize: '13px' } }, d.name), h('button', { class: 'btn small', onClick: () => this.openSealed(d) }, 'Edit')))) : null; })()),
         h('div', { class: 'panel mode-card' }, h('h3', null, 'Play both sides'), h('p', null, 'Hotseat: you make every decision for both players. Great for learning and testing.'),
@@ -331,14 +335,14 @@ export class App {
     if (!a || !b) { toast('No legal decks available.', 'bad'); return; }
     const names: [string, string] = mode === 'bot' ? [this.name, 'Forge Bot'] : mode === 'botvbot' ? ['Bot Ember', 'Bot Cinder'] : [this.name + ' (P1)', this.name + ' (P2)'];
     const ai: BotLevel[] = levels;
-    const L: NonNullable<App['lastLocal']> = { mode, decks: [a.deck, b.deck], names, match: newMatch(this.opts.bestOf), printings: [a.printings, b.printings], ai };
+    const L: NonNullable<App['lastLocal']> = { mode, decks: [a.deck, b.deck], names, match: newMatch(this.opts.bestOf), printings: [a.printings, b.printings], ai, deckNames: [a.name, b.name], botNetDeck: !!b.netPool };
     const announce = (ds: (SavedDeck | undefined)[]) => {
       // decklists are public in our model (the human sees the bot's legend at game start anyway)
       const said = [0, 1].filter(i => choice[i] === RANDOM_TOURNAMENT).map(i => `${names[i]}: ${ds[i]?.name}`);
       if (said.length) toast(said.join(' · '));
     };
     if (choice.some(c => c === RANDOM_TOURNAMENT)) {
-      L.reroll = () => { const ds = resolve(); if (!ds[0] || !ds[1]) return; L.decks = [ds[0].deck, ds[1].deck]; L.printings = [ds[0].printings, ds[1].printings]; announce(ds); };
+      L.reroll = () => { const ds = resolve(); if (!ds[0] || !ds[1]) return; L.decks = [ds[0].deck, ds[1].deck]; L.printings = [ds[0].printings, ds[1].printings]; L.deckNames = [ds[0].name, ds[1].name]; L.botNetDeck = !!ds[1].netPool; announce(ds); };
     }
     this.lastLocal = L;
     this.launchLocal(botDelay);
@@ -355,6 +359,7 @@ export class App {
       sess = new LocalSession(setup, L.mode, { botDelay: botDelay ?? (L.mode === 'botvbot' ? 350 : 700), match: L.match, printings: L.printings, autoPass: [this.autoPass, this.autoPass], autoPassDelay: this.autoPassDelay, ai: L.ai, aiWorkerUrl: this.aiWorkerUrl,
         neuralSims: this.neuralSims, ...neuralBudget(this.neuralSims) });
     } catch (e) { toast('Could not start game: ' + (e as Error).message, 'bad'); console.error(e); return; }
+    this.watchHardGame(sess, L);
     const next = (loser: PlayerId, goFirst: boolean) => {
       const m = sess.status.match; if (!m || matchOver(m)) return;
       L.match = nextGame(m);
@@ -370,6 +375,34 @@ export class App {
     this.showGame(sess, () => { L.match = newMatch(this.opts.bestOf); L.reroll?.(); this.launchLocal(botDelay); }, next);
   }
 
+  /** HARD-LOG: finishes (uploads) the current Hard game once: on its end, or 'abandoned' when the player leaves it. */
+  private hardGameDone: ((status: 'finished' | 'abandoned') => void) | null = null;
+  /** HARD-LOG: a human vs the Hard bot (trained net) playing a trained-net deck is uploaded to the site's database when it
+   *  ends, or when the player leaves it after the first turn. Other games are not uploaded. */
+  private watchHardGame(sess: LocalSession, L: NonNullable<App['lastLocal']>) {
+    this.hardGameDone?.('abandoned');
+    this.hardGameDone = null;
+    if (L.mode !== 'bot' || L.ai[1] !== 'neural' || !L.botNetDeck) return;
+    const id = `${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}-${Math.random().toString(36).slice(2, 8)}`;
+    const sims = this.neuralSims, player = this.name, deckNames = L.deckNames ?? ['', ''];
+    let done = false;
+    void netStep();
+    const finish = (status: 'finished' | 'abandoned', closing = false) => {
+      if (done) return;
+      const g = sess.state;
+      if (status === 'abandoned' && (g.winner !== null || g.turn < 2)) { done = true; return; }
+      done = true; off(); window.removeEventListener('pagehide', onHide);
+      if (this.hardGameDone === finish) this.hardGameDone = null;
+      const doc = (step?: number) => gameDoc(id, sess.gameRecord(), g, { player, playerDeck: deckNames[0], botDeck: deckNames[1], sims, step }, status);
+      if (closing) queueGame(doc(netStepNow()));       // the page is going away: upload on the next visit
+      else void netStep().then(step => uploadGame(doc(step)));
+    };
+    const off = sess.onStatus(() => { if (sess.state.winner !== null) finish('finished'); });
+    const onHide = () => finish('abandoned', true);
+    window.addEventListener('pagehide', onHide);
+    this.hardGameDone = finish;
+  }
+
   showGame(sess: GameSession, rematch?: () => void, onNextGame?: (loser: PlayerId, goFirst: boolean) => void) {
     this.session = sess;
     this.screen = 'game';
@@ -380,6 +413,7 @@ export class App {
   }
 
   leaveAll() {
+    this.hardGameDone?.('abandoned');
     this.dir?.advertise(null);
     try { sessionStorage.removeItem('riftforge.room'); } catch { /* ignore */ }
     clearHostSave();
@@ -462,7 +496,8 @@ export class App {
         h('span', { class: seat.ready ? 'ok' : 'muted' }, seat.ready ? 'Ready' : 'Not ready'))),
         s.seats.length < 2 ? h('div', { class: 'seat muted' }, h('span', { class: 'dot' }), 'Waiting for an opponent to join…') : null),
       h('label', null, 'Your deck'), h('div', { class: 'row' }, h('div', { class: 'grow' }, deckSel),
-        h('button', { class: 'btn small', 'data-testid': 'lobby-sealed', disabled: s.started, title: `Sealed: open ${PACKS} ${SEALED_SET_NAME} packs and build a deck`, onClick: () => this.openSealed() }, `Open ${PACKS} ${SEALED_SET_NAME} packs (sealed)`)),
+        sealedSetSelect(this.db, () => this.render(), 'lobby-sealed-set'),
+        h('button', { class: 'btn small', 'data-testid': 'lobby-sealed', disabled: s.started, title: `Sealed: open ${PACKS} ${setName(sealedSet())} packs and build a deck`, onClick: () => this.openSealed() }, `Open ${PACKS} ${setName(sealedSet())} packs (sealed)`)),
       h('h3', { style: { margin: '6px 0 0' } }, 'Options'),
       this.optionsRow(s.role === 'host' && !s.started, s.opts, p => { this.setOpts(p); l.setOptions(p); }),
       s.role === 'guest' ? h('div', { class: 'faint', style: { fontSize: '12px' } }, 'The host sets the options.') : null,
@@ -483,6 +518,7 @@ export function boot() {
   const root = document.getElementById('app') ?? document.body.appendChild(h('div', { id: 'app' }));
   const app = new App(root);
   app.start().catch(e => { console.error(e); root.append(h('pre', { class: 'err' }, String(e?.stack ?? e))); });
+  setTimeout(() => { void flushQueue(); }, 4000);   // HARD-LOG: games queued on an earlier visit
   window.addEventListener('error', e => console.error('[riftforge]', e.message));
   void modal; void HostSession; void deckSummary;
   return app;

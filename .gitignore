@@ -1,5 +1,6 @@
 node_modules
 dist/
+!vendor/onnxruntime-web/dist/
 *.cpuprofile
 tests/ui/shots/
 /runs/

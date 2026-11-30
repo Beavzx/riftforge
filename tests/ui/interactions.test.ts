@@ -140,7 +140,8 @@ test('one-click abilities: clicking a rune exhausts it for energy at once; right
   await page.context().close();
 });
 
-test('hand hover zooms the card in place (≈2×, on screen, no zoom panel)', { timeout: 120_000 }, async () => {
+// user 2026-11-29: "the cards in hand can just be the same size as the cards in base or battlefield size when hovered"
+test('hand hover shows the card in place at board-card size (fully visible, on screen, no zoom panel)', { timeout: 120_000 }, async () => {
   const g = await scenario(`v.pending.kind === 'mainAction' && v.state.players[v.you].hand.length >= 3`);
   assert.ok(g);
   const { page } = g!;
@@ -152,7 +153,10 @@ test('hand hover zooms the card in place (≈2×, on screen, no zoom panel)', { 
     await c.hover(); await page.waitForTimeout(250);
     const after = (await page.locator('.hand-zoom').boundingBox())!;
     assert.equal(await page.locator('.hand-zoom').evaluate(e => getComputedStyle(e).pointerEvents), 'none', 'the zoom never blocks clicks');
-    assert.ok(after.height >= before.height * 1.75, `zoomed ${after.height / before.height}× (height; the resting card is rotated)`);
+    const board = await page.evaluate(() => { const c = document.querySelector('.zone.base .zone-cards .card, .bf .bf-units .card') as HTMLElement | null; return c ? parseFloat(getComputedStyle(c).width) : Math.min(innerHeight * 0.126, innerWidth * 0.076) / 1.4; });
+    const hand = await c.evaluate(e => parseFloat(getComputedStyle(e).width));
+    assert.ok(Math.abs(after.width - Math.max(board, hand)) < 2, `zoom ${after.width}px vs board card ${board}px / hand card ${hand}px`);
+    assert.ok(after.y + after.height <= 800 + 1 && after.height > before.height * 0.6, 'the whole card shows above the hand');
     assert.ok(after.x >= 0 && after.y >= 0 && after.x + after.width <= 1280 + 1 && after.y + after.height <= 800 + 1, `on screen ${JSON.stringify(after)}`);
     assert.equal(await page.locator('.preview').count(), 0, 'no separate zoom panel');
     await page.mouse.move(640, 300);

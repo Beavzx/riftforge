@@ -8,7 +8,7 @@ export type Sfx = 'play' | 'spell' | 'draw' | 'tap' | 'hit' | 'kill' | 'score' |
 
 const KEY = 'riftforge.sfx';
 let enabled = store.get<boolean>(KEY, true) !== false;
-let volume = Number(store.get<number>(KEY + '.vol', 0.55)) || 0.55;
+let volume = (() => { const v = Number(store.get<number>(KEY + '.vol', 0.55)); return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.55; })();
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 

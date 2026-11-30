@@ -75,3 +75,45 @@ test('sealed sort/group: every option keeps every card exactly once (legend view
   const leg = groupCards(db, ids, 'legend');
   for (const id of ids) assert.ok(leg.some(g => g.ids.includes(id)), `${id} appears in the legend view`);
 });
+
+test('sealed runes: the player sets the split; it stays 12 and survives domain changes', async () => {
+  const { rebalanceRunes, shiftRune, runesFor } = await import('../../src/ui/sealed.ts');
+  const dom = (ids: string[], r: string) => ids.filter(x => x === r).length;
+  let r = runesFor(['Fury', 'Calm', 'Chaos']);
+  assert.deepEqual([dom(r, 'rad-r01'), dom(r, 'rad-r02'), dom(r, 'rad-r05')], [4, 4, 4]);
+  r = shiftRune(r, ['Fury', 'Calm', 'Chaos'], 'Fury', 1); r = shiftRune(r, ['Fury', 'Calm', 'Chaos'], 'Fury', 1);
+  assert.equal(r.length, 12); assert.equal(dom(r, 'rad-r01'), 6);
+  r = shiftRune(r, ['Fury', 'Calm', 'Chaos'], 'Chaos', -1);
+  assert.equal(r.length, 12); assert.equal(dom(r, 'rad-r05') <= 3, true);
+  // dropping Chaos for Mind: Fury/Calm counts kept, Mind gets the rest
+  const before = { f: dom(r, 'rad-r01'), c: dom(r, 'rad-r02') };
+  const r2 = rebalanceRunes(r, ['Fury', 'Calm', 'Mind']);
+  assert.equal(r2.length, 12); assert.equal(dom(r2, 'rad-r01'), before.f); assert.equal(dom(r2, 'rad-r02'), before.c); assert.equal(dom(r2, 'rad-r03'), 12 - before.f - before.c);
+  // can't go below 0 or move with a single domain
+  assert.deepEqual(shiftRune(runesFor(['Body']), ['Body'], 'Body', 1), runesFor(['Body']));
+});
+
+test('every booster set: 14-card packs (7 C, 3 U, foil, 2 Rare-or-better, token/rune), cards from that set, auto-build legal', async () => {
+  const { SEALED_SETS } = await import('../../src/ui/sealed.ts');
+  let epics = 0, packsN = 0;
+  for (const { id } of SEALED_SETS) {
+    const packs = openPacks(db, 7, 24, id);
+    for (const p of packs) {
+      packsN++;
+      assert.equal(p.length, 14, id);
+      const r = p.map(x => db.byId[x]);
+      assert.ok(r.slice(0, 13).every(c => c && c.set === id), `${id}: cards from the set`);
+      assert.equal(r.slice(0, 7).filter(c => c.rarity === 'Common').length, 7, id);
+      assert.equal(r.slice(7, 10).filter(c => c.rarity === 'Uncommon').length, 3, id);
+      assert.ok(r.slice(11, 13).every(c => c.rarity === 'Rare' || c.rarity === 'Epic'), id);
+      assert.ok(r[13].type === 'Rune' || r[13].supertypes.includes('Token') || r[13].type === 'Token', `${id}: last slot ${r[13].name}`);
+      epics += r.filter(c => c.rarity === 'Epic').length;
+    }
+    const pool: SealedPool = { id: 'p', set: id, seed: 3, packs: openPacks(db, 3, 6, id), at: 0 };
+    const d = autoBuild(db, pool);
+    assert.deepEqual(poolProblems(d, pool), [], id);
+    if (d.main.length + (d.champion ? 1 : 0) >= 25) assert.ok(validateDeck(d, db.byId).ok, `${id}: ${validateDeck(d, db.byId).errors.join('; ')}`);
+  }
+  const perBox = epics / packsN * 24;
+  assert.ok(perBox > 3 && perBox < 10, `about 6 Epics per 24-pack box (got ${perBox.toFixed(1)})`);
+});

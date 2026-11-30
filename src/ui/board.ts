@@ -13,7 +13,8 @@ import { resolvePrinted, warmArt, imageCandidates } from './art';
 import { themeToggle } from './theme';
 import { matchWinner } from '../net/match';
 import { GameRecorder, newGameId, loadHistory, gameText, downloadText } from './history';
-import { playSfx, sfxForViews, sfxEnabled, setSfxEnabled } from './sfx';
+import { saveOrShow } from './save-file';
+import { playSfx, sfxForViews, sfxEnabled, setSfxEnabled, sfxVolume, setSfxVolume } from './sfx';
 
 const PHASES: [GameState['phase'], string][] = [['awaken', 'Awaken'], ['beginning', 'Beginning'], ['channel', 'Channel'], ['draw', 'Draw'], ['action', 'Action'], ['end', 'End']];
 const UNIT_TYPES = new Set(['Unit', 'Token']);
@@ -565,21 +566,11 @@ export class Board {
     items.push({ label: 'Leave game', onClick: async () => { if (!v || v.state.winner !== null || await confirmDialog('Leave the game?', this.status.online ? 'Your opponent will be told you left.' : 'This game will be lost.', 'Leave')) this.opts.onExit(); } });
     popover(this.root.querySelector('.hud .menu-btn')!, 'Menu', items);
   }
-  /** COACH: hand the replayable game record to the player (download, plus copyable text where downloads are blocked). */
+  /** COACH: hand the replayable game record to the player: save it as a file (copy dialog where saving isn't possible). */
   private exportRecord(rec: object) {
     const json = JSON.stringify(rec);
     const name = `riftforge-game-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`;
-    try {
-      const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-      const a = h('a', { href: url, download: name }) as HTMLAnchorElement;
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-    } catch { /* downloads blocked: the dialog below still has the text */ }
-    const ta = h('textarea', { readonly: true, rows: 8, style: { width: '100%', fontFamily: 'monospace', fontSize: '11px' } }) as HTMLTextAreaElement;
-    ta.value = json;
-    modal('Game record', h('div', { class: 'col' },
-      h('p', null, 'Replay it with tools/review.ts to get a move-by-move review. If no file was downloaded, copy the text below into a .json file.'), ta),
-      [{ label: 'Copy', primary: true, onClick: () => { navigator.clipboard?.writeText(json).then(() => toast('Copied'), () => { ta.select(); }); return false; } }, { label: 'Close' }]);
+    void saveOrShow(name, json, { title: 'Game record', mime: 'application/json', note: 'Replay it with tools/review.ts to get a move-by-move review.' });
   }
   private help() {
     modal('How to play here', h('div', { class: 'col' },
@@ -970,8 +961,9 @@ export class Board {
     playSfx('hover');
     const r = el.getBoundingClientRect();
     const hw = parseFloat(getComputedStyle(el).width) || r.width;
-    // user 2026-11-28: "the cards in hand need to be bigger when you hover them" — sized by the screen, not by the hand card
-    const H = Math.min(window.innerHeight * 0.68, 640), W = Math.max(hw * 2.1, H / 1.4);
+    // user 2026-11-29: "the cards in hand can just be the same size as the cards in base or battlefield size when hovered" —
+    // the zoom matches a unit card on the board (base / battlefield), fully visible above the hand (was 68% of the screen)
+    const W = Math.max(hw, this.boardCardWidth());
     const z = el.cloneNode(true) as HTMLElement;
     z.removeAttribute('data-obj'); z.removeAttribute('tabindex'); z.setAttribute('aria-hidden', 'true');
     z.classList.add('hand-zoom'); z.classList.remove('marked');
@@ -980,6 +972,14 @@ export class Board {
     z.style.setProperty('--w', W + 'px');
     document.body.appendChild(z);
     this.zoomEl = z;
+  }
+
+  /** Width of a unit card on the board: a card in a base or at a battlefield if there is one, else the zones' card size. */
+  private boardCardWidth(): number {
+    const c = this.root.querySelector<HTMLElement>('.zone.base .zone-cards .card, .bf .bf-units .card');
+    const w = c ? parseFloat(getComputedStyle(c).width) || c.offsetWidth : 0;   // layout width (exhausted cards are rotated)
+    if (w >= 24) return w;
+    return Math.min(window.innerHeight * 0.126, window.innerWidth * 0.076) / 1.4;   // --zw (styles.css .game)
   }
 
   /** Might breakdown lines for the zoom ("+2 Bulwark Hymn (this turn)", "+1 buff", "+3 Assault (attacking)"...). */
@@ -1383,7 +1383,32 @@ export { reducedMotion };
 
 /** Sound on/off (remembered). */
 function soundToggle(): HTMLElement {
-  const b = h('button', { class: 'btn small ghost sound-toggle', 'data-testid': 'sound-toggle', 'aria-pressed': String(sfxEnabled()), 'aria-label': 'Sound effects' }, sfxEnabled() ? '🔊' : '🔇');
-  b.addEventListener('click', () => { setSfxEnabled(!sfxEnabled()); b.textContent = sfxEnabled() ? '🔊' : '🔇'; b.setAttribute('aria-pressed', String(sfxEnabled())); });
+  // User 2026-11-29: volume slider. The button opens a small panel: mute/unmute + a volume slider (remembered).
+  const icon = () => (!sfxEnabled() || sfxVolume() === 0 ? '🔇' : sfxVolume() < 0.4 ? '🔉' : '🔊');
+  const b = h('button', { class: 'btn small ghost sound-toggle', 'data-testid': 'sound-toggle', 'aria-haspopup': 'dialog', 'aria-label': 'Sound: volume and mute' }, icon());
+  b.addEventListener('click', e => {
+    e.stopPropagation();
+    const open = document.querySelector('.sound-panel');
+    if (open) { open.remove(); return; }
+    const pct = h('span', { class: 'sound-pct' }, `${Math.round(sfxVolume() * 100)}%`);
+    const range = h('input', { type: 'range', min: '0', max: '100', step: '5', value: String(Math.round(sfxVolume() * 100)), 'data-testid': 'sound-volume', 'aria-label': 'Volume' }) as HTMLInputElement;
+    const mute = h('button', { class: 'btn small', 'data-testid': 'sound-mute' }, sfxEnabled() ? 'Mute' : 'Unmute');
+    range.addEventListener('input', () => {
+      setSfxVolume(Number(range.value) / 100); pct.textContent = `${range.value}%`;
+      if (!sfxEnabled() && Number(range.value) > 0) { setSfxEnabled(true); mute.textContent = 'Mute'; }
+      b.textContent = icon();
+    });
+    range.addEventListener('change', () => playSfx('click'));
+    mute.addEventListener('click', ev => { ev.stopPropagation(); setSfxEnabled(!sfxEnabled()); mute.textContent = sfxEnabled() ? 'Mute' : 'Unmute'; b.textContent = icon(); });
+    const panel = h('div', { class: 'sound-panel', role: 'dialog', 'aria-label': 'Sound' },
+      h('div', { class: 'sound-row' }, h('span', null, 'Volume'), pct), range, mute);
+    panel.addEventListener('click', ev => ev.stopPropagation());
+    document.body.appendChild(panel);
+    const r = b.getBoundingClientRect();
+    panel.style.top = `${Math.round(r.bottom + 6)}px`;
+    panel.style.left = `${Math.round(Math.max(8, Math.min(window.innerWidth - panel.offsetWidth - 8, r.left + r.width / 2 - panel.offsetWidth / 2)))}px`;
+    const close = (ev: Event) => { if (!panel.contains(ev.target as Node)) { panel.remove(); document.removeEventListener('pointerdown', close, true); } };
+    setTimeout(() => document.addEventListener('pointerdown', close, true), 0);
+  });
   return b;
 }

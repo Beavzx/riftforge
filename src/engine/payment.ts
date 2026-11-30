@@ -181,6 +181,17 @@ function poolEntries(pw: Partial<Record<string, number>>): [string, number | und
   return Object.entries(pw).sort((a, b) => Number(a[0] === 'Colorless') - Number(b[0] === 'Colorless'));
 }
 
+/**
+ * Runes the current play chose as its own targets (Battle Preparations / Gentle Gemdragon: "ready up to 2 runes", chosen
+ * before costs are paid, CR 355.5). Auto-pay exhausts these first for Energy, so readying them gets the value back
+ * (user 2026-11-29: "Battle Preparations didn't pay for itself"). Set only around a play's payment (withPreferredRunes).
+ */
+let preferExhaust: ReadonlySet<ObjId> = new Set();
+export function withPreferredRunes<T>(ids: ObjId[], fn: () => T): T {
+  const prev = preferExhaust; preferExhaust = new Set(ids);
+  try { return fn(); } finally { preferExhaust = prev; }
+}
+
 function planWith(g: GameState, p: PlayerId, cost: ResolvedCost, purpose: Purpose, adds: AddSource[], excludeRunes: Set<ObjId>): PlanResult | null {
   const pl = g.players[p];
   // pool power units
@@ -225,7 +236,8 @@ function planWith(g: GameState, p: PlayerId, cost: ResolvedCost, purpose: Purpos
     for (let i = 1; i < left.length; i++) {
       const a = left[i], b = left[bi];
       const rc = Number(recycleIds.includes(a)) - Number(recycleIds.includes(b));
-      if (rc > 0 || (rc === 0 && leftCount(runeDomain(a)) > leftCount(runeDomain(b)))) bi = i;
+      const pf = Number(preferExhaust.has(a)) - Number(preferExhaust.has(b));
+      if (rc > 0 || (rc === 0 && (pf > 0 || (pf === 0 && leftCount(runeDomain(a)) > leftCount(runeDomain(b)))))) bi = i;
     }
     exhaustIds.push(left.splice(bi, 1)[0]); need--;
   }

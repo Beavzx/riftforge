@@ -5,6 +5,7 @@
 import type { PlayerView } from '../engine/types';
 import { store, h, clear } from './dom';
 import { confirmDialog, toast } from './overlay';
+import { saveOrShow } from './save-file';
 
 export interface SavedGame {
   id: string; at: number; updated: number; mode: string; you: number;
@@ -50,10 +51,8 @@ export function gameText(g: SavedGame): string {
   for (const l of g.lines) { if (l.t !== turn) { turn = l.t; } out.push(`[T${l.t}] ${l.x}`); }
   return [...head, ...out].join('\n') + '\n';
 }
-export function downloadText(name: string, text: string) {
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = name;
-  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-}
+/** Save a text file (the host's downloads capability, a download link outside the artifact, or a copy dialog). */
+export function downloadText(name: string, text: string) { void saveOrShow(name, text, { title: 'Game log' }); }
 const fileName = (g: SavedGame) => `riftforge-${new Date(g.at).toISOString().slice(0, 16).replace(/[:T]/g, '-')}-${g.players.map(p => (p.legend ?? p.name).split(',')[0]).join('-vs-').replace(/[^\w-]+/g, '')}.txt`;
 
 /** The "Game logs" screen. */

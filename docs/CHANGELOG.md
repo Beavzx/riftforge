@@ -1696,3 +1696,74 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
 - **First fresh-data and EMA readings** (step 24,200): on positions the trainer had not yet seen, the averaged weights
   score value MSE 0.579 / corr 0.645 / policy CE 1.012 against 0.590 / 0.637 / 1.020 for the raw weights; on the
   frozen held-out set 0.5960 vs 0.5971.
+
+## 2026-11-30 — epyc-3: schema v2 (additive), surgery, anchor eval, new eval line-up (branch feat/epyc-3)
+
+Build specification: `docs/ai/epyc-3-spec.md`. Six work packages built in parallel (WP1–WP6, spec §8), merged in the
+order WP2 → WP1 → WP3 → WP4 → WP5 → WP6. Each package's entry below is filled in at the merge; *(integrator)* marks
+what is still open.
+
+**Status** *(integrator)*: merged to main on —; gates of spec §9 —; home-PC trial —; launched on the EPYC —.
+
+**WP1 encoder v2** (`src/ai/encode/*`, `RIFTFORGE_SCHEMA=2`) *(integrator)*: schema hash v1 / v2; G/F/A/S widths; exactness
+level 1 (64 + 2,000 positions); hidden-information tests; v2 encode cost vs v1.
+
+**WP2 card static features** (`data/card-effect-features.json`, `data/card-text-embeddings.json`) *(integrator)*: extractor
+coverage; embedding model revision and gate results.
+
+**WP3 model, surgery, serving** (`python/riftzero/surgery.py`, slot 3) *(integrator)*: exactness level 2 (synthetic, real);
+strict slots; ONNX export of a v2 net.
+
+**WP4 self-play data** (shard v2 trailer, aux labels, `selfplay.recordAux`) *(integrator)*: shard bytes with defaults;
+round trip; label tests.
+
+**WP5 trainer and A/B harness** (`train.perPositionCap`, decoupled heads, aux loss, `bfSwapProb`, surgery guard)
+*(integrator)*: defaults leave loss and checkpoints unchanged; A/B rules A–D results when they exist.
+
+**WP6 eval, launch, docs** (`tools/train-eval.ts`, `src/ai/selfplay/client.ts`, `python/riftzero/{config,launch,dashboard}.py`)
+- Eval opponent **`epyc2`** (generic name `anchor`): a frozen network served from inference slot 3 (`ckpt/anchor.pt`),
+  played with the same eval search as the net (no noise, `evalSearch.fullSims` on both sides). `client.ts`
+  `SLOT_ANCHOR = 3`; `anchorSlot()` refuses a server that offers fewer than 4 slots, so an old server can't answer
+  from slot 0 and turn the anchor match into a mirror.
+- **Eval opponent names are validated** before anything runs: `config.py` `check_eval_opponents` (at config load, so
+  the launcher refuses) and `train-eval.ts` `isEvalOpponent` (also for `--opponents`). Known: `best`, `searchai`,
+  `bot`, `searchai:strong`, `searchai:<m>x`, `epyc2` / `anchor`, `raw`, `net:<sims>`. The anchor names need
+  `eval.anchor`.
+- **`encoder.schema`** (1 | 2, default 1): the launcher sets `RIFTFORGE_SCHEMA` for every child. `resolved.json` gets
+  `encoder: {schema: 2}` only for schema 2, and `train-eval.ts` refuses a run whose schema differs from its own
+  `RIFTFORGE_SCHEMA` (a hand-run eval on epyc-3 needs `RIFTFORGE_SCHEMA=2`).
+- **`eval.anchor: <path>`**: copied once to `ckpt/anchor.pt` with `ckpt/anchor.json` {source, sha256, copied}; never
+  rewritten (a restart with a different source is refused); its schema hash is checked against the run's at launch.
+  An eval with the anchor starts only when every server reports slot 3 loaded (`slotSteps["3"]`).
+- **`eval.atStart: true`**: the launcher also evaluates step 0 (the `initFrom` weights) once per run. For epyc-3 that
+  is the surgery's launch check (vs `epyc2` a mirror, 15–25 of 40) and the "before" reading vs SearchAI. Added because
+  the launcher never evaluated step 0 (spec §3.4 level 5 needs it).
+- The launch log lists games per opponent (`gamesByOpponent`), not `gamesPerOpponent`.
+- Configs: **`config/train-epyc-3.yaml`** (spec §5.2, §6: schema 2, `initFrom` = `eval.anchor` = the surgered file,
+  opponents 88/9/1/2, `fastNoise: false`, `minPositions` 200k, `perPositionCap` 3, warm-up 1,000, `recordAux`, aux head
+  present, staged switches listed at their off values; eval `epyc2` 40, `searchai:strong` 40, `searchai` 40, `bot` 20,
+  every 6 checkpoints, no `best`) and **`config/home-e3-trial.yaml`** (spec §9 item 9: 14 workers, `minPositions` 30k,
+  checkpoints every 125 steps, eval every 2 with `epyc2` 10 / `searchai` 10, step 0 included).
+- Dashboard: "epyc-2 (frozen)" and "SearchAI strong" series on the Elo chart, a "Score vs epyc-2 (frozen)" tile, the
+  running-eval tile counts per opponent from `gamesByOpponent`, and the ETA of a new line-up's first eval uses relative
+  cost priors (anchor 2.15, strong 1.6, SearchAI 1, bot 0.78) for opponents not measured before.
+- `resolve(config/train-epyc-2.yaml)` is unchanged (golden `python/tests/fixtures/resolved-epyc-2.json`); the launcher
+  only adds `RIFTFORGE_SCHEMA=1` to the children's environment, which is the default. epyc-2 restarts from main as
+  before.
+- **Eval time**, estimated from epyc-2's step-23,841 eval (per-process game intervals at 8 processes, 3 lanes each:
+  net vs net 439 s, SearchAI 204 s, bot 158 s; `searchai:strong` = bot + 3.6 × SearchAI's share = 324 s) and the pair
+  split over 8 processes (the slowest process plays 6 games each vs `epyc2`, `searchai:strong`, `searchai`, 4 vs
+  `bot`), scaled by the 12% that model underestimated step 23,841 (104 vs 117 min): **about 2.0 h per eval**
+  (spec §6.3: 2.4 h; today 1.95 h). The first two evals give the real figure; above 2.6 h set `everyCheckpoints: 8`.
+- Switch-over runbook and rollback: TRAINING.md section 11.
+- Tests: `python/tests/test_epyc3_launch.py` (10), `tests/ai/selfplay/eval-anchor.test.ts` (6; the slot-3 mock-server
+  round trip skips without WP3's mock; it passes with WP3's 717f5b9 applied). Mock smoke (`riftzero.smoke --backend
+  mock`, CPU, nice 19, scratch run dir) with a tiny copy of the epyc-3 config (schema 2, anchor, step-0 eval vs the
+  four opponents incl. `searchai:strong` from main 16643a7) on WP6 + WP3 717f5b9 + main 16643a7: all checks pass,
+  405 games / 0 errors, servers report slots 0–3, eval JSON with perGame for each opponent.
+
+**Gates (spec §9)** *(integrator)*: types; unit tests; leak test both schemas; exactness 1–2; perf-golden with defaults;
+full suite; fuzzer; mock smoke; home-PC trial; optional level 4.
+
+**Launch** *(after the switch)*: epyc-2 stopped at step —; surgery hash —; step-0 eval (`epyc2` —/40, `searchai` —/40,
+`searchai:strong` —/40, bot —/20); first `fresh_*`; games/h vs epyc-2; frame bytes per position; eval duration.

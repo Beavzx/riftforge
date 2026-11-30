@@ -222,6 +222,19 @@ def bot_summary(evals: list[dict], opponents: dict) -> dict:
             "training": by.get("24"), "training6": by.get("6")}
 
 
+# Relative cost of one eval game per opponent (epyc-2, step 23,841, 8 processes: SearchAI 1.0; a net-vs-net game
+# ~2.15; the rules bot ~0.78; searchai:strong ~1.6 = the bot game + 3.6x SearchAI's own share). Used only for opponents
+# with no measured cost yet (a new line-up's first eval), scaled to the measured ones.
+REL_COST = {"searchai": 1.0, "best": 2.15, "epyc2": 2.15, "anchor": 2.15, "searchai:strong": 1.6, "bot": 0.78}
+
+
+def _fill_costs(cost: dict, opps: list[str]) -> dict:
+    """Per-opponent cost: measured where known, else REL_COST scaled by the measured opponents (median ratio)."""
+    ratios = sorted(cost[o] / REL_COST[o] for o in cost if o in REL_COST and REL_COST[o] > 0)
+    unit = ratios[len(ratios) // 2] if ratios else (1.0 if not cost else sorted(cost.values())[len(cost) // 2])
+    return {o: cost[o] if o in cost else unit * REL_COST.get(o, 1.0) for o in opps}
+
+
 def _opp_cost(rd: Path, before_step: int) -> dict:
     """Measured seconds per game for each eval opponent, from the newest finished eval with progress lines before
     `before_step` (best games cost about twice the others). Falls back to equal weights."""
@@ -277,7 +290,7 @@ def eval_schedule(rd: Path, cfg: dict, evals: list[dict], metrics: list[dict]) -
         done = [r for r in rows if r.get("game")]
         by_opp = {o: sum(1 for r in done if r.get("opp") == o) for o in opps}
         cost = _opp_cost(rd, step)
-        w = {o: cost.get(o, 1.0) for o in opps}
+        w = _fill_costs(cost, opps)
         total_w = sum(w[o] * per[o] for o in opps)
         done_w = sum(w[o] * by_opp[o] for o in opps)
         elapsed = now - start["t"]

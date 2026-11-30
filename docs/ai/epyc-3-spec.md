@@ -283,6 +283,13 @@ see no change). The launcher (WP6) installs the anchor with `riftzero.checkpoint
 copies once, keeps an identical existing file untouched, refuses a different one. The mock backend serves slot 3 when
 `ckpt/anchor.pt` exists (value 0.3 with `--mock-slot-value`).
 
+Implementation note (WP6): the launcher also (a) refuses to replace an installed `ckpt/anchor.pt` with a different
+file (sha256 in `ckpt/anchor.json`), (b) checks the anchor's schema hash at launch when torch is present, (c) starts an
+eval that includes the anchor only once every server reports slot 3 loaded, and `train-eval.ts` refuses a server with
+fewer than 4 slots (`anchorSlot()`). New key `eval.atStart` (default off): the launcher never evaluated step 0, which
+§3.4 level 5 and §7.3 need; `config/train-epyc-3.yaml` turns it on. `resolved.json` carries `encoder.schema` only when
+it is 2, so epyc-2's resolved file is unchanged.
+
 ### 3.6 Fallback if something cannot be additive or exact
 
 1. **Preferred:** drop the item from epyc-3. Every item in §3.2 was checked against the additive rule; the two that were
@@ -583,7 +590,12 @@ searchai: 40, bot: 20}`, `eval.dealSeed: 1`, `eval.rngPerGame: true`, `eval.conc
 | `bot` | 20 | 26 s | 9 min |
 | Total | 140 | | **≈ 2.4 h** (today 1.95 h) |
 
-Rule: if the first two evals take more than 2.6 h, set `everyCheckpoints: 8`. The SearchAI row loses the deal-by-deal
+Rule: if the first two evals take more than 2.6 h, set `everyCheckpoints: 8`.
+
+Implementation note (WP6): a second estimate from step 23,841's per-process game intervals (8 processes × 3 lanes:
+net vs net 439 s, SearchAI 204 s, bot 158 s, so `searchai:strong` ≈ 158 + 3.6 × 46 = 324 s) and the pair split (the
+slowest process plays 6 + 6 + 6 + 4 games), scaled by the 12% this model under-predicted step 23,841, gives **≈2.0 h**.
+The table above (2.4 h) is the safer planning figure; the rule stands. The SearchAI row loses the deal-by-deal
 link with epyc-2's 80-game series only in count (the first 40 deals are the same deals). Mark the new series in
 `events.jsonl`.
 
@@ -610,6 +622,12 @@ link with epyc-2's 80-game series only in count (the first 40 deals are the same
 7. `scripts/start.sh --config config/train-epyc-3.yaml` (train.initFrom and eval.anchor both point at the surgered
    file). Dashboard window as before.
 8. Append to `events.jsonl`: run start, schema hash, `from_step N`, eval series start.
+
+Implementation note (WP6): the step-by-step checklist, with the thermal-guard and `pgrep` checks (the dashboard
+process matches `riftzero`, so it is excluded or stopped), `scripts/stop.sh --run runs/epyc-2`, the env-filter diff
+between the two configs, markers in both runs' `events.jsonl` and the rollback, is TRAINING.md section 11. The caps
+anneal is keyed to the trainer step, which restarts at 0: epyc-3 keeps epyc-2's `caps` verbatim, so `maxTurns` is 60
+until step 20,000 (epyc-2 was at ~57); trained games end by about turn 26, so the cap rarely binds.
 
 ### 7.3 What to watch
 

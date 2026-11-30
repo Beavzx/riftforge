@@ -1,0 +1,123 @@
+# Home-PC trial of the epyc-3 setup (docs/ai/epyc-3-spec.md §9 item 9), RTX 5070 Ti, 4-6 h. epyc-3's settings at home
+# scale: schema v2, surgered epyc-2 weights, fastNoise off, the opponent mix, aux recording, perPositionCap; a short
+# eval cadence with the anchor. It answers: 0 engine/encoder errors; step-0 `epyc2` eval 3-7 of 10 (a mirror: anything
+# else is a failed surgery); first fresh_* readings within 0.02 of epyc-2's (1.012 / 0.579); the trainer steps on v2
+# batches; v2 encode cost; GPU memory with slot 3 loaded.
+#
+# Before starting (in ~/riftforge on the home PC, with a bundle of epyc-2's newest checkpoint, its schema.json and
+# card files, e.g. made with tools/make-sims-bundle.sh, copied to runs/e3-bundle/):
+#   RIFTFORGE_SCHEMA=2 node --import tsx tools/train-schema.ts --out runs/home-e3-trial
+#   PYTHONPATH=python .venv/bin/python -m riftzero.surgery --from runs/e3-bundle/ckpt/latest.pt \
+#       --old-schema runs/e3-bundle/schema.json --new-schema runs/home-e3-trial/schema.json \
+#       --out runs/home-e3-trial/init/epyc2-final-v2.pt
+#   scripts/start.sh --config config/home-e3-trial.yaml --duration 21600
+# Afterwards: delete runs/home-e3-trial (a trial, not a run to keep).
+
+run:
+  name: home-e3-trial
+  seed: 1
+  runsDir: runs
+
+encoder:
+  schema: 2
+
+decks:
+  mode: pool
+  pool:
+    - decks/home-azir.json
+    - decks/home-vex.json
+    - decks/home-rek-sai.json
+    - decks/home-mordekaiser.json
+  allowMirror: true
+
+caps:
+  maxTurns: 60
+  maxTurnsAnneal: { to: 40, startStep: 20000, endStep: 60000 }
+  timeoutShaping: 0.2
+  maxActions: 1500
+  maxMainPerTurn: 40
+
+selfplay:
+  workers: 14           # 16 threads on the 9800X3D, 2 left for the trainer and server
+  concurrentGames: 4
+  gamesPerShard: 4
+  recordAux: true
+  opponents:
+    weights: { self: 0.88, searchai: 0.09, bot: 0.01, best: 0.02 }
+
+env:                    # as config/train-epyc-3.yaml
+  kind: factored
+  hideRuneActions: true
+  autoPassOwnChain: false
+  legendPayment: false
+  autoAcceptFree: false
+  hideIdleAdds: false
+  dedupOptions: false
+
+search:
+  algorithm: gumbel
+  fullSims: 96
+  fastSims: 24
+  fullProb: 0.25
+  fastNoise: false
+  maxConsidered: 16
+
+evalSearch:
+  fullSims: 96
+
+inference:
+  backend: torch
+  host: 127.0.0.1
+  basePort: 47000
+  gpus: [0]
+  serversPerGpu: 1
+  maxBatch: 256
+  batchTimeoutMs: 2.0
+  dtype: bf16
+  reloadEverySec: 20
+  memoryFraction: 0.30  # slots 0-3 loaded (latest, best, eval, anchor): read the server's GPU memory in the trial
+
+model:
+  size: medium
+  aux: 6
+  cardIdDropout: 0
+
+train:
+  gpu: 0
+  batchSize: 256
+  lr: 3.0e-4
+  warmupSteps: 1000
+  schedule: cosine
+  totalSteps: 400000
+  minPositions: 30000   # ~1 h at home
+  perPositionCap: 3
+  replayPositions: 300000   # ~13 GB with v2 frames; a 6 h trial won't fill it
+  maxSampleReuse: 1.5
+  valueTargetQ: 0.25
+  initFrom: runs/home-e3-trial/init/epyc2-final-v2.pt
+  holdoutAfterPositions: 20000
+  holdoutKeep: 4096
+  holdoutFreeze: true
+  ckptEverySteps: 125   # ~30 min at home (positions/h x 1.5 / 256)
+  keepCheckpoints: 30
+  keepShardFiles: 3000
+  emaDecay: 0.999
+  freshCheck: true
+
+eval:
+  everyCheckpoints: 2   # ~1 h
+  atStart: true         # step 0 vs epyc2: 3-7 of 10 expected
+  gamesPerOpponent: 10
+  gamesByOpponent: { epyc2: 10, searchai: 10 }
+  opponents: [epyc2, searchai]
+  anchor: runs/home-e3-trial/init/epyc2-final-v2.pt
+  rngPerGame: true
+  concurrentGames: 4
+  dealSeed: 1
+  gating: { enabled: false, threshold: 0.55 }
+
+telemetry:
+  behaviour: true
+
+harness:
+  botRollbackFix: true

@@ -86,7 +86,7 @@ inference server, workers. Everything for a run lives in `runs/<name>/`:
 | path | what |
 |---|---|
 | `logs/` | launch, trainer, server, eval and per-worker logs |
-| `ckpt/` | `step_N.pt`, `latest.pt` (what self-play uses), `best.pt`, `eval.pt` (the checkpoint being evaluated) |
+| `ckpt/` | `step_N.pt`, `latest.pt` (what self-play uses), `best.pt`, `eval.pt` (the checkpoint being evaluated), `anchor.pt` + `anchor.json` (the frozen eval opponent, only with `eval.anchor`) |
 | `shards/` | self-play training data (`.rfs`); old files are deleted past `train.keepShardFiles` |
 | `metrics.jsonl`, `tb/` | trainer metrics (TensorBoard: `.venv/bin/tensorboard --logdir runs`) |
 | `elo.csv`, `eval/` | evaluation matches |
@@ -218,6 +218,33 @@ servers have loaded it (slot 2), and only then starts the matches. The `elo.csv`
 step N's weights, even though the trainer keeps publishing newer checkpoints meanwhile. Gating promotes that same
 file.
 
+**Eval opponents (`eval.opponents`, games each in `eval.gamesByOpponent`).** Every name is checked when the config is
+loaded and again by `tools/train-eval.ts` before the first game, so a typo fails at once, not hours in:
+
+| name | what |
+|---|---|
+| `searchai` | the hand-built SearchAI (`src/ai`), options from `eval.searchAi` |
+| `searchai:strong` | SearchAI with a wider turn planner and reply simulation: about +74 Elo over `searchai`, about 3.6x its time per decision |
+| `searchai:<m>x` | SearchAI with m times its engine-step budgets (e.g. `searchai:4x`; not stronger: the planner is width-limited) |
+| `bot` | the engine's rules bot |
+| `best` | the same net search with `best.pt` (slot 1): "beats the previous checkpoint?" |
+| `epyc2` (alias `anchor`) | a **frozen** network, `ckpt/anchor.pt` served from slot 3, with the same eval search as the net. Needs `eval.anchor` |
+| `raw`, `net:<sims>` | side experiments: the evaluated net itself with no search / N simulations |
+
+`eval.anchor: <path>` (epyc-3: the surgered epyc-2 final checkpoint) is copied by the launcher **once** to
+`ckpt/anchor.pt` and never rewritten while the run lives: restarting with a different file is refused (delete
+`ckpt/anchor.pt` on purpose to change it, and mark the new series in `events.jsonl`). The file must have the run's
+encoder schema (checked at launch). An eval that includes the anchor waits until every inference server reports slot 3
+loaded, and `tools/train-eval.ts` refuses a server without slot 3 (an older server would otherwise answer from another
+slot and turn the anchor match into a mirror). `eval.atStart: true` also evaluates step 0 (the `initFrom` weights)
+once at the start of a run: with the anchor it is a mirror match and the check that the start weights are what you
+think they are.
+
+**Encoder schema (`encoder.schema`, 1 or 2).** The launcher sets `RIFTFORGE_SCHEMA` for every child process from it
+(default 1, the schema of epyc-1 and epyc-2). A run keeps its schema for life: checkpoints and shards of one schema
+don't load in the other. Running a tool by hand on a schema-2 run needs the variable too, e.g.
+`RIFTFORGE_SCHEMA=2 node --import tsx tools/train-eval.ts --run runs/epyc-3 ...` (train-eval refuses otherwise).
+
 If an inference server crashes (e.g. a CUDA out-of-memory error it couldn't recover from by splitting the batch),
 the launcher restarts it and the workers reconnect on their own. Only more than `inference.maxServerRestarts` (5)
 crashes in 10 minutes stop the run.
@@ -324,4 +351,102 @@ cheaper state clones).
 | WSL killed / out of RAM | raise `memory=` in `.wslconfig`; lower `train.replayPositions` or `selfplay.workers` |
 | a worker keeps restarting | `runs/<name>/logs/worker-NNN.log`; engine errors go to `errors/` (the game is dropped, the run continues) |
 | very slow everything on WSL | the repo is under `/mnt/c`: move it to `~/riftforge` |
-| eval takes hours | lower `eval.gamesPerOpponent`, drop `bot` from `eval.opponents`, or set `eval.searchAi` budgets lower |
+| eval takes hours | lower `eval.gamesPerOpponent` / `eval.gamesByOpponent`, drop `bot` from `eval.opponents`, or set `eval.searchAi` budgets lower |
+| `unknown eval opponent` | a typo in `eval.opponents` / `--opponents`; the valid names are in section 4 |
+| `has no anchor slot` in eval.log | the inference server predates slot 3; update the checkout and restart the run |
+| `inference servers did not load eval.pt ... and anchor.pt (slot 3)` | `logs/server-*.log`: the anchor failed to load (wrong schema?) |
+| `eval.anchor ... differs from the installed` | the anchor is fixed for a run; see section 4 (Eval opponents) |
+| `uses encoder schema 2 but this process encodes schema 1` | set `RIFTFORGE_SCHEMA=2` when running tools by hand on a schema-2 run |
+
+## 11. epyc-3 switch-over on the EPYC (runbook)
+
+Replaces epyc-2 with epyc-3 (`docs/ai/epyc-3-spec.md` §7). A checklist for the session on the EPYC, in order; tick
+each box. Everything runs in `~/riftforge`, inside tmux session `train`. Heavy one-off commands run under `nice -n 19`.
+Jonathon picks the time. About 30 minutes of work plus waiting for epyc-2's eval.
+
+**Before the day**
+- [ ] `feat/epyc-3` merged to `main` with the gates of spec §9 green, and the home-PC trial (`config/home-e3-trial.yaml`,
+      spec §9 item 9) passed: 0 engine/encoder errors, step-0 `epyc2` eval 3–7 of 10, first `fresh_*` within 0.02.
+- [ ] `config/train-epyc-3.yaml` reviewed. Its `env:` block must equal what epyc-2 runs at the switch (stage 2 of the
+      audit fixes may have turned on `legendPayment` / `hideIdleAdds` by then):
+      `diff <(sed -n '/^env:/,/^$/p' config/train-epyc-2.yaml) <(sed -n '/^env:/,/^$/p' config/train-epyc-3.yaml)` shows
+      only comment differences (or none).
+
+**1. Thermal guard and machine state**
+- [ ] `tmux list-windows -t train` lists `guard`, and `tail -1 ~/thermal-guard.log` is under 3 minutes old with
+      `ddr5_max` below 80. If not: start `bash ~/thermal-guard.sh` in window `guard` first. Never run at full load
+      without it (CLAUDE.md, the 2026-11-27 crash).
+- [ ] `df -h ~` shows at least 200 GB free (epyc-3 keeps ~110 GB of shards; epyc-2's stay on disk for a rollback).
+- [ ] Nothing else heavy running: `uptime` load near epyc-2's usual level; the tmux `eval` window idle.
+
+**2. Let epyc-2's current eval finish**
+- [ ] `S=$(cat runs/epyc-2/ckpt/eval_step.txt); tail -1 runs/epyc-2/eval/progress-$S.jsonl` ends with `"done": true`
+      and `runs/epyc-2/eval/step-$S.json` exists (or the dashboard shows "Next eval", not "Eval running"). Stopping
+      mid-eval loses that eval.
+
+**3. Stop epyc-2**
+- [ ] `scripts/stop.sh --run runs/epyc-2` (waits for the final checkpoint; prints `stopped.`).
+- [ ] `pgrep -af 'riftzero|selfplay' | grep -v riftzero.dashboard` prints nothing. Orphans (an old smoke run's trainer,
+      server or workers) must go before the start: `kill <pid>`, then check again.
+- [ ] Stop the dashboard in window `dashboard` (Ctrl-C); it restarts on epyc-3 in step 8.
+- [ ] Note the final checkpoint: `N=$(ls runs/epyc-2/ckpt/step_*.pt | sed 's/.*step_//; s/\.pt//' | sort -n | tail -1); echo $N`
+      (`latest.pt` is the same weights). Write N down: it goes into the surgery and the change markers.
+- [ ] Marker in epyc-2's own log: `echo "{\"t\": $(date +%s), \"step\": $N, \"label\": \"epyc-2 stopped for epyc-3 (surgery from step $N)\", \"kind\": \"change\"}" >> runs/epyc-2/events.jsonl`
+
+**4. Update the checkout**
+- [ ] `git status` (only the usual untracked files), `git checkout main && git pull`, `npm install`.
+- [ ] `nice -n 19 npx tsc -p .` (only the 3 known `sharp` errors).
+- [ ] `ls runs/epyc-3/ckpt 2>/dev/null` is empty or missing: epyc-3 starts fresh (a `latest.pt` there would be resumed).
+
+**5. Schema v2 for the new run**
+- [ ] `RIFTFORGE_SCHEMA=2 node --import tsx tools/train-schema.ts --out runs/epyc-3` (the launcher repeats it; it is
+      needed now for the surgery).
+- [ ] `python3 -c "import json; a=json.load(open('runs/epyc-2/schema.json')); b=json.load(open('runs/epyc-3/schema.json')); print(a['schemaHash'], b['schemaHash'])"`:
+      two different hashes (the second is v2).
+
+**6. Surgery from epyc-2's final checkpoint** (CPU, under a minute)
+- [ ] `mkdir -p runs/epyc-3/init && PYTHONPATH=python nice -n 19 .venv/bin/python -m riftzero.surgery --from runs/epyc-2/ckpt/step_$N.pt --old-schema runs/epyc-2/schema.json --new-schema runs/epyc-3/schema.json --out runs/epyc-3/init/epyc2-final-v2.pt`
+      It refuses unless the old layouts are a prefix of the new ones and its exactness check (level 2 on 32 fixture
+      positions) passes. Stop here if it refuses.
+- [ ] `PYTHONPATH=python nice -n 19 .venv/bin/python -m pytest python/tests/test_epyc3_surgery.py -q`: level 2 on 2,000
+      positions with the real checkpoint (`runs/epyc-2/ckpt/latest.pt`). Must pass.
+- [ ] `sha256sum runs/epyc-3/init/epyc2-final-v2.pt` noted (the launcher logs the same hash when it installs the anchor).
+
+**7. Start epyc-3** (window `launcher`)
+- [ ] `scripts/start.sh --config config/train-epyc-3.yaml`. Both `train.initFrom` and `eval.anchor` point at the surgered
+      file. `runs/epyc-3/logs/launch.log` must show, in order: `encoder schema <hash> (RIFTFORGE_SCHEMA=2)`,
+      `anchor: copied ... -> ckpt/anchor.pt (sha256 <same hash>)`, `anchor: step 0, surgered from ... (step N)`, the
+      trainer's first checkpoint, the servers, 120 workers, then `evaluating step 0 vs epyc2 (40), searchai:strong (40),
+      searchai (40), bot (20)` (eval.atStart) once the servers report slots 2 and 3 loaded.
+- [ ] `grep -h "slot" runs/epyc-3/logs/server-*.log` shows `slot 3 <- anchor.pt` on all 4 servers.
+
+**8. Dashboard and change marker**
+- [ ] Window `dashboard`: the same command as before with `--run runs/epyc-3` (bound to the tailscale IP as before).
+- [ ] `H=$(python3 -c "import json; print(json.load(open('runs/epyc-3/schema.json'))['schemaHash'])"); echo "{\"t\": $(date +%s), \"step\": 0, \"label\": \"epyc-3 start: schema v2 $H, surgered from epyc-2 step $N; new eval series (epyc2 40, searchai:strong 40, searchai 40, bot 20; no best); fastNoise off; opponents 88/9/1/2\", \"kind\": \"change\"}" >> runs/epyc-3/events.jsonl`
+
+**9. First readings** (spec §7.3; stop and fix on any failure, or roll back)
+- [ ] 0–30 min: `ls runs/epyc-3/errors/` empty; worker logs without errors; `scripts/status.sh` shows games finishing.
+- [ ] 0–2 h: games/h at least 90% of epyc-2's last 12 h (dashboard throughput; more than 20% down: roll back and profile
+      the encoder); frame bytes per position ~42 KB (`ls -l runs/epyc-3/shards | head`: file size / positions).
+- [ ] Step-0 eval (about 2 h after the start): **`epyc2` 15–25 of 40** (a mirror: anything outside is a failed
+      surgery, spec §3.4, so stop and check); `searchai` near 75% on these deals.
+- [ ] 0–2 h (still epyc-2's exact weights, `fastNoise` off): training-game win rates vs SearchAI and the bot and
+      `corr(q, z)` not below epyc-2's last 12 h; if they fall, set `search.fastNoise: true` at the first worker restart.
+- [ ] First checkpoints: `fresh_pi_ce` / `fresh_v_mse` within 0.02 of epyc-2's last (1.012 / 0.579) within 2,000 steps,
+      else lower `train.lr` to 1e-4 (trainer restart).
+- [ ] Days 1–2: score vs `epyc2` above 50% and rising; `tools/opp-trend.py --since <launch>` SearchAI trend at least
+      epyc-2's +6 Elo/h. Days 1–3: `entitiesTruncated` unchanged, trainer RSS at most 95 GB.
+- [ ] If the first two evals take more than 2.6 h, set `eval.everyCheckpoints: 8`.
+- [ ] After launch: update CLAUDE.md's status block (epyc-3 running, epyc-2 stopped at step N) and docs/CHANGELOG.md's
+      epyc-3 section (launch readings).
+
+**Rollback**
+- *Within epyc-3*: every staged switch (spec §7.4) is one config key: revert it and restart the component it belongs
+  to (workers: `scripts/stop.sh --run runs/epyc-3` then `scripts/start.sh --config config/train-epyc-3.yaml`; it
+  resumes). Mark it in `events.jsonl`.
+- *To epyc-2*, when the anchor score is below 45% after 24 h of training, the SearchAI trend is negative over 24 h,
+  or errors keep coming: wait for or cut the running eval, `scripts/stop.sh --run runs/epyc-3`, the `pgrep` check of
+  step 3, then `scripts/start.sh --config config/train-epyc-2.yaml` from the same main checkout. Schema 1 is the
+  default, so epyc-2 resumes from `runs/epyc-2/ckpt/latest.pt` and refills its window from its own shards (epyc-3
+  only read its checkpoint). Point the dashboard back at `runs/epyc-2`, add an `incident` marker to both runs'
+  `events.jsonl`, and note it in the CHANGELOG. Keep `runs/epyc-3` for the post-mortem.

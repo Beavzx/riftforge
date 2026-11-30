@@ -8,7 +8,8 @@
 // an RFE1 error frame (u32[4] 0x31454652 | tag | msgBytes | 0, then the utf-8 message) when that request's batch failed:
 // only that request is rejected (InferenceError), the connection stays up.
 // The RFO1 `tag` word carries the request: bits 0-23 = request id, bits 24-31 = model slot (0 = latest, 1 = best,
-// 2 = the pinned checkpoint under evaluation).
+// 2 = the pinned checkpoint under evaluation, 3 = the frozen anchor net, ckpt/anchor.pt, eval opponent `epyc2`).
+// The ACK's nSlots is how many slots the server offers (4 from epyc-3 on).
 import net from 'node:net';
 import { packObs, schemaHash, unpackResult, withLength } from '../encode/index.ts';
 import type { EvalRequest, EvalResult, Evaluator } from './evaluator.ts';
@@ -19,7 +20,16 @@ export function evalSlot(ev: Evaluator): number {
 }
 
 export const HELLO_MAGIC = 0x31484652, ACK_MAGIC = 0x31414652, ERR_MAGIC = 0x31454652, PROTO_VERSION = 1;
-export const SLOT_LATEST = 0, SLOT_BEST = 1, SLOT_EVAL = 2;
+export const SLOT_LATEST = 0, SLOT_BEST = 1, SLOT_EVAL = 2, SLOT_ANCHOR = 3;
+
+/** The slot the anchor eval opponent (`epyc2` / `anchor`, tools/train-eval.ts) plays from. A server that offers fewer
+ *  than 4 slots has no anchor slot: refuse, rather than let an older server answer from another slot and turn the
+ *  anchor match into a mirror. In-process evaluators (tests, dry runs) ignore slots. */
+export function anchorSlot(ev: Evaluator): number {
+  if (ev instanceof InferenceClient && ev.nSlots <= SLOT_ANCHOR)
+    throw new Error(`the inference server offers ${ev.nSlots} model slots, so it has no anchor slot (${SLOT_ANCHOR}): it needs the epyc-3 server (slot 3 = ckpt/anchor.pt, set by eval.anchor)`);
+  return SLOT_ANCHOR;
+}
 
 /** The server could not evaluate this request (its batch failed). The connection is still usable. */
 export class InferenceError extends Error { constructor(msg: string) { super(`inference server error: ${msg}`); this.name = 'InferenceError'; } }

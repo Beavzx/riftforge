@@ -77,14 +77,12 @@ function report(tag: string, r: Awaited<ReturnType<typeof untilBotAnswers>>) {
 
 test('Hard — trained net: the worker loads the model and the bot answers; win% in the log; choice + sims persist', { timeout: 420_000 }, async () => {
   const { page, errors } = await open(srv.url);
-  assert.deepEqual(await page.locator('[data-testid="bot-level"] option').allTextContents(), ['Easy — rules bot', 'Normal — search AI', 'Hard — trained net']);
-  assert.equal(await page.locator('[data-testid="bot-sims"]').isVisible(), false, 'the search setting shows only for Hard');
-  await page.selectOption('[data-testid="bot-level"]', 'neural');
+  // user 2026-11-30: Hard is the only bot — no difficulty select, the search setting always shows
+  assert.equal(await page.locator('[data-testid="bot-level"]').count(), 0, 'no difficulty select');
   assert.equal(await page.locator('[data-testid="bot-sims"]').isVisible(), true);
   await page.selectOption('[data-testid="bot-sims"]', '16');
   assert.match(await page.locator('[data-testid="bot-deck-note"]').textContent() ?? '', /4 decks the trained net learned with/);
   await page.reload(); await page.waitForSelector('[data-testid="play-bot"]');
-  assert.equal(await page.locator('[data-testid="bot-level"]').inputValue(), 'neural', 'the level persists');
   assert.equal(await page.locator('[data-testid="bot-sims"]').inputValue(), '16', 'the sims setting persists');
   await page.click('[data-testid="play-bot"]');
   const r = await untilBotAnswers(page, 6);
@@ -102,7 +100,6 @@ test('Hard — trained net: the worker loads the model and the bot answers; win%
 
 test('Hard — trained net with no usable Worker: the net runs on the main thread', { timeout: 420_000 }, async () => {
   const { page, errors } = await open(srv.url, 'window.Worker = function () { throw new Error("Workers blocked"); };');
-  await page.selectOption('[data-testid="bot-level"]', 'neural');
   await page.selectOption('[data-testid="bot-sims"]', '16');
   await page.click('[data-testid="play-bot"]');
   const r = await untilBotAnswers(page, 3);
@@ -117,7 +114,6 @@ test('Hard — trained net with no usable Worker: the net runs on the main threa
 test('Hard — trained net under artifact-like CSPs: works with wasm-unsafe-eval; without it the rules bot moves', { timeout: 420_000 }, async () => {
   {
     const { page, errors } = await open(await serveWithCsp(CSP_WASM));
-    await page.selectOption('[data-testid="bot-level"]', 'neural');
     await page.selectOption('[data-testid="bot-sims"]', '16');
     await page.click('[data-testid="play-bot"]');
     const r = await untilBotAnswers(page, 3);
@@ -129,7 +125,6 @@ test('Hard — trained net under artifact-like CSPs: works with wasm-unsafe-eval
   }
   {
     const { page, errors } = await open(await serveWithCsp(CSP_NOWASM));
-    await page.selectOption('[data-testid="bot-level"]', 'neural');
     await page.click('[data-testid="play-bot"]');
     const r = await untilBotAnswers(page, 3, 120_000);
     report('browser (CSP without wasm, worker)', r);

@@ -74,65 +74,33 @@ function report(tag: string, r: Awaited<ReturnType<typeof playFewTurns>>) {
   console.log(`${tag}: mode ${r.mode}${r.reason ? ' (' + r.reason + ')' : ''}, turn ${r.turn}, ${t.length} AI decisions, median ${q(0.5)} ms, p95 ${q(0.95)} ms, max ${t.at(-1)?.toFixed(0)} ms, "Thinking…" shown ${r.log.length}x, fallbacks ${r.fallbacks}`);
 }
 
-test('Normal is the default; Thinking… then the bot acts (worker)', { timeout: 240_000 }, async () => {
+// user 2026-11-30: "remove the searchai and rules bot out of the client so people can only play against hard ai on the
+// trained decks" — no difficulty choice anywhere; the bot is the trained net (its worker / CSP / main-thread paths are
+// covered by tests/ui/neural-bot.test.ts).
+test('Versus bot is Hard only: no difficulty select, no Easy/Normal; Thinking… then the bot acts (worker)', { timeout: 300_000 }, async () => {
   const { page, errors } = await open(srv.url);
-  assert.equal(await page.locator('[data-testid="bot-level"]').inputValue(), 'search', 'Normal by default');
-  assert.deepEqual(await page.locator('[data-testid="bot-level"] option').allTextContents(), ['Easy — rules bot', 'Normal — search AI', 'Hard — trained net']);
-  await page.selectOption('[data-testid="bot-level"]', 'search');
+  assert.equal(await page.locator('[data-testid="bot-level"], [data-testid^="botvbot-level"]').count(), 0, 'no difficulty select');
+  const home = (await page.locator('.grid-modes').textContent()) ?? '';
+  assert.doesNotMatch(home, /Easy|Normal|rules bot|search AI/);
+  assert.match(home, /trained net/i);
   await page.click('[data-testid="play-bot"]');
-  const r = await playFewTurns(page, 5);
-  report('browser (worker)', r);
-  assert.equal(r.mode, 'worker', 'the search AI runs in the Web Worker');
-  assert.ok(r.log.length >= 2, '"Thinking…" was shown');
-  for (const x of r.log) {
-    assert.equal(x.seat, '1', 'on the bot seat');
-    assert.equal(x.at?.p, 1, 'while the bot decides');
-    assert.ok(x.end && x.end.n > x.at.n, 'then the bot acted');
-  }
-  assert.equal(r.fallbacks, 0);
-  assert.ok(Math.max(...r.timings) < 3000, 'within the 3 s cap');
+  const r = await playFewTurns(page, 3);
+  report('browser (Hard, worker)', r);
+  assert.equal(r.mode, 'worker', 'the bot runs in the Web Worker');
+  assert.ok(r.log.length >= 1, '"Thinking…" was shown');
+  for (const x of r.log) { assert.equal(x.seat, '1'); assert.ok(x.end && x.end.n > x.at.n, 'then the bot acted'); }
+  const neural = await page.evaluate(() => (globalThis as any).__riftforge.session.aiLevels ?? null);
+  if (neural) assert.equal(neural[1], 'neural');
   assert.deepEqual(errors, []);
   await page.context().close();
 });
 
-test('the difficulty persists; Easy plays the rules bot (no Thinking…)', { timeout: 120_000 }, async () => {
-  const { page, errors } = await open(srv.url);
-  await page.selectOption('[data-testid="bot-level"]', 'rules');
-  await page.selectOption('[data-testid="botvbot-level-1"]', 'rules');
-  await page.reload(); await page.waitForSelector('[data-testid="play-bot"]');
-  assert.equal(await page.locator('[data-testid="bot-level"]').inputValue(), 'rules');
-  assert.equal(await page.locator('[data-testid="botvbot-level-0"]').inputValue(), 'search');
-  assert.equal(await page.locator('[data-testid="botvbot-level-1"]').inputValue(), 'rules');
+test('an old stored difficulty (Easy / Normal) is ignored: the bot is still Hard', { timeout: 200_000 }, async () => {
+  const { page, errors } = await open(srv.url, `localStorage.setItem('riftforge.botLevel', JSON.stringify('rules')); localStorage.setItem('riftforge.botvbotLevels', JSON.stringify(['search','rules']));`);
   await page.click('[data-testid="play-bot"]');
-  const r = await playFewTurns(page, 3);
-  assert.equal(r.mode, null, 'no search AI with Easy');
-  assert.equal(r.log.length, 0);
-  assert.deepEqual(errors, []);
-  await page.context().close();
-});
-
-test('under an artifact-like CSP the worker still starts', { timeout: 240_000 }, async () => {
-  const { page, errors, csp: cspErr } = await open(csp.url);
-  await page.click('[data-testid="play-bot"]');
-  const r = await playFewTurns(page, 3);
-  report('browser (CSP, worker)', r);
-  assert.equal(r.mode, 'worker');
+  const r = await playFewTurns(page, 2);
+  assert.notEqual(r.mode, null, 'the AI worker runs (not the rules bot)');
   assert.ok(r.log.length >= 1);
-  assert.deepEqual(cspErr.filter(e => /worker|script/i.test(e)), []);
-  assert.deepEqual(errors, []);
-  await page.context().close();
-});
-
-test('no usable Worker -> the search AI runs on the main thread in time slices', { timeout: 240_000 }, async () => {
-  const { page, errors } = await open(srv.url, 'window.Worker = function () { throw new Error("Workers blocked"); };');
-  await page.click('[data-testid="play-bot"]');
-  const r = await playFewTurns(page, 4);
-  report('browser (main-thread fallback)', r);
-  assert.equal(r.mode, 'main');
-  assert.match(r.reason, /blocked/);
-  assert.ok(r.log.length >= 1, '"Thinking…" shown');
-  for (const x of r.log) assert.ok(x.end && x.end.n > x.at.n, 'the bot acted');
-  assert.equal(r.fallbacks, 0);
   assert.deepEqual(errors, []);
   await page.context().close();
 });

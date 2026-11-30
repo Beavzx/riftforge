@@ -80,8 +80,8 @@ export interface ResolvedConfig {
   evalSearch: SearchConfig; // search used in eval / analysis (no noise, fullProb 1)
   workers: { count: number; concurrentGames: number; gamesPerShard: number; statsEverySec: number };
   servers: { host: string; ports: number[] };
-  /** hideRuneActions / autoPassOwnChain: self-play move filters (docs/ai/selfplay-action-filters.md); absent = off */
-  env: { kind: 'engine' | 'factored'; hideRuneActions?: boolean; autoPassOwnChain?: boolean };
+  /** hideRuneActions / autoPassOwnChain / legendPayment: self-play move filters (docs/ai/selfplay-action-filters.md); absent = off */
+  env: { kind: 'engine' | 'factored'; hideRuneActions?: boolean; autoPassOwnChain?: boolean; legendPayment?: boolean };
   target: { pointsShaping: number };
   eval: { gamesPerOpponent: number; opponents: ('best' | 'searchai' | 'bot')[]; searchAiOptions?: Record<string, unknown>;
     /** set: every eval plays the same deals (seeded by this, not by the step), so checkpoints compare deal by deal */

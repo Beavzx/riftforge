@@ -27,6 +27,7 @@ function arg(n: string, d?: string) { const i = process.argv.indexOf(`--${n}`); 
 
 /** Plays like an engine bot and records each decision whose answer is one of the env's options. */
 export class RecordingBotAgent implements Agent<any> {
+  readonly autoPay = true;
   positions: Position[] = [];
   matched = 0; unmatched = 0;
   private last = false;

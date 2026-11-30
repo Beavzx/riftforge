@@ -19,6 +19,10 @@ export interface EnvFilters {
   hideRuneActions?: boolean;
   /** pass automatically in a chain-response window whose top item is the actor's own (SearchAI does the same) */
   autoPassOwnChain?: boolean;
+  /** let search agents choose "auto-pay" or "pay using an Add source" (Mordekaiser's legend, Gold) when that recycles
+   *  fewer runes: their seats get GameSetup.manualPay (playGame) and payment decisions offer auto + addSavingPlans
+   *  (factored.ts), a forced auto otherwise. Engine bots' seats still auto-pay. */
+  legendPayment?: boolean;
 }
 
 export const isRuneAction = (a: Action | undefined): boolean => !!a && a.type === 'activate' && (a.abilityIndex === 950 || a.abilityIndex === 951);
@@ -36,7 +40,12 @@ export function encodeFactored(g: GameState, actor: PlayerId, c: FSubChoice, obs
 
 export class FactoredEnv implements SearchEnv<FState> {
   readonly kind = 'factored';
-  constructor(private opts: FactorOptions = {}, private filters: EnvFilters = {}) {}
+  /** env.legendPayment: playGame gives search agents' seats GameSetup.manualPay (SearchEnv.payChoice) */
+  readonly payChoice: boolean;
+  constructor(private opts: FactorOptions = {}, private filters: EnvFilters = {}) {
+    this.payChoice = !!filters.legendPayment;
+    if (this.payChoice) this.opts = { ...opts, payment: 'addSaving' };
+  }
   root(g: GameState): FState { return { g, node: null, path: [] }; }
   game(s: FState) { return s.g; }
   private nodeOf(s: FState): FNode | null { return s.node ?? (s.node = factor(s.g, this.opts)); }

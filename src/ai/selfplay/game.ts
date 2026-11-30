@@ -19,6 +19,8 @@ export interface Agent<S = any> {
   choose(env: SearchEnv<S>, s: S, actor: PlayerId, ch: Choices, moveNumber: number): Promise<Pick>;
   /** the pick from the last choose() rolled back: forget any position recorded for it */
   rolledBack?(): void;
+  /** an engine-level bot: its seat always auto-pays, even when the env offers payment choices (SearchEnv.payChoice) */
+  autoPay?: boolean;
 }
 
 /** Network + search agent. In self-play mode (record=true) it uses playout-cap randomisation and records targets.
@@ -48,6 +50,7 @@ export class SearchAgent<S> implements Agent<S> {
 /** Wraps an engine-level bot (SearchAI, rules bot): it answers each engine decision with a whole engine action,
  *  in any env (the factored env applies it directly). Falls back to option 0 if the bot has no answer. */
 export class EngineBotAgent implements Agent<any> {
+  readonly autoPay = true;
   constructor(public name: string, private pickAction: (g: GameState, p: PlayerId) => Action | null) {}
   async choose(env: SearchEnv<any>, s: unknown, actor: PlayerId): Promise<Pick> {
     const a = this.pickAction(env.game(s), actor);
@@ -75,9 +78,12 @@ export async function playGame<S>(o: {
   const names: [string, string] = [o.decks[0].name, o.decks[1].name];
   const base = { decks: names, repro: { seed: o.seed, decks: names, firstPlayer: o.firstPlayer } };
   let g: GameState;
+  // env.legendPayment: search agents choose how to pay (a 'payment' decision per paid cost, forced auto unless an Add
+  // source saves a rune); engine bots keep the auto-payer
+  const manualPay = o.env.payChoice ? o.agents.map(a => !a.autoPay) : undefined;
   try {
     g = createGame({ seed: o.seed, cardDb: cardDb(), battlefieldSelection: 'random', firstPlayer: o.firstPlayer, enforceBanlist: false,
-      players: [{ name: names[0], deck: o.decks[0].deck }, { name: names[1], deck: o.decks[1].deck }] });
+      players: [{ name: names[0], deck: o.decks[0].deck }, { name: names[1], deck: o.decks[1].deck }], ...(manualPay ? { manualPay } : {}) });
   } catch (e) {
     return { ...base, winner: null, status: 'error', turns: 0, actions: 0, decisions: 0, points: [0, 0], victoryScore: 8, error: `createGame: ${(e as Error).message}`, ms: performance.now() - t0 };
   }

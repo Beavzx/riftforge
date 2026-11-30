@@ -715,7 +715,7 @@ arms:
   control_r3: {rule: A, train: {maxSampleReuse: 3}}
   r3_vw05: {rule: A, train: {maxSampleReuse: 3, valueWeight: 0.5, valueLrMult: 0.5}}
   r2_vsf: {rule: A, sampling: uniform, train: {maxSampleReuse: 2, valueSampleFrac: 0.5}}
-  init_lr: {rule: A, start: initFrom, train: {lr: 1.0e-4}}
+  init_lr: {rule: A, start: initFrom, sampling: live, train: {lr: 1.0e-4}}
   C_swap: {base: "@bestA", rule: C, train: {bfSwapProb: 0.5}}
   B_aux: {base: "@bestA", rule: B, model: {aux: 6}, train: {auxWeight: 0.5, auxWeights: {fdiff: 1, pts2: 0.5, pts4: 0.5}}}
   D_drop: {base: "@bestA", rule: D, model: {cardIdDropout: 0.1}, heldOutCards: 2}
@@ -787,7 +787,7 @@ def test_ab_harness_end_to_end(tmp_path, no_cuda):
         _abtrain(bundle, arms, a)
     ab = bundle / "ab"
     n_train = sum(len(read_records(f)) for f in bundle_files(bundle, "train"))
-    for a, reuse in (("baseline", 1.5), ("control_r3", 3), ("r3_vw05", 3), ("r2_vsf", 2)):
+    for a, reuse in (("baseline", 1.5), ("control_r3", 3), ("r3_vw05", 3), ("r2_vsf", 2), ("init_lr", 1.5)):
         info = json.loads((ab / "arms" / f"{a}.json").read_text())
         assert info["steps"] == int(reuse * n_train // 16), a          # the live pacing rule: floor(reuse x N / batch)
         assert (ab / "ckpt" / f"{a}.pt").exists() and (ab / f"{a}.npz").exists()

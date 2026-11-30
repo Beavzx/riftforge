@@ -458,7 +458,14 @@ from the first arm; halve the bundle if the set would exceed a night).
   `valueLrMult`).
 - *Sampling.* `sampling: stream` (default) replays the live loop: the window starts with `--pre-hours` of shards before
   init.pt, training shards arrive in order, and a step is taken while samples ≤ reuse × positions arrived. Design B's
-  static set is `sampling: uniform`. Both give floor(reuse × N ÷ batch) steps.
+  static set is `sampling: uniform`. `sampling: live` draws a batch slot from the new positions with probability
+  arrived ÷ `replayPositions` (as often as the 2M-position live window did), else from the pre-window. All three give
+  floor(reuse × N ÷ batch) steps.
+- *Validity measured (2026-11-30, CPU fp32, small bundle).* epyc-2 init step 25,000 → live step 25,500, 0.4 h of
+  training shards (86.9k positions), 1 h pre-window, 48.2k unseen test positions. The baseline took 509 steps (the
+  live trainer: 500). Value corr 0.6662 vs live 0.6707 [0.649, 0.692]; policy CE 1.0222 vs 1.0187 [1.008, 1.029]:
+  PASS. The paired difference is small but outside 0 (live +0.0045 value corr, −0.0035 CE): live trained in bf16 on
+  a 2M window. |v − v_swapped| on that test set: 0.144 (design B measured 0.145).
 - *Validity check.* Pass = the baseline's point estimate lies inside `live.pt`'s 95% by-game bootstrap interval for
   value corr and for policy CE. Rule thresholds compare point estimates; the paired by-game intervals are reported next
   to them (rule B also requires its interval above 0).

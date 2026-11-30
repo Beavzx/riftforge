@@ -18,6 +18,9 @@ Sampling (`sampling:`):
             window held at init.pt), training shards arrive in order, and a step is taken whenever samples <=
             maxSampleReuse x positions arrived (the live trainer's pacing rule); each batch is drawn uniformly from the
             current window.
+  live      as stream, but each batch slot is a new (training-shard) position with probability arrived /
+            train.replayPositions, as in the live window (2M positions, mostly older ones), else a pre-window position:
+            new positions are sampled as often as the live trainer sampled them. Use with a large --pre-hours.
   uniform   design B's static set: every training position loaded first, reuse x N / batch steps.
 Arm keys: train / model (overrides of the bundle's config), base (an arm, or @bestA = the best rule-A arm from
 ab/best_a.txt or --base), rule (A-E), static (v1 | v2 | v2-notext: the v2 static card table of the bundle, with or
@@ -166,8 +169,8 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     schema = load_schema(bundle)
     table, sdim = static_table(bundle, schema, spec.get("static"))
     start, sampling = spec.get("start", "resume"), spec.get("sampling", "stream")
-    if start not in ("resume", "initFrom") or sampling not in ("stream", "uniform"):
-        raise SystemExit(f"[abtrain] start {start!r} / sampling {sampling!r} (use resume|initFrom, stream|uniform)")
+    if start not in ("resume", "initFrom") or sampling not in ("stream", "live", "uniform"):
+        raise SystemExit(f"[abtrain] start {start!r} / sampling {sampling!r} (use resume|initFrom, stream|live|uniform)")
     torch.manual_seed(seed)
     ck = torch.load(bundle / "init.pt", map_location="cpu", weights_only=False)
     if int(ck["schema_hash"]) != schema.schema_hash:
@@ -207,9 +210,31 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     # the live window's capacity (stream: older positions drop out as in the run); uniform keeps every position
     wtc = tc if sampling == "stream" else {**tc, "replayPositions": 1 << 40}
     window = make_window(bundle / "shards" / ".none", wtc, schema.schema_hash, seed=seed)
-    pre = [f for f in bundle_files(bundle, "pre")]
-    for f in pre:
-        window._push(read_records(f, schema.schema_hash))
+    pre_recs: list = []
+    for f in bundle_files(bundle, "pre"):
+        recs = read_records(f, schema.schema_hash)
+        if sampling == "live":
+            pre_recs.extend(recs)
+        else:
+            window._push(recs)
+    # live: the live window held replayPositions positions, of which only the `arrived` new ones are in the training
+    # shards; a batch slot is a new position with probability arrived / replayPositions, else an older one (here: the
+    # pre-window, which stands in for the rest of the live window)
+    live_cap = max(1, int(tc["replayPositions"]))
+    mix_rng = np.random.default_rng([seed, 0x4C495645])
+    new_recs: list = []
+
+    def draw(n: int):
+        if sampling != "live":
+            return window.sample(n)
+        if not pre_recs:
+            return [new_recs[i] for i in mix_rng.integers(0, len(new_recs), size=n)]
+        is_new = mix_rng.random(n) < min(1.0, len(new_recs) / live_cap)
+        out = [None] * n
+        for k in range(n):
+            src = new_recs if is_new[k] else pre_recs
+            out[k] = src[int(mix_rng.integers(0, len(src)))]
+        return out
     files = bundle_files(bundle, "train")
     if not files:
         raise SystemExit(f"[abtrain] no training shards in {bundle / 'shards' / 'train'}")
@@ -221,7 +246,7 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     def step_once() -> bool:
         """One step; False when the window cannot give a batch now (perPositionCap: every record at its cap)."""
         nonlocal steps, samples
-        recs = window.sample(bs)
+        recs = draw(bs)
         if recs is None:
             return False
         nb = make_batch(recs, schema.max_entities, hide)
@@ -260,7 +285,8 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
         if steps % log_every == 0:
             n = max(1, acc["n"])
             print(f"[abtrain] {name}: step {steps} loss {acc['loss'] / n:.4f} (pi {acc['pi'] / n:.4f} v {acc['v'] / n:.4f}"
-                  + (f" aux {acc['aux'] / n:.4f}" if lo.aux_on else "") + f") positions {arrived} window {len(window)} "
+                  + (f" aux {acc['aux'] / n:.4f}" if lo.aux_on else "") + f") positions {arrived} window "
+                  f"{len(window) if sampling != 'live' else len(pre_recs) + len(new_recs)} "
                   f"{steps / max(1e-6, time.time() - t0):.1f} steps/s", flush=True)
             acc.update(loss=0.0, pi=0.0, v=0.0, aux=0.0, n=0)
         return True
@@ -279,7 +305,10 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     else:
         for f in files:
             recs = read_records(f, schema.schema_hash)
-            window._push(recs)
+            if sampling == "live":
+                new_recs.extend(recs)
+            else:
+                window._push(recs)
             arrived += len(recs)
             while samples + bs <= reuse * arrived and not done():
                 if not step_once():   # capped out: wait for the next shard, as the live Prefetcher waits

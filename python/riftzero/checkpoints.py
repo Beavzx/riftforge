@@ -1,6 +1,8 @@
 """Checkpoint files of a run (runs/<name>/ckpt/). No torch import at module level.
 
-  step_<N>.pt   full checkpoint (model + optimizer + scheduler + counters), kept for the last train.keepCheckpoints
+  step_<N>.pt   full checkpoint (model + optimizer + scheduler + counters), kept for the last train.keepCheckpoints.
+                "model" is always the weights to serve; with weight averaging (train.emaDecay > 0) that is the average,
+                and "model_raw" holds the trained weights (the optimizer's), "ema" = {decay, updates}
   latest.pt     copy of the newest step_<N>.pt (what inference slot 0 serves)
   best.pt       the best model so far (eval gating; equals the first checkpoint until gating promotes another)
   eval.pt       the checkpoint being evaluated, pinned (inference slot 2) so an eval plays one fixed set of weights

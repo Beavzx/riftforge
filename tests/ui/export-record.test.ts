@@ -1,5 +1,6 @@
 // COACH: the game menu's "Export game record (for review)" yields a record that replays exactly in the Node engine.
 // Run: node --import tsx --test tests/ui/export-record.test.ts
+import { readFileSync } from 'node:fs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
@@ -37,8 +38,11 @@ test('export game record from the menu and replay it', { timeout: 240_000 }, asy
     }
   });
   await page.locator('.hud .menu-btn').first().click();
+  // outside the artifact the record is an ordinary download (src/ui/save-file.ts); inside it, the host's downloads capability
+  const dl = page.waitForEvent('download');
   await page.getByText('Export game record (for review)').click();
-  const text = await page.locator('textarea').first().inputValue();
+  const file = await (await dl).path();
+  const text = readFileSync(file!, 'utf8');
   const rec = JSON.parse(text) as GameRecord;
   assert.equal(rec.format, RECORD_FORMAT);
   assert.ok(rec.actions.length > 10, `only ${rec.actions.length} actions`);

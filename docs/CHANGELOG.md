@@ -2003,3 +2003,26 @@ neural bot), `site-build` (site-port + the built `dist/`). From now on this repo
 - Online lobby: the host's card-id check is `deckIdsKnown(deck, db)` (src/net/online.ts); for sealed decks only it
   allows '', `sealed-blank-bf` and `sealed-no-legend` (guests' sealed decks with a blank legend or battlefield were
   marked not OK).
+
+## 2026-11-29 (late) — website fixes from the claude.ai chat (branch `claude/site-fixes-1129`)
+
+- **Battle Preparations paid for itself only by luck** (user: "didn't pay for itself when I showed off a gear"). Its "ready
+  up to 2 runes" are targets chosen before costs are paid (CR 355.5), and auto-pay exhausted other runes (greedy by
+  domain), so readying the chosen ones gave little or nothing back. Auto-pay now exhausts the play's own targeted ready
+  runes first for Energy (`withPreferredRunes`, `src/engine/payment.ts`; called from the play payment in `play.ts`).
+  Also covers Gentle Gemdragon and anything else that targets your own runes as it's played. Test:
+  `tests/rules/pay-with-targeted-runes.test.ts`. Engine suite: 9,266 pass / 0 fail / 1 todo. **Engine change, site-port
+  only**: review before it reaches self-play (it changes which runes get exhausted, not legality).
+- **Saving files** (game log, game record) uses the host's `downloads` capability (`src/ui/save-file.ts`); the artifact
+  frame blocks page-started downloads. Outside the artifact it's an ordinary download; where neither works, a copy dialog.
+- **Hard games logged** (`src/ui/game-upload.ts`): a human vs "Hard — trained net" game where the bot plays a trained-net
+  deck is written to the artifact database (`games/<id>`: who, decks, sims, net step, result, turns, `record`, `log`) when
+  it ends, or when the player leaves after turn 1 (queued in localStorage if the page is closing or the write fails, and
+  retried on the next visit). The claude.ai chat copies them hourly to branch `games`. Needs the artifact's `db`
+  capability declared; only the owner, Editors and org Contributors can write.
+- **Volume slider**: the sound button opens a volume slider + mute (remembered). A stored volume of 0 no longer comes back as 55%.
+- **Hand hover**: the hovered hand card shows at the size of a unit card on the board (was 68% of the screen height).
+- **Sealed**: choose the set (Origins, Spiritforged, Unleashed, Vendetta, Radiance; all use 7 C / 3 U / 2 foil Rare-or-
+  better / 1 foil any / 1 token-rune) on the home screen and in the lobby; non-Radiance packs get a styled wrapper. Epic
+  rates lowered to about 6 per 24-pack box (Riot). Tokens from the token slot (Origins Recruits) never go into a deck.
+  The builder lets you set the 12-rune split per domain (− / +), kept when the domains change.

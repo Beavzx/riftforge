@@ -893,6 +893,10 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 @media (max-width: 700px) { .sealed-packs { grid-template-columns: repeat(3, minmax(80px, 1fr)); } }
 .sealed-pack { aspect-ratio: 292 / 479; border-radius: 10px; border: none; padding: 0; background: url('img/radiance-pack.webp') center / cover no-repeat, linear-gradient(160deg, #e9edf6, #b9c4e6);
   position: relative; cursor: pointer; box-shadow: 0 8px 22px rgba(0,0,0,.35); transition: transform 140ms, filter 200ms, opacity 200ms; }
+.sealed-pack:not([data-set="rad"]) { background: linear-gradient(160deg, var(--pk1, #2b3a6b), var(--pk2, #121a33)); }
+.sealed-pack[data-set="ogn"] { --pk1: #b8862f; --pk2: #3a2410; } .sealed-pack[data-set="sfd"] { --pk1: #d97fb0; --pk2: #3b1d4a; }
+.sealed-pack[data-set="unl"] { --pk1: #7a3fd0; --pk2: #1c0f33; } .sealed-pack[data-set="ven"] { --pk1: #c2373c; --pk2: #2b0d10; }
+.sealed-pack .sp-set { position: absolute; inset: 0; display: grid; place-items: center; padding: 8px; font: 700 clamp(14px, 2.2vw, 22px)/1.1 var(--font-head, inherit); color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.6); letter-spacing: .02em; text-align: center; }
 .sealed-pack:hover:not(:disabled) { transform: translateY(-6px) rotate(-1.5deg) scale(1.02); }
 .sealed-pack:active:not(:disabled) { transform: scale(.97); }
 .sealed-pack .sp-label { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); background: rgba(0,0,0,.65); color: #fff; font-weight: 800; font-size: 13px; border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
@@ -905,3 +909,13 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .sealed .deck-tile.dim > .card { opacity: .38; filter: saturate(.4); }
 .sealed-doms { gap: 6px; flex-wrap: wrap; }
 .deck-tile .dt-art { position: absolute; top: 6px; left: 6px; padding: 2px 6px; font-size: 11px; background: rgba(0,0,0,.72); color: #fff; border: none; }
+
+/* volume panel (sound button) */
+.sound-panel { position: fixed; z-index: 60; background: var(--panel); border: 1px solid var(--line2); border-radius: 10px; box-shadow: var(--shadow); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; width: 200px; }
+.sound-panel .sound-row { display: flex; justify-content: space-between; font-size: 13px; }
+.sound-panel input[type=range] { width: 100%; accent-color: var(--accent, #f0a050); }
+
+/* sealed: rune split per domain */
+.sealed-runes { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sealed-runes .rune-step { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line2); border-radius: 8px; padding: 2px 4px; }
+.sealed-runes .rune-step .btn.small { min-width: 28px; padding: 2px 6px; }

@@ -10,7 +10,7 @@ import { ask, chooseOptions, chooseOne, chooseNumber, askYesNo, Rollback, regist
 import { moveToZone, setLocation, facedownAt, locOf, isBattlefieldCard, type Loc } from './state.ts';
 import { emit, abilityKey, oncePerTurnOk, markUsed } from './events.ts';
 import { candidatesFor, deflectCost, emitTargeted, legalTarget, chooseGroup } from './targets.ts';
-import { resolveCost, hardestPowerIndex, addCosts, autoPay, canAfford, validatePlan, executePayment, choosePayment, canPayNonResource, payNonResource, costLabel, abilityPurpose, type ResolvedCost, type Purpose } from './payment.ts';
+import { withPreferredRunes, resolveCost, hardestPowerIndex, addCosts, autoPay, canAfford, validatePlan, executePayment, choosePayment, canPayNonResource, payNonResource, costLabel, abilityPurpose, type ResolvedCost, type Purpose } from './payment.ts';
 import { maybeContest, unitsAtLoc, exhaust, empower as doEmpower, attach as doAttach, canEnterBattlefield, toTrash } from './actions.ts';
 import { ruleApplies, ruleSum, ruleCosts } from './rules.ts';
 import { addResources as addResourcesFn, recycle as recycleFn } from './actions.ts';
@@ -851,7 +851,10 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
   item.choices.paid = { energy: cost.energy, power: cost.power.length };
   if (cost.energy || cost.power.length || cost.extra?.length) {
     const resPart: ResolvedCost = { energy: cost.energy, power: cost.power };
-    payResources(g, p, resPart, purpose, po.plan, id);
+    // own runes this play targets (to ready them) are the ones auto-pay exhausts first
+    const ownRunes = new Set(g.players[p].runesInPlay);
+    const targetRunes = (item.targets ?? []).flat().filter(t => ownRunes.has(t) && !g.objects[t]?.exhausted);
+    withPreferredRunes(targetRunes, () => payResources(g, p, resPart, purpose, po.plan, id));
     for (const x of cost.extra ?? []) { if (x.pay(ctx) === false) throw new Rollback(`could not pay ${x.label}`); }
   }
 

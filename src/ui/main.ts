@@ -22,10 +22,17 @@ import { type PrintMap, loadImageManifest } from './art';
 import css from './styles.css';
 
 /** NEURAL-BOT: the Hard bot's search settings (simulations per sub-choice). 96 = the training run's eval search. */
-export const NEURAL_SIMS: [number, string][] = [[16, 'Quick — 16 sims'], [32, 'Standard — 32 sims'], [96, 'Full — 96 sims (as in training eval; slow)']];
-export const NEURAL_SIMS_DEFAULT = 32;
-/** NEURAL-BOT: soft (finish the decision without lookahead) / hard (rules bot moves) limits per decision for a sims setting */
+//   2026-11-30: default 32 -> 96. On fixed deals vs SearchAI (step 9,751; tools/train-eval.ts sims match): 32 sims 54%,
+//   96 65%, 200 67%, 400 73%, 800 83% (only 800 vs 96 is statistically clear). In the browser one sim costs ~42 ms
+//   (32 sims ~1.3 s, 96 ~4 s per sub-choice), so 200 / 400 / 800 take roughly 8 / 17 / 34 s a move.
+export const NEURAL_SIMS: [number, string][] = [[16, 'Fast — 16 sims'], [32, 'Quick — 32 sims'], [96, 'Full — 96 sims (about 4 s a move)'],
+  [200, 'Deep — 200 sims (about 8 s a move)'], [400, 'Deeper — 400 sims (about 17 s a move)'], [800, 'Strongest — 800 sims (slow: about 35 s a move)']];
+export const NEURAL_SIMS_DEFAULT = 96;
+/** NEURAL-BOT: soft (finish the decision without lookahead) / hard (rules bot moves) limits per decision for a sims setting.
+ *  Above 96 sims the limits grow with the budget (96 sims = 12 s / 30 s), so a slow setting is slow rather than
+ *  silently replaced by the rules bot. */
 export function neuralBudget(sims: number): { neuralSoftMs: number; neuralHardMs: number } {
+  if (sims > 96) return { neuralSoftMs: Math.round(sims * 125), neuralHardMs: Math.round(sims * 312.5) };
   return sims >= 96 ? { neuralSoftMs: 12000, neuralHardMs: 30000 } : sims >= 32 ? { neuralSoftMs: 5000, neuralHardMs: 15000 } : { neuralSoftMs: 3000, neuralHardMs: 10000 };
 }
 

@@ -4,6 +4,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser } from 'playwright';
 import { serveDist } from '../fixtures/serve';
+import { SHIPPED_STEP } from '../fixtures/shipped-net.ts';
 
 let browser: Browser; let srv: Awaited<ReturnType<typeof serveDist>>;
 before(async () => { srv = await serveDist('dist'); browser = await chromium.launch(); });
@@ -32,7 +33,7 @@ test('Hard + trained-net deck: the finished game is uploaded once', { timeout: 1
   assert.match(w[0].path, /^games\/\d{8}T\d{6}-[a-z0-9]+$/);
   assert.equal(w[0].status, 'finished'); assert.equal(w[0].result, 'bot won'); assert.equal(w[0].level, 'neural');
   assert.match(String(w[0].botDeck), /^Trained-net deck/);
-  assert.equal(w[0].step, 9751);
+  assert.equal(w[0].step, SHIPPED_STEP);
 });
 
 test('Normal (search AI): nothing is uploaded', { timeout: 180000 }, async () => {

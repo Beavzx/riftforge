@@ -1,6 +1,6 @@
 {
  "schemaHash": 2349895024,
- "step": 9751,
+ "step": 25750,
  "model_cfg": {
   "d_model": 256,
   "layers": 6,
@@ -34,7 +34,7 @@
  "exporter": "dynamo",
  "torch": "2.10.0+cu128",
  "run": "epyc-2",
- "checkpoint": "epyc-2/ckpt/step_9751.pt",
+ "checkpoint": "epyc-2/ckpt/step_25750.pt",
  "pool": [
   "decks/home-azir.json",
   "decks/home-vex.json",

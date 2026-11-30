@@ -8,6 +8,7 @@ import { chooseAction } from '../../src/engine/bot.ts';
 import type { CardDef, CardId, DeckList, GameState, PlayerId } from '../../src/engine/types.ts';
 import { AiHost, AI_PROTOCOL, type FromAi, type ToAi } from '../../src/ai/host.ts';
 import { AiClient } from '../../src/net/ai-client.ts';
+import { SHIPPED_STEP } from '../fixtures/shipped-net.ts';
 
 const db = JSON.parse(readFileSync(new URL('../../data/cards.json', import.meta.url), 'utf8')) as Record<CardId, CardDef>;
 const deck = (f: string) => (JSON.parse(readFileSync(new URL(`../../data/meta-decks/${f}`, import.meta.url), 'utf8')) as { deck: DeckList }).deck;
@@ -174,7 +175,7 @@ test('protocol 2: a neural seat (init kind neural) answers through AiHost.run wi
   if (r?.type !== 'action') return;
   assert.ok(r.action && validateAction(G, r.action) === null, 'a legal action for the real state');
   const nn = r.stats.neural!;
-  assert.equal(nn.step, 9751); assert.equal(nn.sims, 8); assert.equal(nn.mode, 'search');
+  assert.equal(nn.step, SHIPPED_STEP); assert.equal(nn.sims, 8); assert.equal(nn.mode, 'search');
   assert.ok(nn.winProb! > 0 && nn.winProb! < 1 && nn.steps.length >= 1 && nn.evals >= 8);
   // deterministic for the same seed and view (fresh host)
   const h2 = new AiHost(nodeNeuralLoader()); h2.handle(ini);
@@ -211,6 +212,6 @@ test('client: a neural seat in the main-thread host (async) answers', { timeout:
   const a = await c.decide(1, getView(G, 1));
   assert.equal(c.mode, 'main');
   assert.ok(a && validateAction(G, a) === null);
-  assert.equal(c.lastStats.get(1)?.neural?.step, 9751);
+  assert.equal(c.lastStats.get(1)?.neural?.step, SHIPPED_STEP);
   c.close();
 });

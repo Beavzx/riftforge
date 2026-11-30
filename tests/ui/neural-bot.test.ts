@@ -12,6 +12,7 @@ import { join, extname, normalize } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { serveDist } from '../fixtures/serve';
 import { driveSeat } from '../fixtures/ui-driver';
+import { SHIPPED_STEP } from '../fixtures/shipped-net.ts';
 
 let browser: Browser; let srv: Awaited<ReturnType<typeof serveDist>>;
 const servers: Server[] = [];
@@ -92,9 +93,9 @@ test('Hard — trained net: the worker loads the model and the bot answers; win%
   assert.equal(r.mode, 'worker', 'the net runs in the Web Worker');
   assert.ok(r.answered >= 6, `the bot answered its decisions itself (${r.answered}; ${r.lastError})`);
   assert.equal(r.fellBack, 0, 'no rules-bot fallbacks');
-  assert.equal(r.neural?.step, 9751, 'the worker loaded the step-9751 model');
+  assert.equal(r.neural?.step, SHIPPED_STEP, `the worker loaded the step-${SHIPPED_STEP} model`);
   assert.equal(r.neural?.sims, 16);
-  assert.ok(r.log.length >= 1 && /^Trained net \(step 9751\): \d+% to win · 16 sims/.test(r.log[0]), `log: ${r.log[0]}`);
+  assert.ok(r.log.length >= 1 && new RegExp(`^Trained net \\(step ${SHIPPED_STEP}\\): \\d+% to win · 16 sims`).test(r.log[0]), `log: ${r.log[0]}`);
   assert.ok(await page.evaluate(() => { const L = (globalThis as any).__riftforge.app; return L.netDecks.some((d: any) => d.deck.legend === L.lastLocal.decks[1].legend); }), 'Random deck = a trained-net deck');
   assert.deepEqual(errors, []);
   await page.context().close();
@@ -109,7 +110,7 @@ test('Hard — trained net with no usable Worker: the net runs on the main threa
   report('browser (main-thread fallback, 16 sims)', r);
   assert.equal(r.mode, 'main');
   assert.ok(r.answered >= 3, `answered ${r.answered} (${r.lastError})`);
-  assert.equal(r.neural?.step, 9751);
+  assert.equal(r.neural?.step, SHIPPED_STEP);
   assert.deepEqual(errors, []);
   await page.context().close();
 });

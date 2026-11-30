@@ -221,10 +221,10 @@ server started, two worker processes, review written, server process and serve d
   | Simulations | Decisions | Cost, median / 90th percentile | Win chance, median / 90th | Same choice both times |
   |---|---|---|---|---|
   | 96 | 40 | 0.3 / 4.0 points | 0.8 / 2.6 points | 73% |
-  | 800 | (running) | | | |
+  | 800 | 14 | 0.0 / 0.7 points | 0.3 / 1.0 points | 93% |
 
-  One game (rules bot against SearchAI, the later half in a lost position where every difference is small), so read
-  these as rough sizes. Re-measure on the home PC at 800 with a few games:
+  One game (rules bot against SearchAI, the later half in a lost position where every difference is small), and only
+  14 decisions at 800, so read these as rough sizes. Re-measure on the home PC at 800 with a few games:
   `node --import tsx tools/coach-noise.ts g1.json g2.json g3.json --net runs/<bundle> --sims 800 --max 120`.
 
 ### Limits

@@ -1652,7 +1652,8 @@ from the network's search. Write-up, options and limits: `docs/agents/coach.md`;
 - **`tools/coach-noise.ts`** (new) and `data/coach-net-noise.json`: every decision of a record searched twice with
   different seeds; the review header quotes the entry nearest its budget and marks costs under its 90th percentile.
   Measured here on the CPU with step 19,250, one game: at 96 simulations a cost moved by 0.3 points in the median
-  and 4.0 at the 90th percentile between two searches (40 decisions; the net's choice was the same in 73%).
+  and 4.0 at the 90th percentile between two searches (40 decisions; the net's choice was the same in 73%); at 800
+  simulations by 0.0 and 0.7 (14 decisions; same choice in 93%). Rough sizes: one game, much of it in a lost position.
 - **Tests**: `tests/ai/coach/nn-review.test.ts` (8), seven of them with a stand-in network that hashes its inputs. Complete review of
   a recorded game; warnings; calibration sources; a multi-unit move as one move; the heuristic review's JSON and
   markdown hashes from before this change (byte-identical); `analyseWith`; and a twin game that differs only in cards

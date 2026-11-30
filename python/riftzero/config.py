@@ -49,7 +49,13 @@ DEFAULTS: dict = {
               # fresh_* in metrics.jsonl (policy targets are current, unlike the frozen held-out set's). Off by default
               "freshCheck": False, "freshCheckFrac": 0.25, "freshCheckMaxPerRefresh": 512},
     "eval": {"everyCheckpoints": 5, "gamesPerOpponent": 20, "opponents": ["best", "searchai", "bot"], "concurrentGames": 4, "dealSeed": None,
-             "gating": {"enabled": False, "threshold": 0.55}, "searchAi": {}},
+             "gating": {"enabled": False, "threshold": 0.55}, "searchAi": {},
+             # rngPerGame: each eval game gets its own search rng (results independent of sharding); off = shared rng
+             "rngPerGame": False},
+    # behaviour: workers append per-game behaviour counts to workers/wNNN-behaviour.jsonl (src/ai/selfplay/telemetry.ts)
+    "telemetry": {"behaviour": False},
+    # botRollbackFix: an engine bot's rolled-back action is reported to the bot instead of masking an arbitrary option
+    "harness": {"botRollbackFix": False},
 }
 
 
@@ -148,7 +154,11 @@ def resolve(cfg: dict) -> dict:
         "eval": {"gamesPerOpponent": int(cfg["eval"]["gamesPerOpponent"]), "opponents": list(cfg["eval"]["opponents"]),
                  "gamesByOpponent": {str(k): int(v) for k, v in (cfg["eval"].get("gamesByOpponent") or {}).items()},
                  "concurrentGames": int(cfg["eval"]["concurrentGames"]), "searchAiOptions": cfg["eval"].get("searchAi") or {},
-                 **({"dealSeed": int(cfg["eval"]["dealSeed"])} if cfg["eval"].get("dealSeed") is not None else {})},
+                 **({"dealSeed": int(cfg["eval"]["dealSeed"])} if cfg["eval"].get("dealSeed") is not None else {}),
+                 **({"rngPerGame": True} if cfg["eval"].get("rngPerGame") else {})},
+        # off (the default) leaves resolved.json as it was; the Node side reads an absent key as off
+        **({"telemetry": {"behaviour": True}} if (cfg.get("telemetry") or {}).get("behaviour") else {}),
+        **({"harness": {"botRollbackFix": True}} if (cfg.get("harness") or {}).get("botRollbackFix") else {}),
         "opponents": {"weights": opponent_weights(opp.get("weights")), "searchAiOptions": opp.get("searchAiOptions") or {}},
     }
 

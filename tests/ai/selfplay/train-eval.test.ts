@@ -1,0 +1,84 @@
+// tools/train-eval.ts: eval.rngPerGame (each game its own search rng: results independent of sharding) and the
+// eval-only `searchai:<m>x` opponent. Runs the real tool with an in-process evaluator (no server).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DEFAULT_CAPS, DEFAULT_SEARCH, type ResolvedConfig } from '../../../src/ai/selfplay/config.ts';
+import { scaledSearchAiOptions, searchAiMult } from '../../../src/ai/selfplay/opponents.ts';
+import { SEARCH_DEFAULTS } from '../../../src/ai/search.ts';
+
+const ROOT = join(import.meta.dirname, '../../..');
+
+function runDir(evalOver: Partial<ResolvedConfig['eval']>, maxTurns: number): string {
+  const d = mkdtempSync(join(tmpdir(), 'train-eval-test-'));
+  const search = { ...DEFAULT_SEARCH, fullSims: 4, fastSims: 4, fullProb: 1, maxConsidered: 4 };
+  const cfg = {
+    runName: 't', runDir: d, repoRoot: ROOT, seed: 5,
+    decks: { mode: 'pool', allowMirror: true, pool: ['home-vex', 'home-azir', 'home-rek-sai', 'home-mordekaiser'].map(n => join(ROOT, 'decks', n + '.json')) },
+    caps: { ...DEFAULT_CAPS, maxTurns }, search, evalSearch: search,
+    workers: { count: 1, concurrentGames: 1, gamesPerShard: 1, statsEverySec: 10 }, servers: { host: '127.0.0.1', ports: [1] },
+    env: { kind: 'factored', hideRuneActions: true, autoPassOwnChain: false }, target: { pointsShaping: 0 },
+    eval: { gamesPerOpponent: 4, opponents: ['bot'], concurrentGames: 2, searchAiOptions: {}, dealSeed: 1, ...evalOver },
+  };
+  writeFileSync(join(d, 'resolved.json'), JSON.stringify(cfg));
+  return d;
+}
+
+type PerGame = { k: number; result: string; turns: number }[];
+// inproc-hash: the in-process evaluator whose answers depend on the position, so a search's result depends on which
+// worlds its rng samples (with uniform answers it would not, and the shared stream could not show)
+function evalRun(dir: string, out: string, args: string[]): Record<string, PerGame> {
+  execFileSync(process.execPath, ['--import', 'tsx', join(ROOT, 'tools/train-eval.ts'), '--run', dir, '--step', '3', '--backend', 'inproc-hash', '--out', join(dir, out), ...args],
+    { cwd: ROOT, stdio: 'pipe' });
+  const res = JSON.parse(readFileSync(join(dir, out), 'utf8')) as { results: { opponent: string; perGame: PerGame; errors: number }[] };
+  for (const r of res.results) assert.equal(r.errors, 0, `${r.opponent}: errors`);
+  return Object.fromEntries(res.results.map(r => [r.opponent, [...r.perGame].sort((a, b) => a.k - b.k)]));
+}
+
+test('searchai:<m>x: parses the multiplier and scales the four engine-step budgets only', () => {
+  assert.equal(searchAiMult('searchai:4x'), 4);
+  assert.equal(searchAiMult('searchai:2.5x'), 2.5);
+  for (const bad of ['searchai', 'searchai:4', 'searchai:x', 'searchai:0x', 'bot', 'searchai:-1x']) assert.equal(searchAiMult(bad), null, bad);
+  const o = scaledSearchAiOptions({ turnNodes: 100, seed: 3, respondInSettle: false }, 4);
+  assert.deepEqual(o, { turnNodes: 400, replanNodes: SEARCH_DEFAULTS.replanNodes * 4, turnBudget: SEARCH_DEFAULTS.turnBudget * 4, maxNodes: SEARCH_DEFAULTS.maxNodes * 4, seed: 3, respondInSettle: false });
+  assert.deepEqual([SEARCH_DEFAULTS.turnNodes, SEARCH_DEFAULTS.replanNodes, SEARCH_DEFAULTS.turnBudget, SEARCH_DEFAULTS.maxNodes], [130, 60, 340, 30]);
+});
+
+test('eval.rngPerGame: sharded and unsharded evals give the same games, and a rerun replays them', { timeout: 900_000 }, () => {
+  const dir = runDir({ rngPerGame: true }, 12);
+  try {
+    const opps = 'net:2,bot';
+    const one = evalRun(dir, 'one.json', ['--opponents', opps, '--procs', '1', '--concurrent', '2']);
+    const two = evalRun(dir, 'two.json', ['--opponents', opps, '--procs', '2']);
+    const again = evalRun(dir, 'again.json', ['--opponents', opps, '--procs', '1', '--concurrent', '1']);
+    for (const opp of ['net:2', 'bot']) {
+      assert.equal(one[opp].length, 4, opp);
+      assert.deepEqual(two[opp], one[opp], `${opp}: sharding changes nothing`);
+      assert.deepEqual(again[opp], one[opp], `${opp}: one lane replays the same games`);
+    }
+    // the games are not all alike (so the comparison above can fail)
+    assert.ok(new Set(Object.values(one).flat().map(g => `${g.result}${g.turns}`)).size > 1, JSON.stringify(one));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  // off (the default): one stream per process, so the same deals give other games once the sharding changes (the
+  // defect the switch removes; also shows this test can tell the two apart)
+  const off = runDir({}, 12);
+  try {
+    const one = evalRun(off, 'one.json', ['--opponents', 'net:2,bot', '--procs', '1', '--concurrent', '2']);
+    const two = evalRun(off, 'two.json', ['--opponents', 'net:2,bot', '--procs', '2']);
+    assert.notDeepEqual(two, one);
+  } finally { rmSync(off, { recursive: true, force: true }); }
+});
+
+test('searchai:4x plays as an eval opponent, sharded too', { timeout: 900_000 }, () => {
+  const dir = runDir({ rngPerGame: true }, 4);
+  try {
+    const one = evalRun(dir, 'one.json', ['--opponents', 'searchai:4x', '--procs', '1', '--concurrent', '2']);
+    const two = evalRun(dir, 'two.json', ['--opponents', 'searchai:4x', '--procs', '2']);
+    assert.equal(one['searchai:4x'].length, 4);
+    assert.ok(one['searchai:4x'].every(g => g.turns > 0));
+    assert.deepEqual(two['searchai:4x'], one['searchai:4x']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

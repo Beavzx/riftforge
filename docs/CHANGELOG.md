@@ -2042,3 +2042,10 @@ neural bot), `site-build` (site-port + the built `dist/`). From now on this repo
   resting size of a board card (user: "should be the same size as the azir in my base there when i hover" — the 11-29 change
   misread "same size as the cards in base"). `previewCardWidth()` in `src/ui/board.ts` measures it from the stylesheet;
   the test compares the hand zoom with a real board preview.
+
+## 2026-11-30 — no blink when picking in the mulligan
+
+- Each pick in a multi-select prompt (mulligan, "choose up to N") redraws the board, which replayed the panel's fade-in,
+  every selection badge's pop and the option glow's pulse — the "blink" (user: "when selecting a card in mulligan its like
+  the ui blinks and refreshes"). A redraw of the same decision now marks the panel `.steady` (no fade-in), only the new
+  pick's badge pops, and the glow keeps its phase (`--pulse-phase`). Test: `tests/ui/mulligan-steady.test.ts`.

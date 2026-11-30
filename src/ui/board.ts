@@ -277,6 +277,20 @@ export class Board {
     // payment, the battlefield for damage); big decisions float over the battlefields. Phones: compact
     // prompts dock in a bar above the hand.
     const promptEl = this.spectator() || ctxKind ? null : renderPrompt(this);
+    // user 2026-11-30: "when selecting a card in mulligan its like the ui blinks and refreshes" — each pick redraws the
+    // board, which replayed the panel's fade-in, every selection badge's pop and the option glow's pulse. A redraw of the
+    // same decision is "steady": no fade-in, only the newly picked badge pops, the glow keeps its phase (--pulse-phase).
+    const promptKey = v.pending ? `${v.pending.kind}|${v.pending.player}|${v.pending.prompt ?? ''}|${(v.pending.options ?? []).map(o => o.id).join(',')}` : '';
+    const steady = !!promptEl && promptKey === this.lastPromptKey;
+    if (promptEl && steady) {
+      promptEl.classList.add('steady');
+      for (const bd of promptEl.querySelectorAll<HTMLElement>('.sel-badge')) {
+        const opt = bd.parentElement?.dataset.opt;
+        if (opt && this.lastPromptSel.includes(opt)) bd.style.animation = 'none';
+      }
+    }
+    this.lastPromptKey = promptEl ? promptKey : ''; this.lastPromptSel = [...this.pui.sel];
+    this.root.style.setProperty('--pulse-phase', `-${Math.round(performance.now() % 1600)}ms`);
     const waiting = !!promptEl && promptEl.classList.contains('waiting');
     if (promptEl && waiting) hud.querySelector('.hud-status')?.replaceChildren(promptEl);
     else if (promptEl && !wide && promptEl.classList.contains('min')) dock.appendChild(promptEl);
@@ -951,6 +965,10 @@ export class Board {
       title: 'Cards you can use now that are not on the table', onClick: (e: Event) => { e.stopPropagation(); this.viewZone('More plays', elsewhere); } }, `▶ More plays (${elsewhere.length})`) : null;
     return h('div', { class: 'hand-wrap' }, more, h('div', { class: 'hand', style: { '--overlap': String(overlap) }, 'aria-label': `Your hand, ${n} cards` }, cards));
   }
+
+  /** Last rendered decision (kind|player|prompt|option ids) and its selection: a redraw of the same one doesn't re-animate. */
+  private lastPromptKey = '';
+  private lastPromptSel: string[] = [];
 
   /** In-place zoom of a hand card: a larger, non-interactive copy rising from the card's spot (kept on screen).
    *  The real card keeps its small hit area, so moving the pointer up to the board isn't blocked. */

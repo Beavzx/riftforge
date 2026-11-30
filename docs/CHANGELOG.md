@@ -1577,3 +1577,6 @@ Prompted by an independent review of the training pipeline (reports/Fable traini
   rules bot 110–10 (91.7%), 8–12 against step 11,500. No measurable change in the eval over 3,250 steps. Training
   games vs SearchAI recovered after the 19:33 restart: 47% then 50% per 4-hour bin, +5.6 Elo/h since the restart
   (z 1.1, weak); whole run +6.3 Elo/h (z 8.3). The eval (80 games, ±10 points) can't resolve gains this size.
+- **epyc-2 step 14,500 eval** (same fixed deals): SearchAI 61–19 (76.3%, best so far; deal by deal vs step 13,000:
+  +11 / −7), rules bot 107–13 (89.2%), 11–9 against step 13,000. Training games vs SearchAI: 54% in the latest
+  4-hour bin; +6.5 Elo/h since the 19:33 restart (z 2.1), +6.3 Elo/h over the run (z 9.8). Still climbing, not plateaued.

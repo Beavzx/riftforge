@@ -166,3 +166,70 @@ id), so it compares game state:
 The kept option is the one with the lowest object ids (deterministic). Checked on the sample games: each of the 413
 removed options was stepped and compared with its kept twin (board, hands, pools, chain, next decision): 0 differences.
 Base order and hand order are not compared (the engine never uses them as game state).
+
+## 7. `env.equipGuard`: paid Equips that recycle a rune for nothing (default off)
+
+`equipGuardFilter` in `src/ai/selfplay/env-filters.ts`, wired into `FactoredEnv.choices` after `hideIdleAdds`
+(pipeline audit 2026-11-30, finding behaviour#3). Same contract as sections 4–6: removes options only, never empties a
+decision, reads only what the acting player can see, no schema change, `TRAINING_FILTERS` lists it as off, and with the
+switch off the option lists, games and recorded positions are byte-identical (tested).
+
+**The habit.** As Azir the net activates Equip (engine ability 900) about 0.9 times per own turn, and its runes in play
+*fall* after turn 4 (live epyc-2 telemetry 2026-11-30: 5.4 / 5.2 / 4.2 at its turns 4/6/8, while every other deck's rise,
+and SearchAI's Azir reaches 9.6–11.3). Replaying the audit's recorded net-vs-SearchAI games (18 unfiltered games, 15 net
+Azir seats): 55 net Equips, **every one paid by recycling a rune** (rune deck 2+ in 53), up to 4 in one turn, with runes in
+play going as low as 1 at the net's 4th turn; about a third onto an exhausted unit in base. SearchAI's Azir paid for 2
+Equips in 45 offers, both with 0–1 runes left in the rune deck.
+
+**Cost structure (pool decks).** Every Equipment in the pool has `[Equip] [C]`: one power, which the payment gets by
+recycling a rune (exhausting it first, so its [1] floats; an exhausted rune can be recycled too). A recycled rune goes to
+the bottom of the rune deck. The deck channels 2 runes a turn regardless, so while the rune deck holds 2+ runes a recycle
+leaves the player one rune short every turn until the rune deck runs out; with 0–1 left it comes back at the next
+channel. Weaponmaster (CR 821.1.c.3, engine `equipCostFor(..., { minusA: true })`: one power less, so Equip [C] is
+**free**) is not a cheaper variant of ability 900: it is a "you may attach an Equipment you control" trigger when a
+Weaponmaster unit is played (`builtin.ts` weaponmaster), and the free attach goes to that new unit, which is a Sand Soldier
+token entering **exhausted in base**. Azir's legend gives Sand Soldiers Weaponmaster and makes one for [1],[T] once an
+Equipment was played this turn; Guards! and Arise! make more. So a paid Equip is only beaten outright by the free route
+when the paid target would also be an exhausted unit in base, which rule (a) below covers for every deck. (In the recorded
+games the legend's Soldier was on offer at the moment of a net Equip 4 times in 55: a Weaponmaster-only rule would barely
+touch the habit.)
+
+**Rule.** While the Equip would recycle a rune (power in its cost, no power in the pool, rune deck 2+):
+- **(a) every deck:** an Equip onto an exhausted unit in base buys nothing this turn (it can't move, attack or defend a
+  battlefield), and the same Equip costs the same at the start of next turn (runes in play next turn are the same either
+  way while the rune deck holds 2+), with the option kept: the next Weaponmaster Soldier or Arise! may take it for free,
+  another unit may want it. The Equipment stays on the board if the unit dies. At an Equip target step those units are hidden; at the main decision the
+  Equip activation is hidden when every unit it could go on is such a unit. Kept while a `BASE_EXIT_CARDS` card is
+  visible to the player: Azir (his attack pulls every token unit in, exhausted ones in base too; counts when he is ready
+  on the board, or in hand / champion zone with [4] + Accelerate's [1] of energy available), Tideturner (in hand or own
+  facedown: swaps a base unit into a battlefield), Fiora (a unit made Mighty by the Equipment may be readied for [C]).
+  Deathgrip is not on the list: equipping the defender directly is at least as good as equipping a base unit and then
+  sacrificing it.
+- **(b) Weaponmaster legends only (`WEAPONMASTER_LEGENDS`: Azir):** a second Equip activation in the same turn (the
+  engine's per-turn usage of ability 900 on the player's gear). Unattached Equipment is picked up for free by the next
+  Weaponmaster Soldier (one a turn from the legend, more from Guards! / Arise!), so the second rune in one turn buys
+  only tempo. This part is a cap, not a dominance argument; it is the audit's fix sketch.
+
+Kept: free Equips, Equips paid from power already in the pool, every Equip once the rune deck holds 0–1 runes, the first
+Equip of a turn onto a unit that can act, and everything for decks without a Weaponmaster legend except (a).
+
+**Measured.** On the recorded net-vs-SearchAI games above (unfiltered replays, the filter asked at every decision):
+- net Azir: Equip offered at 260 main decisions; the filter fires at 65 (25%) and hides 18 of the net's 55 chosen Equips;
+  at 30 of 44 target steps it hides an exhausted base unit (14 of the net's picks).
+- net Vex: 2 Equips (Boots of Swiftness onto units that could act), 0 hidden. Rek'Sai: 2 Equips, 1 target redirected.
+- SearchAI: Vex 2 of 4 Equips hidden (Boots of Swiftness onto an exhausted Astral Heron in base as the last move of the
+  turn, rune deck 3–4); Rek'Sai 1 of 2; Azir 0 of 2. In evals the filter applies to the bots' seats too (as the other
+  filters): it only matters when it leaves one option, which the game loop then plays without asking the bot.
+- 32 paired sample games of the home pool (uniform evaluator, 8-sim search, both seats, same seeds off / on; the counts
+  are decisions with 2+ options at the first sub-choice): Azir fires at 15.9% of its decisions (562 options removed),
+  Vex 2.9% (Boots of Swiftness / Edge of Night onto exhausted base units), Mordekaiser 0.3%, Rek'Sai 0. Azir's Equips per
+  own turn 0.88 → 0.43 and runes in play at its turns 4/6/8 4.9 / 5.2 / 7.0 → 5.6 / 7.5 / 8.6; Vex's Equips per turn
+  0.22 → 0.24 (its useful Equips stay), the other decks' runes unchanged within noise. Overhead per decision not
+  measured separately (one pass over the board when an Equip is offered). Strength is untested: that needs the paired GPU A/B
+  (`tools/train-eval.ts --env '{"equipGuard":true}'`, which merges over the run's env).
+
+**Would matter again with:** cards that move or ready your exhausted units in base on your turn other than the three
+listed (add them to `BASE_EXIT_CARDS`), Equipment whose Equip has a side effect worth paying for now (an "when you
+attach" trigger, an Equipment that does something in base), cards that punish unattached gear, and Equip costs that are
+energy only (never hidden). New Weaponmaster legends go in `WEAPONMASTER_LEGENDS` after checking the deck makes
+Weaponmaster units every turn.

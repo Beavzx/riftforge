@@ -108,6 +108,22 @@ export function scaledSearchAiOptions(base: SearchOptions, mult: number): Search
   return o;
 }
 
+/** Eval-only `searchai:strong` (2026-11-30): SearchAI with a wider turn planner that also simulates the opponent's reply
+ *  for its 3 best lines. Measured with tools/ai-bench.ts (--turn 520 --replan 240 --budget 1360 --beam 8 --k0 10 --k 7
+ *  --reply 3, 200 games vs default SearchAI on the meta decks): 60.5% (95% CI 53.6-67.0, about +74 Elo) at about 3.6x
+ *  the time per decision. `searchai:4x` (budgets only) is NOT stronger: the planner is width-limited (CHANGELOG). */
+export const STRONG_SEARCHAI: SearchOptions = {
+  turnNodes: 520, replanNodes: 240, turnBudget: 1360,
+  planner: { beam: 8, k0: 10, k: 7, replyTop: 3 },
+};
+
+/** SearchAI options for an eval opponent name: `searchai:strong`, `searchai:<m>x`, else null. On top of `base` (eval.searchAi). */
+export function evalSearchAiOptions(opp: string, base: SearchOptions): SearchOptions | null {
+  if (opp === 'searchai:strong') return { ...base, ...STRONG_SEARCHAI, planner: { ...(base.planner ?? {}), ...STRONG_SEARCHAI.planner } };
+  const m = searchAiMult(opp);
+  return m === null ? null : scaledSearchAiOptions(base, m);
+}
+
 export type OpponentResult = 'win' | 'loss' | 'draw' | 'timeout' | 'error';
 
 /** The net's result in a game against a fixed opponent (a timeout is reported as such, not as a draw). */

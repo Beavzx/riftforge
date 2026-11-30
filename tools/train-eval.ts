@@ -4,7 +4,8 @@
 // publishing newer latest.pt files during the eval changes nothing) with the eval search (no noise). A server without
 // slot 2 (older protocol) falls back to slot 0.
 // Opponents: best = the same search with the best checkpoint (slot 1); searchai = the hand-built SearchAI (src/ai);
-// bot = the engine's rules bot; searchai:<m>x = SearchAI with m times its engine-step budgets (turnNodes, replanNodes,
+// bot = the engine's rules bot; searchai:strong = SearchAI with a wider planner and reply simulation (about +74 Elo,
+// opponents.ts STRONG_SEARCHAI); searchai:<m>x = SearchAI with m times its engine-step budgets (turnNodes, replanNodes,
 // turnBudget, maxNodes; on top of eval.searchAi), an eval-only yardstick (e.g. searchai:4x; pipeline audit 2026-11-30).
 // eval.rngPerGame (default off): each game k gets its own search rng from (run seed, deal key, k) instead of one rng
 // shared by every game of the process, so a game's result does not depend on sharding or concurrency.
@@ -24,7 +25,7 @@ import { evalSlot, InferenceClient, SLOT_BEST } from '../src/ai/selfplay/client.
 import { HashEvaluator, UniformEvaluator, type Evaluator } from '../src/ai/selfplay/evaluator.ts';
 import { DeckPicker, pairedDeals } from '../src/ai/selfplay/decks.ts';
 import { EngineBotAgent, playGame, SearchAgent, type Agent } from '../src/ai/selfplay/game.ts';
-import { scaledSearchAiOptions, searchAiMult } from '../src/ai/selfplay/opponents.ts';
+import { evalSearchAiOptions } from '../src/ai/selfplay/opponents.ts';
 
 /** Progress for the dashboard ("Next eval" tile): runs/<name>/eval/progress-<step>.jsonl gets one `start` line, one line
  *  per finished game (from every shard) and one `done` line. Best effort: never fails the eval. */
@@ -120,8 +121,8 @@ async function main() {
         } else if (opp === 'searchai') {
           const ai = new SearchAI({ seed: k + 1, ...(cfg.eval.searchAiOptions as SearchOptions) });
           theirs = new EngineBotAgent('searchai', (g: GameState, p) => ai.choose(g, p));
-        } else if (searchAiMult(opp) !== null) {
-          const ai = new SearchAI({ seed: k + 1, ...scaledSearchAiOptions((cfg.eval.searchAiOptions ?? {}) as SearchOptions, searchAiMult(opp)!) });
+        } else if (evalSearchAiOptions(opp, {}) !== null) {
+          const ai = new SearchAI({ seed: k + 1, ...evalSearchAiOptions(opp, (cfg.eval.searchAiOptions ?? {}) as SearchOptions)! });
           theirs = new EngineBotAgent(opp, (g: GameState, p) => ai.choose(g, p));
         } else if (opp === 'bot') theirs = new EngineBotAgent('bot', (g: GameState, p) => chooseAction(g, p));
         else throw new Error(`unknown eval opponent ${opp}`);

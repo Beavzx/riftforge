@@ -1696,3 +1696,10 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
 - **First fresh-data and EMA readings** (step 24,200): on positions the trainer had not yet seen, the averaged weights
   score value MSE 0.579 / corr 0.645 / policy CE 1.012 against 0.590 / 0.637 / 1.020 for the raw weights; on the
   frozen held-out set 0.5960 vs 0.5971.
+- **Eval opponent `searchai:strong`** (`src/ai/selfplay/opponents.ts` `STRONG_SEARCHAI`, `evalSearchAiOptions`):
+  SearchAI with a wider turn planner (beam 8, k0 10, k 7) that also simulates the opponent's reply for its 3 best
+  lines, budgets turn 520 / replan 240 / turn total 1360. `tools/ai-bench.ts --vs ai`, 200 games on the meta decks vs
+  default SearchAI: **60.5% (95% CI 53.6–67.0, about +74 Elo)** at about 3.6x the time per decision. A cheaper
+  reply-only variant (2x budgets + reply 3) scored 58.5% (51.6–65.1) at 2.4x. Replaces `searchai:4x` in
+  `config/train-epyc-2.yaml` from the next restart (stage 2); `searchai:4x` stays available but is not a stronger
+  opponent.

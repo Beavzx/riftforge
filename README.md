@@ -20,3 +20,7 @@ index.csv                    one line per game: id, date, player, player deck, b
 
 Get them on the EPYC: `git fetch origin games && git worktree add ../riftforge-games games`, then
 `git -C ../riftforge-games pull` (or a cron every few minutes).
+
+`scripts/verify-game.mts` is the check the hourly copy runs before committing a game. The record must parse, every
+action must be legal, and the replay must end on the turn and points the document gives. Run it from a riftforge
+checkout: `node --import tsx <this branch>/scripts/verify-game.mts <game.json> <riftforge checkout>`.

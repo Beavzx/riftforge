@@ -99,7 +99,12 @@ def test_config_resolution(tmp_path):
     cfg = load_config(cfg_file, {"run": {"runsDir": str(tmp_path)}})
     r = resolve(cfg)
     assert r["env"]["kind"] == "factored"
-    assert r["env"]["legendPayment"] is False   # off unless a run asks (docs/ai/selfplay-action-filters.md section 3)
+    assert r["env"]["legendPayment"] is False   # off unless a run asks (docs/ai/selfplay-action-filters.md)
+    # self-play move filters (docs/ai/selfplay-action-filters.md): the 2026-11-30 ones default to off
+    assert r["env"]["hideRuneActions"] is True and r["env"]["autoPassOwnChain"] is False
+    assert r["env"]["autoAcceptFree"] is False and r["env"]["hideIdleAdds"] is False and r["env"]["dedupOptions"] is False
+    on = resolve(load_config(cfg_file, {"run": {"runsDir": str(tmp_path)}, "env": {"dedupOptions": True}}))
+    assert on["env"]["dedupOptions"] is True and on["env"]["hideRuneActions"] is True
     assert r["workers"]["count"] >= 1
     assert all(Path(p).is_file() for p in r["decks"]["pool"])
     assert r["caps"]["maxTurns"] == 60 and r["caps"]["maxActions"] == 1500 and r["caps"]["maxMainPerTurn"] == 40

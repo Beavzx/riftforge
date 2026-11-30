@@ -10,6 +10,7 @@ import { factor, isAction, type FactorOptions, type FNode, type SubChoice as FSu
 import { determinize } from '../determinize.ts';
 import { encodeSubChoices, type EncodedActions, type Observation } from '../encode/index.ts';
 import { RollbackError, sliceEncoded, type Choices, type SearchEnv } from './env.ts';
+import { dedupFilter, freeAcceptIndex, idleAddFilter } from './env-filters.ts';
 
 export interface FState { g: GameState; node: FNode | null; path: string[] }
 
@@ -19,10 +20,16 @@ export interface EnvFilters {
   hideRuneActions?: boolean;
   /** pass automatically in a chain-response window whose top item is the actor's own (SearchAI does the same) */
   autoPassOwnChain?: boolean;
-  /** let search agents choose "auto-pay" or "pay using an Add source" (Mordekaiser's legend, Gold) when that recycles
+  /** let search agents choose "auto-pay" or "pay using an Add source" (Mordekaiser's legend) when that recycles
    *  fewer runes: their seats get GameSetup.manualPay (playGame) and payment decisions offer auto + addSavingPlans
    *  (factored.ts), a forced auto otherwise. Engine bots' seats still auto-pay. */
   legendPayment?: boolean;
+  /** answer "yes" to whitelisted free "you may" prompts (env-filters.ts FREE_OPTIONALS: Gloomist's draw) */
+  autoAcceptFree?: boolean;
+  /** hide standalone Add activations (Iron Revenant, Gold, Seals) while nothing offered could spend what they add */
+  hideIdleAdds?: boolean;
+  /** one option per group of options that are identical from the actor's view (copies in hand, identical units) */
+  dedupOptions?: boolean;
 }
 
 export const isRuneAction = (a: Action | undefined): boolean => !!a && a.type === 'activate' && (a.abilityIndex === 950 || a.abilityIndex === 951);
@@ -64,6 +71,9 @@ export class FactoredEnv implements SearchEnv<FState> {
       const k = map.filter(i => c.options[i].action?.type === 'pass'); if (k.length) map = k;
     }
     if (this.filters.hideRuneActions) { const k = map.filter(i => !isRuneAction(c.options[i].action)); if (k.length) map = k; }
+    if (this.filters.autoAcceptFree && !s.path.length) { const y = freeAcceptIndex(s.g, actor, c); if (y >= 0 && map.includes(y)) map = [y]; }
+    if (this.filters.hideIdleAdds && !s.path.length) { const k = idleAddFilter(s.g, actor, c, map); if (k.length) map = k; }
+    if (this.filters.dedupOptions) { const k = dedupFilter(s.g, actor, c, map); if (k.length) map = k; }
     const keys = map.map(i => { const o = c.options[i]; return o.action ? JSON.stringify(o.action) : `${c.kind}:${c.step}:${o.id}`; });
     const actions = map.every(i => c.options[i].action) ? map.map(i => c.options[i].action!) : undefined;
     const full = map.length === c.options.length;

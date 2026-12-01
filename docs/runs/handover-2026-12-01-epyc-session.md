@@ -16,7 +16,12 @@ The session on the EPYC that owns epyc-2 (riftforge-d2) has been told it can mer
 stage-2 restart (about 18:00, 2026-12-01). There is no config or schema change. Once it's merged and running:
 `python3 tools/behaviour-trend.py --run runs/epyc-2 --deck home-rek-sai --card "Void Burrower"`.
 
-## Decision for Jonathon: `equipGuard`
+## `equipGuard`: decided, stays off
+
+**Update, same day:** Jonathon told riftforge-d2 directly that `equipGuard` stays off. Branch `stage2-ready` (e0c2e6c)
+turns on the four never-worse filters (legendPayment, autoAcceptFree, hideIdleAdds, dedupOptions), leaves `equipGuard`
+false, and sets `TRAINING_FILTERS` to match. The epyc-2 restart is due at about 18:00, 2026-12-01. riftforge-d2 is asking
+Jonathon before it merges `feat/strategy-probes` into that restart. Background:
 
 Jonathon says equipping gear onto a unit in base is sometimes correct, even with the new Azir Equip rule. For example,
 it can move the unit out of range of Falling Star or a similar spell. `equipGuard` hides exactly that move (paid Equip

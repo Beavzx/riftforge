@@ -1815,3 +1815,11 @@ deck's plan is to double-conquer and pull back.
   **No gain at either budget, and prior-fill's shallower search looks worse at 96. `search.edgeKeys` stays `object`**
   (built, off). The net's facedown-attack habit is not explained by mixed tree statistics; the epyc-3 inputs and
   training are next to watch for it. 800 sims vs 96 is the large lever (+9 points), as in the 2026-11-29 match.
+- **Rek'Sai interactions checked (Jonathon's questions): both correct; regression tests added**
+  (`tests/cards/B7/reksai-interactions.test.ts`). (1) Undertitan revealed by Void Burrower: its [Add] [2] is in the
+  pool before the banish-and-play choice and can pay for Undertitan itself. (2) The Candlelit Sanctum + Void Burrower on
+  one conquer: the engine asks the player to order the triggers (`orderTriggers`); with Void Burrower first on the
+  chain, Sanctum resolves first and Void Burrower reveals the cards Sanctum left on top. Void Burrower's "may exhaust"
+  is decided as its trigger goes on the chain (CR 383.3), before Sanctum's look. The net gets both decisions with what
+  it needs: pool energy is an input column, ordering options point at each trigger's source (legend / battlefield),
+  revealed cards are offered as options. SearchAI orders triggers with its fast policy (no search).

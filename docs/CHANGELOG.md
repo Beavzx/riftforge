@@ -1746,3 +1746,9 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
   turn `equipGuard` off first), Mordekaiser's unspent legend Adds, Gloomist accepts.
   (A stray copy of the first, failed attempt also played 200 games against the same server and deleted the off arm's
   shard files; the off arm was rerun alone 03:06–04:55. The stray result was discarded.)
+- **Stage 2 goes on without `equipGuard`** (Jonathon, 2026-12-01). A paid Equip onto a unit in base is sometimes right
+  (e.g. moving it out of Falling Star's range), and the guard's one-paid-Equip-a-turn cap is a heuristic. Project rule:
+  a filter may only remove moves that are never better; deck strategy is left to self-play. So the four filters on are
+  `legendPayment` (adds a choice), `autoAcceptFree`, `hideIdleAdds`, `dedupOptions`; `equipGuard` stays built and off.
+  The overnight match tested all five together (neutral), so the four-filter set is untested as a set; the behaviour
+  telemetry and the training-game trend are the check after the restart.

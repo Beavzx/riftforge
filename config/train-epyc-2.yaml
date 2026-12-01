@@ -42,13 +42,16 @@ env:
   kind: factored
   hideRuneActions: true    # bare rune abilities hidden (SearchAI / bot / coach never use them); payments still tap runes
   autoPassOwnChain: false  # kept off: a real response exists in 35% of own-chain windows (review), the policy decides
-  # stage 2 of the audit fixes (2026-12-01 restart; docs/ai/selfplay-action-filters.md sections 3-7). Decided by the
-  # overnight paired match (step 25,750 vs SearchAI, 100 deals x 2 seats, filters off vs on): see CHANGELOG
+  # stage 2 of the audit fixes (2026-12-01 restart; docs/ai/selfplay-action-filters.md sections 3-7): the filters that
+  # only remove moves that are never better. Overnight paired match (step 25,750 vs SearchAI, 100 deals x 2 seats, all
+  # five vs none): neutral, 166-34 both; see CHANGELOG
   legendPayment: true      # Mordekaiser: pay with the legend instead of recycling a rune (audit finding 1)
   autoAcceptFree: true     # Gloomist's free draw, 10+ cards in deck
   hideIdleAdds: true       # no standalone Add while nothing offered could spend it
   dedupOptions: true       # one option per group of truly identical options
-  equipGuard: true         # Azir: no paid Equip onto an exhausted base unit; one paid Equip a turn (Weaponmaster legends)
+  equipGuard: false        # off (Jonathon, 2026-12-01): a paid Equip onto a unit in base is sometimes right (e.g. out of
+                           # Falling Star's range), and the one-paid-Equip-a-turn cap is a heuristic. Filters only remove
+                           # moves that are never better; the net learns Azir's Equip timing itself (behaviour telemetry)
 
 search:
   algorithm: gumbel

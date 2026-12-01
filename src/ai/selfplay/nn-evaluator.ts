@@ -41,7 +41,7 @@ export interface NNDecision { action: Action; steps: NNAnalysis[] }
 // Kept equal to config/train-epyc-2.yaml env (stage 2, 2026-12-01): the coach asks the net the questions it trains on.
 // legendPayment changes only payment decisions, which a reviewed game has only with manualPay on (see above).
 export const TRAINING_FILTERS: EnvFilters = { hideRuneActions: true, autoPassOwnChain: false, legendPayment: true,
-  autoAcceptFree: true, hideIdleAdds: true, dedupOptions: true, equipGuard: true };
+  autoAcceptFree: true, hideIdleAdds: true, dedupOptions: true, equipGuard: false };
 
 /** FactoredEnv's choices also carry the sub-choice node and which of its options are offered (after the filters). */
 type FChoices = Choices & { node: FNode; map: number[] };

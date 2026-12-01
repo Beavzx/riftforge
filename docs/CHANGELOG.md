@@ -1747,3 +1747,20 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
   them, train.freshCheck; "the honest number") and the **frozen set** (`held_*`). The policy chart says why the frozen
   line rises: its targets are the searches of the old nets that recorded it (steps 600–8,700 on epyc-2), so it climbs
   as the net outgrows them (1.085 → 1.125 while fresh policy CE fell 0.968 → 0.93 and training 1.07 → 0.95).
+- **Dashboard: "How are we doing?", training games over time, behaviour** (`python/riftzero/dashboard.{py,html}`).
+  A panel at the top gives three plain-language lines with a traffic-light dot. **Strength**: the latest eval vs
+  SearchAI (and `searchai:strong` / `searchai:4x`) with win % and Elo, the best of the current eval series and whether
+  the change from the previous eval is real, from the deal-by-deal flips (perGame by k) and an exact two-sided sign
+  test ("same as the step 30,000 eval (won 4 it lost, lost 6 it won: noise)"); the series starts at the newest change
+  marker naming "eval series" / "dealSeed" / "rngPerGame" (23,841 on epyc-2). **Trend**: training games vs SearchAI
+  over the last 4 h and 24 h and the logistic trend in Elo/hour with z (`tools/opp-trend.py`'s fit, ported to plain
+  Python), since the newest change marker and over the whole run. **Health**: engine errors (red if any in the last
+  6 h), workers alive, newest checkpoint age (red over 45 min while running), DDR5, thermal guard. New charts: the
+  training-game win rate vs SearchAI and the bot in 4-hour clock bins with Wilson 95% bands and the change markers;
+  a Behaviour panel (only with behaviour files) with six small charts for the net's seats (facedown attacks per game
+  and the share conquering, SearchAI's seats dashed; Azir's runes at turn 8 vs the other decks; Gloomist accepts;
+  Mordekaiser's standalone Adds per game and unspent share), each saying what good looks like. The value-loss tile
+  shows the new-games number (`fresh_v_mse`) when present. The workers' opponent and behaviour files (~40 MB on
+  epyc-2) are read incrementally per file (byte offset, re-read on truncation), so after the first read (~1.2 s, done
+  at server start) /api/data takes ~0.15 s. Tests: sign test, trend sign / z (and agreement with the numpy fit),
+  bins / windows / incremental reads, eval series and flips, health levels, behaviour aggregation.

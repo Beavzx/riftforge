@@ -44,12 +44,10 @@ are in `docs/agents/*.md`; read the relevant one before changing an area.
    step 23,841) and add `searchai:4x`. Stage 2 (the four `env.*` move filters, off) is due about a day later, after a
    paired A/B; when it goes on, set `TRAINING_FILTERS` in `src/ai/selfplay/nn-evaluator.ts` to match.
    **State on 2026-11-30 22:45 (handover notes):**
-   - Stage 2 is prepared on branch `stage2-ready` (the five move filters incl. `equipGuard` on, the coach's
-     TRAINING_FILTERS matched). It is decided by the overnight paired match in the EPYC session's scratchpad
-     (`stage2ab/run.sh`: step 25,750 vs SearchAI on a CPU inference server, port 47110, filters off vs on; results
-     `off.json` / `on.json`). Merge `stage2-ready` (dropping any filter that failed), then restart epyc-2 (~18:00
-     2026-12-01) with an events.jsonl marker; `searchai:strong` replaces `searchai:4x` at the same restart (config on
-     main already).
+   - **Stage 2 deployed 2026-12-01 17:58 at step 38,892** (marker in events.jsonl): `legendPayment`, `autoAcceptFree`,
+     `hideIdleAdds`, `dedupOptions` on; `equipGuard` off (see "Filters only remove moves that are never better"); the
+     strategy-probe telemetry (`tools/behaviour-trend.py --deck/--card`); eval `searchai:strong` replaces `searchai:4x`.
+     Card-keyed search edges (`search.edgeKeys`) stay off: no gain in the home-PC match.
    - epyc-3 is built and integrated on `feat/epyc-3` (spec `docs/ai/epyc-3-spec.md`, switch-over runbook TRAINING.md
      §11 on that branch). Remaining before the switch: the home-PC GPU trial (`docs/runs/home-e3-trial-2026-12-01.md`,
      bundle `~/handoff/e3-trial-26500.tar`) and the A/B night (`docs/runs/home-e3-ab-2026-11-30.md`, bundle

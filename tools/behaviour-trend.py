@@ -13,6 +13,18 @@ chosen player (default the net):
   adds      standalone Add activations per seat-game (not bare runes); unspent = share of the resources they added
             still in the pool at the end of that turn (an upper estimate)
 
+Strategy probes (lines logged from 2026-12-01; older lines are skipped in this table), per time bin for the chosen
+player, optionally one deck (--deck) and one optional prompt (--card). Diagnosis only, never a training signal: they show
+whether self-play finds a deck's real plan by itself.
+
+  conq/g hold/g  conquer and hold events per seat-game
+  2+conq         share of own turns with two or more conquers (double conquer)
+  move 1st       share of own turns whose first move-or-play was a standard move rather than a card from hand
+  <card> yes     share of that card's optional prompts accepted; energy = mean ready runes + pool at the prompt;
+                 low = share offered with 0-1 energy
+
+    python3 tools/behaviour-trend.py --run runs/epyc-2 --deck home-rek-sai --card "Void Burrower"
+
 Then the same columns by player (net vs the fixed opponents' seats in those games: SearchAI, rules bot, best) and by
 deck, over the selected games. Counts only; no win rates.
 
@@ -81,6 +93,26 @@ def row(rs):
     return "".join(str(c).rjust(w) for c, (_, w) in zip(cells, COLS))
 
 
+PCOLS = [("seats", 6), ("conq/g", 7), ("hold/g", 7), ("2+conq", 7), ("move 1st", 9), ("yes", 6), ("energy", 7), ("low", 6), ("(n)", 7)]
+PHEADER = "".join(h.rjust(w) for h, w in PCOLS)
+
+
+def prow(rs, card):
+    rs = [r for r in rs if "conquerTurns" in r]
+    n = len(rs)
+    turns = sum(sum(r["conquerTurns"]) for r in rs)
+    c = sum(r["scored"]["conquer"] for r in rs); h = sum(r["scored"]["hold"] for r in rs)
+    dbl = sum(r["conquerTurns"][2] for r in rs); mv = sum(r["firstAct"]["move"] for r in rs)
+    off = acc = esum = low = 0
+    if card:
+        for r in rs:
+            off += r["may"].get(card, [0, 0])[0]; acc += r["may"].get(card, [0, 0])[1]
+            e = r["mayEnergy"].get(card, [0, 0, 0]); esum += e[1]; low += e[2]
+    cells = [n, per(c, n), per(h, n), pct(dbl, turns), pct(mv, turns), pct(acc, off) if card else "-",
+             per(esum, off, 1) if card else "-", pct(low, off) if card else "-", f"({off})" if card else "-"]
+    return "".join(str(x).rjust(w) for x, (_, w) in zip(cells, PCOLS))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run", default="runs/epyc-2")
@@ -88,6 +120,8 @@ def main():
     ap.add_argument("--since", help="only games after this: HH:MM today (or yesterday if later than now) or a unix time")
     ap.add_argument("--who", default="nn", help="player in the time table: nn (the net, default), searchai, bot or best")
     ap.add_argument("--opp", help="only games of this kind: self, searchai, bot or best (default all)")
+    ap.add_argument("--deck", help="strategy probes for this deck only, e.g. home-rek-sai")
+    ap.add_argument("--card", help='optional prompt to follow in the probes, e.g. "Void Burrower"')
     a = ap.parse_args()
     rows = load(a.run)
     since = parse_since(a.since)
@@ -112,6 +146,19 @@ def main():
     print(f"\n{'by deck, ' + a.who:20s}{HEADER}")
     for deck in sorted({r["deck"] for r in sel}):
         print(f"{deck[:19]:20s}{row([r for r in sel if r['deck'] == deck])}")
+    probe = [r for r in sel if "conquerTurns" in r and (not a.deck or r["deck"] == a.deck)]
+    if probe:
+        print(f"\nstrategy probes, {a.who}{', ' + a.deck if a.deck else ''}{', ' + a.card if a.card else ''}")
+        print(f"{'bin start':20s}{PHEADER}")
+        pb = {}
+        for r in probe:
+            pb.setdefault(int((r["t"] - t0) // (a.bin * 3600)), []).append(r)
+        for k, rs in sorted(pb.items()):
+            print(f"{datetime.fromtimestamp(t0 + k * a.bin * 3600):%d %H:%M}".ljust(20) + prow(rs, a.card))
+        print(f"\n{'by player':20s}{PHEADER}")
+        for who in sorted({r["who"] for r in rows}, key=lambda w: (w != "nn", w)):
+            pr = [r for r in rows if r["who"] == who and (not a.deck or r["deck"] == a.deck)]
+            print(f"{who[:19]:20s}{prow(pr, a.card)}")
 
 
 if __name__ == "__main__":

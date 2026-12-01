@@ -1736,3 +1736,13 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
 - **epyc-2 step 28,500 eval** (new series): SearchAI 66–14 (82.5%, best so far; deal by deal vs step 27,000: +11 / −9),
   `searchai:4x` 33–7, 11–9 against `best`, rules bot 58–2. Training games vs SearchAI since the 17:58 restart: 69.4%
   over 1,733 games.
+- **Stage-2 paired match** (EPYC, CPU inference server, overnight 2026-11-30/12-01; epyc-2 step 25,750 vs SearchAI,
+  100 seat-swapped deals, per-game rng, 96 sims): filters off 166–34 (83.0%), all five filters on (`legendPayment`,
+  `autoAcceptFree`, `hideIdleAdds`, `dedupOptions`, `equipGuard`) 166–34 (83.0%); deal by deal +23 / −23 (p 1.0).
+  By the net's deck, off → on: Azir 46–7 → 43–10, Mordekaiser 35–9 → 39–5, Rek'Sai 36–13 → 35–14, Vex 49–5 → 49–5
+  (~50 games each; no difference is significant). Games 14.37 → 14.05 turns, 109 → 99 min for 200 games. Neutral for a
+  net that never trained with them, as required; the expected gain comes through training. **All five go on at the
+  stage-2 restart.** Watch: Azir's runes by turn and its training-game results (if runes recover but results drop,
+  turn `equipGuard` off first), Mordekaiser's unspent legend Adds, Gloomist accepts.
+  (A stray copy of the first, failed attempt also played 200 games against the same server and deleted the off arm's
+  shard files; the off arm was rerun alone 03:06–04:55. The stray result was discarded.)

@@ -157,3 +157,24 @@ test('worker with telemetry.behaviour writes one line per finished game (and non
     } finally { rmSync(d, { recursive: true, force: true }); }
   }
 });
+
+test('strategy probes: per-turn counts add up, and every optional prompt has an energy reading', async () => {
+  for (const [seed, names] of [[51, ['home-rek-sai', 'home-azir']], [52, ['home-vex', 'home-rek-sai']], [53, ['home-rek-sai', 'home-mordekaiser']]] as const) {
+    const decks: [NamedDeck, NamedDeck] = [deck(names[0]), deck(names[1])];
+    const obs = new BehaviourObserver();
+    const on = await training('bot', 0, seed, decks, obs);
+    assert.notEqual(on.r.status, 'error', on.r.error ?? '');
+    for (const s of obs.seats) {
+      assert.equal(s.conquerTurns[0] + s.conquerTurns[1] + s.conquerTurns[2], s.turns);
+      assert.equal(s.firstAct.move + s.firstAct.play + s.firstAct.none, s.turns);
+      assert.ok(s.conquerTurns[1] + 2 * s.conquerTurns[2] <= s.scored.conquer, 'own-turn conquers are a subset of all conquers');
+      assert.deepEqual(Object.keys(s.mayEnergy).sort(), Object.keys(s.may).sort());
+      for (const [name, [n, sum, low]] of Object.entries(s.mayEnergy)) {
+        assert.equal(n, s.may[name][0]);
+        assert.ok(sum >= 0 && low >= 0 && low <= n);
+      }
+    }
+    const total = obs.seats[0].scored.conquer + obs.seats[0].scored.hold + obs.seats[1].scored.conquer + obs.seats[1].scored.hold;
+    assert.ok(total > 0, 'a finished game scored something');
+  }
+});

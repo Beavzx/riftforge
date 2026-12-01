@@ -15,6 +15,14 @@
 //                abilities (950/951) apart in runeAdds; addRes = resources those non-rune activations put in the pool;
 //                addUnspent = the player's pool left at the end of that turn, capped by addRes of the turn (an upper
 //                estimate of what was never spent: pools empty at the end of every turn)
+//   strategy probes (2026-12-01; diagnosis only, never a training signal: they say whether self-play finds a deck's
+//   real plan by itself, e.g. Jonathon's Rek'Sai: see the legend's reveal before spending, double-conquer and pull back)
+//   scored       conquer / hold events (CR 469-471), replaced ones included
+//   conquerTurns own turns with 0 / 1 / 2+ conquers
+//   firstAct     own turns whose first move-or-play was a standard move / a card played from hand (not by an effect),
+//                or neither
+//   mayEnergy    optional prompts by source card name: [offered, sum of energy available, offered with 0-1 energy];
+//                energy = ready runes + the player's pool (a rough "could it pay for what comes next")
 //
 // Observe only: the observer reads states and events and never calls anything that changes a game state or draws a
 // random number (tests/ai/selfplay/telemetry.test.ts plays the same games with it on and off).
@@ -38,6 +46,10 @@ export interface SeatBehaviour {
   runeAdds: number;
   addRes: number;
   addUnspent: number;
+  scored: { conquer: number; hold: number };
+  conquerTurns: [number, number, number];
+  firstAct: { move: number; play: number; none: number };
+  mayEnergy: Record<string, [number, number, number]>;
 }
 
 export interface BehaviourLine {
@@ -55,7 +67,15 @@ export interface BehaviourLine {
 const newSeat = (): SeatBehaviour => ({
   turns: 0, attacks: { fd: [0, 0, 0, 0], def: [0, 0, 0, 0], empty: [0, 0, 0, 0] }, equips: 0, runesByTurn: [],
   leaveHeld6: 0, leaveHeld6Emptied: 0, may: {}, adds: {}, runeAdds: 0, addRes: 0, addUnspent: 0,
+  scored: { conquer: 0, hold: 0 }, conquerTurns: [0, 0, 0], firstAct: { move: 0, play: 0, none: 0 }, mayEnergy: {},
 });
+
+/** Ready runes plus the player's pool. */
+function energyAvailable(g: GameState, p: PlayerId): number {
+  let n = poolTotal(g, p);
+  for (const r of g.players[p].runesInPlay) if (g.objects[r] && !g.objects[r].exhausted) n++;
+  return n;
+}
 
 /** The events the last engine action added. An action that continues a suspended play (pending.inStep) replays the
  *  whole unit from its base, so its state's lastEvents start with the events already reported; the engine slices them
@@ -95,17 +115,31 @@ export class BehaviourObserver implements GameObserver {
   private open = new Map<string, OpenAttack>();
   /** resources standalone Adds put in each player's pool this turn */
   private addedThisTurn = [0, 0];
+  /** conquers by the turn player this turn, and what it did first (move or play) */
+  private conquersThisTurn = 0;
+  private firstThisTurn: 'move' | 'play' | null = null;
 
   step(before: GameState, after: GameState, key: string): void {
     const pd = before.pending;
     if (pd?.kind === 'optional' && (pd.player === 0 || pd.player === 1)) {
       const row = (this.seats[pd.player].may[cardName(before, pd.source)] ??= [0, 0]);
       row[0]++; if (isYes(key)) row[1]++;
+      const e = (this.seats[pd.player].mayEnergy[cardName(before, pd.source)] ??= [0, 0, 0]);
+      const n = energyAvailable(before, pd.player);
+      e[0]++; e[1] += n; if (n <= 1) e[2]++;
     }
     const ev = newEvents(before, after);
     for (let i = 0; i < ev.length; i++) {
       const e = ev[i];
       const p = e.player as 0 | 1;
+      if ((e.type === 'conquer' || e.type === 'hold') && (p === 0 || p === 1)) {
+        this.seats[p].scored[e.type]++;
+        if (e.type === 'conquer' && p === before.activePlayer) this.conquersThisTurn++;
+      }
+      if (p === before.activePlayer && this.firstThisTurn === null) {
+        if (e.type === 'standardMove') this.firstThisTurn = 'move';
+        else if (e.type === 'play' && !e.byEffect && !e.token && e.from === 'hand') this.firstThisTurn = 'play';
+      }
       if (e.type === 'standardMove' && (p === 0 || p === 1)) this.move(before, after, p, e.units as ObjId[], e.to as number | 'base');
       else if (e.type === 'controlGained' && (p === 0 || p === 1)) {
         const k = `${p}:${e.bf}`, a = this.open.get(k);
@@ -166,7 +200,12 @@ export class BehaviourObserver implements GameObserver {
 
   private endTurn(before: GameState) {
     const p = before.activePlayer;
-    if (p === 0 || p === 1) { const s = this.seats[p]; s.turns++; s.runesByTurn.push(before.players[p].runesInPlay.length); }
+    if (p === 0 || p === 1) {
+      const s = this.seats[p]; s.turns++; s.runesByTurn.push(before.players[p].runesInPlay.length);
+      s.conquerTurns[Math.min(2, this.conquersThisTurn)]++;
+      s.firstAct[this.firstThisTurn ?? 'none']++;
+    }
+    this.conquersThisTurn = 0; this.firstThisTurn = null;
     for (const q of [0, 1] as const) {
       if (this.addedThisTurn[q] > 0) this.seats[q].addUnspent += Math.min(poolTotal(before, q), this.addedThisTurn[q]);
       this.addedThisTurn[q] = 0;

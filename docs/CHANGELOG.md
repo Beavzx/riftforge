@@ -1764,3 +1764,24 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
   epyc-2) are read incrementally per file (byte offset, re-read on truncation), so after the first read (~1.2 s, done
   at server start) /api/data takes ~0.15 s. Tests: sign test, trend sign / z (and agreement with the numpy fit),
   bins / windows / incremental reads, eval series and flips, health levels, behaviour aggregation.
+
+## 2026-12-01 — Strategy probes in the behaviour telemetry (branch feat/strategy-probes)
+Diagnosis only, never a training signal: they show whether self-play finds a deck's real plan by itself (Jonathon's
+principle: filters remove only moves that are never better; strategy is left to the net, and human knowledge is used to
+check it). Prompted by the Rek'Sai investigation: the list is tournament-proven and wins ~50% when SearchAI plays both
+seats, but the net plays it at 37% non-mirror. No engine or action-layer blocker was found (Void Burrower's full cost
+matches RJ#284 / RJ#9215; Undertitan's reveal Add is in the pool before the pick; Accelerate is offered for units the
+legend plays; moves and card plays can come in any order). What differs is play: the net declines Void Burrower ~28% of
+the time even with 5-6 energy, 28% of its triggers come with 0-1 energy, and it fights defended battlefields where the
+deck's plan is to double-conquer and pull back.
+- `BehaviourObserver` (src/ai/selfplay/telemetry.ts) also counts per seat: `scored` (conquer / hold events),
+  `conquerTurns` (own turns with 0 / 1 / 2+ conquers), `firstAct` (own turns whose first move-or-play was a standard move
+  or a card from hand), `mayEnergy` (per optional prompt's source card: offered, sum of ready runes + pool, offered with
+  0-1). Observe only, as before (the on/off test plays identical games); additive fields, so older lines still read.
+- `tools/behaviour-trend.py --deck <deck> --card <name>`: a strategy-probe table per time bin and by player, e.g.
+  `--deck home-rek-sai --card "Void Burrower"`. Rek'Sai plan to watch: 2+conq up, move 1st up, Void Burrower yes up,
+  low-energy share down.
+- Takes effect at the next restart of epyc-2 (workers load the observer at start); no config change, no schema change.
+- Not to become filters: declining Void Burrower can be right (top cards already known, e.g. after The Candlelit Sanctum),
+  equipping a base unit can be right (out of Falling Star range; Jonathon), and leaving a held battlefield at 6+ points
+  is normal Rek'Sai play.

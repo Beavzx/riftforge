@@ -1,7 +1,10 @@
-"""Live training dashboard for one run: win rate against the rules bot (the near-term yardstick), held-out value loss,
+"""Live training dashboard for one run: a "How are we doing?" summary (strength from the evals with a deal-by-deal sign
+test against the previous eval, the trend of the training games vs SearchAI in Elo/hour, and health), win rate
+against the rules bot (the near-term yardstick), held-out value loss,
 Elo against the fixed eval opponents, whether each eval beats the previous checkpoint, losses, throughput, the
-training games against fixed opponents (selfplay.opponents), deck and matchup results, change markers and the
-machine's temperatures.
+training games against fixed opponents (selfplay.opponents) now and over time, behaviour telemetry over time, deck and
+matchup results, change markers and the machine's temperatures. The workers' opponent and behaviour files are read
+incrementally (only new bytes on each refresh) and aggregated here, so a page load stays fast on a long run.
 
     python -m riftzero.dashboard [--run runs/<name> | --config config/train.yaml] [--port 8050] [--host 127.0.0.1]
                                  [--thermal-log ~/thermal-guard.log]
@@ -19,8 +22,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
+import threading
 import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,11 +33,12 @@ from pathlib import Path
 
 from .config import load_config, run_dir, REPO_ROOT
 from .elo import read_elo, wilson
-from .status import opponent_stats, selfplay_matchups
+from .status import FIXED_OPPONENTS, opponent_stats, selfplay_matchups
 
 PAGE = Path(__file__).with_name("dashboard.html")
 METRIC_KEYS = ("t", "step", "loss", "loss_policy", "loss_value", "policy_entropy", "lr", "positions_seen",
-               "skipped_steps", "grad_norm", "samples_per_s", "reuse", "buffer", "held_v_mse", "held_v_corr", "held_pi_ce")
+               "skipped_steps", "grad_norm", "samples_per_s", "reuse", "buffer", "held_v_mse", "held_v_corr", "held_pi_ce",
+               "fresh_v_mse", "fresh_v_corr", "fresh_pi_ce")
 MAX_METRIC_POINTS = 3000
 VALUE_FLOOR = 0.67          # held-out value MSE left by outcome randomness alone (epyc-1 offline A/B, 2026-11-28)
 EVENT_KINDS = ("change", "incident")
@@ -194,22 +200,26 @@ _Q_EVENT = re.compile(r"value ?target|valueTargetQ", re.I)
 def value_summary(metrics: list[dict], value_target_q: float = 0.0, events: list[dict] | None = None) -> dict:
     """The "Value loss, unseen games" tile: the newest held-out measurement (held_v_mse / held_v_corr / held_pi_ce are
     logged at each checkpoint and repeated on the rows after it), the step it was first logged at, the previous
-    measurement, and the smoothed training value loss for contrast.
+    measurement, the same for the new-games check ("fresh", fresh_*: the number the tile shows when present), and the
+    smoothed training value loss for contrast.
     value_target_q: train.valueTargetQ from the run's config. When it is > 0 the training loss is measured against
     (1 - q) z + q * search value, an easier target, so it drops and can't be compared across the change; the
     held-out loss is always scored against z. "qSinceStep" is the newest events.jsonl line whose label names the value
     target ("value target" / "valueTargetQ"), or None if no such line exists."""
-    held: list[dict] = []     # one entry per measurement, i.e. wherever the logged value changes
-    for r in metrics:
-        if r.get("held_v_mse") is None:
-            continue
-        if not held or held[-1]["v_mse"] != r["held_v_mse"]:
-            held.append({"step": r.get("step"), "v_mse": r["held_v_mse"], "v_corr": r.get("held_v_corr"),
-                         "pi_ce": r.get("held_pi_ce")})
+    def measured(prefix: str) -> list[dict]:   # one entry per measurement, i.e. wherever the logged value changes
+        out: list[dict] = []
+        for r in metrics:
+            if r.get(f"{prefix}_v_mse") is None:
+                continue
+            if not out or out[-1]["v_mse"] != r[f"{prefix}_v_mse"]:
+                out.append({"step": r.get("step"), "v_mse": r[f"{prefix}_v_mse"], "v_corr": r.get(f"{prefix}_v_corr"),
+                            "pi_ce": r.get(f"{prefix}_pi_ce")})
+        return out
+    held, fresh = measured("held"), measured("fresh")
     train = [r["loss_value"] for r in metrics if r.get("loss_value") is not None]
     q_events = [e for e in events or [] if e.get("step") is not None and _Q_EVENT.search(e.get("label", ""))]
     return {"held": held[-1] if held else None, "heldPrev": held[-2] if len(held) > 1 else None,
-            "heldCount": len(held), "trainSmoothed": _ema_last(train), "floor": VALUE_FLOOR,
+            "heldCount": len(held), "fresh": fresh[-1] if fresh else None, "freshPrev": fresh[-2] if len(fresh) > 1 else None, "trainSmoothed": _ema_last(train), "floor": VALUE_FLOOR,
             "valueTargetQ": value_target_q, "qSinceStep": q_events[-1]["step"] if value_target_q and q_events else None}
 
 
@@ -318,6 +328,387 @@ def eval_schedule(rd: Path, cfg: dict, evals: list[dict], metrics: list[dict]) -
     return out
 
 
+# ---------- "How are we doing?" and the time charts (training games, behaviour): computed here, cached per run
+
+BIN_H = 4                        # hours per bin on the time charts
+TREND_MIN_GAMES = 30             # fewer decisive games than this: no trend
+TREND_SKIP_S = 900               # games in the first 15 minutes after a change are left out of "since the change"
+OPP_MIN_GAMES = 200              # a fixed opponent gets a line on the time chart from this many games
+OPP_MIN_BIN = 20                 # ... and a point for bins with at least this many games
+CKPT_STALE_S = 45 * 60           # trainer's newest checkpoint older than this while running: red
+ERROR_RECENT_S = 6 * 3600        # engine errors in the last 6 h: red
+SEARCHAI_KEYS = ("searchai", "searchai:strong", "searchai:4x")
+# an events.jsonl label that starts a new eval series (evals before it can't be compared deal by deal)
+_SERIES_EVENT = re.compile(r"eval series|dealSeed|rngPerGame", re.I)
+_RES_ORDER = {"L": 0, "D": 1, "T": 1, "W": 2}
+
+
+class _AppendCache:
+    """Incremental reader of append-only JSONL files (runs/<name>/workers/wNNN-*.jsonl): per file it remembers the byte
+    offset parsed so far and folds each new complete line into that file's own state (`fold(state, row)`). A file that
+    shrank or was replaced is read again from the start. Only new bytes are read on each call."""
+
+    def __init__(self, pattern: str, new, fold):
+        self.pattern, self.new, self.fold = pattern, new, fold
+        self.files: dict[str, list] = {}           # path -> [inode, offset, state]
+        self.lock = threading.Lock()
+
+    def states(self, d: Path) -> list:
+        with self.lock:
+            seen = set()
+            for p in sorted(d.glob(self.pattern)) if d.exists() else []:
+                try:
+                    st = p.stat()
+                except OSError:
+                    continue
+                key = str(p)
+                seen.add(key)
+                ent = self.files.get(key)
+                if ent is None or ent[0] != st.st_ino or st.st_size < ent[1]:
+                    ent = self.files[key] = [st.st_ino, 0, self.new()]
+                if st.st_size <= ent[1]:
+                    continue
+                try:
+                    with open(p, "rb") as f:
+                        f.seek(ent[1])
+                        data = f.read(st.st_size - ent[1])
+                except OSError:
+                    continue
+                end = data.rfind(b"\n")
+                if end < 0:
+                    continue                           # only a line being written: wait for its newline
+                for line in data[:end].split(b"\n"):
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(r, dict):
+                        self.fold(ent[2], r)
+                ent[1] += end + 1
+            for k in [k for k in self.files if k not in seen]:
+                del self.files[k]
+            return [e[2] for e in self.files.values()]
+
+
+_CACHES: dict[tuple[str, str], _AppendCache] = {}
+_CACHES_LOCK = threading.Lock()
+
+
+def _cache(rd: Path, kind: str, pattern: str, new, fold) -> _AppendCache:
+    with _CACHES_LOCK:
+        key = (str(rd), kind)
+        if key not in _CACHES:
+            _CACHES[key] = _AppendCache(pattern, new, fold)
+        return _CACHES[key]
+
+
+def _fold_opp(rows: list, r: dict) -> None:
+    t, res = r.get("t"), r.get("result")
+    if isinstance(t, (int, float)) and res in ("win", "loss", "draw", "timeout"):
+        rows.append((float(t), str(r.get("opp")), res))
+
+
+def sign_test(better: int, worse: int) -> float:
+    """Exact two-sided sign test: the chance of a split at least this uneven if each changed deal were a coin flip."""
+    n = better + worse
+    if n == 0:
+        return 1.0
+    k = min(better, worse)
+    return min(1.0, 2 * sum(math.comb(n, i) for i in range(k + 1)) / 2 ** n)
+
+
+def logistic_trend(rows: list[tuple[float, bool]]) -> dict | None:
+    """Logistic fit win ~ a + b * hours over (t, won) pairs (tools/opp-trend.py): {n, rate, eloPerHour, z}; None with
+    fewer than TREND_MIN_GAMES games or all of one result (no fit)."""
+    n = len(rows)
+    wins = sum(1 for _, y in rows if y)
+    if n < TREND_MIN_GAMES or wins in (0, n):
+        return None
+    mx = sum(t for t, _ in rows) / n / 3600
+    xs = [t / 3600 - mx for t, _ in rows]
+    ys = [1.0 if y else 0.0 for _, y in rows]
+    a = math.log(wins / (n - wins))
+    b = 0.0
+    h00 = h01 = h11 = 0.0
+    for _ in range(50):
+        g0 = g1 = h00 = h01 = h11 = 0.0
+        for x, y in zip(xs, ys):
+            u = a + b * x
+            p = 1 / (1 + math.exp(-u)) if u > -700 else 0.0
+            w = p * (1 - p)
+            g0 += y - p
+            g1 += (y - p) * x
+            h00 += w
+            h01 += w * x
+            h11 += w * x * x
+        det = h00 * h11 - h01 * h01
+        if det <= 0:
+            return None
+        da, db = (h11 * g0 - h01 * g1) / det, (h00 * g1 - h01 * g0) / det
+        a, b = a + da, b + db
+        if abs(da) < 1e-9 and abs(db) < 1e-11:
+            break
+    det = h00 * h11 - h01 * h01
+    se = math.sqrt(h00 / det) if det > 0 else float("inf")
+    return {"n": n, "rate": wins / n, "eloPerHour": b * 400 / math.log(10), "z": b / se if se > 0 else 0.0}
+
+
+def trend_words(z: float | None) -> str:
+    if z is None:
+        return "not enough games"
+    return ("improving (confident)" if z >= 2 else "probably improving" if z >= 1 else "falling" if z <= -1 else "flat")
+
+
+def _score_row(games: list[str]) -> dict:
+    w = sum(1 for g in games if g == "win")
+    l = sum(1 for g in games if g == "loss")
+    n = len(games)
+    rate = (w + 0.5 * (n - w - l)) / n if n else None
+    lo, hi = wilson(rate, n) if n else (None, None)
+    return {"games": n, "wins": w, "losses": l, "draws": n - w - l, "rate": rate, "lo": lo, "hi": hi}
+
+
+def _last_change(events: list[dict]) -> dict | None:
+    ch = [e for e in events or [] if e.get("kind") == "change" and e.get("t") is not None]
+    return max(ch, key=lambda e: e["t"]) if ch else None
+
+
+_TREND_MEMO: dict[str, tuple] = {}
+
+
+def opponent_trend(rd: Path, events: list[dict] | None = None, now: float | None = None, bin_h: float = BIN_H) -> dict:
+    """Training games against the fixed opponents over time, from workers/wNNN-opponents.jsonl (read incrementally):
+    per opponent, BIN_H-hour bins aligned to the clock (score = (W + D/2) / games with its 95% Wilson range), the last
+    4 h and 24 h, and a logistic trend in Elo/hour with its z score (decisive games only, as tools/opp-trend.py)
+    over the whole run and since the newest change marker (skipping its first 15 minutes)."""
+    now = time.time() if now is None else now
+    states = _cache(rd, "opp", "w*-opponents.jsonl", list, _fold_opp).states(rd / "workers")
+    rows = sorted(r for s in states for r in s)
+    ch = _last_change(events)
+    since_t = ch["t"] + TREND_SKIP_S if ch else None
+    memo_key = (len(rows), rows[-1][0] if rows else None, since_t, int(now // 60), bin_h)
+    memo = _TREND_MEMO.get(str(rd))
+    if memo and memo[0] == memo_key:
+        return memo[1]
+    by: dict[str, list] = {}
+    for t, opp, res in rows:
+        by.setdefault(opp, []).append((t, res))
+    out_by = {}
+    w = bin_h * 3600
+    for opp, rs in by.items():
+        bins: dict[int, list[str]] = {}
+        for t, res in rs:
+            bins.setdefault(int(t // w), []).append(res)
+        dec = [(t, res == "win") for t, res in rs if res in ("win", "loss")]
+        out_by[opp] = {
+            "games": len(rs),
+            "bins": [{"t": k * w, **_score_row(v)} for k, v in sorted(bins.items())],
+            "last4": _score_row([res for t, res in rs if t >= now - 4 * 3600]),
+            "last24": _score_row([res for t, res in rs if t >= now - 24 * 3600]),
+            "trendAll": logistic_trend(dec),
+            "trendSince": logistic_trend([d for d in dec if d[0] >= since_t]) if since_t is not None else None,
+        }
+    order = {k: i for i, k in enumerate(FIXED_OPPONENTS)}
+    out = {"binHours": bin_h, "t0": rows[0][0] if rows else None,
+           "since": {"t": ch["t"], "step": ch.get("step"), "label": ch["label"]} if ch else None,
+           "byOpponent": dict(sorted(out_by.items(), key=lambda kv: order.get(kv[0], 99)))}
+    _TREND_MEMO[str(rd)] = (memo_key, out)
+    return out
+
+
+def _eval_per_game(rd: Path, step: int, opponent: str) -> dict | None:
+    res = _json(rd / "eval" / f"step-{step}.json") or {}
+    for r in res.get("results", []):
+        if r.get("opponent") == opponent and isinstance(r.get("perGame"), list):
+            return {g["k"]: g.get("result") for g in r["perGame"] if isinstance(g, dict) and "k" in g}
+    return None
+
+
+def deal_flips(cur: dict | None, prev: dict | None) -> dict | None:
+    """Deal-by-deal comparison of two evals on the same deals (perGame keyed by k): better = deals the newer eval won
+    (or drew) that the older one did worse on, worse = the reverse; p = exact two-sided sign test."""
+    if not cur or not prev:
+        return None
+    ks = [k for k in cur if k in prev and cur[k] in _RES_ORDER and prev[k] in _RES_ORDER]
+    if not ks:
+        return None
+    better = sum(1 for k in ks if _RES_ORDER[cur[k]] > _RES_ORDER[prev[k]])
+    worse = sum(1 for k in ks if _RES_ORDER[cur[k]] < _RES_ORDER[prev[k]])
+    return {"deals": len(ks), "better": better, "worse": worse, "p": sign_test(better, worse)}
+
+
+def eval_series_start(events: list[dict], up_to_step: int | None = None) -> int:
+    """First step of the current eval series: the newest change marker that names a new eval series, fixed deals or
+    per-game rng (label matching "eval series", "dealSeed" or "rngPerGame"), at or before `up_to_step`; else 0."""
+    st = [e["step"] for e in events or [] if e.get("step") is not None and _SERIES_EVENT.search(e.get("label", ""))
+          and (up_to_step is None or e["step"] <= up_to_step)]
+    return max(st) if st else 0
+
+
+def strength_glance(rd: Path, evals: list[dict], events: list[dict]) -> dict:
+    """Per SearchAI-type opponent present: the latest eval (score, Elo, W-L-D), the previous and the best eval of the
+    current series, and deal-by-deal flips with a sign test against both."""
+    out: dict = {}
+    if not evals:
+        return {"seriesFrom": 0, "byOpponent": out}
+    series = eval_series_start(events, max(e["step"] for e in evals))
+    keep = ("step", "score", "elo", "lo", "hi", "wins", "losses", "draws", "games")
+    for key in SEARCHAI_KEYS:
+        ev = [e for e in evals if e["opponent"] == key]
+        if not ev:
+            continue
+        cur = ev[-1]
+        ser = [e for e in ev if e["step"] >= series]
+        prev = ser[-2] if len(ser) > 1 and ser[-1] is cur else None
+        best = max(ser, key=lambda e: (e["score"], -e["step"])) if ser else None
+        pg = _eval_per_game(rd, cur["step"], key)
+        o = {"latest": {k: cur.get(k) for k in keep}, "inSeries": cur["step"] >= series, "seriesEvals": len(ser),
+             "prev": {k: prev.get(k) for k in keep} if prev else None,
+             "best": {k: best.get(k) for k in keep} if best else None,
+             "vsPrev": deal_flips(pg, _eval_per_game(rd, prev["step"], key)) if prev else None,
+             "vsBest": deal_flips(pg, _eval_per_game(rd, best["step"], key)) if best and best is not cur else None}
+        out[key] = o
+    return {"seriesFrom": series, "byOpponent": out}
+
+
+def health_glance(rd: Path, status: dict | None, health: dict, running: bool, now: float | None = None) -> dict:
+    """Engine errors (count, newest, in the last ERROR_RECENT_S), workers alive, the trainer's newest checkpoint age,
+    DDR5 and the thermal guard, and a level: crit (errors recently, checkpoint older than CKPT_STALE_S while running,
+    a temperature at its limit), warn (workers down, guard not running, a temperature near its limit, old errors) or
+    ok; "stopped" when the run isn't running."""
+    now = time.time() if now is None else now
+    st = status or {}
+    n_err, newest, recent = 0, None, 0
+    for p in sorted((rd / "errors").glob("*.jsonl")) if (rd / "errors").exists() else []:
+        try:
+            mt = p.stat().st_mtime
+        except OSError:
+            continue
+        for r in _jsonl(p):
+            n_err += 1
+            t = r.get("t") if isinstance(r, dict) else None
+            t = (t / 1000 if t > 1e11 else t) if isinstance(t, (int, float)) else mt     # workers write ms
+            newest = t if newest is None else max(newest, t)
+            recent += now - t < ERROR_RECENT_S
+    ck = None
+    cd = rd / "ckpt"
+    if cd.exists():
+        for p in cd.glob("step_*.pt"):
+            try:
+                ck = max(ck or 0.0, p.stat().st_mtime)
+            except OSError:
+                pass
+    temps = health.get("temps") or {}
+    levels = [v.get("level") for v in temps.values()]
+    reasons: list[str] = []
+    crit = warn = False
+    if recent:
+        crit = True
+        reasons.append("engine errors in the last 6 h")
+    if running and ck is not None and now - ck > CKPT_STALE_S:
+        crit = True
+        reasons.append("no new checkpoint for 45 min")
+    if "crit" in levels:
+        crit = True
+        reasons.append("a temperature at its limit")
+    if st.get("workers") and (st.get("workersAlive") or 0) < st["workers"]:
+        warn = True
+        reasons.append("workers down")
+    if health.get("exists") and running and (not health.get("running") or health.get("sensorsStale")):
+        warn = True
+        reasons.append("thermal guard not running")
+    if "warn" in levels:
+        warn = True
+        reasons.append("a temperature near its limit")
+    if n_err and not recent:
+        warn = True
+    return {"errors": n_err, "errorsRecent": recent, "newestError": newest, "ckptT": ck,
+            "ckptAge": now - ck if ck is not None else None, "workers": st.get("workers"),
+            "workersAlive": st.get("workersAlive"), "ddr5": (temps.get("ddr5") or {}).get("c"),
+            "guardRunning": health.get("running") if health.get("exists") and "running" in health else None,
+            "level": "crit" if crit else "warn" if warn else "ok" if running else "stopped", "reasons": reasons}
+
+
+# ---------- behaviour telemetry (workers/wNNN-behaviour.jsonl, src/ai/selfplay/telemetry.ts)
+
+_BEH_FIELDS = ("seats", "fd", "fdConq", "azir8", "azir8n", "other8", "other8n", "mordSeats", "mordAdds", "mordRes",
+               "mordUnspent", "glOffered", "glAccepted")
+
+
+def _fold_beh(state: dict, g: dict) -> None:
+    """One game line into per-(clock bin, player) sums: state[(bin, who)] = [_BEH_FIELDS...]."""
+    t = g.get("t")
+    if g.get("status") == "error" or not isinstance(t, (int, float)):
+        return
+    b = int(t // (BIN_H * 3600))
+    for s in g.get("seats") or []:
+        if not isinstance(s, dict):
+            continue
+        a = state.setdefault((b, str(s.get("who"))), [0] * len(_BEH_FIELDS))
+        a[0] += 1
+        fd = (s.get("attacks") or {}).get("fd") or [0, 0, 0, 0]
+        a[1] += fd[0]
+        a[2] += fd[1]
+        deck, rbt = str(s.get("deck") or ""), s.get("runesByTurn") or []
+        if len(rbt) >= 8:
+            if "azir" in deck:
+                a[3] += rbt[7]
+                a[4] += 1
+            else:
+                a[5] += rbt[7]
+                a[6] += 1
+        if "mordekaiser" in deck:
+            a[7] += 1
+            a[8] += sum((s.get("adds") or {}).values())
+            a[9] += s.get("addRes") or 0
+            a[10] += s.get("addUnspent") or 0
+        gl = (s.get("may") or {}).get("Gloomist")
+        if gl:
+            a[11] += gl[0]
+            a[12] += gl[1]
+
+
+BEH_MIN = {"seats": 20, "fd": 10, "azir8n": 10, "other8n": 10, "mordSeats": 10, "mordRes": 10, "glOffered": 10}
+
+
+def behaviour_rates(a: dict) -> dict:
+    """Rates from one bin's sums (None where too few cases, BEH_MIN): fdPerGame, fdConquer, azirRunes8, otherRunes8,
+    mordAddsPerGame, mordUnspent, gloomistAccept, plus the counts behind them."""
+    def r(num, den, key):
+        return a[num] / a[den] if a[den] >= BEH_MIN.get(key, 1) else None
+    return {"seats": a["seats"], "fdPerGame": r("fd", "seats", "seats"), "fdConquer": r("fdConq", "fd", "fd"), "fdMoves": a["fd"],
+            "azirRunes8": r("azir8", "azir8n", "azir8n"), "azirN": a["azir8n"],
+            "otherRunes8": r("other8", "other8n", "other8n"), "otherN": a["other8n"],
+            "mordAddsPerGame": r("mordAdds", "mordSeats", "mordSeats"), "mordN": a["mordSeats"],
+            "mordUnspent": r("mordUnspent", "mordRes", "mordRes"), "mordRes": a["mordRes"],
+            "gloomistAccept": r("glAccepted", "glOffered", "glOffered"), "gloomistN": a["glOffered"]}
+
+
+def behaviour_summary(rd: Path, players=("nn", "searchai")) -> dict | None:
+    """Behaviour rates per BIN_H-hour clock bin for the net's seats ("nn") and SearchAI's seats, summed over every
+    worker's behaviour file (read incrementally). None when the run has no behaviour files."""
+    d = rd / "workers"
+    if not d.exists() or not any(d.glob("w*-behaviour.jsonl")):
+        return None
+    states = _cache(rd, "beh", "w*-behaviour.jsonl", dict, _fold_beh).states(d)
+    tot: dict[tuple, list] = {}
+    for s in states:
+        for k, v in list(s.items()):
+            acc = tot.setdefault(k, [0] * len(_BEH_FIELDS))
+            for i, x in enumerate(v):
+                acc[i] += x
+    w = BIN_H * 3600
+    bins = sorted({b for b, _ in tot})
+    out_bins = []
+    for b in bins:
+        row = {"t": b * w}
+        for who in players:
+            if (b, who) in tot:
+                row[who] = behaviour_rates(dict(zip(_BEH_FIELDS, tot[(b, who)])))
+        out_bins.append(row)
+    return {"binHours": BIN_H, "bins": out_bins}
+
+
 def collect(rd: Path, thermal_log: Path | None = None) -> dict:
     """Everything the page shows, as one JSON document. thermal_log: the guard's log (default ~/thermal-guard.log)."""
     cfg = _json(rd / "config.json") or {}
@@ -343,13 +734,13 @@ def collect(rd: Path, thermal_log: Path | None = None) -> dict:
     metrics = read_metrics(rd)
     opponents = {**opponent_stats(rd), "weights": (resolved.get("opponents") or {}).get("weights")}
     events = read_events(rd)
+    status, health, running = _json(rd / "status.json"), read_health(thermal_log), (rd / "run.pid").exists()
     try:
         q = float(tr.get("valueTargetQ") or 0.0)
     except (TypeError, ValueError):
         q = 0.0
     return {
-        "run": rd.name, "now": time.time(), "running": (rd / "run.pid").exists(),
-        "status": _json(rd / "status.json"),
+        "run": rd.name, "now": time.time(), "running": running, "status": status,
         "decks": [Path(p).stem for p in (resolved.get("decks") or {}).get("pool", [])],
         "config": {"ckptEverySteps": tr.get("ckptEverySteps"), "evalEveryCheckpoints": ev.get("everyCheckpoints"),
                    "minPositions": tr.get("minPositions"), "gamesPerOpponent": ev.get("gamesPerOpponent"),
@@ -357,8 +748,11 @@ def collect(rd: Path, thermal_log: Path | None = None) -> dict:
         "metrics": metrics, "evals": evals, "evalLatest": latest,
         "evalSchedule": eval_schedule(rd, cfg, evals, metrics),
         "matchups": selfplay_matchups(rd), "servers": servers, "errorGames": n_err,
-        "opponents": opponents, "events": events, "health": read_health(thermal_log),
+        "opponents": opponents, "events": events, "health": health,
         "valueSummary": value_summary(metrics, q, events), "botSummary": bot_summary(evals, opponents),
+        "glance": {"strength": strength_glance(rd, evals, events), "trend": opponent_trend(rd, events),
+                   "health": health_glance(rd, status, health, bool(running and (status or {}).get("state") == "running"))},
+        "behaviour": behaviour_summary(rd),
     }
 
 
@@ -395,6 +789,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     rd = Path(a.run).resolve() if a.run else run_dir(load_config(a.config))
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(rd, Path(a.thermal_log).expanduser() if a.thermal_log else None))
+    # the first read of the workers' opponent and behaviour files is the slow one: do it now, not on the first page load
+    threading.Thread(target=lambda: collect(rd, Path(a.thermal_log).expanduser() if a.thermal_log else None), daemon=True).start()
     print(f"[dashboard] {rd}\n[dashboard] open http://localhost:{a.port}   (Ctrl-C to stop; training is not affected)", flush=True)
     try:
         srv.serve_forever()

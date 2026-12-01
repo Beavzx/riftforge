@@ -25,7 +25,7 @@ export PYTHONPATH="$(pwd)/python${PYTHONPATH:+:$PYTHONPATH}"
 
 if [ -n "${OVERNIGHT:-}" ]; then
   tmux has-session -t sims 2>/dev/null && { echo "tmux session 'sims' already exists"; exit 1; }
-  tmux new -d -s sims "scripts/sims-match.sh '$B' '$SIMS' '$GAMES' '$PROCS'; echo; echo 'finished; summary in $B/summary.txt'; exec bash"
+  tmux new -d -s sims "OVERNIGHT= scripts/sims-match.sh '$B' '$SIMS' '$GAMES' '$PROCS'; echo; echo 'finished; summary in $B/summary.txt'; exec bash"
   echo "started in tmux session 'sims' (attach: tmux attach -t sims)"; exit 0
 fi
 

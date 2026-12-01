@@ -132,15 +132,32 @@ or on the command line: `scripts/start.sh --set selfplay.opponents.weights.bot=0
 scripts/status.sh --watch
 scripts/dashboard.sh             # live web dashboard: open http://localhost:8050 (also from Windows when run in WSL)
 ```
-The dashboard shows, top to bottom: tiles (win rate vs the rules bot, held-out value loss, Elo vs SearchAI, trainer
-step, next eval, games per hour, positions, workers, thermal health); Elo against the fixed eval opponents (bot,
-SearchAI); the training games vs fixed opponents; whether each eval beats the previous checkpoint; value/policy loss
+The dashboard shows, top to bottom: "How are we doing?" (three plain-language lines with a green / amber / red dot,
+below); tiles (win rate vs the rules bot, value loss on new games, Elo vs SearchAI, trainer step, next eval, games per
+hour, positions, workers, thermal health); Elo against the fixed eval opponents (bot, SearchAI); the training games vs
+SearchAI and the bot over time (4-hour bins); behaviour telemetry over time (only with `telemetry.behaviour`); the
+training games vs fixed opponents; whether each eval beats the previous checkpoint; value/policy loss
 and entropy (raw + smoothed, with the held-out line); self-play throughput; the latest eval by deck; the logged
 changes; the eval history; and, collapsed under "Details", the self-play deck win rates and matchup matrix. Each
 chart has a one-line "how to read this". It refreshes every 30 s.
 It only reads files, so starting or stopping it never affects training. For a remote box, forward the
 port instead of exposing it: `ssh -L 8050:localhost:8050 <host>`, then open http://localhost:8050 locally.
 What to look at:
+- **How are we doing?** **Strength**: the latest eval vs SearchAI (win %, Elo; also `searchai:strong` / `searchai:4x`
+  when evaluated), compared deal by deal with the previous eval and the best of the current eval series (the same
+  deals, so only deals whose result changed count, with an exact two-sided sign test: "noise" when p ≥ 0.05). The
+  series starts at the newest change marker whose label names "eval series", "dealSeed" or "rngPerGame". Amber = the
+  latest eval is really worse than the previous one, red = really worse than the best. **Trend**: the training games
+  vs SearchAI over the last 4 h and 24 h, and a logistic fit of win ~ time (decisive games, as `tools/opp-trend.py`)
+  in Elo/hour with its z, since the newest change marker (its first 15 minutes left out) and over the whole run:
+  "improving (confident)" z ≥ 2, "probably improving" 1–2, "flat" |z| < 1, "falling" ≤ −1; the dot follows the
+  since-the-change fit. **Health**: engine errors (red if any in the last 6 h), workers alive, the trainer's newest
+  checkpoint (red when older than 45 min while running), DDR5 and the thermal guard. The workers' opponent and
+  behaviour files are read incrementally (only new bytes on each refresh), so page loads stay fast.
+- **Behaviour** (`workers/wNNN-behaviour.jsonl`, `telemetry.behaviour`): for the net's seats, per 4-hour bin, attacks
+  into an opposing facedown card per game and the share that conquer (SearchAI's seats dashed), Azir's runes at its
+  8th turn vs the other decks, Mordekaiser's standalone Adds per game and the unspent share, and Vex's Gloomist accept
+  rate. Each chart says what good looks like. `tools/behaviour-trend.py` prints the full table.
 - **Win rate vs the rules bot** (the big tile) is the near-term yardstick: the training games against the bot over
   the last 24 h (hundreds a day, with a 95% range) next to the latest 40-game eval. It should climb past 50%.
   **Elo vs SearchAI** is the longer-term one; the net starts far below it (a random network loses nearly every game).
@@ -154,8 +171,8 @@ What to look at:
   (1 − q) z + q · search value, so it drops at that change and can't be compared across it. The held-out loss is
   always scored against z. With a frozen set (`train.holdoutFreeze`) its policy targets come from old nets, so
   `held_pi_ce` shows no policy progress; use `fresh_pi_ce` for that.
-- **New positions before training** (`fresh_*` in metrics.jsonl, only with `train.freshCheck: true`; not on the
-  dashboard yet): a random `train.freshCheckFrac` of each batch of new positions (at most
+- **New positions before training** (`fresh_*` in metrics.jsonl, only with `train.freshCheck: true`; the "new games"
+  lines on the loss charts, and the value-loss tile's number when present): a random `train.freshCheckFrac` of each batch of new positions (at most
   `train.freshCheckMaxPerRefresh` per 10 s refresh) is scored by the published net before it trains on them, and the
   numbers are logged at each checkpoint (`fresh_pi_ce`, `fresh_v_mse`, `fresh_v_corr`, by game stage, and `fresh_n`
   positions). The policy targets are current, so `fresh_pi_ce` shows policy progress the frozen set can't. The check

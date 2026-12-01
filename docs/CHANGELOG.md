@@ -1797,3 +1797,112 @@ full suite; fuzzer; mock smoke; home-PC trial; optional level 4.
 - Checks on the merge (main + both): full suite 9,475 / 9,478 (the `sharp` and RJ#906 todos, and the known flaky
   "several units move together", 3/3 alone), fuzz 200 games 0 new repros, perf-golden 664/664 hashes equal to main
   878171e.
+- **epyc-2 step 25,500 eval** (new series): SearchAI 65–15 (81.3%, best so far; deal by deal vs step 23,841: +12 / −7),
+  `searchai:4x` 30–10, 13–7 against `best`, rules bot 57–3. Training games vs SearchAI per 2-hour bin since the 17:58
+  restart: 64, 64, 70%; whole run +6.1 Elo/h (z 19.6). EMA at step 26,750: fresh value MSE 0.573 vs raw 0.593, fresh
+  policy CE 0.963 vs 0.974 (1.012 at the restart); held-out value MSE 0.590 vs 0.600.
+- **epyc-2 step 27,000 eval** (new series): SearchAI 64–16 (80%; deal by deal vs step 25,500: +5 / −6), `searchai:4x`
+  32–8, 9–11 against `best`, rules bot 60–0. Training games vs SearchAI since the 17:58 restart: 69.3% over 1,255
+  games, +12.9 Elo/h (z 2.4); whole run +6.3 Elo/h (z 21.6).
+- **epyc-2 step 28,500 eval** (new series): SearchAI 66–14 (82.5%, best so far; deal by deal vs step 27,000: +11 / −9),
+  `searchai:4x` 33–7, 11–9 against `best`, rules bot 58–2. Training games vs SearchAI since the 17:58 restart: 69.4%
+  over 1,733 games.
+- **Stage-2 paired match** (EPYC, CPU inference server, overnight 2026-11-30/12-01; epyc-2 step 25,750 vs SearchAI,
+  100 seat-swapped deals, per-game rng, 96 sims): filters off 166–34 (83.0%), all five filters on (`legendPayment`,
+  `autoAcceptFree`, `hideIdleAdds`, `dedupOptions`, `equipGuard`) 166–34 (83.0%); deal by deal +23 / −23 (p 1.0).
+  By the net's deck, off → on: Azir 46–7 → 43–10, Mordekaiser 35–9 → 39–5, Rek'Sai 36–13 → 35–14, Vex 49–5 → 49–5
+  (~50 games each; no difference is significant). Games 14.37 → 14.05 turns, 109 → 99 min for 200 games. Neutral for a
+  net that never trained with them, as required; the expected gain comes through training. **All five go on at the
+  stage-2 restart.** Watch: Azir's runes by turn and its training-game results (if runes recover but results drop,
+  turn `equipGuard` off first), Mordekaiser's unspent legend Adds, Gloomist accepts.
+  (A stray copy of the first, failed attempt also played 200 games against the same server and deleted the off arm's
+  shard files; the off arm was rerun alone 03:06–04:55. The stray result was discarded.)
+- **Stage 2 goes on without `equipGuard`** (Jonathon, 2026-12-01). A paid Equip onto a unit in base is sometimes right
+  (e.g. moving it out of Falling Star's range), and the guard's one-paid-Equip-a-turn cap is a heuristic. Project rule:
+  a filter may only remove moves that are never better; deck strategy is left to self-play. So the four filters on are
+  `legendPayment` (adds a choice), `autoAcceptFree`, `hideIdleAdds`, `dedupOptions`; `equipGuard` stays built and off.
+  The overnight match tested all five together (neutral), so the four-filter set is untested as a set; the behaviour
+  telemetry and the training-game trend are the check after the restart.
+- **epyc-2 step 30,000 eval** (new series): SearchAI 69–11 (86.3%, best so far; deal by deal vs step 28,500: +9 / −6),
+  `searchai:4x` 31–9, 11–9 against `best`, rules bot 59–1. Training games vs SearchAI since the 17:58 restart: 69.9%
+  over 2,208 games. The new series so far (steps 23,841 → 30,000): 60, 65, 64, 66, 69 of 80.
+- **epyc-2 step 31,500 eval** (new series): SearchAI 67–13 (83.8%; deal by deal vs step 30,000: +4 / −6),
+  `searchai:4x` 30–10, 11–9 against `best`, rules bot 57–3. Training games vs SearchAI since the 17:58 restart: 70.5%
+  over 2,624 games, +4.5 Elo/h (z 2.4).
+- **Dashboard: loss charts show the fresh-data lines** (`python/riftzero/dashboard.{py,html}`). Value and policy loss
+  now plot three series: training batches, **new games** (`fresh_*`: positions scored before the trainer learns from
+  them, train.freshCheck; "the honest number") and the **frozen set** (`held_*`). The policy chart says why the frozen
+  line rises: its targets are the searches of the old nets that recorded it (steps 600–8,700 on epyc-2), so it climbs
+  as the net outgrows them (1.085 → 1.125 while fresh policy CE fell 0.968 → 0.93 and training 1.07 → 0.95).
+- **Dashboard: "How are we doing?", training games over time, behaviour** (`python/riftzero/dashboard.{py,html}`).
+  A panel at the top gives three plain-language lines with a traffic-light dot. **Strength**: the latest eval vs
+  SearchAI (and `searchai:strong` / `searchai:4x`) with win % and Elo, the best of the current eval series and whether
+  the change from the previous eval is real, from the deal-by-deal flips (perGame by k) and an exact two-sided sign
+  test ("same as the step 30,000 eval (won 4 it lost, lost 6 it won: noise)"); the series starts at the newest change
+  marker naming "eval series" / "dealSeed" / "rngPerGame" (23,841 on epyc-2). **Trend**: training games vs SearchAI
+  over the last 4 h and 24 h and the logistic trend in Elo/hour with z (`tools/opp-trend.py`'s fit, ported to plain
+  Python), since the newest change marker and over the whole run. **Health**: engine errors (red if any in the last
+  6 h), workers alive, newest checkpoint age (red over 45 min while running), DDR5, thermal guard. New charts: the
+  training-game win rate vs SearchAI and the bot in 4-hour clock bins with Wilson 95% bands and the change markers;
+  a Behaviour panel (only with behaviour files) with six small charts for the net's seats (facedown attacks per game
+  and the share conquering, SearchAI's seats dashed; Azir's runes at turn 8 vs the other decks; Gloomist accepts;
+  Mordekaiser's standalone Adds per game and unspent share), each saying what good looks like. The value-loss tile
+  shows the new-games number (`fresh_v_mse`) when present. The workers' opponent and behaviour files (~40 MB on
+  epyc-2) are read incrementally per file (byte offset, re-read on truncation), so after the first read (~1.2 s, done
+  at server start) /api/data takes ~0.15 s. Tests: sign test, trend sign / z (and agreement with the numpy fit),
+  bins / windows / incremental reads, eval series and flips, health levels, behaviour aggregation.
+
+## 2026-12-01 — Strategy probes in the behaviour telemetry (branch feat/strategy-probes)
+Diagnosis only, never a training signal: they show whether self-play finds a deck's real plan by itself (Jonathon's
+principle: filters remove only moves that are never better; strategy is left to the net, and human knowledge is used to
+check it). Prompted by the Rek'Sai investigation: the list is tournament-proven and wins ~50% when SearchAI plays both
+seats, but the net plays it at 37% non-mirror. No engine or action-layer blocker was found (Void Burrower's full cost
+matches RJ#284 / RJ#9215; Undertitan's reveal Add is in the pool before the pick; Accelerate is offered for units the
+legend plays; moves and card plays can come in any order). What differs is play: the net declines Void Burrower ~28% of
+the time even with 5-6 energy, 28% of its triggers come with 0-1 energy, and it fights defended battlefields where the
+deck's plan is to double-conquer and pull back.
+- `BehaviourObserver` (src/ai/selfplay/telemetry.ts) also counts per seat: `scored` (conquer / hold events),
+  `conquerTurns` (own turns with 0 / 1 / 2+ conquers), `firstAct` (own turns whose first move-or-play was a standard move
+  or a card from hand), `mayEnergy` (per optional prompt's source card: offered, sum of ready runes + pool, offered with
+  0-1). Observe only, as before (the on/off test plays identical games); additive fields, so older lines still read.
+- `tools/behaviour-trend.py --deck <deck> --card <name>`: a strategy-probe table per time bin and by player, e.g.
+  `--deck home-rek-sai --card "Void Burrower"`. Rek'Sai plan to watch: 2+conq up, move 1st up, Void Burrower yes up,
+  low-energy share down.
+- Takes effect at the next restart of epyc-2 (workers load the observer at start); no config change, no schema change.
+- Not to become filters: declining Void Burrower can be right (top cards already known, e.g. after The Candlelit Sanctum),
+  equipping a base unit can be right (out of Falling Star range; Jonathon), and leaving a held battlefield at 6+ points
+  is normal Rek'Sai play.
+- **epyc-2 evals, steps 33,000–36,000** (new series, SearchAI / `searchai:4x` / `best` / bot): 33,000: 64–16 / 34–6 /
+  10–10 / 58–2; 34,500: 68–12 / 35–5 / 9–11 / 56–4; **36,000: 70–10 (87.5%, best so far) / 34–6 / 12–8 / 57–3**.
+- **Rule recorded in CLAUDE.md: filters only remove moves that are never better** (with the three steps: write the
+  dominance argument, ask Jonathon when it depends on strategy, never justify a rule with telemetry). Also recorded:
+  battlefield slot position never matters, so slot swapping is a valid augmentation.
+- **Dashboard behaviour panel: neutral wording.** The "Good:" verdicts ("fewer", "rising", "falling towards 0") became
+  "Reading it:" comparisons (SearchAI's line, other decks, before/after the stage-2 marker), so the charts inform
+  without suggesting what the right strategy is.
+- **Card-keyed edges match** (home PC, 2026-12-01; epyc-2 step 25,750 vs SearchAI, 100 seat-swapped deals, per-game
+  rng): 96 sims 85–15; card keys 76–24 (vs 96: +7 / −16, p 0.09); card keys without prior-fill 84–16 (+7 / −8);
+  800 sims 94–6 (vs 96: +13 / −4, p 0.05); 800 card 94–6 (+5 / −5); 800 card without prior-fill 90–10 (+3 / −7).
+  **No gain at either budget, and prior-fill's shallower search looks worse at 96. `search.edgeKeys` stays `object`**
+  (built, off). The net's facedown-attack habit is not explained by mixed tree statistics; the epyc-3 inputs and
+  training are next to watch for it. 800 sims vs 96 is the large lever (+9 points), as in the 2026-11-29 match.
+- **Rek'Sai interactions checked (Jonathon's questions): both correct; regression tests added**
+  (`tests/cards/B7/reksai-interactions.test.ts`). (1) Undertitan revealed by Void Burrower: its [Add] [2] is in the
+  pool before the banish-and-play choice and can pay for Undertitan itself. (2) The Candlelit Sanctum + Void Burrower on
+  one conquer: the engine asks the player to order the triggers (`orderTriggers`); with Void Burrower first on the
+  chain, Sanctum resolves first and Void Burrower reveals the cards Sanctum left on top. Void Burrower's "may exhaust"
+  is decided as its trigger goes on the chain (CR 383.3), before Sanctum's look. The net gets both decisions with what
+  it needs: pool energy is an input column, ordering options point at each trigger's source (legend / battlefield),
+  revealed cards are offered as options. SearchAI orders triggers with its fast policy (no search).
+- **epyc-2 step 37,500 eval**: SearchAI 68–12, `searchai:4x` 31–9, 8–12 against `best`, bot 60–0. **Step 38,892** (the
+  stage-2 restart point, first eval with the four filters on and `searchai:strong`): SearchAI 68–12 (85%),
+  **`searchai:strong` 35–5 (87.5%)**, 14–6 against `best`, bot 58–2. The net beats the stronger SearchAI as often as the
+  default one (40 games, ±10 points).
+- **Deferred sampling** (`search.deferredSampling` off|own|all, branch `feat/deferred-sampling`, not merged): hidden
+  cards are re-dealt inside a simulation only when a step shows them, seen cards stay fixed; +7% (own) / +17% (all) per
+  simulation. **Gate failed**: the Sanctum / Void Burrower trigger order (14 real positions × 2 seeds, right order
+  chosen at 96/400/800 sims) stays at chance: off 16/13/13, own 13/16/18, all 16/16/16 of 28. For the own deck,
+  dealing unseen cards at reveal time is the same distribution as dealing them up front, so values can't change. The
+  real gap is strategy fusion: the decision after Sanctum's look (which card to recycle) is a tree node keyed by object
+  ids that stand for different cards in each sampled world, so it can't depend on what was seen. Card-keyed edges
+  condition it but lean to the wrong order (6/5/9 of 28), a bias still unexplained. Not adopted.

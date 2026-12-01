@@ -17,6 +17,7 @@ import { makeRng } from '../../../src/engine/rng.ts';
 import { clone } from '../../../src/engine/util.ts';
 import { factor } from '../../../src/ai/env/factored.ts';
 import type { GameState, ObjId, PlayerId } from '../../../src/engine/types.ts';
+import { readFileSync } from 'node:fs';
 
 const D = join(import.meta.dirname, '../../../decks/');
 const deck = (n: string) => loadDeckFile(D + n + '.json');
@@ -62,8 +63,10 @@ const unitsOf = (g: GameState, p: PlayerId) => Object.values(g.objects).filter(o
 
 // ---------------------------------------------------------------- off = unchanged
 
-test('equipGuard off (absent or false): identical option lists, games and recorded positions; the coach trains-with list has it off', async () => {
-  assert.equal(TRAINING_FILTERS.equipGuard, false);
+test('equipGuard off (absent or false): identical option lists, games and recorded positions; the coach trains-with list matches the live config', async () => {
+  // the coach's trains-with list follows the live run's config (stage 2 turned equipGuard on for epyc-2)
+  const live = /\n\s*equipGuard:\s*(true|false)/.exec(readFileSync(new URL('../../../config/train-epyc-2.yaml', import.meta.url), 'utf8'));
+  assert.equal(TRAINING_FILTERS.equipGuard, live ? live[1] === 'true' : false);
   for (const [decks, seed] of [[[AZIR, REK], 51], [[VEX, AZIR], 52]] as [[NamedDeck, NamedDeck], number][]) {
     const a = await play(new FactoredEnv({}, EPYC2), decks, seed, true);
     const b = await play(new FactoredEnv({}, { ...EPYC2, equipGuard: false }), decks, seed, true);

@@ -1764,3 +1764,5 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
   epyc-2) are read incrementally per file (byte offset, re-read on truncation), so after the first read (~1.2 s, done
   at server start) /api/data takes ~0.15 s. Tests: sign test, trend sign / z (and agreement with the numpy fit),
   bins / windows / incremental reads, eval series and flips, health levels, behaviour aggregation.
+- **epyc-2 evals, steps 33,000–36,000** (new series, SearchAI / `searchai:4x` / `best` / bot): 33,000: 64–16 / 34–6 /
+  10–10 / 58–2; 34,500: 68–12 / 35–5 / 9–11 / 56–4; **36,000: 70–10 (87.5%, best so far) / 34–6 / 12–8 / 57–3**.

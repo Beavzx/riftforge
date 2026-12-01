@@ -107,14 +107,14 @@ def test_epyc3_configs():
     r = resolve(load_config(ROOT / "config" / "train-epyc-3.yaml"))
     cfg = load_config(ROOT / "config" / "train-epyc-3.yaml")
     assert r["runName"] == "epyc-3" and r["encoder"] == {"schema": 2}
-    assert r["eval"]["opponents"] == ["epyc2", "searchai:strong", "searchai", "bot"]
-    assert r["eval"]["gamesByOpponent"] == {"epyc2": 40, "searchai:strong": 40, "searchai": 40, "bot": 20}
+    assert r["eval"]["opponents"] == ["epyc2", "searchai", "searchai:strong", "bot"]
+    assert r["eval"]["gamesByOpponent"] == {"epyc2": 80, "searchai": 40, "searchai:strong": 20, "bot": 20}
     assert r["eval"]["rngPerGame"] is True and r["eval"]["dealSeed"] == 1 and r["eval"]["concurrentGames"] == 8
     assert cfg["eval"]["everyCheckpoints"] == 6 and cfg["eval"]["atStart"] is True
     assert cfg["eval"]["anchor"] == cfg["train"]["initFrom"] == "runs/epyc-3/init/epyc2-final-v2.pt"
-    w = r["opponents"]["weights"]
-    assert (w["self"], w["searchai"], w["bot"], w["best"]) == pytest.approx((0.88, 0.09, 0.01, 0.02))
-    assert r["search"]["fastNoise"] is False and r["search"]["fullSims"] == 96 and r["evalSearch"]["fullSims"] == 96
+    # slim launch (Fable review 2026-12-01): opponent mix, fastNoise and the move filters exactly as epyc-2
+    assert r["search"]["fastNoise"] is True and r["search"]["fullSims"] == 96 and r["evalSearch"]["fullSims"] == 96
+    assert r["env"]["legendPayment"] and r["env"]["dedupOptions"] and not r["env"]["equipGuard"]
     tr = cfg["train"]
     assert (tr["minPositions"], tr["perPositionCap"], tr["warmupSteps"], tr["replayPositions"], tr["emaDecay"]) == (200000, 3, 1000, 2000000, 0.999)
     assert tr["freshCheck"] is True and tr["holdoutFreeze"] is True and tr["holdoutAfterPositions"] == 150000
@@ -124,9 +124,8 @@ def test_epyc3_configs():
     assert cfg["selfplay"]["recordAux"] is True
     # everything else as epyc-2
     e2 = resolve(load_config(ROOT / "config" / "train-epyc-2.yaml"))
-    for k in ("decks", "caps", "workers", "servers", "env", "target", "telemetry", "harness"):
+    for k in ("decks", "caps", "workers", "servers", "env", "target", "telemetry", "harness", "opponents", "search"):
         assert r[k] == e2[k], k
-    assert {k: v for k, v in r["search"].items() if k != "fastNoise"} == {k: v for k, v in e2["search"].items() if k != "fastNoise"}
     h = resolve(load_config(ROOT / "config" / "home-e3-trial.yaml"))
     hc = load_config(ROOT / "config" / "home-e3-trial.yaml")
     assert h["encoder"] == {"schema": 2} and h["workers"]["count"] == 14 and h["eval"]["opponents"] == ["epyc2", "searchai"]

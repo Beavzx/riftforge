@@ -77,10 +77,10 @@
    "kind": "factored",
    "hideRuneActions": true,
    "autoPassOwnChain": false,
-   "legendPayment": false,
-   "autoAcceptFree": false,
-   "hideIdleAdds": false,
-   "dedupOptions": false
+   "legendPayment": true,
+   "autoAcceptFree": true,
+   "hideIdleAdds": true,
+   "dedupOptions": true
   },
   "target": {
    "pointsShaping": 0.0

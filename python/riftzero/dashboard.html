@@ -137,14 +137,14 @@ details table { margin-top: 6px; color: var(--text-primary); }
     <div class="sub">How well the net predicts who wins (mean squared error, lower is better). Faint = raw, solid = smoothed.</div>
     <div class="legend" id="vLegend"></div>
     <div class="chart" id="vChart"></div>
-    <div class="howto"><b>How to read this:</b> watch the unseen-games line: it should creep down towards the 0.67 floor. The training line far below it only shows the net remembering games it has trained on.<span id="vNote"></span></div>
+    <div class="howto"><b>How to read this:</b> watch the <b>new games</b> line (games the trainer hasn't learnt from yet): it should creep down towards the 0.67 floor; the frozen set is older games and moves more slowly. The training line far below them only shows the net remembering games it has trained on (and, with valueTargetQ, an easier target).<span id="vNote"></span></div>
   </section>
   <section class="card s4">
     <h2>Policy loss</h2>
     <div class="sub">Cross-entropy against the search's improved policy. Faint = raw, solid = smoothed.</div>
     <div class="legend" id="pLegend"></div>
     <div class="chart" id="pChart"></div>
-    <div class="howto"><b>How to read this:</b> lower = the net predicts the search's choice of move better. The unseen-games line is the honest one; a widening gap below it means memorising.</div>
+    <div class="howto"><b>How to read this:</b> lower = the net predicts the search's choice of move better. Watch the <b>new games</b> line: positions from games the trainer hasn't learnt from yet, scored against today's searches. The <b>frozen set</b> line uses the searches of the old nets that recorded it (steps 600–8,700 on epyc-2), so it <i>rises</i> as the net outgrows them: that is progress, not over-fitting. Memorising would show as training falling while the new-games line does not.</div>
   </section>
   <section class="card s4">
     <h2>Policy entropy</h2>
@@ -564,29 +564,38 @@ function renderPrev(d) {
 
 function renderLosses(d) {
   const M = d.metrics, evs = eventMarks(d);
-  const one = (id, key, refs, empty, heldKey, legendId) => {
+  // extra: measured series drawn as one point per checkpoint measurement (wherever the logged value changes):
+  //   fresh_* = new games scored before the trainer saw them (train.freshCheck), held_* = the frozen held-out set
+  const one = (id, key, refs, empty, extra, legendId) => {
     const raw = M.filter(r => r[key] != null).map(r => ({ x: r.step, y: r[key] }));
     const sm = ema(raw, 0.9);
     const tail = raw.slice(-40).reverse().map((p, i) => [compact(p.x), fix(p.y, 4), fix(sm[sm.length - 1 - i].y, 4)]);
-    // held-out games (never trained on): one point per checkpoint measurement, i.e. wherever the logged value changes
-    const held = [];
-    if (heldKey) for (const r of M) if (r[heldKey] != null && (!held.length || held[held.length - 1].y !== r[heldKey])) held.push({ x: r.step, y: r[heldKey] });
-    const series = [{ name: held.length ? "training" : "smoothed", color: "var(--series-1)", pts: sm, raw }];
-    if (held.length) series.push({ name: "unseen games", color: "var(--series-2)", pts: held });
-    if (legendId) document.getElementById(legendId).innerHTML = held.length
-      ? legendHtml([["unseen games: the honest number", "var(--series-2)"], ["training batches: partly memorised", "var(--series-1)"]]) : "";
+    const measured = (extra || []).map(e => {
+      const pts = [];
+      for (const r of M) if (r[e.key] != null && (!pts.length || pts[pts.length - 1].y !== r[e.key])) pts.push({ x: r.step, y: r[e.key] });
+      return { ...e, pts };
+    }).filter(e => e.pts.length);
+    const series = [{ name: measured.length ? "training" : "smoothed", color: "var(--series-1)", pts: sm, raw }];
+    for (const e of measured) series.push({ name: e.name, color: e.color, pts: e.pts });
+    if (legendId) document.getElementById(legendId).innerHTML = measured.length
+      ? legendHtml([...measured.map(e => [e.legend, e.color]), ["training batches: partly memorised", "var(--series-1)"]]) : "";
     lineChart(document.getElementById(id), {
-      series, refs, height: 200, xTitle: "step", endLabels: held.length > 0, events: evs,
+      series, refs, height: 200, xTitle: "step", endLabels: measured.length > 0, events: evs,
       yFmt: v => fix(v, 2), yTipFmt: v => fix(v, 3), label: key, empty,
       table: raw.length ? details("Table view (latest 40)", tableHtml(["Step", "Training (raw)", "Training (smoothed)"], tail, [0, 1, 2])
-        + (held.length ? tableHtml(["Step", "Unseen games"], held.slice(-20).reverse().map(p => [compact(p.x), fix(p.y, 4)]), [0, 1]) : "")) : "",
+        + measured.map(e => tableHtml(["Step", e.name], e.pts.slice(-20).reverse().map(p => [compact(p.x), fix(p.y, 4)]), [0, 1])).join("")) : "",
     });
   };
   const wait = `Waiting for the trainer (it starts after ${compact(d.config.minPositions || 10000)} positions).`;
   const floor = (d.valueSummary || {}).floor || 0.67;
   document.getElementById("vNote").textContent = qNote(d.valueSummary, true);
-  one("vChart", "loss_value", [{ y: 1.0, label: "1.0 = learnt nothing" }, { y: floor, label: "floor (outcome randomness)", align: "left" }], wait, "held_v_mse", "vLegend");
-  one("pChart", "loss_policy", [], wait, "held_pi_ce", "pLegend");
+  const NEW = "var(--series-2)", FROZEN = "var(--series-3)";
+  one("vChart", "loss_value", [{ y: 1.0, label: "1.0 = learnt nothing" }, { y: floor, label: "floor (outcome randomness)", align: "left" }], wait, [
+    { key: "fresh_v_mse", name: "new games", color: NEW, legend: "new games, before training on them: the honest number" },
+    { key: "held_v_mse", name: "frozen set", color: FROZEN, legend: "frozen held-out games (older play)" }], "vLegend");
+  one("pChart", "loss_policy", [], wait, [
+    { key: "fresh_pi_ce", name: "new games", color: NEW, legend: "new games, before training on them: the honest number" },
+    { key: "held_pi_ce", name: "frozen set", color: FROZEN, legend: "frozen set: stale targets (rises as the net improves)" }], "pLegend");
   one("eChart", "policy_entropy", [], wait);
 }
 

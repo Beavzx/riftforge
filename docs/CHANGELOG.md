@@ -1742,3 +1742,8 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
 - **epyc-2 step 31,500 eval** (new series): SearchAI 67–13 (83.8%; deal by deal vs step 30,000: +4 / −6),
   `searchai:4x` 30–10, 11–9 against `best`, rules bot 57–3. Training games vs SearchAI since the 17:58 restart: 70.5%
   over 2,624 games, +4.5 Elo/h (z 2.4).
+- **Dashboard: loss charts show the fresh-data lines** (`python/riftzero/dashboard.{py,html}`). Value and policy loss
+  now plot three series: training batches, **new games** (`fresh_*`: positions scored before the trainer learns from
+  them, train.freshCheck; "the honest number") and the **frozen set** (`held_*`). The policy chart says why the frozen
+  line rises: its targets are the searches of the old nets that recorded it (steps 600–8,700 on epyc-2), so it climbs
+  as the net outgrows them (1.085 → 1.125 while fresh policy CE fell 0.968 → 0.93 and training 1.07 → 0.95).

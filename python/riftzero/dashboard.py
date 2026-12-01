@@ -32,7 +32,8 @@ from .status import opponent_stats, selfplay_matchups
 
 PAGE = Path(__file__).with_name("dashboard.html")
 METRIC_KEYS = ("t", "step", "loss", "loss_policy", "loss_value", "policy_entropy", "lr", "positions_seen",
-               "skipped_steps", "grad_norm", "samples_per_s", "reuse", "buffer", "held_v_mse", "held_v_corr", "held_pi_ce")
+               "skipped_steps", "grad_norm", "samples_per_s", "reuse", "buffer", "held_v_mse", "held_v_corr", "held_pi_ce",
+               "fresh_v_mse", "fresh_v_corr", "fresh_pi_ce")
 MAX_METRIC_POINTS = 3000
 VALUE_FLOOR = 0.67          # held-out value MSE left by outcome randomness alone (epyc-1 offline A/B, 2026-11-28)
 EVENT_KINDS = ("change", "incident")

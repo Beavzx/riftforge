@@ -1766,3 +1766,9 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
   bins / windows / incremental reads, eval series and flips, health levels, behaviour aggregation.
 - **epyc-2 evals, steps 33,000–36,000** (new series, SearchAI / `searchai:4x` / `best` / bot): 33,000: 64–16 / 34–6 /
   10–10 / 58–2; 34,500: 68–12 / 35–5 / 9–11 / 56–4; **36,000: 70–10 (87.5%, best so far) / 34–6 / 12–8 / 57–3**.
+- **Rule recorded in CLAUDE.md: filters only remove moves that are never better** (with the three steps: write the
+  dominance argument, ask Jonathon when it depends on strategy, never justify a rule with telemetry). Also recorded:
+  battlefield slot position never matters, so slot swapping is a valid augmentation.
+- **Dashboard behaviour panel: neutral wording.** The "Good:" verdicts ("fewer", "rising", "falling towards 0") became
+  "Reading it:" comparisons (SearchAI's line, other decks, before/after the stage-2 marker), so the charts inform
+  without suggesting what the right strategy is.

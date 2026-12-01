@@ -117,6 +117,16 @@ Training workflow (setup, smoke, start, status, dashboard, stop/pause, fine-tuni
   play ends by about turn 26); maxActions 1500; maxMainPerTurn 40. Score a timeout as a draw, well below a win.
 - **Determinism.** Same seed and same actions give the same game. All randomness goes through `state.rng`.
 - **Documentation.** Changes go in `docs/CHANGELOG.md`.
+- **Filters only remove moves that are never better** (Jonathon, 2026-12-01). Self-play has to discover deck strategy;
+  nobody can supply it for every meta deck. Before adding or switching on any move filter, coach flag, scripted rule or
+  shaping reward: (1) write down why the removed move is never better (e.g. "the two options are the same card in the
+  same state"); (2) if that argument depends on strategy ("equipping in base is pointless"), ask Jonathon first;
+  (3) never justify a rule with telemetry: behaviour numbers are for diagnosis only. `env.equipGuard` failed (2) and
+  stays off (equipping in base is sometimes right, e.g. out of Falling Star's range); leaving a held battlefield at 6+
+  points is normal Rek'Sai play, not a mistake. Prefer fixes that let the net find the line (engine, action layer,
+  search, inputs) over rules that tell it what to play.
+- **Battlefield position never matters** (Jonathon): which battlefield it is matters; which slot it sits in doesn't. So
+  swapping battlefield slots is a valid training augmentation (`train.bfSwapProb`, epyc-3).
 
 ## Known limitations
 

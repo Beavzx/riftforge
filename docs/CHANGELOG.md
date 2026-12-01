@@ -1739,3 +1739,6 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
 - **epyc-2 step 30,000 eval** (new series): SearchAI 69–11 (86.3%, best so far; deal by deal vs step 28,500: +9 / −6),
   `searchai:4x` 31–9, 11–9 against `best`, rules bot 59–1. Training games vs SearchAI since the 17:58 restart: 69.9%
   over 2,208 games. The new series so far (steps 23,841 → 30,000): 60, 65, 64, 66, 69 of 80.
+- **epyc-2 step 31,500 eval** (new series): SearchAI 67–13 (83.8%; deal by deal vs step 30,000: +4 / −6),
+  `searchai:4x` 30–10, 11–9 against `best`, rules bot 57–3. Training games vs SearchAI since the 17:58 restart: 70.5%
+  over 2,624 games, +4.5 Elo/h (z 2.4).

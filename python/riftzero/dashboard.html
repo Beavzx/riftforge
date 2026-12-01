@@ -871,17 +871,17 @@ function renderOppTime(d) {
 // ---------- behaviour: one small chart per habit, the net's seats (solid) and a reference (dashed)
 const BEH = [
   { id: "fdPer", title: "Attacks into a facedown card, per game", key: "fdPerGame", ref: { who: "searchai", key: "fdPerGame", name: "SearchAI's seats" }, fmt: v => fix(v, 2), n: r => `${compact(r.fdMoves)} attacks in ${compact(r.seats)} seat-games`,
-    good: "fewer (SearchAI makes about half as many).", how: "Moves into a battlefield holding an opposing facedown card, per seat-game." },
+    good: "SearchAI's line (dashed) makes about half as many. A difference is a question to look into, not a verdict: some decks attack on purpose.", how: "Moves into a battlefield holding an opposing facedown card, per seat-game." },
   { id: "fdConq", title: "…and the share that conquer", key: "fdConquer", ref: { who: "searchai", key: "fdConquer", name: "SearchAI's seats" }, fmt: pct, n: r => `of ${compact(r.fdMoves)} attacks`,
-    good: "higher: the facedown card is a trap more often than not.", how: "Of those attacks, the share where the attacker took the battlefield that turn." },
+    good: "SearchAI's line (dashed) for reference. Whether attacking into facedown cards pays off depends on the deck and the board.", how: "Of those attacks, the share where the attacker took the battlefield that turn." },
   { id: "azir", title: "Azir: runes in play at its turn 8", key: "azirRunes8", ref: { who: "nn", key: "otherRunes8", name: "the other decks (net)" }, fmt: v => fix(v, 1), n: (r, k) => `${compact(k === "otherRunes8" ? r.otherN : r.azirN)} games that reached turn 8`,
-    good: "Azir's line rising towards the other decks.", how: "Average runes in play at the end of the deck's 8th own turn (games that got that far)." },
+    good: "Azir next to the other decks' average. Fewer runes isn't a mistake by itself: it depends on what they were spent on.", how: "Average runes in play at the end of the deck's 8th own turn (games that got that far)." },
   { id: "gloom", title: "Vex: Gloomist \"draw 1\" accepted", key: "gloomistAccept", ref: { who: "searchai", key: "gloomistAccept", name: "SearchAI's seats" }, fmt: pct, n: r => `of ${compact(r.gloomistN)} offers`,
-    good: "near 100%: the card is free.", how: "Share of Vex's free legend draws the player took." },
+    good: "SearchAI always draws. With the Gloomist filter on (stage 2), the draw is taken automatically when 10+ cards are left.", how: "Share of Vex's free legend draws the player took." },
   { id: "mordAdds", title: "Mordekaiser: standalone Adds per game", key: "mordAddsPerGame", ref: { who: "searchai", key: "mordAddsPerGame", name: "SearchAI's seats" }, fmt: v => fix(v, 2), n: r => `${compact(r.mordN)} Mordekaiser seat-games`,
-    good: "falling: an Add only helps if the resource is then spent.", how: "Add abilities activated on their own (not bare runes), per Mordekaiser seat-game." },
+    good: "With the idle-Add filter on (stage 2), Adds are only offered when something could spend them; watch whether the count changes.", how: "Add abilities activated on their own (not bare runes), per Mordekaiser seat-game." },
   { id: "mordUnspent", title: "Mordekaiser: share of Added resources unspent", key: "mordUnspent", ref: { who: "searchai", key: "mordUnspent", name: "SearchAI's seats" }, fmt: pct, n: r => `of ${compact(r.mordRes)} resources added`,
-    good: "falling towards 0.", how: "Of the resources those Adds put in the pool, the share still there at the end of the turn (an upper estimate)." },
+    good: "An upper estimate. Unspent resources can still be part of a plan, so compare before and after the stage-2 marker rather than aiming for 0.", how: "Of the resources those Adds put in the pool, the share still there at the end of the turn (an upper estimate)." },
 ];
 
 function renderBehaviour(d) {
@@ -890,7 +890,7 @@ function renderBehaviour(d) {
   card.style.display = "";
   const hours = B.binHours || 4, t0 = timeOrigin(d), grid = document.getElementById("behGrid");
   if (grid.children.length !== BEH.length) grid.innerHTML = BEH.map(c => `<div><h3>${esc(c.title)}</h3><div class="sub">${esc(c.how)}</div>`
-    + `<div class="legend" id="beh-${c.id}-legend"></div><div class="chart" id="beh-${c.id}"></div><div class="howto"><b>Good:</b> ${esc(c.good)}</div></div>`).join("");
+    + `<div class="legend" id="beh-${c.id}-legend"></div><div class="chart" id="beh-${c.id}"></div><div class="howto"><b>Reading it:</b> ${esc(c.good)}</div></div>`).join("");
   for (const c of BEH) {
     const pts = (who, key) => B.bins.filter(b => b[who] && b[who][key] != null).map(b => ({ x: binX(d, t0, b.t, hours), y: b[who][key], note: `(${c.n(b[who], key)})` }));
     const net = pts("nn", c.key), ref = pts(c.ref.who, c.ref.key);

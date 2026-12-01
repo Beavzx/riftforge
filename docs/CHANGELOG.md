@@ -1780,6 +1780,7 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
   epyc-2) are read incrementally per file (byte offset, re-read on truncation), so after the first read (~1.2 s, done
   at server start) /api/data takes ~0.15 s. Tests: sign test, trend sign / z (and agreement with the numpy fit),
   bins / windows / incremental reads, eval series and flips, health levels, behaviour aggregation.
+<<<<<<< HEAD
 
 ## 2026-12-01 — Strategy probes in the behaviour telemetry (branch feat/strategy-probes)
 Diagnosis only, never a training signal: they show whether self-play finds a deck's real plan by itself (Jonathon's
@@ -1801,3 +1802,19 @@ deck's plan is to double-conquer and pull back.
 - Not to become filters: declining Void Burrower can be right (top cards already known, e.g. after The Candlelit Sanctum),
   equipping a base unit can be right (out of Falling Star range; Jonathon), and leaving a held battlefield at 6+ points
   is normal Rek'Sai play.
+=======
+- **epyc-2 evals, steps 33,000–36,000** (new series, SearchAI / `searchai:4x` / `best` / bot): 33,000: 64–16 / 34–6 /
+  10–10 / 58–2; 34,500: 68–12 / 35–5 / 9–11 / 56–4; **36,000: 70–10 (87.5%, best so far) / 34–6 / 12–8 / 57–3**.
+- **Rule recorded in CLAUDE.md: filters only remove moves that are never better** (with the three steps: write the
+  dominance argument, ask Jonathon when it depends on strategy, never justify a rule with telemetry). Also recorded:
+  battlefield slot position never matters, so slot swapping is a valid augmentation.
+- **Dashboard behaviour panel: neutral wording.** The "Good:" verdicts ("fewer", "rising", "falling towards 0") became
+  "Reading it:" comparisons (SearchAI's line, other decks, before/after the stage-2 marker), so the charts inform
+  without suggesting what the right strategy is.
+>>>>>>> main
+- **Card-keyed edges match** (home PC, 2026-12-01; epyc-2 step 25,750 vs SearchAI, 100 seat-swapped deals, per-game
+  rng): 96 sims 85–15; card keys 76–24 (vs 96: +7 / −16, p 0.09); card keys without prior-fill 84–16 (+7 / −8);
+  800 sims 94–6 (vs 96: +13 / −4, p 0.05); 800 card 94–6 (+5 / −5); 800 card without prior-fill 90–10 (+3 / −7).
+  **No gain at either budget, and prior-fill's shallower search looks worse at 96. `search.edgeKeys` stays `object`**
+  (built, off). The net's facedown-attack habit is not explained by mixed tree statistics; the epyc-3 inputs and
+  training are next to watch for it. 800 sims vs 96 is the large lever (+9 points), as in the 2026-11-29 match.

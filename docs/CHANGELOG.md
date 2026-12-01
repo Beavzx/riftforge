@@ -1823,3 +1823,15 @@ deck's plan is to double-conquer and pull back.
   is decided as its trigger goes on the chain (CR 383.3), before Sanctum's look. The net gets both decisions with what
   it needs: pool energy is an input column, ordering options point at each trigger's source (legend / battlefield),
   revealed cards are offered as options. SearchAI orders triggers with its fast policy (no search).
+- **epyc-2 step 37,500 eval**: SearchAI 68–12, `searchai:4x` 31–9, 8–12 against `best`, bot 60–0. **Step 38,892** (the
+  stage-2 restart point, first eval with the four filters on and `searchai:strong`): SearchAI 68–12 (85%),
+  **`searchai:strong` 35–5 (87.5%)**, 14–6 against `best`, bot 58–2. The net beats the stronger SearchAI as often as the
+  default one (40 games, ±10 points).
+- **Deferred sampling** (`search.deferredSampling` off|own|all, branch `feat/deferred-sampling`, not merged): hidden
+  cards are re-dealt inside a simulation only when a step shows them, seen cards stay fixed; +7% (own) / +17% (all) per
+  simulation. **Gate failed**: the Sanctum / Void Burrower trigger order (14 real positions × 2 seeds, right order
+  chosen at 96/400/800 sims) stays at chance: off 16/13/13, own 13/16/18, all 16/16/16 of 28. For the own deck,
+  dealing unseen cards at reveal time is the same distribution as dealing them up front, so values can't change. The
+  real gap is strategy fusion: the decision after Sanctum's look (which card to recycle) is a tree node keyed by object
+  ids that stand for different cards in each sampled world, so it can't depend on what was seen. Card-keyed edges
+  condition it but lean to the wrong order (6/5/9 of 28), a bias still unexplained. Not adopted.

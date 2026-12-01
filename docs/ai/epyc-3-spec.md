@@ -40,7 +40,7 @@ Nothing in this document has been built. "Measured" means measured today; one pr
 | 16 | Aux values mixed into the search value | Out | — | Untrained at step 0; B's probe gives the gain to the fresh readout, not the point difference | — |
 | 17 | Cold-start reuse cap per position (`train.perPositionCap`) | In | On (3) | Audit: early positions are sampled up to 7x while the window fills (`dataset.py:191-193`, uniform sampling) | Trainer only |
 | 18 | Decoupled heads (`valueWeight`, `valueLrMult`, `valueSampleFrac`, reuse) | Built | epyc-2 values | B §2.9: trainer uses 4% of its capacity; settings from a home-PC A/B on epyc-2 shards | Trainer + A/B harness |
-| 19 | Battlefield-slot swap augmentation (`train.bfSwapProb`) | Built | 0 | B §2.7: value moves 0.145 between the two views; two-view average +0.010 corr | Trainer only |
+| 19 | Battlefield-slot swap augmentation (`train.bfSwapProb`) | Built | 0 | B §2.7: value moves 0.145 between the two views; two-view average +0.010 corr. Valid by the rules: Jonathon confirmed (2026-12-01) that battlefield position never matters, only which battlefield it is | Trainer only |
 | 20 | Card-ID dropout (`model.cardIdDropout`) | Built | 0 | Decision 3d; B §2.12: removing identities costs only 0.015 corr | Paired offline A/B |
 | 21 | Search: leftover simulations, `fastMaxConsidered`, card-keyed edges | Built later, separate package | Off in training | Home-PC maxConsidered match: no measurable change (p 0.25 pooled); card keys untested | Not on the launch path |
 | 22 | Seeding epyc-3's window from epyc-2's shards | Out | — | Old frames lack the new columns; zero-padding writes false facts | — |

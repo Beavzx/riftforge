@@ -1835,3 +1835,57 @@ deck's plan is to double-conquer and pull back.
   real gap is strategy fusion: the decision after Sanctum's look (which card to recycle) is a tree node keyed by object
   ids that stand for different cards in each sampled world, so it can't depend on what was seen. Card-keyed edges
   condition it but lean to the wrong order (6/5/9 of 28), a bias still unexplained. Not adopted.
+- **Observation-keyed search, opt-in** (`search.obsKeys`, `search.obsBackoff`; `src/ai/selfplay/obs-keys.ts`,
+  `mcts.ts simulateObs`; branch `feat/obs-keys`, not merged). Goal: strategy fusion. Below the root, a node pools
+  worlds that showed the root actor different cards, so a decision after a look/reveal/draw can't depend on what was
+  seen. This option fixes that for every card, with no card-specific rules.
+  - **Why card-keyed edges leaned the wrong way (measured).** Card keys' prior-fill evaluation ends the simulation. The
+    branch whose next decisions name more card-distinct options (Sanctum first: two looked-at cards, then the reveal) hits
+    unpriced options almost every time. On the 14 Sanctum positions at 400 sims, 66% of that branch's simulations ended
+    in a fill at depth 2–3; the other branch ended at depth 4–8 (probe `endings`). Its Q is then the raw net value at the
+    look decision (pos 6: fill 0.682, q 0.683). The net's value mid trigger resolution is 0.05–0.15 below its value once
+    the triggers have resolved, on the same worlds with the net's own greedy follow-up (pos 6: 0.70 → 0.85; pos 9:
+    0.49 → 0.60). That is far larger than the order effect. Removing the truncation (fill without ending the
+    simulation, or `edgePriorFill` false) brings the gate to chance (13/15 and 15/14/11 of 28). Lesson for any
+    observation-conditioned tree: a branch that shows more distinct cards must not be evaluated shallower than its
+    siblings. Pure POMCP keys (a new information state expanded with one evaluation that ends the simulation) failed the
+    same way: Sanctum 4/28 and 1/28 at 96/400.
+  - **Design.** Two trees share each simulation. (1) A twin tree keyed by the root actor's view of each choice
+    (another player's options with the ids the root actor can't see replaced by their location; never a hidden card)
+    pools all worlds, decides depth (a simulation ends only where the twin is unexpanded) and holds pooled statistics.
+    Unpriced options there get priors from one evaluation, and the simulation continues. (2) Information-state nodes add
+    what the root actor saw on the way: card tokens of objects whose card the root doesn't fix and that
+    `hiddenIdsFor` says the root actor sees, collected at every state passed (forced steps too), plus the public
+    hand/deck counts. They choose the move with their own statistics shrunk towards the twin's,
+    Q = (W + κ·Q_twin)/(N + κ), κ = `obsBackoff` (default 1). At the root actor's first decision after it saw something
+    new they get priors from one evaluation of that world (the net sees the cards). Edges are keyed in the acting
+    player's view.
+  - **Sanctum gate (14 positions × 2 seeds, 96/400/800 sims): obs keys 13/12/13 of 28** (object 16/13/13, card
+    6/5/9). The wrong-way lean is gone, but the order is not dominated in the engine's card texts. Void Burrower
+    reveals the top **two**, plays one and recycles the rest. Burrower first plays the better of A, B *and* lets
+    Sanctum filter C, D for the next draw. Sanctum first can dig deeper for the immediate play but leaves the next draw
+    unfiltered; keeping both cards gives the same play and a worse next draw. With paired worlds and the net's greedy
+    follow-up, the gap at the next quiet state is ≤ 0.015, positive in 7 positions and negative in 5 (pos 11:
+    −0.05 ± 0.018). This gate can't confirm a fix; it now needs Jonathon's judgement of the rule.
+  - **Generality gate: Mordekaiser, Kai'Sa ("When I conquer, draw 1") + Zaun Warrens ("discard 1, then draw 1") /
+    Ruined Monastery ("may discard 1 and channel")**. Drawing first is never worse: the same two cards are drawn in
+    both orders, and drawing first only adds the new card to the discard choice. Positions: 63 from 720 SearchAI games;
+    33 where the order can change the outcome (paired-world check). 4 seeds each. Right order chosen: object 58/132
+    (96) and 56/132 (400); obs keys 72/132 and 71/132. Paired with object on the same position and seed: 96 sims
+    +29/−15 (sign test p 0.049), qR−qW +0.012 ± 0.005 per position; 400 sims +36/−21 (p 0.063), +0.011 ± 0.005. κ = 4 at 400
+    sims was weaker than κ = 1 (vs object +33/−24; vs κ = 1: qR−qW −0.003 ± 0.002), so the default stays 1.
+  - **No strength loss: head-to-head, obs keys on vs off at 96 sims** (same epyc-2 step 39,000 weights both sides, CPU
+    inference on the EPYC, 200 seat-swapped deal pairs over deal seeds 1/2/3, per-game rng): **211–189 (52.7%, 95%
+    47.9–57.6%, +19 Elo, −15 to +53)**; per deal pair obs keys won both seats 44 times, lost both 33. No errors, no
+    timeouts.
+  - **Recommendation**: worth an A/B in epyc-3 self-play, not a straight switch. It fixes a measured, general gap and
+    doesn't lose at 96 sims, but it costs evaluations (below) on a box whose one GPU is shared with the trainer.
+    Single-observer limits remain: the other player's decisions are still pooled over its hidden hand, and
+    determinisation still ignores what the opponent's play reveals.
+  - **Cost** (HashEvaluator, 34 SearchAI-game positions, 96 sims): 1.00 → 1.67 network evaluations per simulation
+    (0.25 informed evaluations after a new observation, 0.41 twin prior fills, mostly at the other player's decisions),
+    +10% CPU per simulation.
+  - Tests: `tests/ai/selfplay/obs-keys.test.ts` covers off = the golden results; no leak (observation, next-decision
+    signature and edge views equal in every world the root actor can't tell apart, over 200+ states); same seed, same
+    search; rollbacks masked; the tree splits after Sanctum's look. Python config validation; train-eval
+    `--mine-obs-keys`; sims-match suffix `o`.

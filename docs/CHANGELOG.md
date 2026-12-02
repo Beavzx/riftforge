@@ -2115,6 +2115,11 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   on 2,032 positions, `test_epyc3_surgery.py` 13 passed on the real checkpoint; `epyc2-final-v2.pt` sha256 b1fcf862….
   Launch: 4 servers, 120 workers, all four slots loaded on every server, anchor = the surgered file; GPU 2.5 of 8 GB at
   start; step-0 eval vs epyc2 80 / searchai 40 / searchai:strong 20 / bot 20 started 11:03:35.
+- **epyc-3 step-0 checks (13:08, 2 h 5 min after start, all pass):** step-0 eval epyc2 38–42 (47.5%, inside 32–48 of
+  80; plumbing only, same weights), searchai 35–5, searchai:strong 15–5, bot 19–1. No engine errors, no OOM,
+  failedBatches / oomSplits 0 on all four servers, 0 worker restarts. Self-play 4,721 games/h (epyc-2 over its last
+  restart: 4,365/h). Training games, first 2 h (n ≈ 350 each) vs epyc-2's last 6 h (n ≈ 600): SearchAI 80% [75–84]
+  vs 82% [79–85], bot 96% vs 95%, best 47% vs 51%. Trainer waiting for minPositions (199,817 of 200,000 at 13:08).
 - **Thermal guard (`~/thermal-guard.sh`, not in git) was half blind.** The cron job writes each sensor block over about
   5 s; the guard read the newest block, which was often still a bare timestamp, and saw 0 °C (258 readings since
   2026-11-28; every minute 09:02–09:14 today). It now uses the newest block with a DDR5 reading; its timestamp still

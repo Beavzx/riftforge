@@ -1836,7 +1836,7 @@ deck's plan is to double-conquer and pull back.
   ids that stand for different cards in each sampled world, so it can't depend on what was seen. Card-keyed edges
   condition it but lean to the wrong order (6/5/9 of 28), a bias still unexplained. Not adopted.
 - **Observation-keyed search, opt-in** (`search.obsKeys`, `search.obsBackoff`; `src/ai/selfplay/obs-keys.ts`,
-  `mcts.ts simulateObs`; branch `feat/obs-keys`, not merged). Goal: strategy fusion. Below the root, a node pools
+  `mcts.ts simulateObs`; merged into main switched off 2026-12-02; not in the epyc-3 launch). Goal: strategy fusion. Below the root, a node pools
   worlds that showed the root actor different cards, so a decision after a look/reveal/draw can't depend on what was
   seen. This option fixes that for every card, with no card-specific rules.
   - **Why card-keyed edges leaned the wrong way (measured).** Card keys' prior-fill evaluation ends the simulation. The
@@ -1889,3 +1889,31 @@ deck's plan is to double-conquer and pull back.
     signature and edge views equal in every world the root actor can't tell apart, over 200+ states); same seed, same
     search; rollbacks masked; the tree splits after Sanctum's look. Python config validation; train-eval
     `--mine-obs-keys`; sims-match suffix `o`.
+  - Head-to-head 211–189 split by the deck each side piloted (non-mirror games, about 70 per deck; each rate has a
+    95% interval of roughly ±11 points, so none is significant alone): Azir 62% with obs keys vs 52% without,
+    Mordekaiser 52% vs 35%, Rek'Sai 38% vs 31%, Vex 70% vs 59%. Every deck is higher, none worse; Rek'Sai's gap is
+    not specially helped. Mirrors 47–57. 96 sims, step-39,000 weights on both sides.
+  - Merged switched off (2026-12-02), per the review: not in the epyc-3 launch. Going on needs an A/B in self-play;
+    cost 1.67 network evaluations per simulation on a GPU the trainer shares.
+
+## 2026-12-01 (late) — Independent review; playbook; epyc-3 launch slimmed
+
+- **Review** of 2026-11-29 to 2026-12-01 by a separate model (`reports/Review last 48h 2026-12-01.md`, not in git).
+  Verdict: mostly the right direction. Corrections to earlier statements:
+  - The Sanctum/Void Burrower order is **not** a valid test of the search. Under the engine's rules (and Jonathon
+    confirms the Void Burrower decision is made before Sanctum's look) the two orders trade a better card to play now
+    against a filtered next draw; on paired deals the gap is ≤ 0.015 and goes both ways. "The search provably failed"
+    does not stand.
+  - Rek'Sai with SearchAI in both seats is 42%, not about 50%.
+  - The SearchAI eval is near saturation: 631–53 (92%) when SearchAI isn't on Vex, 166–110 when it is (12 evals from
+    step 23,841). Training-game Elo vs SearchAI: about +6.5/h over the first 40 h of epyc-2, about +3.3/h over the last
+    24 h. Value loss on unseen games 0.61 (training batches 0.26); held-out correlation flat since about step 16,000.
+- **New:** `docs/ai/sticking-point-playbook.md` (steps for a deck, matchup or behaviour that won't improve, what is
+  allowed, binding habits) and a `CLAUDE.md` rule pointing to it. Card-specific rules are out even when never-worse.
+- **Jonathon's answers (2026-12-01):** Void Burrower is decided before Sanctum's look (engine correct); random
+  battlefield selection is right; Vex's stun hits tokens (engine correct); the net may be trained to predict the
+  opponent's hidden cards as a graded target, never as an input; seen-card memory goes into schema v2.
+- **epyc-3 (`e3/integration`, 7b426ed):** merged with main; config slimmed so only the schema changes at launch: env
+  filters as epyc-2 (the file had the four stage-2 filters off), opponent mix as epyc-2 (SearchAI 5%, not 9%),
+  `fastNoise` true as epyc-2; eval `epyc2` 80 / `searchai` 40 / `searchai:strong` 20 / `bot` 20. The home-PC trial and
+  A/B night are dropped: the switch happens on the EPYC with the step-0 mirror eval as the check.

@@ -48,16 +48,16 @@ are in `docs/agents/*.md`; read the relevant one before changing an area.
      `hideIdleAdds`, `dedupOptions` on; `equipGuard` off (see "Filters only remove moves that are never better"); the
      strategy-probe telemetry (`tools/behaviour-trend.py --deck/--card`); eval `searchai:strong` replaces `searchai:4x`.
      Card-keyed search edges (`search.edgeKeys`) stay off: no gain in the home-PC match.
-   - **epyc-3 plan as of 2026-12-01 23:30 (after the independent review, `reports/Review last 48h 2026-12-01.md`,
-     not in git; Jonathon approved):** branch `e3/integration` (~/riftforge-e3), merged with main. Launch slimmed to
-     the schema change only: filters, opponent mix (SearchAI 5%) and `fastNoise` exactly as epyc-2; frozen epyc-2 is
-     the main eval line (80 games). Being added before the switch: seen-card memory (new v2 inputs), a determiniser
-     that keeps cards the player knows, and hidden-card prediction labels + head (training target only, loss weight 0
-     at launch, never used by search without Jonathon's sign-off); then a fresh transplant and exactness check. Then
-     switch on the EPYC directly (step-0 mirror eval vs epyc2 is the check; rollback = restart epyc-2); the home-PC
-     trial and A/B night are dropped. Meanwhile a ladder match (latest vs steps 17,750 / 23,841 / 30,000, and EMA vs raw
-     weights) measures epyc-2 against its own past; SearchAI is nearly saturated (92% when SearchAI isn't on Vex).
-     `search.obsKeys` (feat/obs-keys) is right in principle but gains ~1% decisions; not in the epyc-3 launch.
+   - **epyc-3 started 2026-12-02 11:03** (config/train-epyc-3.yaml, same tmux windows; epyc-2 **stopped at step 47,988**,
+     its rollback path: `scripts/start.sh --config config/train-epyc-2.yaml`). Schema v2 (hash 3747784266): seen-card
+     memory (`src/engine/known.ts`, `kn:*` inputs), hidden-card labels + head (`train.hidWeight` 0, never used in
+     search); net surgered bit-exact from epyc-2 step 47,988. Filters, opponent mix and search exactly as epyc-2.
+     **Off at launch, staged:** `search.knownCards` (determiniser keeps known cards; run its paired match early: with
+     it off, search worlds contradict the `kn:*` inputs) and `search.obsKeys` (merged off; +1.67 evals/sim). The step-0
+     mirror vs epyc2 only checks plumbing (same weights); the surgery gate is the exactness test. Early checks: no
+     OOM / errors in 30 min, training-game results vs SearchAI and bot and games/h ≥ 90% of epyc-2 in 2 h, fresh
+     losses vs epyc-2's last (policy 0.873, value 0.586). epyc-2's self-ladder: +65 ± 10 Elo per 10k steps at the end.
+     Pre-launch review and runbook: CHANGELOG 2026-12-02, TRAINING.md §11.
    - Website: a newer net (step 25,750), 96 sims by default and 200/400/800 options are on branches
      `site-next-1130` / `site-build-next-1130`, not live; Jonathon decides when.
    - The box has **one RTX 3060 Ti 8 GB** (sm_86), not several 5070 Tis: `inference.gpus: [0]`, 2 servers, and the

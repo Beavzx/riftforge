@@ -2106,3 +2106,18 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   SearchAI and the bot against epyc-2's last 12 h. `known.ts` follows a known top card into the hand when the draw comes
   after another player's look in the same step (`l < di`); no card script can reach it today (every private look is
   followed by a decision, which ends the step and drops the entry), so it is a note for future scripts.
+
+## 2026-12-02 — epyc-3 launched; thermal guard fix
+
+- **Switch at 11:03** after the pre-launch review (GO WITH FIXES, runbook fixes in f0db326) and the self-ladder:
+  epyc-2 stopped cleanly at step 47,988 (marker in its events.jsonl); `main` fast-forwarded to `e3/integration`;
+  schema v2 regenerated (3747784266); surgery from `runs/epyc-2/ckpt/step_47988.pt`: exactness level 2 bit-identical
+  on 2,032 positions, `test_epyc3_surgery.py` 13 passed on the real checkpoint; `epyc2-final-v2.pt` sha256 b1fcf862….
+  Launch: 4 servers, 120 workers, all four slots loaded on every server, anchor = the surgered file; GPU 2.5 of 8 GB at
+  start; step-0 eval vs epyc2 80 / searchai 40 / searchai:strong 20 / bot 20 started 11:03:35.
+- **Thermal guard (`~/thermal-guard.sh`, not in git) was half blind.** The cron job writes each sensor block over about
+  5 s; the guard read the newest block, which was often still a bare timestamp, and saw 0 °C (258 readings since
+  2026-11-28; every minute 09:02–09:14 today). It now uses the newest block with a DDR5 reading; its timestamp still
+  drives the 10-minute stale stop. Separately, the guard's tmux window vanished between 09:14:02 and 09:15 (no OOM, no
+  journal entry; cause unknown); restarted 09:15 in window `guard` with the fix. Old script kept as
+  `~/thermal-guard.sh.bak-2026-12-02`.

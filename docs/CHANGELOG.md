@@ -1906,3 +1906,57 @@ deck's plan is to double-conquer and pull back.
   real gap is strategy fusion: the decision after Sanctum's look (which card to recycle) is a tree node keyed by object
   ids that stand for different cards in each sampled world, so it can't depend on what was seen. Card-keyed edges
   condition it but lean to the wrong order (6/5/9 of 28), a bias still unexplained. Not adopted.
+
+## 2026-12-02 — epyc-3: seen-card memory, known-card determinisation, hidden-card head (branch `e3/integration`)
+
+Approved by Jonathon on 2026-12-01 after the review of the last 48 hours (§5–§6, §8). Spec: `docs/ai/epyc-3-spec.md`
+§4.6, §5.5, §1 items 30–32 (and §1, §6 brought in line with the slim launch of 7b426ed: opponent mix and `fastNoise` as
+epyc-2, the frozen epyc-2 with 80 games the main eval line).
+
+- **Seen-card memory** (`src/engine/known.ts`, `state.ex.known`). Per player, the identities of cards in zones hidden
+  from them that they legitimately know: the cards The Candlelit Sanctum left on top (and their order), a card revealed
+  and recycled to the bottom, a unit Rebuke or Bedeviling Stranger returned to hand, The Good Stuff returning to hand,
+  a mulligan's recycled cards. Entries `[card | null, zone instance, group]`: exact deck positions; several cards
+  recycled at once form a group (random order, CR 416.4); hands, facedown and set aside are counts (a copy leaving in
+  sight, or any card leaving unseen, costs a known copy, so which object holds a known card never carries
+  information). Gained from the state the player was last shown and the step's `reveal` / `revealedFromDeck` /
+  `lookedAt` / `draw` / `recycle` / `burnOut` events; a known top card drawn is followed into the hand; lost on another
+  player's private look, a shuffle, an unseen reorder or move. **Off unless started** (`startKnownTracking`; every
+  schema-v2 process starts it, `KNOWN_TRACKING`, `RIFTFORGE_KNOWN=0|1`). Engine footprint: the new file, one call in
+  `applyAction` (not on a rollback or cancel), the field's type, one `delete` in `aliasView` (never in a view). No
+  Decision / Action or UI change; with the record off states, events and views are byte-identical.
+- **Schema v2 columns** (appended; hash **3747784266**, G 187, F 136, A 153, S 282; v1 unchanged): globals
+  `me:deckKnownTop`, `me:deckKnown`, `opp:deckKnownTop`, `opp:deckKnown`, `opp:handKnown`, `me:handKnownByOpp`; on the
+  unseen rows (one per owner and card) `kn:hand`, `kn:facedown`, `kn:deckTop`, `kn:deckNext`, `kn:deckDeep`,
+  `kn:other`; on my own hand rows `kn:oppKnows`. Read as counts from my own record only (the opponent's only for its
+  entries on my hand).
+- **Determiniser** `determinize(real, p, r, {known})`: exact positions keep their card, a group's known cards are dealt
+  inside the group, a hand's / facedown zone's known cards go to random members of that zone; the rest as before.
+  Always, when the record exists: the other players' records are rewritten to the dealt world, so a search never
+  reads another player's true private knowledge. Without `known` the deal is the old one (same rng draws; tested).
+  Switches, **all off**: `search.knownCards` (self-play; `evalSearch` inherits it), `SearchOptions.knownCards`
+  (SearchAI; stays off so the yardstick does not move), `AnalyseOptions.knownCards` (coach worlds and hand reads).
+  `config/train-epyc-3.yaml` lists it commented out, a staged switch (spec §7.4) after a paired home-PC match.
+- **Hidden-card prediction head** (a training target only; Jonathon's ruling 2026-12-01: the true cards are the answer
+  key, never an input; not used in search). `selfplay.recordHidden` (needs `recordAux`) writes shard trailer version 2
+  with the opponent's hidden hand and facedown cards per record: one entry per distinct card `[cardIdx u16, nHand u8,
+  nFacedown u8]`, aligned with the encoder's opponent unseen rows, and flag 32 (about 4 + 4n bytes per record). Also
+  `model.hid: 2` (`hid_head` on entity tokens, zero last layer, created last; the surgery builds it with `--hid 2`,
+  the default) and `train.hidWeight` (default 0; per-copy BCE weighted by the unseen copies; `loss_hid`, `held_hid_*`).
+  Every default is byte-identical to before (v1 and trailer-v1 bytes, model init and outputs, the trainer step). The
+  epyc-3 and home-trial configs record the labels and build the head with weight 0. Built in its own clone
+  (`e3/hidden-labels` 65de11e), merged.
+- **Tests**: `tests/cards/known-cards.test.ts` (12: Sanctum keep both / recycle both / recycle one; Void Burrower play
+  one / none; Rebuke; another copy played; a card hidden facedown; The Good Stuff; a revealed top card drawn; a private
+  look; burn out; mulligan), `tests/ai/known.test.ts` (9: the record changes nothing else over random games; visibility
+  rule = `hiddenIdsFor`; every entry true and hidden from its observer; Sanctum / Rebuke / group / revealed top in the
+  determiniser; determinism; the old deal without `known`), `tests/ai/encode/known.test.ts` (8, schema v2: columns on
+  scripted states for both players; leak test with the record and `known` on and off; counterfactual worlds — a
+  player's `kn:*` columns are equal whenever their observations are; the opponent's record outside my hand changes
+  nothing), `tests/ai/selfplay/hidden-labels.test.ts` (5), `python/tests/test_hidden_head.py` (9). The existing leak
+  and v2 tests now play their games with the record (schema v2); `tools/fuzz-lib.ts` starts it under
+  `RIFTFORGE_KNOWN=1`.
+- **Surgery re-done** from a copy of epyc-2 step 42,500 (`runs/e3-surgery/`, not in git; epyc-2's run directory only
+  read): `epyc2-final-v2.pt` sha256 7802a371…; level 2 bit-identical on 2,032 positions (2,000 held-out + 32 fixture) in
+  the tool and on 2,256 positions (2,000 real + 256 synthetic) in `test_epyc3_surgery.py`: max |value diff| 0, max
+  |logit diff| 0.

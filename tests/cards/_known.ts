@@ -33,7 +33,8 @@ export function known(g: GameState, v: PlayerId): K[] {
 }
 export const deckLen = (g: GameState, p: PlayerId) => g.players[p].mainDeck.length;
 
-// test-only scripted spells (ids kt-*): reveal the top card of your deck and leave it there; draw 1; burn out
+// test-only scripted spells (ids kt-*): reveal the top card of your deck and leave it there; draw 1; burn out; recycle
+// your top two cards (unseen by anyone, together: CR 416.4 puts them at the bottom in a random order)
 function addSpell(g: GameState, id: string, name: string): void {
   const d: CardDef = { id, name, type: 'Spell', supertypes: [], tags: [], domains: ['Fury'], energy: 0, power: 0, might: null, keywords: [], text: '', set: 'test', rarity: 'Common' } as CardDef;
   g.cards = { ...g.cards, [id]: d };
@@ -41,7 +42,8 @@ function addSpell(g: GameState, id: string, name: string): void {
 card('kt-peek', '', [spell(ctx => { ctx.revealTop(1); })]);
 card('kt-draw', '', [spell(ctx => { ctx.draw(1); })]);
 card('kt-burn', '', [spell(ctx => { burnOut(ctx.g, ctx.controller); })]);
-export function castScripted(g: GameState, p: PlayerId, id: 'kt-peek' | 'kt-draw' | 'kt-burn', name: string): GameState {
+card('kt-recycle2', '', [spell(ctx => { ctx.recycle(ctx.g.players[ctx.controller].mainDeck.slice(0, 2)); })]);
+export function castScripted(g: GameState, p: PlayerId, id: 'kt-peek' | 'kt-draw' | 'kt-burn' | 'kt-recycle2', name: string): GameState {
   addSpell(g, id, name);
   const o = newObject(g, id, p, 'hand'); g.players[p].hand.push(o.id); g.timestamp++;
   g = act(g, { type: 'playCard', player: p, obj: o.id });

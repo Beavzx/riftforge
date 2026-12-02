@@ -221,6 +221,10 @@ def resolve(cfg: dict) -> dict:
             raise ValueError(f"{name}.edgeKeys must be one of {', '.join(EDGE_KEYS)} (got {sc.get('edgeKeys')!r})")
         if not isinstance(sc.get("edgePriorFill", True), bool):
             raise ValueError(f"{name}.edgePriorFill must be true or false (got {sc.get('edgePriorFill')!r})")
+        # knownCards (default absent = off): determinisations keep the cards the deciding player knows (seen-card
+        # memory, src/engine/known.ts; recorded in schema-v2 games). Absent from resolved.json unless set
+        if not isinstance(sc.get("knownCards", False), bool):
+            raise ValueError(f"{name}.knownCards must be true or false (got {sc.get('knownCards')!r})")
     return {
         "runName": cfg["run"]["name"], "runDir": str(rd), "repoRoot": str(REPO_ROOT), "seed": int(cfg["run"]["seed"]),
         "decks": {

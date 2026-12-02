@@ -18,6 +18,13 @@ What epyc-3 inherits from main without re-specifying (CHANGELOG 2026-11-30, "Pip
 
 Nothing in this document has been built. "Measured" means measured today; one prototype was run (section 4.3).
 
+*Update 2026-12-02 (branch `e3/integration`).* Everything up to §4.5 is built (CHANGELOG 2026-11-30). Commit 7b426ed
+slimmed the launch after the 2026-12-01 review: opponent mix and `fastNoise` as epyc-2, the move filters as epyc-2 runs
+them, the frozen epyc-2 (80 games) the main eval line (items 11–13, §6). Added on Jonathon's approval of 2026-12-01:
+seen-card memory as v2 input columns (§4.6, item 30), the determiniser respecting it (§4.6, item 31, a staged switch)
+and a hidden-card prediction head trained as a target only (§5.5, item 32, a staged switch). Schema v2 is now hash
+3747784266 (G 187, F 136, A 153, S 282).
+
 ## 1. Summary
 
 | # | Item | Decision | At launch | Evidence | Cost |
@@ -32,9 +39,9 @@ Nothing in this document has been built. "Measured" means measured today; one pr
 | 8 | Card text embeddings (32-d PCA of a pinned sentence model) | In | On | Decision 3c; only pays fully when the pool widens | 33 S columns, one script, 90 MB download once |
 | 9 | Network surgery from epyc-2's final checkpoint, side projections | In | On | Exact by construction (§3.3); A's prototype showed an added head is bit-exact | 1 tool, 4 zero-initialised bias-free matrices (~38k params) |
 | 10 | Anchor slot: frozen step-0 net as eval opponent `epyc2` | In | On | Decision 2/4; costs 2.7x a SearchAI game per game (A, measured) | Slot 3 in servers, 1 opponent kind |
-| 11 | Eval line-up: epyc2 40, `searchai:strong` 40, searchai 40, bot 20; drop `best` | In | On | Decision 4; `best` 20 games carry ±22 points for 33 min; strong SearchAI +74 Elo, 3.6x time per decision | ≈2.4 h per eval at 8 procs (§6.3) |
-| 12 | Opponent mix `self 0.88 / searchai 0.09 / bot 0.01 / best 0.02` | In | On | Bot games won 86–88% (0.53 bits/result); `best` games cost 2.3x per recorded position (B §2.8) | None (lane-seconds per game unchanged) |
-| 13 | `search.fastNoise: false` | In | On | KataGo playout-cap precedent; ~21–28 noisy fast moves per game (B §2.5); the first ~2 h of epyc-3 run epyc-2's exact weights, a clean before/after window (§7.3) | Config only |
+| 11 | Eval line-up: epyc2 80 (the main progress line), searchai 40, `searchai:strong` 20, bot 20; drop `best` | In | On | Decision 4; `best` 20 games carry ±22 points for 33 min; SearchAI is nearly saturated (review 2026-12-01: 92% when not on Vex), so the frozen epyc-2 carries the trend (7b426ed) | ≈2 h per eval at 8 procs (§6.3) |
+| 12 | Opponent mix `self 0.88 / searchai 0.09 / bot 0.01 / best 0.02` | **Out at launch** (7b426ed): as epyc-2, `0.85 / 0.05 / 0.05 / 0.05` | — | Review 2026-12-01: too much changed at launch; SearchAI is also the eval yardstick, keep it at 5% or less. A later change of its own | — |
+| 13 | `search.fastNoise: false` | **Out at launch** (7b426ed): `true` as epyc-2 | — | Review 2026-12-01: it removes exploration from most self-play moves and breaks the training-game trend line; the planned before/after check could only pass. A later change of its own, with a new trend series | — |
 | 14 | Shard v2 trailer (gameId, ply, oppKind, flags, aux labels) | In | Recording on | Needed for aux A/B, per-game bootstrap, opponent splits (A, B) | 48 B per record (+0.13%) |
 | 15 | Auxiliary value heads (point diff, points next 2/4 turns) | Built | Head present, loss weight 0 | B surrogate: +0.016 unseen value corr; plausible, not established on the real net | +67k params; A/B on the home PC |
 | 16 | Aux values mixed into the search value | Out | — | Untrained at step 0; B's probe gives the gain to the fresh readout, not the point difference | — |
@@ -50,13 +57,17 @@ Nothing in this document has been built. "Measured" means measured today; one pr
 | 26 | Delayed effects as their own rows (audit's fix) | Out, replaced by columns (item 4) | — | Decision 2: no new row types | — |
 | 27 | `cards.tableHash` in schema and checkpoints | In | On | Static table values are not in `schemaHash()` (`wire.ts:25` hashes names only) | Bookkeeping |
 | 28 | Inherited audit fixes (EMA 0.999, freshCheck, telemetry, botRollbackFix, rngPerGame) | Inherited | On | CHANGELOG 2026-11-30; first readings favour EMA (fresh value MSE 0.579 vs 0.590) | — |
-| 29 | Move filters (`legendPayment`, `autoAcceptFree`, `hideIdleAdds`, `dedupOptions`) | Inherited | As epyc-2 has them at the switch | Built and off; CHANGELOG stage 2 | Any not yet on gets its own slot (§7.4) |
+| 29 | Move filters (`legendPayment`, `autoAcceptFree`, `hideIdleAdds`, `dedupOptions`) | Inherited | On, as epyc-2 runs them since step 38,892 (`equipGuard` off) | CHANGELOG stage 2 | — |
+| 30 | Seen-card memory: a per-player record of known cards in hidden zones (`state.ex.known`, `src/engine/known.ts`) and its v2 columns (`kn:*`, 6 G + 7 F) | In | On (recorded in every schema-v2 game; columns in the frame) | Review 2026-12-01 §6: the one input gap Jonathon's own Rek'Sai play depends on (top cards after Sanctum, cards bounced to hand, recycled cards) | Engine: one new file, one call; ~1–2% self-play time (§4.6) |
+| 31 | Determinisations keep known cards (`search.knownCards`) | Built | **Off** (a staged switch, §7.4) | Search change: changes self-play and (if set there) the coach; SearchAI keeps its default (off) so the yardstick does not move | — |
+| 32 | Hidden-card prediction head (`model.hid: 2`, labels in shard trailer v2, `train.hidWeight`) | Built | Head present, labels recorded, **loss weight 0** (a staged switch); never used in search | Jonathon's ruling 2026-12-01: the true cards are only the answer it is graded against, never an input | ~+34 B per record; +66k params (§5.5) |
 
 ## 2. Baseline facts this spec relies on
 
 | Fact | Value | Source |
 |---|---|---|
 | Schema today | hash 2349895024; G 167, F 108, A 152, S 154, card rows 1,105, P 12 | `python/riftnet/schema.json` |
+| Schema v2 (2026-12-02) | hash 3747784266; G 187, F 136, A 153, S 282 (table sha256 43dd22f3…) | `python/riftnet/schema-v2.json` |
 | Model input layers | `ent_proj` Linear(F,d); `glob_proj` Linear(G,d)→GELU→Linear; `act_proj` Linear(A,d); `static_proj` Linear(S,d); `card_emb` (card_rows+512, d) | `python/riftzero/model.py:53-70` |
 | Entity token | `ent_proj(entities) + card_emb(cidx) + static_proj(card_static[cidx])` | `model.py:90` |
 | Static table | non-persistent buffer filled from the run's `card_static.f32` | `model.py:55-58`, `torch_backend.py:56` |
@@ -111,8 +122,12 @@ table says so; it does not index a battlefield slot (so B's slot-swap map is unc
 | `pending:answered` | `clip(n, 4)`, n = `choose` actions with `player === me` in `g.ex.unit.actions`, only when `pending.player === me && pending.inStep` | The actor's own answers only |
 | `pending:partK`, `pending:partN` | `clip(k, 4)`, `clip(n, 4)` from `/\((\d+) of (\d+)\)/` in `pending.prompt`, only when `pending.player === me` (Falling Star: `batch-B5.ts:146-148`) | Own prompt only (other players' prompts are blanked at `obs.ts:99`) |
 | `chain:topTgtMine`, `chain:topTgtOpp` | 1 if the top chain item targets a visible object or item I control / the opponent controls | Visible targets only |
+| `me:deckKnownTop`, `opp:deckKnownTop` | `clip(k, 4)`: positions 0…k−1 of my / the opponent's main deck are all known to me exactly (seen-card memory, §4.6) | My own record only |
+| `me:deckKnown`, `opp:deckKnown` | `clip(n, 8)`: cards of that deck I know (exact or in a recycle group) | My own record only |
+| `opp:handKnown` | `clip(n, 6)`: copies I know are in the opponent's hand | My own record only |
+| `me:handKnownByOpp` | `clip(n, 6)`: my hand cards the opponent knows (the opponent's record, read only on my own hand) | Cards I see; who saw them is public |
 
-**Entity (F: 108 → 129).**
+**Entity (F: 108 → 129, → 136 with the seen-card columns).**
 
 | Name | Rows | Definition | Visibility |
 |---|---|---|---|
@@ -128,6 +143,10 @@ table says so; it does not index a battlefield slot (so B's slot-swap map is unc
 | `delayed:ref` | object rows with `known = 1` | `clip(n, 3)`: delayed abilities whose `data.obj` (or entries of `data.objs`) is this object | Known rows only |
 | `link:0`…`link:3` | an object with `attachedTo` and its host, both with rows | `[sin(0.37 r), cos(0.37 r), sin(1.91 r), cos(1.91 r)]`, r = host row index + 1, written on the host and on each attached row in a pass after all rows are placed | Both rows known (attached gear is public) |
 | `tok:mech`, `tok:bomb`, `tok:sandSoldier`, `tok:shadowClone`, `tok:tentacle` | object rows with `known = 1` | 1 if `cardId` is that synthetic token (`src/cards/tokens.ts:10-16`) | Card index stays 1 (`cards.ts:67-70`); see below |
+| `kn:hand`, `kn:facedown`, `kn:other` | unseen rows (one per owner and card) | `clip(n, 3)`: of this card's unseen copies, how many I know are in the owner's hand / facedown / set aside | Counts only (§4.6) |
+| `kn:deckTop`, `kn:deckDeep` | unseen rows | `clip(n, 3)`: known copies among the next 3 draws / deeper (a recycle group counts as top only if all its positions are) | Counts only |
+| `kn:deckNext` | unseen rows | `clip(1 + i, 8)`, i = the smallest exact deck position of a known copy; 0 = none | Exact positions only |
+| `kn:oppKnows` | my own hand rows | 1 if the opponent's record holds this card in my hand | My own cards |
 
 Tokens keep card index 1 deliberately. Giving them their own index (the audit's fix) would change `card_emb` and the
 static lookup for those rows at step 0 and break the exactness of surgery. Consequence: tokens get no static, effect or
@@ -165,6 +184,12 @@ v1's `schema.json` must stay byte-identical; v2 schemas also carry `baseDims`, `
 A/Bs). Measured encode cost (`tools/schema-fixture.ts --bench`, fixture positions, best of 5, 3 alternating runs on the
 busy EPYC): `encodeObservation` v1 0.423–0.448 ms, v2 0.462–0.477 ms (+7% mean, worst pair 1.13x); with the factored
 root options 1.42 vs 1.40 ms (no difference).
+
+*Implementation note (seen-card memory, 2026-12-02).* The 6 G and 7 F `kn:*` / `*Known*` columns of §4.6 are appended
+after WP1's extension columns (G 181 → 187, F 129 → 136; A and S unchanged); schema hash 3747784266. They read
+`g.ex.known`, which only schema-v2 games record; without the record they are 0. Level 1 is unchanged (the v2 frame cut
+to the v1 columns equals the v1 frame; the fixture now replays with the record on, so the cut also covers non-zero
+`kn:*` columns).
 
 **Size.** At ~70 entity rows per position the frame grows by about 21 × 70 × 4 ≈ 5.9 KB (36 → ~42 KB, +16%; read the
 real figure from the first shards). Trainer RAM at 2.0M positions: ~73 → ~85 GB of 503 GB. GPU trainer memory at
@@ -227,7 +252,7 @@ and the card ids differ, and warns when the old static columns of the two tables
 | 2. Net (Python, CPU fp32) | epyc-2 checkpoint on v1 frames vs surgered checkpoint on v2 frames of the same positions | Same 2,000 positions | `torch.equal` on value and logits, eval and train mode. If not equal: max abs diff ≤ 1e-6 (value) and ≤ 1e-5 (logits) and identical argmax, else fail |
 | 3. Net (GPU bf16, home PC) | as 2, under `torch.autocast(bfloat16)`, batch 256 | Same | max abs diff ≤ 2e-3 (value), argmax equal in ≥ 99.5% of positions with a top-2 logit gap ≥ 1e-2. Expected: identical |
 | 4. Play (home PC, optional) | epyc-2 net from a v1 bundle (`scripts/sims-match.sh` layout) and the surgered net in a v2 run, each vs SearchAI on 40 fixed deals, `eval.rngPerGame` | 40 deals | ≥ 38 of 40 games identical move for move (GPU batching may break exact ties) |
-| 5. Launch | step-0 eval: net vs `epyc2` | 40 deals | 15–25 wins (a mirror match); any value outside is a failed surgery |
+| 5. Launch | step-0 eval: net vs `epyc2` | 80 deals (7b426ed; first proposed 40) | 32–48 wins (a mirror match; 15–25 of 40 scaled); any value outside is a failed surgery |
 
 **Fixture positions.** `tools/schema-fixture.ts` plays seeded games on the four home decks with the epyc-2 env settings
 (`runs/epyc-2/resolved.json`), rules bot vs SearchAI and SearchAI vs SearchAI, and records every decision's
@@ -333,6 +358,8 @@ leak keyed by object id. Each such column gets an explicit test (WP1):
 | The opponent's earlier answers in the same unit | `player === me` filter | Inject an opponent answer: unchanged |
 | Prompt text naming a hidden card | Only `(k of n)` is parsed; words are not hashed | Covered by the regex; no free text enters the encoding |
 | Positive controls | Retargeting a visible target, Falling Star's two prompts, a Legion play | Each must change the encoding |
+| Seen-card memory names a hidden object (§4.6) | Only my own record; read as counts per (owner, card, place) on unseen rows, never per hidden object; the opponent's record only for its entries on my own hand | Leak test with the record on, determinize with and without `known`; counterfactual worlds (below); the opponent's record changed outside my hand: encoding unchanged |
+| The record itself learns too much | Entries only from what the player was shown or saw in a step's events; lost on another player's private look, a shuffle, an unseen reorder or move | Per-card tests; every entry true and hidden from its observer (random games); counterfactual worlds: same observations ⇒ same `kn:*` |
 
 The existing leak test and getView cross-check run under both schemas (`RIFTFORGE_SCHEMA=2 ENCODE_LEAK_SEEDS=8` in the
 targeted list).
@@ -460,6 +487,65 @@ sets `textEmb:none = 1` for them. Commands: `tools/card-text-embed.py run [--wri
 trainer warn (not refuse) when a checkpoint's table hash differs from the run's. Today a change to static values (a
 script fix, a new embedding) is invisible to `schemaHash()`.
 
+### 4.6 Seen-card memory and the determiniser (added 2026-12-02)
+
+**What.** Knowledge a player legitimately has after a card goes out of sight: the cards The Candlelit Sanctum left on
+top of their deck and their order; a card revealed and then recycled to the bottom (Void Burrower); a unit Rebuke or
+Bedeviling Stranger returned to the opponent's hand; The Good Stuff returning to hand; a mulligan's recycled cards.
+Before this, `g.ex.revealed` was cleared when the chain resolved (`chain.ts`), so the encoder and `determinize()` (which
+re-dealt such cards as unknown) lost it.
+
+**Where the record lives.** `state.ex.known` (`src/engine/known.ts`): per observer, per object hidden from that observer,
+`[card | null, zone instance, group]`. It is **off unless started** (`startKnownTracking(g)` right after `createGame`;
+the AI layer does it in every schema-v2 process, `KNOWN_TRACKING` in `src/ai/encode/version.ts`, `RIFTFORGE_KNOWN=0|1`
+overrides). The engine footprint is the new file, one call in `applyAction` next to `trackHidden` (skipped on a
+rollback or cancel, which return the record of the state before the play), the field's type, and one `delete` in
+`aliasView` (never in a view). With it off the engine's states, events and views are byte-identical (perf-golden, and a
+test that plays the same games with and without it). Jonathon's engine zips touch none of these lines except
+possibly `game.ts` `applyAction`. Decision/Action semantics and the UI contract are unchanged. The record is derived
+at each checkpoint from (a) the state the observer was last shown (UI-CANCEL: the pre-play board while an opponent
+can cancel), (b) the step's events (`reveal`, `revealedFromDeck`, `lookedAt`, `draw`, `recycle`, `burnOut`), (c) the
+new state; no event or decision type was added.
+
+**Rules.**
+- *Gained:* an object hidden from the observer now that was visible to them in the state they were last shown (public
+  zones, their own hand, revealed cards, their own decision's options), or was named by a reveal or their own look
+  during the step. A known top card drawn in a `draw` event follows into its owner's hand.
+- *Deck:* group 0 = the exact position (the object's index in the deck; positions move publicly). Several cards
+  recycled at once go to the bottom in random order (CR 416.4, `actions.ts recycle`): they form a group, known as a set
+  of positions; members the observer did not identify are `null` entries; the group is dropped as soon as a member
+  leaves. Lost on another player's private look at the object, a `burnOut` shuffle, any deck reorder while the rng
+  moved, or an unseen change of the object's place among the cards that stayed (longest common subsequence).
+- *Hand / facedown / set aside:* unordered. A copy of X leaving in sight costs one known X (the observer cannot tell
+  whether it was the one they knew); a card leaving unseen (hidden facedown, put into a deck) costs one known copy of
+  every card. So "which object" never carries information; consumers read counts.
+- Deliberately conservative (lost, never guessed): a facedown card known only by elimination; a card hidden from a
+  fully known hand; probabilistic beliefs ("one of these two"). Rune decks are not tracked.
+
+**Columns** (§3.2): per unseen row (owner, card) the known copies in hand / facedown / set aside / the next 3 draws /
+deeper, and the nearest exact deck position; globals for exact known top run, known cards per deck, known cards in the
+opponent's hand, and how many of my hand cards the opponent knows (plus `kn:oppKnows` on those rows).
+
+**Determiniser** (`determinize(real, p, r, {known})`, `resampledIds(..., {known})`). With `known`: exact deck positions
+keep their card; a group's known cards plus unknown ones are dealt in random order over the group's positions; the
+known cards of a hand / facedown zone go to random members of that zone; the rest is dealt as before (facedown objects
+still get Hidden cards first). The player's own record is re-anchored to the objects that hold the known cards in the
+dealt world. Always (with or without `known`, whenever the record exists) the other players' records are rewritten to
+the dealt world's cards, so a search never reads another player's true private knowledge (e.g. the opponent's own
+Sanctum look). Without `known` the deal is exactly the old one (same cards, same rng draws; tested). Switches:
+`search.knownCards` (self-play and, inherited, `evalSearch`: the net and the `epyc2` anchor), `SearchOptions.knownCards`
+(SearchAI; default off, so the yardstick does not move), `AnalyseOptions.knownCards` (coach worlds and hand reads;
+default off; a coach game also needs the record started). **At launch: off** (§7.4).
+
+**Tests.** `tests/cards/known-cards.test.ts` (Sanctum keep both / recycle both / recycle one; Void Burrower play one /
+none; Rebuke; a second copy played; a card hidden facedown; The Good Stuff; reveal → draw follows; a private look loses
+it; burn out; mulligan), `tests/ai/known.test.ts` (the record changes nothing else; visibility rule = `hiddenIdsFor`;
+every entry true and hidden from its observer; the determiniser cases; determinism; the old deal without `known`),
+`tests/ai/encode/known.test.ts` (v2: the columns on scripted states for both players; leak test with the record and
+`known` on and off; counterfactual worlds: a determinisation for player v with `known` agrees with everything v knows,
+the same actions are applied to both worlds, and as long as v's observations agree — frame minus `kn:*`, view log,
+v's own looks and the reveals — the `kn:*` columns must agree; the opponent's record outside my hand changes nothing).
+
 ## 5. Training side
 
 ### 5.1 Auxiliary value targets (built; recorded at launch; loss weight 0)
@@ -523,7 +609,7 @@ shards (counted in `cap_waits`). Counts reset when a slot is overwritten; once t
 apply. K = 0 keeps the old sample stream exactly. WP5 wires `train.perPositionCap` to it.
 
 During the first ~2.3 h (fill to 200k, then 250 steps to the first published checkpoint) self-play runs on epyc-2's
-exact weights. That window is also the clean before/after reading for `fastNoise: false` (§7.3).
+exact weights. (`fastNoise` stays `true` at launch, 7b426ed; this window is no longer a `fastNoise` test.)
 
 ### 5.3 Built but off at launch (trainer keys, WP5)
 
@@ -606,23 +692,61 @@ from the first arm; halve the bundle if the set would exceed a night).
 - *Back-fill*: `gameId` is a counter over one bundle (not worker × 2^20), `ply` is the index among the game's recorded
   positions, `oppKind` is 255 (unknown), and flag 8 marks one-seat games.
 
+### 5.5 Hidden-card prediction head (built 2026-12-02; labels recorded at launch; loss weight 0, a staged switch)
+
+Jonathon's ruling (2026-12-01): the net may be trained to predict the opponent's hidden cards, with the true cards used
+only as the answer it is graded against, never as an input. The head is not used in search; that needs his sign-off.
+
+- **Labels** (`src/ai/selfplay/hidden-labels.ts`, `selfplay.recordHidden`, needs `recordAux`): for the actor of each
+  recorded position, the opponent-owned cards hidden from the actor in the actor's observed state (`observedState` +
+  `hiddenIdsFor`, the same set the encoder's unseen rows count) that are in the opponent's hand or facedown. One entry
+  per distinct card: `[cardIdx, nHand, nFacedown]`, using the encoder's card index. Taken from the real state at the
+  decision, never from a determinisation.
+  - *Why this encoding:* it matches the unseen rows the frame already has (one per distinct opponent card, keyed by
+    card index), so the head predicts on the token of that card. It is exact (counts, nothing lost) and sparse (about
+    4–8 entries, 4 bytes each, against a ~42 KB frame). It does not depend on row order or truncation, and needs no
+    decklist index, so it works for any card pool. (A dense count vector over the 1,105-row card table would cost 1–4 KB
+    per record; a multi-hot over the decklist loses counts and needs a per-deck index.)
+- **Shard:** trailer version 2 = the v1 trailer, then `u16 nHid | u8 oppHandHidden | u8 oppFacedownHidden | nHid ×
+  (u16 cardIdx | u8 nHand | u8 nFacedown)`. Flag 32 = labels valid. With `recordHidden` off the trailer is version 1
+  and byte-identical to before.
+- **Model:** `model.hid: 2` adds `hid_head = Linear(d,d) → GELU → Linear(d,2)` on each final entity token, last layer
+  zero, created after every other module (all other initialisation unchanged; value and logits unaffected).
+  `forward(..., return_hid=True)` returns the (B, nE, 2) logits. Servers, ONNX and search never compute it. The surgery
+  builds it (`--hid 2`, default).
+- **Loss:** `train.hidWeight × BCE`. On each opponent unseen row of a labelled record, sigmoid(logit_k) is the
+  probability that one unseen copy of that card is in the opponent's hand (k=0) or facedown (k=1); target min(n_k, n′)/n′,
+  weight n′ = round(`unseen:count` × 3) (the unseen copies, capped at 3), normalised by the summed weight. With weight 0
+  the head's parameters exist (the optimizer's parameter list never changes) but get no gradient. Readouts when on:
+  `loss_hid`; at checkpoints `held_hid_bce`, `held_hid_hand_pred` / `_true` / `_mae`.
+- **Tests:** the frame is identical across determinisations while the labels differ (labels never enter the
+  observation); labels change no output of the forward pass; `hidWeight` 0 reproduces today's training step exactly;
+  round trip TS → Python.
+- **Turn on** (its own slot, §7.4): `hidWeight` 0.1–0.5 after 24 h of labelled data, if `held_hid_bce` falls below the
+  step-0 value (log 2) and fresh value / policy are not worse by more than 0.005. Any use in search (weighting
+  determinisations, the review's "learn what the opponent is hiding") is a separate decision for Jonathon.
+
 ## 6. Self-play and eval settings
 
 ### 6.1 Opponent mix
 
-`selfplay.opponents.weights: {self: 0.88, searchai: 0.09, bot: 0.01, best: 0.02}` (epyc-2: 0.85/0.05/0.05/0.05).
-SearchAI training games rise to ~340/h (the main trend measure, `tools/opp-trend.py`); bot stays at 1% as a forgetting
-tripwire. The anchor and `searchai:strong` are **never** training opponents.
+**As epyc-2** (7b426ed, review 2026-12-01): `selfplay.opponents.weights: {self: 0.85, best: 0.05, bot: 0.05, searchai:
+0.05}`. The 88/9/1/2 mix this section first proposed is a later change of its own (keep SearchAI at 5% or less: it is
+also the eval yardstick). The anchor and `searchai:strong` are **never** training opponents.
 
 ### 6.2 Search
 
-`search.fastNoise: false`; everything else as epyc-2 (`fullSims 96`, `fastSims 24`, `fullProb 0.25`, `maxConsidered 16`,
-`evalSearch.fullSims 96`). The search package (§8, WP-S) is not on the launch path.
+**As epyc-2**: `fastNoise: true` (7b426ed; turning it off is a later change with its own trend series), `fullSims 96`,
+`fastSims 24`, `fullProb 0.25`, `maxConsidered 16`, `evalSearch.fullSims 96`. `search.knownCards` (§4.6) is absent (off)
+at launch. The search package (§8, WP-S) is not on the launch path.
 
 ### 6.3 Eval line-up and time
 
-`eval.opponents: [epyc2, "searchai:strong", searchai, bot]`, `eval.gamesByOpponent: {epyc2: 40, "searchai:strong": 40,
-searchai: 40, bot: 20}`, `eval.dealSeed: 1`, `eval.rngPerGame: true`, `eval.concurrentGames: 8`, `eval.everyCheckpoints: 6`.
+`eval.opponents: [epyc2, searchai, "searchai:strong", bot]`, `eval.gamesByOpponent: {epyc2: 80, searchai: 40,
+"searchai:strong": 20, bot: 20}` (7b426ed: the frozen epyc-2 is the main progress line; SearchAI is nearly saturated),
+`eval.dealSeed: 1`, `eval.rngPerGame: true`, `eval.concurrentGames: 8`, `eval.everyCheckpoints: 6`. The table below is
+the first proposal (epyc2 40, strong 40); with 80 / 40 / 20 / 20 the estimate is about the same (epyc2 +65 min,
+strong −22 min): ≈2–2.5 h.
 
 | Opponent | Games | Wall per game at 8 procs (basis) | Estimate |
 |---|---|---|---|
@@ -678,8 +802,9 @@ until step 20,000 (epyc-2 was at ~57); trained games end by about turn 26, so th
 | 0–30 min | `errors/`, worker logs, servers loaded slots 0, 1, 3 | 0 errors; `[infer] slot 3 <- anchor.pt` | Stop; fix; restart |
 | 0–2 h | games/h vs epyc-2's last 12 h | ≥ 90% (encoder +≤15% per observation; encoding is a small share of a game) | Profile encoder; revert to epyc-2 if > 20% loss |
 | 0–2 h | frame bytes per position | ~42 KB | — |
-| Step-0 eval (launch) | net vs `epyc2`; vs searchai | 15–25 of 40; searchai ~75% on the same deals as step 23,841 | Surgery failed: stop, check §3.4 |
-| 0–2 h (epyc-2 weights, `fastNoise` off) | training-game win rate vs SearchAI and bot vs epyc-2's last 12 h (same weights); `corr(q, z)` of new shards vs 0.645 | Step up (both drafts expect it); corr up | If it falls: set `fastNoise: true` at the first worker restart |
+| Step-0 eval (launch) | net vs `epyc2`; vs searchai | 32–48 of 80 (a mirror); searchai near epyc-2's last eval on the same deals | Surgery failed: stop, check §3.4 |
+| 0–2 h (epyc-2 weights) | training-game win rate vs SearchAI and bot vs epyc-2's last 12 h (same weights, same settings) | Unchanged within noise (the new columns start at zero weight) | A drop means something other than the weights changed: stop and diff the configs |
+| 0–2 h | seen-card memory and labels | `kn:*` columns non-zero in most positions (mulligan groups alone do that); shard trailer version 2 with flag 32 | — |
 | First checkpoints | `fresh_pi_ce`, `fresh_v_mse` vs epyc-2's last (1.012, 0.579) | Not worse by > 0.02 / 0.02 within 2,000 steps | Lower LR to 1e-4 (trainer restart) |
 | Day 1–2 | anchor score, `opp-trend --since <launch>`, behaviour tables | Anchor > 50% and rising; SearchAI trend ≥ epyc-2's +6 Elo/h | See rollback |
 | Day 1–3 | entity truncation (`entitiesTruncated`), trainer RSS | unchanged; ≤ 95 GB | — |
@@ -688,12 +813,15 @@ until step 20,000 (epyc-2 was at ~57); trained games end by about turn 26, so th
 
 | Date | Switch | Restart | Gate |
 |---|---|---|---|
-| L | Items 1–14, 17, 27–28 of §1 | — | §7.3 |
+| L | Items 1–11, 14, 17, 27–30 of §1 (32: head present, labels recorded, weight 0) | — | §7.3 |
 | L+1 d | Decoupled-heads settings (+ scaled `ckptEverySteps`) | Trainer | Rule A passed; live: fresh policy CE falls faster, fresh value corr not down by > 0.01 over 24 h |
 | L+2 d | Aux loss weights | Trainer | Rule B passed on epyc-3's exact labels |
 | L+3 d | `bfSwapProb 0.5` | Trainer | Rule C; live `held_bfswap_absdiff` falls |
 | L+4 d | Any of the four move filters epyc-2 did not already run | Workers | Behaviour tables (filter fires as expected); SearchAI trend not down |
 | L+5 d | `cardIdDropout` | Trainer | Rule D |
+| L+? (after 24 h of labelled data) | `train.hidWeight` 0.1–0.5 (hidden-card head; a training target only, not in search) | Trainer | `held_hid_bce` below the step-0 value (log 2) and falling; `held_hid_hand_mae` falling; fresh value corr and policy CE not worse by > 0.005 |
+| L+? (any time after L+1 d) | `search.knownCards: true` (determinisations keep known cards; §4.6) | Workers | A paired home-PC match first (epyc-3 net, knownCards off vs on, vs SearchAI, seat-swapped deals); live: SearchAI and anchor trends not down |
+| Later, each its own slot | Opponent mix 88/9/1/2; `fastNoise: false` | Workers | Mark a new training-game trend series; anchor trend not down |
 | Later | Search switches (WP-S), coach first | Workers | Paired home-PC matches |
 
 ### 7.5 Rollback
@@ -764,6 +892,7 @@ The A/B bundle (WP5) goes to the home PC as soon as the harness passes its mock 
 | 8 | Mock smoke | `scripts/smoke.sh` with the epyc-3 config overrides, scratch run name, ports 48100+, a surgered synthetic checkpoint | Shards v2 with trailers and v2 frames; trainer reads them; slot 3 answers; eval with `epyc2` completes |
 | 9 | Home-PC trial (RTX 5070 Ti) | `config/home-e3-trial.yaml`: epyc-3 settings, workers 14, `minPositions 30000`, `perPositionCap 3`, eval every 2 checkpoints with `epyc2` 10 / `searchai` 10 games, initFrom the surgered checkpoint from a bundle of epyc-2's newest checkpoint; 4–6 h | 0 engine/encoder errors; exactness level 3 passes; step-0 `epyc2` eval 3–7 of 10; first `fresh_*` readings within 0.02 of epyc-2's; trainer steps on v2 batches; v2 encode cost measured; GPU memory with slot 3 OK |
 | 10 | Optional level 4 | `scripts/sims-match.sh` v1 bundle vs v2 run on 40 deals | ≥ 38 of 40 identical |
+| 11 | Seen-card memory and hidden labels | `tests/cards/known-cards.test.ts`, `tests/ai/known.test.ts`, `tests/ai/encode/known.test.ts`, `tests/ai/selfplay/hidden-labels.test.ts`, `python/tests/test_hidden_head.py`; the record off: perf-golden identical | Green |
 
 ## 10. Risks
 
@@ -778,7 +907,9 @@ The A/B bundle (WP5) goes to the home PC as soon as the harness passes its mock 
 | Eval exceeds its slot (strong SearchAI time is an estimate) | Rule in §6.3 |
 | Tokens get no static or text features (card index 1 kept for exactness) | One-hot columns; revisit at the next non-additive break |
 | Equipment link is a code, not a pointer | Low stakes on this pool (audit) |
-| fastNoise off reduces variety of visited positions | 25% of moves keep noise; watch policy entropy and per-matchup counts; revert by worker restart |
+| fastNoise off reduces variety of visited positions | Not at launch (7b426ed); if turned on later: watch policy entropy and per-matchup counts; revert by worker restart |
+| Seen-card memory leaks or learns too much (§4.6) | Counts-only encoding; leak test with the record; counterfactual-world test; every entry checked true; off-by-default engine hook (perf-golden identical) |
+| The hidden-card head's labels reach the observation | Labels only in the trailer, read by the loss; frame identical across determinisations while labels differ (test) |
 | `searchai:strong` and default SearchAI share code and habits | The anchor is a non-hand-written yardstick |
 
 ## 11. Decisions on the open questions (Jonathon, 2026-11-30)

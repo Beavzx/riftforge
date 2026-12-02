@@ -83,7 +83,7 @@ function masked(s: GameState, v: PlayerId): boolean {
 
 interface StepInfo {
   sightAll: Map<ObjId, number>;                  // reveal / revealedFromDeck: last event index
-  sightBy: Map<string, number>;                  // `${player}|${id}`: the player's own lookedAt, last index
+  sightBy: Map<PlayerId, Map<ObjId, number>>;    // the player's own lookedAt: object -> last index
   looks: Map<ObjId, [PlayerId, number][]>;       // private looks (lookedAt): who, when
   draws: Map<ObjId, number>;
   recycled: Map<ObjId, number>;
@@ -97,7 +97,11 @@ function idsOf(x: unknown): ObjId[] {
   return [];
 }
 
+const STEP_TYPES = new Set(['reveal', 'revealedFromDeck', 'lookedAt', 'draw', 'burnOut', 'recycle']);
+const QUIET: StepInfo = Object.freeze({ sightAll: new Map(), sightBy: new Map(), looks: new Map(), draws: new Map(), recycled: new Map(), groups: new Map(), burnOut: new Map() }) as StepInfo;
+
 function stepInfo(events: GameEvent[], g: GameState): StepInfo {
+  if (!events.some(e => STEP_TYPES.has(e.type))) return QUIET;   // (most steps: nothing revealed, looked at or moved by these)
   const info: StepInfo = { sightAll: new Map(), sightBy: new Map(), looks: new Map(), draws: new Map(), recycled: new Map(), groups: new Map(), burnOut: new Map() };
   let k = 0;
   events.forEach((e, i) => {
@@ -108,7 +112,7 @@ function stepInfo(events: GameEvent[], g: GameState): StepInfo {
       case 'lookedAt': {
         const p = e.player as PlayerId;
         for (const id of idsOf(e.objs)) {
-          info.sightBy.set(`${p}|${id}`, i);
+          let m = info.sightBy.get(p); if (!m) info.sightBy.set(p, m = new Map()); m.set(id, i);
           let l = info.looks.get(id); if (!l) info.looks.set(id, l = []); l.push([p, i]);
         }
         break;
@@ -161,21 +165,46 @@ export function trackKnown(prev: GameState, g: GameState, events: GameEvent[]): 
   if (!old) return;
   const info = stepInfo(events, g);
   const next: KnownRecord = {};
+  const cands = new Map<GameState, ObjId[]>();
   for (const pl of g.players) {
     const v = pl.id;
     const was = old[v] ?? {};
     if (masked(g, v)) { next[v] = was; continue; }
-    next[v] = observe(prev, g, v, was, info);
+    const sp = masked(prev, v) ? prev.ex.unit!.base : prev;          // the state v was last shown
+    let c = cands.get(sp); if (!c) cands.set(sp, c = candidates(sp, g, info));
+    // nothing known and nothing new to learn: keep the same (never mutated) record object
+    let empty = true; for (const _ in was) { empty = false; break; }
+    next[v] = empty && !c.length ? was : observe(sp, g, v, was, info, c);
   }
   g.ex.known = next;
 }
 
-function observe(prev: GameState, g: GameState, v: PlayerId, was: Record<ObjId, KnownEntry>, info: StepInfo): Record<ObjId, KnownEntry> {
-  const sp = masked(prev, v) ? prev.ex.unit!.base : prev;          // the state v was last shown
+/** Objects of g's tracked zones that someone may have identified as they went out of sight: they changed zone, owner or
+ *  controller since `sp`, were revealed or shown in a decision there, or were seen in this step's events. Everything
+ *  else was hidden from the same players before and stayed so (or became visible), so it brings no new knowledge. */
+function candidates(sp: GameState, g: GameState, info: StepInfo): ObjId[] {
+  const shown = new Set(sp.ex.revealed);
+  if (sp.pending) { for (const o of sp.pending.options ?? []) for (const id of o.objIds ?? []) shown.add(id); if (sp.pending.source) shown.add(sp.pending.source); }
+  const out: ObjId[] = [];
+  for (const id in g.objects) {
+    const o = g.objects[id];
+    if (!TRACKED.has(o.zone)) continue;
+    const so = sp.objects[id];
+    if (so && so.zone === o.zone && so.owner === o.owner && so.controller === o.controller && !shown.has(id)
+      && !info.sightAll.has(id) && !info.looks.has(id)) continue;
+    out.push(id);
+  }
+  return out;
+}
+
+const NO_CHANGE = { shuffledAt: -Infinity, moved: new Set<ObjId>() };
+
+function observe(sp: GameState, g: GameState, v: PlayerId, was: Record<ObjId, KnownEntry>, info: StepInfo, cands: ObjId[]): Record<ObjId, KnownEntry> {
   const visG = visOf(g, v), visS = visOf(sp, v);
   const hidG = (id: ObjId) => hiddenFromViewer(g, visG, v, id);
   const hidS = (id: ObjId) => hiddenFromViewer(sp, visS, v, id);
-  const sight = (id: ObjId) => Math.max(info.sightAll.get(id) ?? -Infinity, info.sightBy.get(`${v}|${id}`) ?? -Infinity);
+  const mine = info.sightBy.get(v);
+  const sight = (id: ObjId) => Math.max(info.sightAll.get(id) ?? -Infinity, mine?.get(id) ?? -Infinity);
   const loss = (id: ObjId) => { let m = -Infinity; for (const [p, i] of info.looks.get(id) ?? []) if (p !== v && i > m) m = i; return m; };
   const rngMoved = sp.rng !== g.rng;
   const deckCache = new Map<PlayerId, { shuffledAt: number; moved: Set<ObjId> }>();
@@ -184,6 +213,8 @@ function observe(prev: GameState, g: GameState, v: PlayerId, was: Record<ObjId, 
     let d = deckCache.get(q);
     if (d) return d;
     const a = sp.players[q]?.mainDeck ?? [], b = g.players[q]?.mainDeck ?? [];
+    const bo0 = info.burnOut.get(q);
+    if (bo0 === undefined && a.length === b.length && a.every((id, i) => id === b[i])) { deckCache.set(q, d = NO_CHANGE); return d; }
     const inB = new Set(b);
     const sa = a.filter(id => inB.has(id) && !info.recycled.has(id));
     const inA = new Set(sa);
@@ -198,6 +229,7 @@ function observe(prev: GameState, g: GameState, v: PlayerId, was: Record<ObjId, 
   };
 
   const nx: Record<ObjId, KnownEntry> = {};
+  let groupsSeen: Set<number> | null = null;
   // A. carry what was known
   for (const id in was) {
     const e = was[id]; const o = g.objects[id];
@@ -208,6 +240,9 @@ function observe(prev: GameState, g: GameState, v: PlayerId, was: Record<ObjId, 
       if (o.zone === 'mainDeck') {
         const d = deck(o.owner);
         if (s <= d.shuffledAt || l > s || (d.moved.has(id) && s < 0)) continue;
+        // recycled again together with other cards after it was last seen: now only known as a member of that group
+        const gid = info.groups.get(id);
+        if (gid !== undefined && info.recycled.get(id)! > s) { nx[id] = [e[0], zk, gid]; (groupsSeen ??= new Set()).add(gid); continue; }
       }
       nx[id] = e;
     } else if (o.zone === 'hand' && e[2] === 0 && e[0] !== null && e[1] === `mainDeck:${o.owner}`) {
@@ -237,10 +272,9 @@ function observe(prev: GameState, g: GameState, v: PlayerId, was: Record<ObjId, 
   }
 
   // C. cards that went out of sight while the observer could identify them
-  let groupsSeen: Set<number> | null = null;
-  for (const id in g.objects) {
+  for (const id of cands) {
     const o = g.objects[id];
-    if (!TRACKED.has(o.zone) || nx[id] || !hidG(id)) continue;
+    if (nx[id] || !hidG(id)) continue;
     let s = sight(id);
     if (s === -Infinity) {
       if (!sp.objects[id] || hidS(id)) continue;

@@ -35,6 +35,15 @@ test('Candlelit Sanctum, recycle both: the owner knows the bottom two as a group
   assert.deepEqual(known(g, P1), []);
 });
 
+test('Candlelit Sanctum, then the two known top cards recycled together: only known as a group (CR 416.4)', () => {
+  let { g, first, second } = sanctumKeepBoth('V(1)', 'V(2)');
+  g = castScripted(g, P0, 'kt-recycle2', 'Recycle Two');
+  const k0 = known(g, P0).filter(k => k.id === first || k.id === second);
+  assert.equal(k0.length, 2);
+  assert.ok(k0.every(k => k.grp > 0 && k.grp === k0[0].grp && k.pos >= deckLen(g, P0) - 2), JSON.stringify(k0));
+  assert.deepEqual(known(g, P1), []);
+});
+
 test('Candlelit Sanctum, recycle one: the other stays on top, the recycled one is the bottom card (both exact)', () => {
   let g = tracked();
   setBattlefieldCard(g, BF_B, 'ogn-291-298');

@@ -213,6 +213,9 @@ function syncKnown(s: GameState, p: PlayerId, own: Map<ObjId, KnownEntry> | null
   for (const key in rec) {
     const by = rec[key];
     if (Number(key) !== p) {
+      let same = true;
+      for (const id in by) { const e = by[id]; const o = s.objects[id]; if (e[0] !== null && o && o.cardId !== e[0]) { same = false; break; } }
+      if (same) { out[key] = by; continue; }
       const m: Record<ObjId, KnownEntry> = {};
       for (const id in by) { const e = by[id]; const o = s.objects[id]; m[id] = e[0] !== null && o ? [o.cardId, e[1], e[2]] : e; }
       out[key] = m;

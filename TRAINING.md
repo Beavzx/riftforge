@@ -384,10 +384,15 @@ Jonathon picks the time. About 30 minutes of work plus waiting for epyc-2's eval
 **Before the day**
 - [ ] `feat/epyc-3` merged to `main` with the gates of spec §9 green, and the home-PC trial (`config/home-e3-trial.yaml`,
       spec §9 item 9) passed: 0 engine/encoder errors, step-0 `epyc2` eval 3–7 of 10, first `fresh_*` within 0.02.
-- [ ] `config/train-epyc-3.yaml` reviewed. Its `env:` block must equal what epyc-2 runs at the switch (stage 2 of the
-      audit fixes may have turned on `legendPayment` / `hideIdleAdds` by then):
+- [ ] `config/train-epyc-3.yaml` reviewed. Its `env:` block must equal what epyc-2 runs at the switch (since step
+      38,892: `legendPayment`, `autoAcceptFree`, `hideIdleAdds`, `dedupOptions` on, `equipGuard` off):
       `diff <(sed -n '/^env:/,/^$/p' config/train-epyc-2.yaml) <(sed -n '/^env:/,/^$/p' config/train-epyc-3.yaml)` shows
-      only comment differences (or none).
+      only comment differences (or none). The slim launch (7b426ed) also keeps epyc-2's opponent mix and `fastNoise: true`.
+- [ ] What is on at launch, besides schema v2 and the surgered net: the seen-card memory is recorded in every game
+      (schema v2 processes start it; its `kn:*` columns are in the frame), shard trailer v2 carries the aux labels and
+      the hidden-card labels (`recordAux`, `recordHidden`), the aux and hidden-card heads exist with loss weight 0.
+      Off at launch (staged switches, spec §7.4): `search.knownCards`, `train.auxWeight(s)`, `train.hidWeight`, the
+      decoupled-head keys, `bfSwapProb`, `cardIdDropout`.
 
 **1. Thermal guard and machine state**
 - [ ] `tmux list-windows -t train` lists `guard`, and `tail -1 ~/thermal-guard.log` is under 3 minutes old with
@@ -424,7 +429,9 @@ Jonathon picks the time. About 30 minutes of work plus waiting for epyc-2's eval
 **6. Surgery from epyc-2's final checkpoint** (CPU, under a minute)
 - [ ] `mkdir -p runs/epyc-3/init && PYTHONPATH=python nice -n 19 .venv/bin/python -m riftzero.surgery --from runs/epyc-2/ckpt/step_$N.pt --old-schema runs/epyc-2/schema.json --new-schema runs/epyc-3/schema.json --out runs/epyc-3/init/epyc2-final-v2.pt`
       It refuses unless the old layouts are a prefix of the new ones and its exactness check (level 2 on 32 fixture
-      positions) passes. Stop here if it refuses.
+      positions) passes. Stop here if it refuses. It builds the aux head (`--aux 6`) and the hidden-card head (`--hid 2`,
+      the default) at their initial values. Rehearsed 2026-12-02 on a copy of step 42,500 (schema v2 3747784266, with
+      `--frames runs/epyc-2/holdout/*.rfs --max-frames 2000`): 2,032 positions bit-identical.
 - [ ] `PYTHONPATH=python nice -n 19 .venv/bin/python -m pytest python/tests/test_epyc3_surgery.py -q`: level 2 on 2,000
       positions with the real checkpoint (`runs/epyc-2/ckpt/latest.pt`). Must pass.
 - [ ] `sha256sum runs/epyc-3/init/epyc2-final-v2.pt` noted (the launcher logs the same hash when it installs the anchor).
@@ -433,22 +440,26 @@ Jonathon picks the time. About 30 minutes of work plus waiting for epyc-2's eval
 - [ ] `scripts/start.sh --config config/train-epyc-3.yaml`. Both `train.initFrom` and `eval.anchor` point at the surgered
       file. `runs/epyc-3/logs/launch.log` must show, in order: `encoder schema <hash> (RIFTFORGE_SCHEMA=2)`,
       `anchor: copied ... -> ckpt/anchor.pt (sha256 <same hash>)`, `anchor: step 0, surgered from ... (step N)`, the
-      trainer's first checkpoint, the servers, 120 workers, then `evaluating step 0 vs epyc2 (40), searchai:strong (40),
-      searchai (40), bot (20)` (eval.atStart) once the servers report slots 2 and 3 loaded.
+      trainer's first checkpoint, the servers, 120 workers, then `evaluating step 0 vs epyc2 (80), searchai (40),
+      searchai:strong (20), bot (20)` (eval.atStart) once the servers report slots 2 and 3 loaded.
 - [ ] `grep -h "slot" runs/epyc-3/logs/server-*.log` shows `slot 3 <- anchor.pt` on all 4 servers.
 
 **8. Dashboard and change marker**
 - [ ] Window `dashboard`: the same command as before with `--run runs/epyc-3` (bound to the tailscale IP as before).
-- [ ] `H=$(python3 -c "import json; print(json.load(open('runs/epyc-3/schema.json'))['schemaHash'])"); echo "{\"t\": $(date +%s), \"step\": 0, \"label\": \"epyc-3 start: schema v2 $H, surgered from epyc-2 step $N; new eval series (epyc2 40, searchai:strong 40, searchai 40, bot 20; no best); fastNoise off; opponents 88/9/1/2\", \"kind\": \"change\"}" >> runs/epyc-3/events.jsonl`
+- [ ] `H=$(python3 -c "import json; print(json.load(open('runs/epyc-3/schema.json'))['schemaHash'])"); echo "{\"t\": $(date +%s), \"step\": 0, \"label\": \"epyc-3 start: schema v2 $H (incl. seen-card memory), surgered from epyc-2 step $N; new eval series (epyc2 80, searchai 40, searchai:strong 20, bot 20; no best); opponents, fastNoise and filters as epyc-2; hidden-card labels recorded, heads at weight 0\", \"kind\": \"change\"}" >> runs/epyc-3/events.jsonl`
 
 **9. First readings** (spec §7.3; stop and fix on any failure, or roll back)
 - [ ] 0–30 min: `ls runs/epyc-3/errors/` empty; worker logs without errors; `scripts/status.sh` shows games finishing.
 - [ ] 0–2 h: games/h at least 90% of epyc-2's last 12 h (dashboard throughput; more than 20% down: roll back and profile
       the encoder); frame bytes per position ~42 KB (`ls -l runs/epyc-3/shards | head`: file size / positions).
-- [ ] Step-0 eval (about 2 h after the start): **`epyc2` 15–25 of 40** (a mirror: anything outside is a failed
-      surgery, spec §3.4, so stop and check); `searchai` near 75% on these deals.
-- [ ] 0–2 h (still epyc-2's exact weights, `fastNoise` off): training-game win rates vs SearchAI and the bot and
-      `corr(q, z)` not below epyc-2's last 12 h; if they fall, set `search.fastNoise: true` at the first worker restart.
+- [ ] Step-0 eval (about 2 h after the start): **`epyc2` 32–48 of 80** (a mirror: anything outside is a failed
+      surgery, spec §3.4, so stop and check); `searchai` near epyc-2's last eval on these deals.
+- [ ] 0–2 h (still epyc-2's exact weights, same settings): training-game win rates vs SearchAI and the bot unchanged
+      within noise from epyc-2's last 12 h (the new columns start at zero weight); a drop means something else changed:
+      stop and diff the configs.
+- [ ] First shards: trailer version 2 with flag 32 (hidden-card labels) on most records
+      (`PYTHONPATH=python .venv/bin/python -c "from riftzero.dataset import *"` and read one shard, or the trainer log);
+      `kn:*` columns non-zero in most frames.
 - [ ] First checkpoints: `fresh_pi_ce` / `fresh_v_mse` within 0.02 of epyc-2's last (1.012 / 0.579) within 2,000 steps,
       else lower `train.lr` to 1e-4 (trainer restart).
 - [ ] Days 1–2: score vs `epyc2` above 50% and rising; `tools/opp-trend.py --since <launch>` SearchAI trend at least

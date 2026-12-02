@@ -62,6 +62,10 @@ search:
   fastNoise: true       # as epyc-2. Turning it off is a separate change (Fable review 2026-12-01: it removes exploration from
                         # most self-play moves, and the planned check could only pass); not at launch
   maxConsidered: 16
+  # knownCards: true    # staged switch (spec §4.6, §7.4), off at launch: determinisations keep the cards the player knows
+                        # (seen-card memory). The memory itself is recorded from the start (schema v2 games) and fills the
+                        # kn:* input columns; this key only changes the search. evalSearch inherits it (the net and the
+                        # epyc2 anchor), never SearchAI
 
 evalSearch:
   fullSims: 96          # both the net and the anchor search at 96
@@ -118,7 +122,7 @@ train:
 
 eval:
   everyCheckpoints: 6   # every 1,500 steps (~2.7 h); if the first two evals take > 2.6 h, set 8 (spec §6.3)
-  atStart: true         # evaluate step 0 (= epyc-2's weights) once: vs epyc2 a mirror, 15-25 of 40 expected, anything else
+  atStart: true         # evaluate step 0 (= epyc-2's weights) once: vs epyc2 a mirror, 32-48 of 80 expected, anything else
                         # is a failed surgery (spec §3.4 level 5); vs searchai/searchai:strong the "before" reading
   gamesPerOpponent: 40
   gamesByOpponent: { epyc2: 80, searchai: 40, "searchai:strong": 20, bot: 20 }   # ≈2 h per eval. The frozen epyc-2 is the main

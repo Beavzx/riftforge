@@ -8,6 +8,9 @@
 // - replaySpec(): deterministic replay of a recorded game (optionally lenient: invalid actions are skipped),
 //   used for determinism checks, minimisation and the regression tests.
 // - minimize(): shrinks the action log and both decks while the same failure signature reproduces.
+// RIFTFORGE_KNOWN=1 (or a schema-v2 process): fuzz with the seen-card memory recorded (src/engine/known.ts)
+import { startKnownTracking } from '../src/engine/known.ts';
+import { KNOWN_TRACKING } from '../src/ai/encode/version.ts';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -675,7 +678,7 @@ export function playFuzzGame(spec: GameSpec, checks: CheckOpts = DEFAULT_CHECKS)
     spec, actions, steps: actions.length, turns: g?.turn ?? 0, winner: g?.winner ?? null, failure, soft, ms: Date.now() - t0, stats,
   });
   let g: GameState;
-  try { g = createGame(setupOf(spec)); } catch (e) {
+  try { g = createGame(setupOf(spec)); if (KNOWN_TRACKING) startKnownTracking(g); } catch (e) {
     return res(null, { kind: 'create-throw', message: String((e as Error).message), stack: (e as Error).stack, step: 0, turn: 0 });
   }
   // id-order leak: hidden objects keep the id assigned in deck-list order (checked once per game)
@@ -841,6 +844,7 @@ export interface ReplayResult { state: GameState | null; applied: number; skippe
 
 export function replaySpec(spec: GameSpec, actions: Action[], o: { lenient: boolean }): ReplayResult {
   let g = createGame(setupOf(spec));
+  if (KNOWN_TRACKING) startKnownTracking(g);
   let applied = 0, skipped = 0;
   for (const a of actions) {
     if (g.winner !== null) break;
@@ -874,7 +878,7 @@ export interface Repro {
  */
 export function checkRepro(spec: GameSpec, actions: Action[], probe: Repro['probe'], o: { lenient: boolean; want?: string; kind?: string }): Failure | null {
   let g: GameState;
-  try { g = createGame(setupOf(spec)); } catch (e) { return { kind: 'create-throw', message: String((e as Error).message), stack: (e as Error).stack, step: 0, turn: 0 }; }
+  try { g = createGame(setupOf(spec)); if (KNOWN_TRACKING) startKnownTracking(g); } catch (e) { return { kind: 'create-throw', message: String((e as Error).message), stack: (e as Error).stack, step: 0, turn: 0 }; }
   const match = (f: Failure | null) => (f && (!o.want || signature(f) === o.want) ? f : null);
   if (o.kind === 'nondeterminism') {
     // replay twice: plain, and with the queries the fuzzer makes (legal actions + both views) before every action
@@ -1044,6 +1048,7 @@ export function minimize(fr: GameResult, f: Failure, budgetMs = 60000): Repro {
 /** Drop the actions a lenient replay would skip, so a strict replay applies every remaining action. */
 function strictify(spec: GameSpec, actions: Action[]): Action[] {
   let g = createGame(setupOf(spec));
+  if (KNOWN_TRACKING) startKnownTracking(g);
   const out: Action[] = [];
   for (const a of actions) {
     if (g.winner !== null) break;

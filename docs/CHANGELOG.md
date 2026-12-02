@@ -1906,6 +1906,17 @@ deck's plan is to double-conquer and pull back.
   `best`** (so 42,000's 6–14 was noise), bot 59–1. No engine errors.
 - **epyc-2 step 45,000 eval**: SearchAI 71–9 (56–1 off Vex, 15–8 on Vex), `searchai:strong` 34–6, 11–9 against `best`,
   bot 57–3. No engine errors.
+- **epyc-2 step 46,500 eval**: SearchAI 68–12 (54–3 off Vex, 14–9 on Vex), `searchai:strong` 33–7, 7–13 against `best`
+  (1–6 when `best` had Vex; four `best` evals since 42,000: 34–46, 20 games each), bot 58–2. No engine errors.
+- **epyc-2 self-ladder (2026-12-02, CPU, 96 sims both sides, no noise, 200 seat-swapped deals per match = 400 games,
+  eval.dealSeed 1, rngPerGame, today's stage-2 action layer for every net):** step 42,000 (EMA weights) vs step 30,000
+  246–154, 61.5% (95% 57.3–65.7%), **+81 Elo** (+51 to +113; deals won in both seats 64, lost in both 18); vs 23,841
+  282–118, +151 (+121 to +185); vs 17,750 272–128, +131 (+99 to +165). Fit through zero over the three gaps:
+  **+65 ± 10 Elo per 10,000 steps** (an upper-side estimate: the older nets never trained with the stage-2 filters).
+  epyc-2 was still improving at a steady rate when it stopped; SearchAI no longer shows it. EMA (0.999) vs raw weights
+  at the same step: 214–186, 53.5% (49.2–57.8%), +24 Elo (−5 to +54), not significant. Rek'Sai in the new net's hands:
+  mirror 55–17 against older nets (76%), but 49% / 50% / 40% vs older Azir / Mordekaiser / Vex, so most of its gap in
+  this pool is the deck, not only the pilot. Tools: scratchpad `ladder/` (`analyze.py`), not in git.
 - **Deferred sampling** (`search.deferredSampling` off|own|all, branch `feat/deferred-sampling`, not merged): hidden
   cards are re-dealt inside a simulation only when a step shows them, seen cards stay fixed; +7% (own) / +17% (all) per
   simulation. **Gate failed**: the Sanctum / Void Burrower trigger order (14 real positions × 2 seeds, right order

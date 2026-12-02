@@ -58,7 +58,7 @@ and a hidden-card prediction head trained as a target only (§5.5, item 32, a st
 | 27 | `cards.tableHash` in schema and checkpoints | In | On | Static table values are not in `schemaHash()` (`wire.ts:25` hashes names only) | Bookkeeping |
 | 28 | Inherited audit fixes (EMA 0.999, freshCheck, telemetry, botRollbackFix, rngPerGame) | Inherited | On | CHANGELOG 2026-11-30; first readings favour EMA (fresh value MSE 0.579 vs 0.590) | — |
 | 29 | Move filters (`legendPayment`, `autoAcceptFree`, `hideIdleAdds`, `dedupOptions`) | Inherited | On, as epyc-2 runs them since step 38,892 (`equipGuard` off) | CHANGELOG stage 2 | — |
-| 30 | Seen-card memory: a per-player record of known cards in hidden zones (`state.ex.known`, `src/engine/known.ts`) and its v2 columns (`kn:*`, 6 G + 7 F) | In | On (recorded in every schema-v2 game; columns in the frame) | Review 2026-12-01 §6: the one input gap Jonathon's own Rek'Sai play depends on (top cards after Sanctum, cards bounced to hand, recycled cards) | Engine: one new file, one call; ~1–2% self-play time (§4.6) |
+| 30 | Seen-card memory: a per-player record of known cards in hidden zones (`state.ex.known`, `src/engine/known.ts`) and its v2 columns (`kn:*`, 6 G + 7 F) | In | On (recorded in every schema-v2 game; columns in the frame) | Review 2026-12-01 §6: the one input gap Jonathon's own Rek'Sai play depends on (top cards after Sanctum, cards bounced to hand, recycled cards) | Engine: one new file, one call; self-play +3.8% time per simulation (v2, uniform evaluator, engine-bound; §4.6) |
 | 31 | Determinisations keep known cards (`search.knownCards`) | Built | **Off** (a staged switch, §7.4) | Search change: changes self-play and (if set there) the coach; SearchAI keeps its default (off) so the yardstick does not move | — |
 | 32 | Hidden-card prediction head (`model.hid: 2`, labels in shard trailer v2, `train.hidWeight`) | Built | Head present, labels recorded, **loss weight 0** (a staged switch); never used in search | Jonathon's ruling 2026-12-01: the true cards are only the answer it is graded against, never an input | ~+34 B per record; +66k params (§5.5) |
 
@@ -537,7 +537,13 @@ Sanctum look). Without `known` the deal is exactly the old one (same cards, same
 (SearchAI; default off, so the yardstick does not move), `AnalyseOptions.knownCards` (coach worlds and hand reads;
 default off; a coach game also needs the record started). **At launch: off** (§7.4).
 
-**Tests.** `tests/cards/known-cards.test.ts` (Sanctum keep both / recycle both / recycle one; Void Burrower play one /
+**Cost** (measured 2026-12-02 on the busy EPYC, schema v2, `tools/perf-golden.ts selfplay` 24 games each with the
+record off / on, run side by side, identical games): 8.59 → 8.92 ms per simulation (+3.8%); in a profile the record's
+own functions are ~2% of self time, the rest is cloning it. `determinize()` on states with the record: +11% (cloning
+and rewriting the records), `known` on: +1.4% more. With the record off (v1, the default) nothing changes
+(perf-golden 664/664 hashes equal).
+
+**Tests.** `tests/cards/known-cards.test.ts` (Sanctum keep both / recycle both / recycle one / known top two recycled together later; Void Burrower play one /
 none; Rebuke; a second copy played; a card hidden facedown; The Good Stuff; reveal → draw follows; a private look loses
 it; burn out; mulligan), `tests/ai/known.test.ts` (the record changes nothing else; visibility rule = `hiddenIdsFor`;
 every entry true and hidden from its observer; the determiniser cases; determinism; the old deal without `known`),

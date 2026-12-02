@@ -1946,8 +1946,8 @@ epyc-2, the frozen epyc-2 with 80 games the main eval line).
   Every default is byte-identical to before (v1 and trailer-v1 bytes, model init and outputs, the trainer step). The
   epyc-3 and home-trial configs record the labels and build the head with weight 0. Built in its own clone
   (`e3/hidden-labels` 65de11e), merged.
-- **Tests**: `tests/cards/known-cards.test.ts` (12: Sanctum keep both / recycle both / recycle one; Void Burrower play
-  one / none; Rebuke; another copy played; a card hidden facedown; The Good Stuff; a revealed top card drawn; a private
+- **Tests**: `tests/cards/known-cards.test.ts` (13: Sanctum keep both / recycle both / recycle one / the two known top
+  cards recycled together later (a group again); Void Burrower play one / none; Rebuke; another copy played; a card hidden facedown; The Good Stuff; a revealed top card drawn; a private
   look; burn out; mulligan), `tests/ai/known.test.ts` (9: the record changes nothing else over random games; visibility
   rule = `hiddenIdsFor`; every entry true and hidden from its observer; Sanctum / Rebuke / group / revealed top in the
   determiniser; determinism; the old deal without `known`), `tests/ai/encode/known.test.ts` (8, schema v2: columns on
@@ -1960,3 +1960,13 @@ epyc-2, the frozen epyc-2 with 80 games the main eval line).
   read): `epyc2-final-v2.pt` sha256 7802a371…; level 2 bit-identical on 2,032 positions (2,000 held-out + 32 fixture) in
   the tool and on 2,256 positions (2,000 real + 256 synthetic) in `test_epyc3_surgery.py`: max |value diff| 0, max
   |logit diff| 0.
+- **Cost**: with the record off (v1, the default) nothing changes. Schema v2 self-play with the record on vs off
+  (`tools/perf-golden.ts selfplay`, 24 games each side by side, uniform evaluator, identical games): 8.59 → 8.92 ms per
+  simulation (**+3.8%**; +6.3% before the fast paths). `determinize()` on states with the record +11%, `known` on +1.4%
+  more. In epyc-3 the record is on from launch, so expect about 3–4% fewer games/h than epyc-3 without it.
+- **Gates** (e3/integration c1ead4e + docs): `npx tsc -p .` clean (the 3 known `sharp` errors); full suite 9,534
+  tests: 9,532 pass, 1 fail (`tests/ui/art.test.ts`, `sharp`), 1 todo (RJ#906); pytest 175 passed, 2 skipped (with
+  `RIFTFORGE_E3_CKPT` on the step-42,500 copy, so the real level-2 test ran); fuzz 200 games, 0 signatures, 0 new
+  repros, and the same 200 games with `RIFTFORGE_KNOWN=1` (identical 29,197 actions, 0 signatures); perf-golden
+  against a baseline recorded on 7b426ed before any change: **664/664 hashes equal**; leak tests green under v1 and v2;
+  surgery exactness bit-identical (above).

@@ -108,3 +108,21 @@ test('--mine-edge-keys card: only the net\'s search changes; sharded runs replay
     assert.throws(() => evalRun(dir, 'bad2.json', ['--opponents', 'bot', '--procs', '1', '--mine-edge-prior-fill', 'no']));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('--mine-hid-deal: only the net\'s search gets it, sharding passes it on; without a head the games are unchanged', { timeout: 900_000 }, () => {
+  const dir = runDir({ rngPerGame: true }, 10);
+  try {
+    const hidOf = (out: string) => (JSON.parse(readFileSync(join(dir, out), 'utf8')) as { results: { hidSearches?: [number, number] }[] }).results[0].hidSearches;
+    const off = evalRun(dir, 'off.json', ['--opponents', 'bot', '--procs', '1', '--concurrent', '2', '--mine-sims', '8']);
+    assert.equal(hidOf('off.json'), undefined, 'off: no hidSearches field');
+    // inproc-hash has no hidden-card head: the search asks, gets nothing and deals uniformly (the same games)
+    const on = evalRun(dir, 'on.json', ['--opponents', 'bot', '--procs', '1', '--concurrent', '2', '--mine-sims', '8', '--mine-hid-deal', '0.5']);
+    assert.deepEqual(on.bot, off.bot);
+    const h = hidOf('on.json')!;
+    assert.ok(h[0] > 0 && h[1] === 0, `asked ${h[0]}, dealt ${h[1]}`);
+    const on2 = evalRun(dir, 'on2.json', ['--opponents', 'bot', '--procs', '2', '--mine-sims', '8', '--mine-hid-deal', '0.5']);
+    assert.deepEqual(on2.bot, on.bot);
+    assert.deepEqual(hidOf('on2.json'), h, 'sharding passes --mine-hid-deal on and merges the counts');
+    assert.throws(() => evalRun(dir, 'bad.json', ['--opponents', 'bot', '--procs', '1', '--mine-hid-deal', '1.5']));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

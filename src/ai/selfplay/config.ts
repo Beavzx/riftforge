@@ -48,6 +48,11 @@ export interface SearchConfig {
   /** obsKeys: how many visits of the pooled twin node an information-state node's option value is shrunk with (κ in
    *  mcts.ts selectKeyObs). Absent = 1 */
   obsBackoff?: number;
+  /** weighted deal λ in [0, 1] (src/ai/selfplay/hid-deal.ts, src/ai/determinize.ts opts.hid): determinisations deal the
+   *  opponent's hidden hand / facedown cards weighted by the hidden-card head's predictions on the root observation
+   *  (asked for once per search), blended with plain odds: w = (1 − λ)·plain + λ·predicted. Needs a server whose model
+   *  has the head (model.hid); without it the deal is uniform. Absent / 0 = off (the deal before 2026-12-02) */
+  hidDeal?: number;
 }
 
 export interface CapsConfig {
@@ -153,7 +158,7 @@ export function loadResolved(runDir: string): ResolvedConfig {
 export const DEFAULT_SEARCH: SearchConfig = {
   algorithm: 'gumbel', fullSims: 64, fastSims: 16, fullProb: 0.25, maxConsidered: 16, cVisit: 50, cScale: 1.0,
   cPuct: 1.5, dirichletAlpha: 0.3, dirichletFrac: 0.25, temperatureMoves: 12, forcedStepCap: 64,
-  edgeKeys: 'object', edgePriorFill: true, obsKeys: false,
+  edgeKeys: 'object', edgePriorFill: true, obsKeys: false, hidDeal: 0,
 };
 // fuzz-agent recommendation for RL: 60 turns early (anneal to 40 once play is sensible; trained play ends ~turn 26),
 // 1500 actions, 40 main-phase actions per turn

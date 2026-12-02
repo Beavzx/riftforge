@@ -5,7 +5,7 @@
 // slot 2 (older protocol) falls back to slot 0.
 // Opponents: best = the same search with the best checkpoint (slot 1); searchai = the hand-built SearchAI (src/ai);
 // bot = the engine's rules bot; searchai:strong = SearchAI with a wider planner and reply simulation (about +74 Elo,
-// opponents.ts STRONG_SEARCHAI); --mine-sims / --mine-considered / --mine-edge-keys / --mine-edge-prior-fill change only the net's search (paired
+// opponents.ts STRONG_SEARCHAI); --mine-sims / --mine-considered / --mine-edge-keys / --mine-edge-prior-fill / --mine-obs-keys / --mine-hid-deal change only the net's search (paired
 // budget or search-variant matches, scripts/sims-match.sh); searchai:<m>x = SearchAI with m times its engine-step budgets (turnNodes, replanNodes,
 // turnBudget, maxNodes; on top of eval.searchAi), an eval-only yardstick (e.g. searchai:4x; pipeline audit 2026-11-30).
 // eval.rngPerGame (default off): each game k gets its own search rng from (run seed, deal key, k) instead of one rng
@@ -78,6 +78,9 @@ export interface MatchResult {
   opponent: string; games: number; wins: number; losses: number; draws: number; errors: number; score: number; avgTurns: number; sec: number;
   /** games that hit the turn/action cap (counted in draws too) */
   timeouts: number;
+  /** the net's searches with search.hidDeal on: [asked the server for the hidden-card head, got it and dealt weighted].
+   *  Absent when hidDeal is off. dealt 0 of asked > 0: the server's model has no head (the match was uniform vs uniform) */
+  hidSearches?: [number, number];
   /** "<net's deck> vs <opponent's deck>" → [wins, losses, draws] from the net's side */
   byMatchup: Record<string, [number, number, number]>;
   /** every game: deal index k (the net is in seat k % 2), result from the net's side, turns */
@@ -123,7 +126,11 @@ async function main() {
   // --mine-edge-keys object|card: the net's search.edgeKeys (src/ai/selfplay/edge-keys.ts; default evalSearch.edgeKeys)
   // --mine-edge-prior-fill 0|1: the net's search.edgePriorFill (card keys only; default evalSearch.edgePriorFill)
   // --mine-obs-keys 0|1: the net's search.obsKeys (src/ai/selfplay/obs-keys.ts; default evalSearch.obsKeys)
+  // --mine-hid-deal λ: the net's search.hidDeal in [0, 1] (weighted deal from the hidden-card head, src/ai/selfplay/hid-deal.ts;
+  //   default evalSearch.hidDeal); the opponents keep evalSearch
   const mineObsKeys = arg('mine-obs-keys');
+  const mineHidDeal = arg('mine-hid-deal');
+  if (mineHidDeal !== undefined && !(Number(mineHidDeal) >= 0 && Number(mineHidDeal) <= 1)) throw new Error(`--mine-hid-deal must be a number in [0, 1] (got ${mineHidDeal})`);
   if (mineObsKeys !== undefined && mineObsKeys !== '0' && mineObsKeys !== '1') throw new Error(`--mine-obs-keys must be 0 or 1 (got ${mineObsKeys})`);
   const mineEdgeKeys = arg('mine-edge-keys'), minePriorFill = arg('mine-edge-prior-fill');
   if (minePriorFill !== undefined && minePriorFill !== '0' && minePriorFill !== '1') throw new Error(`--mine-edge-prior-fill must be 0 or 1 (got ${minePriorFill})`);
@@ -135,6 +142,7 @@ async function main() {
     ...(mineEdgeKeys ? { edgeKeys: mineEdgeKeys as 'object' | 'card' } : {}),
     ...(minePriorFill !== undefined ? { edgePriorFill: minePriorFill === '1' } : {}),
     ...(mineObsKeys !== undefined ? { obsKeys: mineObsKeys === '1' } : {}),
+    ...(mineHidDeal !== undefined ? { hidDeal: Number(mineHidDeal) } : {}),
   };
   const caps = { ...cfg.caps, maxTurns: maxTurnsAt(cfg.caps, step) };
   // drawn before any agent uses rng, so the deals are the same for every opponent and reproducible per step
@@ -145,6 +153,7 @@ async function main() {
     const t0 = performance.now();
     const r: MatchResult = { opponent: opp, games: 0, wins: 0, losses: 0, draws: 0, errors: 0, score: 0, avgTurns: 0, sec: 0, timeouts: 0, byMatchup: {}, perGame: [] };
     let next = 0, turns = 0;
+    if ((mineSearch.hidDeal ?? 0) > 0) r.hidSearches = [0, 0];
     // a shard plays whole pairs (k, k^1): both seat orders of a deal stay together
     const todo = [...Array(gamesFor(opp)).keys()].filter(k => shard === null || Math.floor(k / 2) % shards === shard);
     const lane = async () => {
@@ -176,6 +185,7 @@ async function main() {
         const agents: [Agent<any>, Agent<any>] = nnSeat === 0 ? [mine, theirs] : [theirs, mine];
         const g = await playGame({ env, agents, decks: deal.decks, seed: deal.seed, firstPlayer: deal.firstPlayer, caps, ...(botRollbackFix ? { botRollbackFix } : {}) });
         r.games++; turns += g.turns;
+        if (r.hidSearches) { r.hidSearches[0] += mine.mcts.hidAsked; r.hidSearches[1] += mine.mcts.hidDealt; }
         progress(runDir, step, { game: true, opp, k, shard: shard ?? 0, status: g.status });
         r.perGame!.push({ k, turns: g.turns, result: g.status === 'error' ? 'E' : g.winner === null ? 'D' : g.winner === nnSeat ? 'W' : 'L' });
         if (g.status === 'error') { r.errors++; continue; }
@@ -191,7 +201,9 @@ async function main() {
     r.avgTurns = r.games ? turns / r.games : 0;
     r.sec = (performance.now() - t0) / 1000;
     results.push(shard === null ? r : { ...r, turnsSum: turns } as MatchResult);
-    console.log(`[eval${shard === null ? '' : ` shard ${shard}/${shards}`}] step ${step} vs ${opp}: ${r.wins}-${r.losses}-${r.draws} (timeouts ${r.timeouts}, errors ${r.errors}) score ${r.score.toFixed(3)} in ${r.sec.toFixed(0)}s`);
+    console.log(`[eval${shard === null ? '' : ` shard ${shard}/${shards}`}] step ${step} vs ${opp}: ${r.wins}-${r.losses}-${r.draws} (timeouts ${r.timeouts}, errors ${r.errors}) score ${r.score.toFixed(3)} in ${r.sec.toFixed(0)}s`
+      + (r.hidSearches ? ` (hidDeal: ${r.hidSearches[1]} of ${r.hidSearches[0]} searches dealt weighted)` : ''));
+    if (r.hidSearches && r.hidSearches[0] > 0 && r.hidSearches[1] === 0) console.error(`[eval] WARNING: search.hidDeal is on but the server answered no hidden-card head output: its model has no head (or the server predates OBS_FLAG_HID), so these games dealt uniformly`);
   }
   const out = arg('out') ?? join(runDir, 'eval', `step-${step}.json`);
   mkdirSync(join(runDir, 'eval'), { recursive: true });
@@ -221,6 +233,7 @@ async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, 
       ...(arg('mine-edge-keys') ? ['--mine-edge-keys', arg('mine-edge-keys')!] : []),
       ...(arg('mine-edge-prior-fill') ? ['--mine-edge-prior-fill', arg('mine-edge-prior-fill')!] : []),
       ...(arg('mine-obs-keys') ? ['--mine-obs-keys', arg('mine-obs-keys')!] : []),
+      ...(arg('mine-hid-deal') ? ['--mine-hid-deal', arg('mine-hid-deal')!] : []),
       ...(arg('env') ? ['--env', arg('env')!] : []), ...(arg('scratch') ? ['--scratch', arg('scratch')!] : [])];
     const c = spawn(process.execPath, [...process.execArgv, process.argv[1], ...a], { stdio: 'inherit' });
     c.on('exit', code => resolve(code ?? 1));
@@ -234,6 +247,7 @@ async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, 
     let turns = 0;
     for (const x of rs) {
       r.perGame!.push(...(x.perGame ?? []));
+      if (x.hidSearches) { const h = (r.hidSearches ??= [0, 0]); h[0] += x.hidSearches[0]; h[1] += x.hidSearches[1]; }
       r.games += x.games; r.wins += x.wins; r.losses += x.losses; r.draws += x.draws; r.errors += x.errors; r.timeouts += x.timeouts;
       turns += x.turnsSum; r.sec = Math.max(r.sec, x.sec);
       for (const [k, v] of Object.entries(x.byMatchup)) { const m = (r.byMatchup[k] ??= [0, 0, 0]); m[0] += v[0]; m[1] += v[1]; m[2] += v[2]; }
@@ -242,7 +256,8 @@ async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, 
     const played = r.wins + r.losses + r.draws;
     r.score = played ? (r.wins + 0.5 * r.draws) / played : 0;
     r.avgTurns = r.games ? turns / r.games : 0;
-    console.log(`[eval] step ${step} vs ${opp}: ${r.wins}-${r.losses}-${r.draws} (timeouts ${r.timeouts}, errors ${r.errors}) score ${r.score.toFixed(3)} (${procs} processes)`);
+    console.log(`[eval] step ${step} vs ${opp}: ${r.wins}-${r.losses}-${r.draws} (timeouts ${r.timeouts}, errors ${r.errors}) score ${r.score.toFixed(3)} (${procs} processes)`
+      + (r.hidSearches ? ` (hidDeal: ${r.hidSearches[1]} of ${r.hidSearches[0]} searches dealt weighted)` : ''));
     return r;
   });
   const out = arg('out') ?? join(runDir, 'eval', `step-${step}.json`);

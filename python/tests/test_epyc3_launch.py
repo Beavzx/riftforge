@@ -25,6 +25,7 @@ NEW_DEFAULT_KEYS: dict = {
     "evalSearch.edgeKeys": "object", "evalSearch.edgePriorFill": True,
     "env.equipGuard": False,                                             # Azir Equip filter (main d7a3810)
     "search.obsKeys": False, "evalSearch.obsKeys": False,                # observation-keyed search (main 9c1501f), off
+    "search.hidDeal": 0.0, "evalSearch.hidDeal": 0.0,                    # weighted deal from the hidden-card head, off
 }
 
 

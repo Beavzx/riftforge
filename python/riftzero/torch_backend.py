@@ -7,7 +7,11 @@ by another slot's weights. Two legacy fallbacks are kept because existing paths 
 slot 2 (eval.pt) are served by slot 0 *while their file does not exist* (sims-match / A/B bundles ship latest.pt [+
 best.pt] but no eval.pt, and train-eval.ts asks for slot 2 whenever a server offers 3 slots). A slot whose file exists
 but is not loaded yet (written after the last reload, e.g. best.pt right after latest.pt at a run's start) is loaded
-on demand. The anchor slot has no fallback. Advertised slots: 4 when anchor.pt is loaded, else 3 (as before)."""
+on demand. The anchor slot has no fallback. Advertised slots: 4 when anchor.pt is loaded, else 3 (as before).
+
+Hidden-card head (search.hidDeal): when a request of the batch has OBS_FLAG_HID and the slot's model has the head, the
+forward pass also returns the head's logits, and each flagged request gets its rows as a third element (nE*2 floats);
+other requests get None. Value and logits are the same computation either way."""
 from __future__ import annotations
 
 import os
@@ -139,8 +143,17 @@ class TorchBackend:
         model = self.model_for(batch[0].slot)
         b = collate_obs(batch)
         t = {k: torch.from_numpy(v).to(self.device, non_blocking=True) for k, v in b.items() if k != "n_actions"}
+        want = [o.want_hid for o in batch]
+        need_hid = any(want) and getattr(model, "hid_head", None) is not None
         with torch.autocast(self.device.type, dtype=self.amp, enabled=self.amp is not None):
-            value, logits = forward_batch(model, t)
+            if need_hid:
+                value, logits, hid = forward_batch(model, t, return_hid=True)
+            else:
+                value, logits = forward_batch(model, t)
         value = value.float().cpu().numpy()
         logits = logits.float().cpu().numpy()
-        return [(float(value[i]), logits[i, : o.n_a]) for i, o in enumerate(batch)]
+        if not need_hid:
+            return [(float(value[i]), logits[i, : o.n_a]) for i, o in enumerate(batch)]
+        hid = hid.float().cpu().numpy()
+        return [(float(value[i]), logits[i, : o.n_a], hid[i, : o.n_e].reshape(-1) if want[i] else None)
+                for i, o in enumerate(batch)]

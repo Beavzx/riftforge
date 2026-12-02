@@ -2140,3 +2140,56 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   drives the 10-minute stale stop. Separately, the guard's tmux window vanished between 09:14:02 and 09:15 (no OOM, no
   journal entry; cause unknown); restarted 09:15 in window `guard` with the fix. Old script kept as
   `~/thermal-guard.sh.bak-2026-12-02`.
+- **Weighted deal from the hidden-card head: `search.hidDeal` (built, off; branch `feat/hid-deal`).** The search
+  setting Jonathon approved above, gated; nothing changes until it is set, and it needs `train.hidWeight` on first.
+  - *Setting:* `search.hidDeal` λ in [0, 1], default 0 (`src/ai/selfplay/config.ts`, `python/riftzero/config.py`,
+    validated there; `evalSearch.hidDeal` inherits it). `config/train-epyc-3.yaml` has it commented out.
+  - *Search (`mcts.ts search()`):* with λ > 0 the root evaluation also asks for the head's logits on the root
+    observation (`Evaluator.evaluate(req, slot, { hid: true })`), once per search and never per simulation.
+    `src/ai/selfplay/hid-deal.ts` reads the opponent's unseen rows of that frame (kind:unseen 1, ownerMe 0, one per
+    distinct card) and turns them into per-card probabilities, sigmoid(logit): one for the hand and one for facedown.
+    Every determinisation of that search passes them to `determinize(…, { hid })`. Counters `Mcts.hidAsked` /
+    `hidDealt` count the searches that asked and the ones that got an answer.
+  - *Deal (`src/ai/determinize.ts`, opts.hid):* the opponent's facedown objects, then the hand objects, are dealt by
+    weighted sampling without replacement from the same unseen pool, using the search rng. Each copy of card c has weight
+    (1 − λ)·base + λ·p_c, floored at 2% of base (`HID_MIN_FRAC`), so no card is ever ruled out. base is the uniform
+    deal's per-copy chance: hand slots / pool copies, or facedown slots / Hidden-capable copies. A card without a
+    prediction gets base. The deck gets the rest in a uniform random order. Facedown objects still get Hidden cards.
+    With `knownCards`, the known cards stay where they are first (deck positions, hand/facedown zones on random members),
+    and p_c is conditioned on the known copies: (p_c·n_c − known in that zone) / (n_c − known). Only the rest is weighted.
+    λ 0, or no predictions, takes the old code path unchanged.
+  - *Wire (backward compatible, schema hash unchanged):* request flag `OBS_FLAG_HID` = 0x10000 in the high 16 bits of
+    the RFO1 version word (`encode/wire.ts`, `wire.py`; the low 16 bits are still the encoder version). The answer uses
+    the RFR1 `extra` block that was already there and unused: nE × 2 floats. `torch_backend.py` runs
+    `forward(return_hid=True)` only when a request in the batch asks for it and the model has `hid_head`, and gives
+    those rows only to the requests that asked. Value and logits are the same computation either way. A model without
+    the head answers nExtra 0. A server from before the flag ignores the word and answers a plain result. In both cases
+    the client returns no `hid` and the deal is uniform. Shard frames never carry the flag, PROTO_VERSION stays 1, and
+    ONNX is unchanged. The mock backend has `--mock-hid` for tests.
+  - *Leak safety:* the predictions come only from the frame `encodeObservation(real, actor)` builds, which is what the
+    root evaluation always sends, so they are the same in every world of the real state. The true hidden cards never
+    reach them (labels stay in the shard trailer).
+  - *Paired match:* `tools/train-eval.ts --mine-hid-deal λ` changes only the net's search; sharded children get it too.
+    Each result gets `hidSearches: [asked, dealt]`, plus a warning when the server answered no head (a uniform-vs-uniform
+    match). `scripts/sims-match.sh <bundle> "96 96h50"` adds a `hNN` suffix (λ = NN/100). An `…hNN` row is compared deal
+    by deal with the same row without it, and the summary shows how many searches were weighted. Not run yet: the head
+    is untrained (hidWeight 0; its zero-initialised last layer gives p = 0.5 for every card, which deals uniformly).
+  - *Tests:* `tests/ai/selfplay/hid-deal.test.ts` (10), new golden `fixtures/determinize-golden.json` recorded on
+    d0e1b38 before the change (144 worlds: 18 tracked positions × 2 players × known on/off × 2 seeds; card per object,
+    rng, seen-card records, and the next rng draw). Covered: off is bit-identical in the determiniser (absent, λ 0
+    with predictions, null); off and "λ > 0 with no head" are bit-identical in the search (`edge-keys-golden.json`, 48
+    searches); λ 1 with the head changes some searches; zone sizes and the pool multiset are kept; facedown objects get
+    Hidden cards; determinism; `knownCards` composition; the weight is never 0; one head request per search; and the
+    same weights from the real state and from two of its worlds (also on tracked positions with schema v2's `kn:*` columns). Also `server.test.ts` (the head only when asked and
+    present, TS ↔ Python), `train-eval.test.ts` (`--mine-hid-deal`) and `python/tests/test_hid_deal.py` (config,
+    flag round trip, mock and torch backends on a surgered net with a perturbed head; extra block only for flagged
+    requests; value / logits unchanged). `NEW_DEFAULT_KEYS` gains `search.hidDeal` / `evalSearch.hidDeal` 0.0.
+  - *Results (2026-12-02, CPU, nice 19 alongside epyc-3):* `npx tsc -p .` clean (apart from the missing optional
+    `sharp`, as on main). Targeted TS: `tests/ai/selfplay/*.test.ts`, `tests/ai/known.test.ts`,
+    `tests/ai/encode/{leak,actions}.test.ts` and `tests/ai/search-ai.test.ts` passed 123 of 123. `hid-deal.test.ts`
+    passed 10 of 10 (leak and composition tests under `RIFTFORGE_SCHEMA=2` too), and the v2 leak test 2 of 2. Python
+    `pytest python/tests` passed 178, with 3 skipped (real-checkpoint tests). Deal statistics over 300 seeds: a card with
+    one copy predicted at 0.95 in hand was in the opponent's hand in 35 deals uniform (32 expected), 169 at λ 0.5 and
+    246 at λ 1. Flat predictions gave 25, as uniform. A facedown Hidden card predicted at 0.95 was facedown in 117
+    deals uniform and 273 at λ 1. With `knownCards`, over 200 seeds, a bounced card predicted at 0 stayed in the hand
+    in 200; a single deck card predicted at 0.95 was in the hand in 199 (64 uniform). Engine untouched, so no fuzz run.

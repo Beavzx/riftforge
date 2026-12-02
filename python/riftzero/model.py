@@ -23,6 +23,10 @@ today's model exactly:
              columns gets no side layer.
   aux        number of auxiliary value outputs on the global token (0 = no head; epyc-3: 6, see AUX_NAMES). Computed
              only by forward(..., return_aux=True); servers and ONNX never compute it.
+  hid        hidden-card outputs per entity token (0 = no head; epyc-3: 2). A TRAINING TARGET only (Jonathon's ruling
+             2026-12-01): on each opponent unseen row, logit k (0 hand, 1 facedown) = log-odds that one unseen copy of
+             that card is in the opponent's hand / facedown, graded against the true cards (shard trailer v2), which are
+             never an input. Computed only by forward(..., return_hid=True); servers, ONNX and search never compute it.
   card_id_dropout (constructor argument / attribute, not in model_cfg): in training mode only, each entity's
              `card_emb` index becomes 1 ("unknown") with this probability; the static card features keep the true row.
 """
@@ -52,7 +56,7 @@ BASE_KEYS = (("G", "G"), ("F", "F"), ("A", "A"), ("S", "static_dim"))
 SIDE_LAYERS = ("glob_x", "ent_x", "act_x", "static_x")
 
 
-def model_config(schema, size: str = "small", base_dims: dict | None = None, aux: int = 0, **over) -> dict:
+def model_config(schema, size: str = "small", base_dims: dict | None = None, aux: int = 0, hid: int = 0, **over) -> dict:
     if size not in SIZES:
         raise ValueError(f"unknown model size {size}; one of {list(SIZES)}")
     c = dict(SIZES[size])
@@ -64,6 +68,8 @@ def model_config(schema, size: str = "small", base_dims: dict | None = None, aux
         c["base_dims"] = bd
     if aux:
         c["aux"] = int(aux)
+    if hid:
+        c["hid"] = int(hid)
     return c
 
 
@@ -128,6 +134,14 @@ class RiftNet(nn.Module):
             nn.init.zeros_(head[2].weight)
             nn.init.zeros_(head[2].bias)
             self.aux_head = head
+        # hidden-card head: created after every other module (aux_head included), so their initialisation is unchanged
+        n_hid = int(cfg.get("hid", 0) or 0)
+        self.hid_head = None
+        if n_hid:
+            head = nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, n_hid))
+            nn.init.zeros_(head[2].weight)
+            nn.init.zeros_(head[2].bias)
+            self.hid_head = head
 
     @staticmethod
     def _side(n_in: int, d: int) -> nn.Linear | None:
@@ -155,7 +169,9 @@ class RiftNet(nn.Module):
         self.set_card_static(table, self.card_static.data)
 
     def forward(self, global_, entities, card_idx, entity_mask, actions, action_mask, ptr_idx, ptr_role, ptr_val,
-                return_aux: bool = False):
+                return_aux: bool = False, return_hid: bool = False):
+        """(value, logits), then aux (B, aux) if return_aux, then hid (B, nE, hid) logits if return_hid (None without
+        the head)."""
         B, nE, _ = entities.shape
         nA = actions.shape[1]
         rows = self.card_emb.num_embeddings
@@ -204,9 +220,12 @@ class RiftNet(nn.Module):
             a = a + pooled + hg.unsqueeze(1)
         logits = self.policy_head(a).squeeze(-1).float()
         logits = logits.masked_fill(~action_mask, float("-inf"))
+        out = (value.float(), logits)
         if return_aux:
-            return value.float(), logits, self.aux_outputs(hg)
-        return value.float(), logits
+            out = out + (self.aux_outputs(hg),)
+        if return_hid:
+            out = out + (self.hid_head(he).float() if self.hid_head is not None else None,)
+        return out
 
     def aux_outputs(self, hg: torch.Tensor) -> torch.Tensor | None:
         """(B, aux) auxiliary values from the global token (AUX_NAMES order when aux == 6), or None without the head."""
@@ -227,10 +246,10 @@ def batch_to_torch(b: dict, device) -> dict:
     return out
 
 
-def forward_batch(model: RiftNet, t: dict, return_aux: bool = False):
-    if return_aux:
+def forward_batch(model: RiftNet, t: dict, return_aux: bool = False, return_hid: bool = False):
+    if return_aux or return_hid:
         return model(t["global"], t["entities"], t["card_idx"], t["entity_mask"], t["actions"], t["action_mask"],
-                     t["ptr_idx"], t["ptr_role"], t["ptr_val"], return_aux=True)
+                     t["ptr_idx"], t["ptr_role"], t["ptr_val"], return_aux=return_aux, return_hid=return_hid)
     return model(t["global"], t["entities"], t["card_idx"], t["entity_mask"], t["actions"], t["action_mask"],
                  t["ptr_idx"], t["ptr_role"], t["ptr_val"])
 

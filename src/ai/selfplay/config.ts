@@ -109,7 +109,10 @@ export interface ResolvedConfig {
   harness?: { botRollbackFix?: boolean };
   /** selfplay.recordAux: workers write version-2 shards (shards.ts trailer: gameId, ply, oppKind, flags, auxiliary
    *  value labels). Absent = off (version-1 shards, byte-identical to before) */
-  selfplay?: { recordAux?: boolean };
+  selfplay?: { recordAux?: boolean;
+    /** selfplay.recordHidden (needs recordAux): trailer version 2 with the opponent's hidden hand / facedown cards per
+     *  record (hidden-labels.ts), a training target for the hidden-card head only. Absent = off */
+    recordHidden?: boolean };
   /** fixed opponents mixed into self-play; absent in runs started before it existed (= pure self-play) */
   opponents?: OpponentsConfig;
 }

@@ -21,7 +21,9 @@ DEFAULTS: dict = {
                  "opponents": {"weights": None, "searchAiOptions": {}},
                  # recordAux: version-2 shards with a per-record trailer (gameId, ply, oppKind, flags, auxiliary value
                  # labels; src/ai/selfplay/shards.ts, epyc-3 spec 5.1). Off = version-1 shards, byte-identical to before
-                 "recordAux": False},
+                 # recordHidden (needs recordAux): trailer version 2 also carries the opponent's hidden hand / facedown
+                 # cards (src/ai/selfplay/hidden-labels.ts), a training target for the hidden-card head only, never an input
+                 "recordAux": False, "recordHidden": False},
     "search": {"algorithm": "gumbel", "fullSims": 64, "fastSims": 16, "fullProb": 0.25, "fastNoise": True, "maxConsidered": 16, "cVisit": 50,
                "cScale": 1.0, "cPuct": 1.5, "dirichletAlpha": 0.3, "dirichletFrac": 0.25, "temperatureMoves": 12, "forcedStepCap": 64,
                # edgeKeys: how the tree below the root keys options and nodes (src/ai/selfplay/edge-keys.ts). "object" = the
@@ -48,7 +50,9 @@ DEFAULTS: dict = {
     # epyc-3 (WP3, docs/ai/epyc-3-spec.md §5.1, §5.3): aux = auxiliary value outputs of a freshly built net (a surgered
     # or resumed net keeps its checkpoint's model_cfg); cardIdDropout = training-mode card-identity dropout (a model
     # attribute, not in model_cfg, so a restart can turn it on for a resumed run; the trainer sets it)
-    "model": {"size": "small", "aux": 0, "cardIdDropout": 0.0},
+    # hid = hidden-card outputs per entity token of a freshly built net (epyc-3: 2; a training target only, never used
+    # in search; surgery.py --hid builds it into a surgered net)
+    "model": {"size": "small", "aux": 0, "hid": 0, "cardIdDropout": 0.0},
     "train": {"gpu": 0, "batchSize": 256, "lr": 3e-4, "warmupSteps": 500, "schedule": "cosine", "totalSteps": 200000,
               "minLrFrac": 0.1, "weightDecay": 1e-4, "valueWeight": 1.0, "gradClip": 1.0, "minPositions": 20000,
               "replayPositions": 400000, "maxSampleReuse": 4.0, "ckptEverySteps": 1000, "keepCheckpoints": 20,
@@ -72,8 +76,10 @@ DEFAULTS: dict = {
               # rows with valid aux labels (shard v2); auxUseBackfilled false drops tools/backfill-aux.py labels
               # bfSwapProb: swap the two battlefield slots of a sample with this probability (train.BfSwap)
               # perPositionCap > 0: while the window fills, a position is sampled at most this many times (3 in epyc-3)
+              # hidWeight > 0: per-copy BCE of the hidden-card head (model.hid) against the opponent's true hidden cards
+              # (selfplay.recordHidden shards); a staged switch, 0 at the epyc-3 launch
               "valueLrMult": 1.0, "auxLrMult": 1.0, "valueSampleFrac": 1.0, "auxWeight": 0.0, "auxWeights": {},
-              "auxUseBackfilled": True, "bfSwapProb": 0.0, "perPositionCap": 0},
+              "auxUseBackfilled": True, "bfSwapProb": 0.0, "perPositionCap": 0, "hidWeight": 0.0},
     "eval": {"everyCheckpoints": 5, "gamesPerOpponent": 20, "opponents": ["best", "searchai", "bot"], "concurrentGames": 4, "dealSeed": None,
              "gating": {"enabled": False, "threshold": 0.55}, "searchAi": {},
              # rngPerGame: each eval game gets its own search rng (results independent of sharding); off = shared rng
@@ -197,6 +203,8 @@ def resolve(cfg: dict) -> dict:
     """The JSON the Node side reads (src/ai/selfplay/config.ts ResolvedConfig)."""
     sp, inf = cfg["selfplay"], cfg["inference"]
     check_eval_opponents(cfg["eval"])
+    if sp.get("recordHidden") and not sp.get("recordAux"):
+        raise ValueError("selfplay.recordHidden needs selfplay.recordAux (the labels live in the shard v2 trailer)")
     schema = encoder_schema(cfg)
     opp = sp.get("opponents") or {}
     n_servers = max(1, len(inf["gpus"] or [0])) * max(1, int(inf.get("serversPerGpu", 1))) if inf["backend"] != "mock" else 1
@@ -234,7 +242,8 @@ def resolve(cfg: dict) -> dict:
         # off (the default) leaves resolved.json as it was; the Node side reads an absent key as off
         **({"telemetry": {"behaviour": True}} if (cfg.get("telemetry") or {}).get("behaviour") else {}),
         **({"harness": {"botRollbackFix": True}} if (cfg.get("harness") or {}).get("botRollbackFix") else {}),
-        **({"selfplay": {"recordAux": True}} if sp.get("recordAux") else {}),
+        **({"selfplay": {"recordAux": True, **({"recordHidden": True} if sp.get("recordHidden") else {})}}
+           if sp.get("recordAux") else {}),
         # schema 1 (the default) leaves resolved.json as it was; tools/train-eval.ts checks it against RIFTFORGE_SCHEMA
         **({"encoder": {"schema": schema}} if schema != 1 else {}),
         "opponents": {"weights": opponent_weights(opp.get("weights")), "searchAiOptions": opp.get("searchAiOptions") or {}},

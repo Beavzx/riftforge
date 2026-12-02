@@ -51,7 +51,7 @@ from .train import (AMP, BfSwap, LossOpts, WeightEMA, apply_lr_config, apply_mod
                     load_optimizer_state, lr_lambda, make_window, model_has_aux)
 
 ARM_KEYS = {"train", "model", "base", "rule", "static", "heldOutCards", "start", "sampling", "stage", "note", "trainSample"}
-NEW_MODULES = ("glob_x", "ent_x", "act_x", "static_x", "aux_head")   # may be missing from init.pt
+NEW_MODULES = ("glob_x", "ent_x", "act_x", "static_x", "aux_head", "hid_head")   # may be missing from init.pt
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -142,6 +142,8 @@ def build_model(ck: dict, spec: dict, schema, table: np.ndarray, sdim: int, star
     cfg = dict(ck["model_cfg"])
     if int(mc.get("aux", 0) or 0) and not cfg.get("aux"):
         cfg["aux"] = int(mc["aux"])
+    if int(mc.get("hid", 0) or 0) and not cfg.get("hid"):   # the hidden-card head (its loss is not wired into abtrain)
+        cfg["hid"] = int(mc["hid"])
     if sdim != int(cfg["static_dim"]):
         bd = dict(cfg.get("base_dims") or {"G": cfg["G"], "F": cfg["F"], "A": cfg["A"], "S": cfg["static_dim"]})
         cfg["base_dims"], cfg["static_dim"] = bd, sdim

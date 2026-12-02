@@ -15,7 +15,9 @@ epyc-3 options (docs/ai/epyc-3-spec.md §5.2-5.3; each off at its default, which
 train.valueLrMult / auxLrMult (own AdamW groups for the value / aux heads), valueSampleFrac (value loss on a seeded
 random part of each batch), auxWeight x auxWeights (aux targets of shard v2, masked rows ignored; auxUseBackfilled),
 bfSwapProb (battlefield-slot swap augmentation, BfSwap), perPositionCap (cold-start reuse cap in the replay window),
-model.cardIdDropout (set on an epyc-3 model). initFrom of a surgered checkpoint runs surgery_guard before step 0.
+model.cardIdDropout (set on an epyc-3 model), hidWeight (hidden-card head: per-copy BCE against the opponent's true
+hidden cards from shard trailer v2, a training target only, never an input or a search signal; hid_loss, held_hid).
+initFrom of a surgered checkpoint runs surgery_guard before step 0.
 """
 from __future__ import annotations
 
@@ -33,7 +35,7 @@ import torch
 import torch.nn.functional as Fn
 
 from .checkpoints import ckpt_dir, list_steps, promote_best
-from .dataset import BadStepGuard, Prefetcher, ReplayWindow, make_batch
+from .dataset import BadStepGuard, Prefetcher, ReplayWindow, hid_cols_of, make_batch
 from .model import RiftNet, batch_to_torch, count_params, forward_batch, model_config
 from .schema import load_schema
 from .infer_server import is_oom
@@ -220,10 +222,19 @@ class LossOpts:
             raise SystemExit("[train] train.auxWeight > 0 needs train.auxWeights (e.g. {fdiff: 1, pts2: 0.5, pts4: 0.5})")
         self.aux_w = torch.from_numpy(w) if self.aux_weight > 0 else None
         self.aux_use_backfilled = bool(tc.get("auxUseBackfilled", True))
+        # hidden-card head (Jonathon's ruling 2026-12-01: the opponent's true hidden cards are only the answer the head is
+        # graded against, never an input; not used in search). 0 = off: the batches, the forward and the loss are as before
+        self.hid_weight = float(tc.get("hidWeight", 0.0) or 0.0)
+        if self.hid_weight < 0 or not math.isfinite(self.hid_weight):
+            raise SystemExit(f"[train] train.hidWeight must be >= 0 (got {self.hid_weight})")
 
     @property
     def aux_on(self) -> bool:
         return self.aux_w is not None
+
+    @property
+    def hid_on(self) -> bool:
+        return self.hid_weight > 0
 
 
 def model_has_aux(model) -> bool:
@@ -231,16 +242,41 @@ def model_has_aux(model) -> bool:
     return int((getattr(m, "cfg", {}) or {}).get("aux", 0) or 0) > 0 and getattr(m, "aux_head", None) is not None
 
 
-def forward_train(model, t: dict, need_aux: bool):
-    """(value, logits, aux or None). With the aux term off this is exactly forward_batch (the model is not asked for
-    its aux head, so a model without one trains as before)."""
+def model_has_hid(model) -> bool:
+    m = getattr(model, "_orig_mod", model)
+    return int((getattr(m, "cfg", {}) or {}).get("hid", 0) or 0) > 0 and getattr(m, "hid_head", None) is not None
+
+
+def forward_train(model, t: dict, need_aux: bool, need_hid: bool = False):
+    """(value, logits, aux or None), plus hid (B, nE, 2) or None when need_hid. With the aux and hidden-card terms off
+    this is exactly forward_batch (the model is not asked for its extra heads, so a model without them trains as before)."""
+    if need_hid:
+        out = forward_batch(model, t, return_aux=need_aux, return_hid=True)
+        return (out[0], out[1], out[2] if need_aux else None, out[-1])
     if not need_aux:
         value, logits = forward_batch(model, t)
         return value, logits, None
     return forward_batch(model, t, return_aux=True)   # (value, logits, aux (B, 6) in AUX_NAMES order; WP3 model.py)
 
 
-def compute_losses(value, logits, aux, b: dict, lo: LossOpts, gen: torch.Generator | None = None) -> dict:
+def hid_loss(hid: torch.Tensor, b: dict) -> tuple[torch.Tensor | None, float]:
+    """Per-copy binary cross-entropy of the hidden-card head (outputs hid (B, nE, 2) logits) on the target rows of the
+    batch (dataset.hid_targets: opponent unseen rows of records with a valid label): sigmoid(logit_k) = probability that
+    one unseen copy of the row's card is in the opponent's hand (k 0) / facedown (k 1); target min(n_k, n') / n', weight
+    n' (the row's unseen copies, capped at 3); normalised by the summed weight. Returns (loss or None when the batch has no
+    target row, summed weight)."""
+    rm = b["hid_rowmask"].bool() & b["hid_mask"].bool().unsqueeze(-1)
+    n = torch.where(rm, b["hid_n"].float(), torch.zeros((), device=hid.device))
+    wsum = float(n.sum())
+    if wsum <= 0:
+        return None, 0.0
+    t = torch.minimum(b["hid"].float(), n.unsqueeze(-1)) / n.clamp(min=1.0).unsqueeze(-1)
+    bce = Fn.binary_cross_entropy_with_logits(hid.float(), t, reduction="none")   # (B, nE, 2)
+    loss = (bce * n.unsqueeze(-1)).sum() / (wsum * hid.shape[-1])
+    return loss, wsum
+
+
+def compute_losses(value, logits, aux, b: dict, lo: LossOpts, gen: torch.Generator | None = None, hid=None) -> dict:
     """The training loss of one batch (outside autocast, as the trainer always did). Returns loss, pi, v, logp and
     aux (None when the term is off or no row of the batch has aux labels: the term is then skipped)."""
     logp = Fn.log_softmax(logits.float(), dim=-1).masked_fill(~b["action_mask"], 0.0)
@@ -256,7 +292,7 @@ def compute_losses(value, logits, aux, b: dict, lo: LossOpts, gen: torch.Generat
         vmask = (torch.rand(n, generator=gen) < lo.value_sample_frac).to(value.device, torch.float32)
         loss_v = (((value.float() - zt) ** 2) * vmask).sum() / n
     loss = loss_pi + lo.value_weight * loss_v
-    out = {"loss": loss, "pi": loss_pi, "v": loss_v, "logp": logp, "aux": None}
+    out = {"loss": loss, "pi": loss_pi, "v": loss_v, "logp": logp, "aux": None, "hid": None}
     if lo.aux_on:
         if "aux" not in b or "aux_mask" not in b:
             raise SystemExit("[train] train.auxWeight > 0 but the batches carry no aux labels (needs shard v2 and the "
@@ -279,12 +315,23 @@ def compute_losses(value, logits, aux, b: dict, lo: LossOpts, gen: torch.Generat
             loss_aux = (mse_k * lo.aux_w.to(mse_k.device)).sum()
             out["aux"] = loss_aux
             out["loss"] = loss + lo.aux_weight * loss_aux
+    if lo.hid_on:
+        if "hid" not in b or "hid_rowmask" not in b:
+            raise SystemExit("[train] train.hidWeight > 0 but the batches carry no hidden-card targets (needs selfplay.recordHidden "
+                             "shards and make_batch(hid_cols=...))")
+        if hid is None:
+            raise SystemExit("[train] train.hidWeight > 0 but the model has no hidden-card head (model.hid: 2)")
+        loss_hid, _w = hid_loss(hid, b)
+        if loss_hid is not None:
+            out["hid"] = loss_hid
+            out["loss"] = out["loss"] + lo.hid_weight * loss_hid
     return out
 
 
 def batch_extras_to_torch(nb: dict, t: dict, device) -> dict:
-    """The epyc-3 batch fields batch_to_torch does not move (aux labels, their mask and the trailer flags)."""
-    for k in ("aux", "aux_mask", "flags"):
+    """The epyc-3 batch fields batch_to_torch does not move (aux labels, their mask, the trailer flags and the
+    hidden-card targets)."""
+    for k in ("aux", "aux_mask", "flags", "hid", "hid_n", "hid_rowmask", "hid_mask"):
         if k in nb and k not in t:
             t[k] = torch.from_numpy(np.ascontiguousarray(nb[k])).to(device, non_blocking=True)
     return t
@@ -554,6 +601,45 @@ def held_extras(model, recs, max_entities, dev, amp, hide_cols, bfswap: BfSwap |
     return out
 
 
+def held_hid(model, recs, max_entities, dev, amp, hide_cols, hid_cols, min_n: int = 100) -> dict:
+    """Checkpoint-time readout of the hidden-card head on the held-out set (train.hidWeight > 0): held_hid_bce (the
+    training loss), and per position with a label the predicted vs true number of the opponent's hidden hand cards that
+    the unseen rows cover (sum over rows of sigmoid(logit_hand) x n' vs min(nHand, n')): held_hid_hand_pred,
+    held_hid_hand_true, held_hid_hand_mae. Empty when fewer than `min_n` positions have a label."""
+    if len(recs) < min_n:
+        return {}
+    L, W, P, T = [], [], [], []
+    was = model.training
+    model.eval()
+    try:
+        with torch.no_grad(), torch.autocast(dev.type, dtype=amp, enabled=amp is not None):
+            for i in range(0, len(recs), 256):
+                nb = make_batch(recs[i:i + 256], max_entities, hide_cols, hid_cols)
+                if not nb["hid_mask"].any():
+                    continue
+                t = batch_extras_to_torch(nb, batch_to_torch(nb, dev), dev)
+                _v, _lg, _a, h = forward_train(model, t, False, True)
+                loss, w = hid_loss(h, t)
+                if loss is not None:
+                    L.append(float(loss) * w); W.append(w)
+                rm = nb["hid_rowmask"] & nb["hid_mask"][:, None]
+                n = np.where(rm, nb["hid_n"], 0.0)
+                p = torch.sigmoid(h[..., 0].float()).cpu().numpy()
+                sel = nb["hid_mask"]
+                P.append((p * n).sum(1)[sel]); T.append(np.minimum(nb["hid"][..., 0], n).sum(1)[sel])
+    except Exception as e:
+        if not is_oom(e):
+            raise
+        return {}
+    finally:
+        model.train(was)
+    if not W or sum(len(x) for x in P) < min_n:
+        return {}
+    pred, true = np.concatenate(P), np.concatenate(T)
+    return {"held_hid_bce": sum(L) / sum(W), "held_hid_hand_pred": float(pred.mean()), "held_hid_hand_true": float(true.mean()),
+            "held_hid_hand_mae": float(np.abs(pred - true).mean()), "held_hid_n": int(len(pred))}
+
+
 # --- run-time surgery guard (spec §3.3) ---
 
 def surgery_guard(ck: dict, model) -> str:
@@ -705,12 +791,15 @@ def main(argv=None):
             print(f"[train] initialised from {init_from} (step {ck.get('step')}); optimizer reset", flush=True)
         else:
             model = RiftNet(model_config(schema, mc.get("size", "small"), **{k: mc.get(k) for k in ("d_model", "layers", "heads", "ff")},
-                                         **({"aux": int(mc["aux"])} if mc.get("aux") else {})), schema.card_static)
+                                         **({"aux": int(mc["aux"])} if mc.get("aux") else {}),
+                                         **({"hid": int(mc["hid"])} if mc.get("hid") else {})), schema.card_static)
         ck = None
     apply_model_opts(model, mc)
     lo = LossOpts(tc)
     if lo.aux_on and not model_has_aux(model):
         raise SystemExit("[train] train.auxWeight > 0 but the model has no aux head (model.aux: 6, epyc-3 model)")
+    if lo.hid_on and not model_has_hid(model):
+        raise SystemExit("[train] train.hidWeight > 0 but the model has no hidden-card head (model.hid: 2, epyc-3 model)")
     model.to(dev)
     ema = None
     if ema_decay:   # weight averaging: the average is what gets published; the optimizer trains the raw weights
@@ -760,7 +849,9 @@ def main(argv=None):
     hide_cols = [schema.index("action", n) for n in ("ability:runeExhaust", "ability:runeRecycle")] if cfg["env"].get("hideRuneActions") else []
     if hide_cols:
         print(f"[train] hiding bare rune options in training batches (action columns {hide_cols})", flush=True)
-    pre = Prefetcher(window, int(tc["batchSize"]), schema.max_entities, min_len=int(tc["minPositions"]), hide_cols=hide_cols)
+    hid_cols = hid_cols_of(schema) if lo.hid_on else None   # train.hidWeight > 0: batches carry the hidden-card targets
+    pre = Prefetcher(window, int(tc["batchSize"]), schema.max_entities, min_len=int(tc["minPositions"]), hide_cols=hide_cols,
+                     hid_cols=hid_cols)
     guard = BadStepGuard(int(tc.get("maxBadSteps", 10)))
     fresh_acc = FreshScores() if tc.get("freshCheck") else None
     pub_model = ema.model if ema is not None else model   # the weights self-play gets
@@ -816,7 +907,7 @@ def main(argv=None):
     if per_position_cap(tc):
         print(f"[train] a position is sampled at most {per_position_cap(tc)} times while the window fills", flush=True)
     last_refresh, last_log_t, last_log_samples = 0.0, time.time(), state["samples"]
-    acc = {"loss": 0.0, "pi": 0.0, "v": 0.0, "ent": 0.0, "n": 0, "aux": 0.0, "n_aux": 0}
+    acc = {"loss": 0.0, "pi": 0.0, "v": 0.0, "ent": 0.0, "n": 0, "aux": 0.0, "n_aux": 0, "hid": 0.0, "n_hid": 0}
     max_steps = args.max_steps
     steps_this_run = 0
     oom_in_row = 0
@@ -851,13 +942,17 @@ def main(argv=None):
             oom = None
             try:
                 b = batch_to_torch(nb, dev)
-                if lo.aux_on:
+                if lo.aux_on or lo.hid_on:
                     batch_extras_to_torch(nb, b, dev)
                 model.train()
+                hid = None
                 with torch.autocast(dev.type, dtype=amp, enabled=amp is not None):
-                    value, logits, aux = forward_train(fwd_model, b, lo.aux_on)
-                L = compute_losses(value, logits, aux, b, lo, vs_gen)
-                loss, loss_pi, loss_v, logp, loss_aux = L["loss"], L["pi"], L["v"], L["logp"], L["aux"]
+                    if lo.hid_on:
+                        value, logits, aux, hid = forward_train(fwd_model, b, lo.aux_on, True)
+                    else:
+                        value, logits, aux = forward_train(fwd_model, b, lo.aux_on)
+                L = compute_losses(value, logits, aux, b, lo, vs_gen, hid=hid)
+                loss, loss_pi, loss_v, logp, loss_aux, loss_hid = L["loss"], L["pi"], L["v"], L["logp"], L["aux"], L["hid"]
                 opt.zero_grad(set_to_none=True)
                 finite = bool(torch.isfinite(loss))
                 if finite:
@@ -870,7 +965,7 @@ def main(argv=None):
                 oom = str(e).splitlines()[0][:160]
             if oom is not None:   # cleanup outside the except block: the traceback holds the forward's activations
                 oom_in_row += 1
-                b = value = logits = aux = L = logp = loss_pi = loss_v = loss_aux = loss = None
+                b = value = logits = aux = hid = L = logp = loss_pi = loss_v = loss_aux = loss_hid = loss = None
                 opt.zero_grad(set_to_none=True)
                 if dev.type == "cuda":
                     torch.cuda.empty_cache()
@@ -912,6 +1007,8 @@ def main(argv=None):
             acc["loss"] += loss.item(); acc["pi"] += loss_pi.item(); acc["v"] += loss_v.item(); acc["ent"] += ent.item(); acc["n"] += 1
             if loss_aux is not None:
                 acc["aux"] += loss_aux.item(); acc["n_aux"] += 1
+            if loss_hid is not None:
+                acc["hid"] += loss_hid.item(); acc["n_hid"] += 1
             step = state["step"]
             if step % int(tc["logEverySteps"]) == 0:
                 dt = time.time() - last_log_t
@@ -923,6 +1020,8 @@ def main(argv=None):
                        "grad_norm": float(gn), "device": str(dev), **held, **fresh}
                 if lo.aux_on:   # epyc-3 keys appear only with their option on, so default metrics rows are as before
                     row["loss_aux"] = acc["aux"] / acc["n_aux"] if acc["n_aux"] else None
+                if lo.hid_on:
+                    row["loss_hid"] = acc["hid"] / acc["n_hid"] if acc["n_hid"] else None
                 metrics.write(json.dumps(row) + "\n"); metrics.flush()
                 if tb:
                     for k, v in row.items():
@@ -930,7 +1029,7 @@ def main(argv=None):
                             tb.add_scalar(f"train/{k}", v, step)
                 print(f"[train] step {step} loss {row['loss']:.4f} (pi {row['loss_policy']:.4f} v {row['loss_value']:.4f}) "
                       f"buffer {len(window)} reuse {row['reuse']:.2f}", flush=True)
-                acc = {"loss": 0.0, "pi": 0.0, "v": 0.0, "ent": 0.0, "n": 0, "aux": 0.0, "n_aux": 0}
+                acc = {"loss": 0.0, "pi": 0.0, "v": 0.0, "ent": 0.0, "n": 0, "aux": 0.0, "n_aux": 0, "hid": 0.0, "n_hid": 0}
                 last_log_t, last_log_samples = time.time(), state["samples"]
             if step % int(tc["ckptEverySteps"]) == 0:
                 with pre.lock:
@@ -946,6 +1045,8 @@ def main(argv=None):
                 if bfswap is not None or lo.aux_on:   # held_bfswap_absdiff, held_aux_r2_* on the published weights
                     held = {**held, **held_extras(pub_model, recs, schema.max_entities, dev, amp, hide_cols, bfswap,
                                                   lo.aux_on and model_has_aux(pub_model))}
+                if lo.hid_on and model_has_hid(pub_model):   # held_hid_*: the hidden-card head on the published weights
+                    held = {**held, **held_hid(pub_model, recs, schema.max_entities, dev, amp, hide_cols, hid_cols)}
                 if fresh_acc is not None:
                     fresh_new = fresh_acc.summary()
                     if fresh_new:

@@ -41,6 +41,13 @@ export interface SearchConfig {
    *  record it, i.e. schema v2) where they know it; only unknown cards are re-dealt (src/ai/determinize.ts). Absent =
    *  false: the deal before the record existed */
   knownCards?: boolean;
+  /** key the tree below the root by the root actor's information state (src/ai/selfplay/obs-keys.ts): a node is the
+   *  sequence of (root actor's view of the choice, cards it saw), so decisions after a look / reveal / draw can depend on
+   *  what was seen. Takes precedence over edgeKeys. Absent / false = off (the search before 2026-12-01) */
+  obsKeys?: boolean;
+  /** obsKeys: how many visits of the pooled twin node an information-state node's option value is shrunk with (κ in
+   *  mcts.ts selectKeyObs). Absent = 1 */
+  obsBackoff?: number;
 }
 
 export interface CapsConfig {
@@ -146,7 +153,7 @@ export function loadResolved(runDir: string): ResolvedConfig {
 export const DEFAULT_SEARCH: SearchConfig = {
   algorithm: 'gumbel', fullSims: 64, fastSims: 16, fullProb: 0.25, maxConsidered: 16, cVisit: 50, cScale: 1.0,
   cPuct: 1.5, dirichletAlpha: 0.3, dirichletFrac: 0.25, temperatureMoves: 12, forcedStepCap: 64,
-  edgeKeys: 'object', edgePriorFill: true,
+  edgeKeys: 'object', edgePriorFill: true, obsKeys: false,
 };
 // fuzz-agent recommendation for RL: 60 turns early (anneal to 40 once play is sensible; trained play ends ~turn 26),
 // 1500 actions, 40 main-phase actions per turn

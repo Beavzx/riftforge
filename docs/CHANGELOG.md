@@ -1898,6 +1898,14 @@ deck's plan is to double-conquer and pull back.
   stage-2 restart point, first eval with the four filters on and `searchai:strong`): SearchAI 68–12 (85%),
   **`searchai:strong` 35–5 (87.5%)**, 14–6 against `best`, bot 58–2. The net beats the stronger SearchAI as often as the
   default one (40 games, ±10 points).
+- **epyc-2 step 40,500 eval**: SearchAI 68–12, `searchai:strong` 31–9, 12–8 against `best`, bot 58–2. **Step 42,000**:
+  SearchAI 70–10 (87.5%; 53–4 when SearchAI isn't on Vex, 17–6 when it is), `searchai:strong` 30–10, **6–14 against
+  `best`** (20 games: 30%, 95% interval about 12–54%; 0–7 when `best` had Vex), bot 59–1. No engine errors. One
+  20-game `best` result is within noise of 50%; watch the next one before reading anything into it.
+- **epyc-2 step 43,500 eval**: SearchAI 70–10 (53–4 off Vex, 17–6 on Vex), `searchai:strong` 33–7, **10–10 against
+  `best`** (so 42,000's 6–14 was noise), bot 59–1. No engine errors.
+- **epyc-2 step 45,000 eval**: SearchAI 71–9 (56–1 off Vex, 15–8 on Vex), `searchai:strong` 34–6, 11–9 against `best`,
+  bot 57–3. No engine errors.
 - **Deferred sampling** (`search.deferredSampling` off|own|all, branch `feat/deferred-sampling`, not merged): hidden
   cards are re-dealt inside a simulation only when a step shows them, seen cards stay fixed; +7% (own) / +17% (all) per
   simulation. **Gate failed**: the Sanctum / Void Burrower trigger order (14 real positions × 2 seeds, right order
@@ -1906,6 +1914,88 @@ deck's plan is to double-conquer and pull back.
   real gap is strategy fusion: the decision after Sanctum's look (which card to recycle) is a tree node keyed by object
   ids that stand for different cards in each sampled world, so it can't depend on what was seen. Card-keyed edges
   condition it but lean to the wrong order (6/5/9 of 28), a bias still unexplained. Not adopted.
+- **Observation-keyed search, opt-in** (`search.obsKeys`, `search.obsBackoff`; `src/ai/selfplay/obs-keys.ts`,
+  `mcts.ts simulateObs`; merged into main switched off 2026-12-02; not in the epyc-3 launch). Goal: strategy fusion. Below the root, a node pools
+  worlds that showed the root actor different cards, so a decision after a look/reveal/draw can't depend on what was
+  seen. This option fixes that for every card, with no card-specific rules.
+  - **Why card-keyed edges leaned the wrong way (measured).** Card keys' prior-fill evaluation ends the simulation. The
+    branch whose next decisions name more card-distinct options (Sanctum first: two looked-at cards, then the reveal) hits
+    unpriced options almost every time. On the 14 Sanctum positions at 400 sims, 66% of that branch's simulations ended
+    in a fill at depth 2–3; the other branch ended at depth 4–8 (probe `endings`). Its Q is then the raw net value at the
+    look decision (pos 6: fill 0.682, q 0.683). The net's value mid trigger resolution is 0.05–0.15 below its value once
+    the triggers have resolved, on the same worlds with the net's own greedy follow-up (pos 6: 0.70 → 0.85; pos 9:
+    0.49 → 0.60). That is far larger than the order effect. Removing the truncation (fill without ending the
+    simulation, or `edgePriorFill` false) brings the gate to chance (13/15 and 15/14/11 of 28). Lesson for any
+    observation-conditioned tree: a branch that shows more distinct cards must not be evaluated shallower than its
+    siblings. Pure POMCP keys (a new information state expanded with one evaluation that ends the simulation) failed the
+    same way: Sanctum 4/28 and 1/28 at 96/400.
+  - **Design.** Two trees share each simulation. (1) A twin tree keyed by the root actor's view of each choice
+    (another player's options with the ids the root actor can't see replaced by their location; never a hidden card)
+    pools all worlds, decides depth (a simulation ends only where the twin is unexpanded) and holds pooled statistics.
+    Unpriced options there get priors from one evaluation, and the simulation continues. (2) Information-state nodes add
+    what the root actor saw on the way: card tokens of objects whose card the root doesn't fix and that
+    `hiddenIdsFor` says the root actor sees, collected at every state passed (forced steps too), plus the public
+    hand/deck counts. They choose the move with their own statistics shrunk towards the twin's,
+    Q = (W + κ·Q_twin)/(N + κ), κ = `obsBackoff` (default 1). At the root actor's first decision after it saw something
+    new they get priors from one evaluation of that world (the net sees the cards). Edges are keyed in the acting
+    player's view.
+  - **Sanctum gate (14 positions × 2 seeds, 96/400/800 sims): obs keys 13/12/13 of 28** (object 16/13/13, card
+    6/5/9). The wrong-way lean is gone, but the order is not dominated in the engine's card texts. Void Burrower
+    reveals the top **two**, plays one and recycles the rest. Burrower first plays the better of A, B *and* lets
+    Sanctum filter C, D for the next draw. Sanctum first can dig deeper for the immediate play but leaves the next draw
+    unfiltered; keeping both cards gives the same play and a worse next draw. With paired worlds and the net's greedy
+    follow-up, the gap at the next quiet state is ≤ 0.015, positive in 7 positions and negative in 5 (pos 11:
+    −0.05 ± 0.018). This gate can't confirm a fix; it now needs Jonathon's judgement of the rule.
+  - **Generality gate: Mordekaiser, Kai'Sa ("When I conquer, draw 1") + Zaun Warrens ("discard 1, then draw 1") /
+    Ruined Monastery ("may discard 1 and channel")**. Drawing first is never worse: the same two cards are drawn in
+    both orders, and drawing first only adds the new card to the discard choice. Positions: 63 from 720 SearchAI games;
+    33 where the order can change the outcome (paired-world check). 4 seeds each. Right order chosen: object 58/132
+    (96) and 56/132 (400); obs keys 72/132 and 71/132. Paired with object on the same position and seed: 96 sims
+    +29/−15 (sign test p 0.049), qR−qW +0.012 ± 0.005 per position; 400 sims +36/−21 (p 0.063), +0.011 ± 0.005. κ = 4 at 400
+    sims was weaker than κ = 1 (vs object +33/−24; vs κ = 1: qR−qW −0.003 ± 0.002), so the default stays 1.
+  - **No strength loss: head-to-head, obs keys on vs off at 96 sims** (same epyc-2 step 39,000 weights both sides, CPU
+    inference on the EPYC, 200 seat-swapped deal pairs over deal seeds 1/2/3, per-game rng): **211–189 (52.7%, 95%
+    47.9–57.6%, +19 Elo, −15 to +53)**; per deal pair obs keys won both seats 44 times, lost both 33. No errors, no
+    timeouts.
+  - **Recommendation**: worth an A/B in epyc-3 self-play, not a straight switch. It fixes a measured, general gap and
+    doesn't lose at 96 sims, but it costs evaluations (below) on a box whose one GPU is shared with the trainer.
+    Single-observer limits remain: the other player's decisions are still pooled over its hidden hand, and
+    determinisation still ignores what the opponent's play reveals.
+  - **Cost** (HashEvaluator, 34 SearchAI-game positions, 96 sims): 1.00 → 1.67 network evaluations per simulation
+    (0.25 informed evaluations after a new observation, 0.41 twin prior fills, mostly at the other player's decisions),
+    +10% CPU per simulation.
+  - Tests: `tests/ai/selfplay/obs-keys.test.ts` covers off = the golden results; no leak (observation, next-decision
+    signature and edge views equal in every world the root actor can't tell apart, over 200+ states); same seed, same
+    search; rollbacks masked; the tree splits after Sanctum's look. Python config validation; train-eval
+    `--mine-obs-keys`; sims-match suffix `o`.
+  - Head-to-head 211–189 split by the deck each side piloted (non-mirror games, about 70 per deck; each rate has a
+    95% interval of roughly ±11 points, so none is significant alone): Azir 62% with obs keys vs 52% without,
+    Mordekaiser 52% vs 35%, Rek'Sai 38% vs 31%, Vex 70% vs 59%. Every deck is higher, none worse; Rek'Sai's gap is
+    not specially helped. Mirrors 47–57. 96 sims, step-39,000 weights on both sides.
+  - Merged switched off (2026-12-02), per the review: not in the epyc-3 launch. Going on needs an A/B in self-play;
+    cost 1.67 network evaluations per simulation on a GPU the trainer shares.
+
+## 2026-12-01 (late) — Independent review; playbook; epyc-3 launch slimmed
+
+- **Review** of 2026-11-29 to 2026-12-01 by a separate model (`reports/Review last 48h 2026-12-01.md`, not in git).
+  Verdict: mostly the right direction. Corrections to earlier statements:
+  - The Sanctum/Void Burrower order is **not** a valid test of the search. Under the engine's rules (and Jonathon
+    confirms the Void Burrower decision is made before Sanctum's look) the two orders trade a better card to play now
+    against a filtered next draw; on paired deals the gap is ≤ 0.015 and goes both ways. "The search provably failed"
+    does not stand.
+  - Rek'Sai with SearchAI in both seats is 42%, not about 50%.
+  - The SearchAI eval is near saturation: 631–53 (92%) when SearchAI isn't on Vex, 166–110 when it is (12 evals from
+    step 23,841). Training-game Elo vs SearchAI: about +6.5/h over the first 40 h of epyc-2, about +3.3/h over the last
+    24 h. Value loss on unseen games 0.61 (training batches 0.26); held-out correlation flat since about step 16,000.
+- **New:** `docs/ai/sticking-point-playbook.md` (steps for a deck, matchup or behaviour that won't improve, what is
+  allowed, binding habits) and a `CLAUDE.md` rule pointing to it. Card-specific rules are out even when never-worse.
+- **Jonathon's answers (2026-12-01):** Void Burrower is decided before Sanctum's look (engine correct); random
+  battlefield selection is right; Vex's stun hits tokens (engine correct); the net may be trained to predict the
+  opponent's hidden cards as a graded target, never as an input; seen-card memory goes into schema v2.
+- **epyc-3 (`e3/integration`, 7b426ed):** merged with main; config slimmed so only the schema changes at launch: env
+  filters as epyc-2 (the file had the four stage-2 filters off), opponent mix as epyc-2 (SearchAI 5%, not 9%),
+  `fastNoise` true as epyc-2; eval `epyc2` 80 / `searchai` 40 / `searchai:strong` 20 / `bot` 20. The home-PC trial and
+  A/B night are dropped: the switch happens on the EPYC with the step-0 mirror eval as the check.
 
 ## 2026-12-02 — epyc-3: seen-card memory, known-card determinisation, hidden-card head (branch `e3/integration`)
 

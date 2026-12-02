@@ -85,7 +85,8 @@ export class SearchProbe {
   flatPrior = 0;
   nodeVisits = 0;        // below-root visits of an expanded node
   nodeMismatch = 0;
-  newOptionEvals = 0;    // 'card': evaluations that priced options a node had not seen
+  newOptionEvals = 0;    // 'card' / obsKeys: evaluations that priced options a node had not seen
+  infoEvals = 0;         // obsKeys: evaluations at the root actor's first decision after it saw something new
   pathEdges = 0;         // edges on completed simulation paths (mean depth = pathEdges / sims)
   /** edge -> card ids of every option taken through it (the test checks there is one per edge in 'card' mode) */
   readonly edgeCards = new Map<object, Set<string>>();
@@ -94,6 +95,12 @@ export class SearchProbe {
   readonly edgeIdent = new WeakMap<object, string>();
   readonly nodeIdent = new WeakMap<object, string>();
   readonly flat = new WeakSet<object>();
+  /** obsKeys: parent node -> root actor's view of the edge -> distinct children (one per thing seen / next decision) */
+  readonly obsKids = new Map<object, Map<string, number>>();
+  obsChild(parent: object, via: string) {
+    let m = this.obsKids.get(parent); if (!m) this.obsKids.set(parent, m = new Map());
+    m.set(via, (m.get(via) ?? 0) + 1);
+  }
   /** per-simulation flags */
   cur = { edge: false, node: false, flat: false };
   constructor(public keepEdgeCards = false) {}
@@ -125,8 +132,15 @@ export class SearchProbe {
       s.add(id);
     }
   }
-  end(pathLen: number) {
+  /** per root option (key or edge): how its simulations ended ('expand' | 'fill' | 'terminal') by path length, and the
+   *  root actor's value summed per ending (diagnosis of depth asymmetry between root options; see CHANGELOG obs keys) */
+  readonly endings = new Map<unknown, Map<string, { n: number; v: number }>>();
+  end(pathLen: number, root?: unknown, kind?: string, v?: number) {
     this.sims++; this.pathEdges += pathLen;
+    if (root !== undefined && kind !== undefined) {
+      let m = this.endings.get(root); if (!m) this.endings.set(root, m = new Map());
+      const k = `${kind}@${pathLen}`; const e = m.get(k) ?? { n: 0, v: 0 }; e.n++; e.v += v ?? 0; m.set(k, e);
+    }
     const c = this.cur;
     if (c.edge) this.edgeSims++;
     if (c.node) this.nodeSims++;
@@ -139,7 +153,7 @@ export class SearchProbe {
       sims: this.sims, mixedPct: pct(this.mixedSims, this.sims), edgePct: pct(this.edgeSims, this.sims), nodePct: pct(this.nodeSims, this.sims),
       flatPct: pct(this.flatSims, this.sims), selections: this.selections, edgeMismatchPct: pct(this.edgeMismatch, this.selections),
       flatPriorPct: pct(this.flatPrior, this.selections), nodeMismatchPct: pct(this.nodeMismatch, this.nodeVisits),
-      newOptionEvals: this.newOptionEvals, meanPath: this.sims ? +(this.pathEdges / this.sims).toFixed(2) : 0,
+      newOptionEvals: this.newOptionEvals, infoEvals: this.infoEvals, meanPath: this.sims ? +(this.pathEdges / this.sims).toFixed(2) : 0,
     };
   }
 }

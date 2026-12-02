@@ -31,7 +31,10 @@ DEFAULTS: dict = {
                # unpriced options get the net's priors. Opt-in, untested in training; evalSearch inherits it unless set there
                # edgePriorFill (card keys only): price unseen options below the root with one net evaluation; False = flat
                # default prior as with "object"
-               "edgeKeys": "object", "edgePriorFill": True},
+               # obsKeys: key the tree below the root by the root actor's information state (src/ai/selfplay/obs-keys.ts),
+               # so a decision after a look / reveal / draw can depend on what was seen. Opt-in (2026-12-01); takes
+               # precedence over edgeKeys; evalSearch inherits it unless set there
+               "edgeKeys": "object", "edgePriorFill": True, "obsKeys": False},
     "evalSearch": {"fullSims": 64},
     # move filters (docs/ai/selfplay-action-filters.md): on by default since 2026-11-29; a run that wants the raw
     # option list sets them false
@@ -225,6 +228,8 @@ def resolve(cfg: dict) -> dict:
         # memory, src/engine/known.ts; recorded in schema-v2 games). Absent from resolved.json unless set
         if not isinstance(sc.get("knownCards", False), bool):
             raise ValueError(f"{name}.knownCards must be true or false (got {sc.get('knownCards')!r})")
+        if not isinstance(sc.get("obsKeys", False), bool):
+            raise ValueError(f"{name}.obsKeys must be true or false (got {sc.get('obsKeys')!r})")
     return {
         "runName": cfg["run"]["name"], "runDir": str(rd), "repoRoot": str(REPO_ROOT), "seed": int(cfg["run"]["seed"]),
         "decks": {

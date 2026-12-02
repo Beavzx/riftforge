@@ -22,6 +22,11 @@
 // own node (edge.children by decision signature), and prices options a visited node has not seen with one network
 // evaluation (that evaluation ends the simulation, like an expansion; search.edgePriorFill false turns this part off, and
 // unpriced options then get the flat default prior as in 'object'). The root is the same in both modes.
+//
+// search.obsKeys (obs-keys.ts, simulateObs; takes precedence over edgeKeys): nodes below the root are information states of
+// the root actor (what it saw on the way: looked-at, revealed, drawn, played cards), so a decision after a look can
+// depend on what was seen. A twin tree keyed without the observations sets the depth and pools statistics, so a branch
+// that shows many different cards is not searched shallower than one that shows none.
 import type { GameState, PlayerId } from '../../engine/types.ts';
 import { encodeObservation, type EncodedActions, type Observation } from '../encode/index.ts';
 import { RollbackError, type Choices, type SearchEnv } from './env.ts';
@@ -30,6 +35,7 @@ import { InferenceError } from './client.ts';
 import { timeoutValues, type CapsConfig, type SearchConfig } from './config.ts';
 import { CardKeyer, SearchProbe } from './edge-keys.ts';
 import type { DeterminizeOptions } from '../determinize.ts';
+import { ObsKeyer } from './obs-keys.ts';
 
 export interface SearchOpts {
   sims: number;
@@ -69,6 +75,8 @@ class Node {
   banned = new Set<string>();
   /** network value of this node for each player, from its expansion */
   v: number[] = [0, 0, 0, 0];
+  /** obsKeys: children by (root actor's view of the edge, what it saw, next decision) (obs-keys.ts) */
+  kids: Map<string, Node> | null = null;
   N = 0;
   defaultPrior = 0;
   expand(keys: string[], priors: Float32Array, actor: PlayerId, value: number) {
@@ -153,6 +161,23 @@ export class Mcts<S> {
     }
   }
 
+  /** settle() that also records what the root actor sees at every state it passes (obsKeys) */
+  private settleObs(s: S, ok: ObsKeyer, acc: Set<string>, ids?: Set<string>): { s: S; actor?: PlayerId; ch?: Choices; values?: number[]; hidRoot?: Set<string> } {
+    for (let k = 0; ; k++) {
+      const g = this.env.game(s);
+      const hidRoot = ok.hidden(g, ok.rootActor);
+      ok.observe(g, hidRoot, acc, ids);
+      const t = this.terminal(g);
+      if (t) return { s, values: t };
+      const actor = this.env.actor(s);
+      if (actor === null) return { s, values: [0, 0, 0, 0] };
+      const ch = this.env.choices(s, actor);
+      if (ch.n === 0) return { s, values: [0, 0, 0, 0] };
+      if (ch.n > 1 || k >= this.cfg.forcedStepCap) return { s, actor, ch, hidRoot };
+      s = this.env.step(s, 0, ch);
+    }
+  }
+
   private selectKey(node: Node, keys: string[], actor: PlayerId): string {
     let sumN = 0;
     for (const k of keys) sumN += node.edges.get(k)?.N ?? 0;
@@ -171,7 +196,8 @@ export class Mcts<S> {
   }
 
   /** One simulation from the real root state. `rootKey` forces the first move (Gumbel). Returns false if wasted. */
-  private async simulate(root: Node, real: S, rootActor: PlayerId, rootKey: string | null, r: () => number, slot: number, keyer: CardKeyer | null = null): Promise<boolean> {
+  private async simulate(root: Node, real: S, rootActor: PlayerId, rootKey: string | null, r: () => number, slot: number, keyer: CardKeyer | ObsKeyer | null = null): Promise<boolean> {
+    if (keyer instanceof ObsKeyer) return this.simulateObs(root, real, rootActor, rootKey, r, slot, keyer);
     if (keyer) return this.simulateCard(root, real, rootActor, rootKey, r, slot, keyer);
     const pr = this.probe; pr?.begin();
     let s: S;
@@ -179,11 +205,12 @@ export class Mcts<S> {
     let node = root;
     const path: { node: Node; edge: Edge; actor: PlayerId }[] = [];
     let values: number[] | null = null;
+    let endKind = 'expand';
     try {
       for (let depth = 0; ; depth++) {
         const st = this.settle(s);
         s = st.s;
-        if (st.values) { values = st.values; break; }
+        if (st.values) { values = st.values; endKind = 'terminal'; break; }
         const actor = st.actor!, ch = st.ch!;
         if (!node.expanded) {
           const e = await this.evaluate(s, actor, ch, slot);
@@ -211,7 +238,7 @@ export class Mcts<S> {
       return false;   // an engine error inside a determinisation: drop this simulation
     }
     for (const { node: n, edge, actor } of path) { edge.N++; edge.W += values![actor]; n.N++; }
-    pr?.end(path.length);
+    pr?.end(path.length, rootKey ?? path[0]?.edge, endKind, values![rootActor]);
     return true;
   }
 
@@ -224,11 +251,12 @@ export class Mcts<S> {
     let inEdge: Edge | null = null;
     const path: { node: Node; edge: Edge; actor: PlayerId }[] = [];
     let values: number[] | null = null;
+    let endKind = 'expand';
     try {
       for (let depth = 0; ; depth++) {
         const st = this.settle(s);
         s = st.s;
-        if (st.values) { values = st.values; break; }
+        if (st.values) { values = st.values; endKind = 'terminal'; break; }
         const actor = st.actor!, ch = st.ch!;
         const g = this.env.game(s);
         // the root keeps the env's keys; below it, card keys and one node per decision behind the edge
@@ -261,6 +289,7 @@ export class Mcts<S> {
             for (const [k, p] of add) node.edges.set(k, new Edge(p));
             if (pr) pr.newOptionEvals++;
             values = valuesFor(actor, e.value);
+            endKind = 'fill';
             break;
           }
         }
@@ -282,7 +311,142 @@ export class Mcts<S> {
       return false;
     }
     for (const { node: n, edge, actor } of path) { edge.N++; edge.W += values![actor]; n.N++; }
-    pr?.end(path.length);
+    pr?.end(path.length, rootKey ?? path[0]?.edge, endKind, values![rootActor]);
+    return true;
+  }
+
+  /** obsKeys selection at information-state node `o` whose shared twin is `t`: PUCT with o's priors and visit counts, and
+   *  each option's value shrunk towards the twin's (κ virtual visits at the twin's mean): Q = (W_o + κ Q_t) / (N_o + κ). */
+  private selectKeyObs(o: Node, t: Node, keys: string[], actor: PlayerId, kappa: number): string {
+    let sumN = 0;
+    for (const k of keys) sumN += o.edges.get(k)?.N ?? 0;
+    const sq = Math.sqrt(Math.max(1, sumN));
+    const fpu = o.v[actor] - 0.2;
+    let best = keys[0], bestScore = -Infinity;
+    for (const k of keys) {
+      if (o.banned.has(k) || t.banned.has(k)) continue;
+      const e = o.edges.get(k), et = t.edges.get(k);
+      const n = e?.N ?? 0, p = e?.prior ?? et?.prior ?? o.defaultPrior;
+      const nt = et?.N ?? 0;
+      let q: number;
+      if (nt > 0 && kappa > 0) q = ((e?.W ?? 0) + kappa * et!.W / nt) / (n + kappa);
+      else q = n ? e!.W / n : fpu;
+      const sc = q + this.cfg.cPuct * p * sq / (1 + n);
+      if (sc > bestScore) { bestScore = sc; best = k; }
+    }
+    return best;
+  }
+
+  /** One simulation with obsKeys (obs-keys.ts). Same contract as simulate().
+   *  Two trees share each simulation. The twin tree t is keyed by the root actor's view of each choice only (never by a
+   *  card the root actor cannot see) and pools every world: it decides how deep a simulation goes (it ends where t is not
+   *  expanded yet, with one network evaluation) and holds the pooled statistics. The information-state tree o adds what
+   *  the root actor saw (obs-keys.ts): its nodes choose the move, with their own visit statistics shrunk towards the
+   *  twin's, and at the root actor's first decision after it saw something new, priors from one network evaluation of
+   *  that world (the net sees the cards). A new information state therefore never ends a simulation: a branch that shows
+   *  many different cards is searched as deep as one that shows none (ending it there evaluated such branches shallower:
+   *  CHANGELOG, card-keyed edges' wrong-way lean). */
+  private async simulateObs(root: Node, real: S, rootActor: PlayerId, rootKey: string | null, r: () => number, slot: number, ok: ObsKeyer): Promise<boolean> {
+    const pr = this.probe; pr?.begin();
+    let s: S;
+    try { s = this.env.determinize(real, rootActor, r, this.det); } catch { return false; }
+    const kappa = this.cfg.obsBackoff ?? 1;
+    let t = root, o = root, tParent: Node | null = null, oParent: Node | null = null, via = '';
+    const path: { t: Node; et: Edge; o: Node; eo: Edge; actor: PlayerId }[] = [];
+    const acc = new Set<string>(), seenIds = new Set<string>(), nowIds = new Set<string>();
+    let fresh = false;   // the root actor saw something new since its last informed evaluation
+    let values: number[] | null = null;
+    let endKind = 'expand';
+    try {
+      for (let depth = 0; ; depth++) {
+        let st: { s: S; actor?: PlayerId; ch?: Choices; values?: number[]; hidRoot?: Set<string> };
+        if (depth === 0) st = this.settle(s); else st = this.settleObs(s, ok, acc, nowIds);
+        s = st.s;
+        if (st.values) { values = st.values; endKind = 'terminal'; break; }
+        const actor = st.actor!, ch = st.ch!;
+        const g = this.env.game(s);
+        let keys = ch.keys, uniq = ch.keys, first: Map<string, number> | null = null;
+        let hidRoot: Set<string> | null = null;
+        if (depth > 0) {
+          hidRoot = st.hidRoot!;
+          for (const id of nowIds) if (!seenIds.has(id)) { seenIds.add(id); fresh = true; }
+          nowIds.clear();
+          ({ keys, uniq, first } = ok.keys(g, ch, actor === rootActor ? hidRoot : ok.hidden(g, actor)));
+          const sig = ok.sig(g, actor, ch, hidRoot);
+          const tk = `t|${via}|${sig}`, okey = `o|${via}|${[...acc].sort().join(',')}|${sig}`;
+          acc.clear();
+          const tk2 = (tParent!.kids ??= new Map()), ok2 = (oParent!.kids ??= new Map());
+          let tc = tk2.get(tk); if (!tc) tk2.set(tk, tc = new Node());
+          let oc = ok2.get(okey); if (!oc) { ok2.set(okey, oc = new Node()); pr?.obsChild(oParent!, via); }
+          t = tc; o = oc;
+        }
+        if (!t.expanded) {
+          // the twin's frontier: one evaluation of this world ends the simulation
+          const e = await this.evaluate(s, actor, ch, slot);
+          const pri = softmax(e.logits);
+          t.expandMerged(keys, pri, actor, e.value);
+          if (!o.expanded) o.expandMerged(keys, pri, actor, e.value);
+          if (pr && depth > 0) pr.nodeExpanded(t, g, actor, ch);
+          values = t.v;
+          break;
+        }
+        if (depth > 0) {
+          if (!o.expanded && fresh && actor === rootActor) {
+            // the root actor's first decision after it saw something new: the net's priors for this world (it sees the cards)
+            const e = await this.evaluate(s, actor, ch, slot);
+            const pri = softmax(e.logits);
+            o.expandMerged(keys, pri, actor, e.value);
+            keys.forEach((k, i) => { if (!t.edges.has(k) && !t.banned.has(k)) t.edges.set(k, new Edge(pri[i])); });
+            fresh = false;
+            if (pr) pr.infoEvals++;
+          }
+          // options the twin has not priced (another world's hand, mostly another player's decision): one evaluation,
+          // and the simulation goes on
+          let missing = false;
+          for (const k of uniq) if (!t.edges.has(k) && !t.banned.has(k)) { missing = true; break; }
+          if (missing) {
+            const e = await this.evaluate(s, actor, ch, slot);
+            const pri = softmax(e.logits), add = new Map<string, number>();
+            keys.forEach((k, i) => { if (!t.edges.has(k) && !t.banned.has(k)) add.set(k, (add.get(k) ?? 0) + pri[i]); });
+            for (const [k, p] of add) t.edges.set(k, new Edge(p));
+            if (pr) pr.newOptionEvals++;
+          }
+          if (!o.expanded) {
+            o.expanded = true; o.v = t.v.slice(); o.defaultPrior = t.defaultPrior;
+          }
+          for (const k of uniq) if (!o.edges.has(k) && !o.banned.has(k)) { const et = t.edges.get(k); if (et) o.edges.set(k, new Edge(et.prior)); }
+        }
+        if (pr && depth > 0) pr.nodeVisit(t, g, actor, ch);
+        let key: string;
+        if (depth === 0 && rootKey !== null) { if (!ch.keys.includes(rootKey)) return false; key = rootKey; }
+        else if (depth === 0) key = this.selectKey(t, uniq, actor);
+        else key = this.selectKeyObs(o, t, uniq, actor, kappa);
+        let et = t.edges.get(key);
+        if (!et) { et = new Edge(t.defaultPrior); t.edges.set(key, et); pr?.flat.add(et); }
+        let eo = o === t ? et : o.edges.get(key);
+        if (!eo) { eo = new Edge(et.prior); o.edges.set(key, eo); }
+        if (t.banned.has(key) || o.banned.has(key)) return false;
+        const idx = first ? first.get(key)! : ch.keys.indexOf(key);
+        if (pr && depth > 0) pr.selection(et, g, ch.keys[idx]);
+        via = depth === 0 ? key : ok.edgeView(g, ch.keys[idx], actor, hidRoot!);
+        try { s = this.env.step(s, idx, ch); }
+        catch (e) {
+          if (e instanceof RollbackError) { for (const n of [t, o]) { n.banned.add(key); n.edges.delete(key); } return false; }
+          throw e;
+        }
+        path.push({ t, et, o, eo, actor });
+        tParent = t; oParent = o;
+      }
+    } catch (e) {
+      if (e instanceof InferenceError) throw e;
+      return false;
+    }
+    for (const { t: tn, et, o: on, eo, actor } of path) {
+      const v = values![actor];
+      et.N++; et.W += v; tn.N++;
+      if (eo !== et) { eo.N++; eo.W += v; on.N++; }
+    }
+    pr?.end(path.length, rootKey ?? path[0]?.et, endKind, values![rootActor]);
     return true;
   }
 
@@ -294,7 +458,8 @@ export class Mcts<S> {
     const n = ch.n, logits = rootEval.logits;
     const root = new Node();
     // edgeKeys 'card': built from the real root state and the actor only (what the actor can see), never from a world
-    const keyer = this.cfg.edgeKeys === 'card' ? new CardKeyer(this.env.game(real), actor, this.det) : null;
+    const keyer = this.cfg.obsKeys ? new ObsKeyer(this.env.game(real), actor, this.det)
+      : this.cfg.edgeKeys === 'card' ? new CardKeyer(this.env.game(real), actor, this.det) : null;
     const priors = softmax(logits);
     root.expand(ch.keys, priors, actor, rootEval.value);
     let sims = 0;

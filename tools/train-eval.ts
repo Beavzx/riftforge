@@ -122,6 +122,9 @@ async function main() {
   // --mine-considered M: the net's Gumbel root candidates (default evalSearch.maxConsidered); only the net changes
   // --mine-edge-keys object|card: the net's search.edgeKeys (src/ai/selfplay/edge-keys.ts; default evalSearch.edgeKeys)
   // --mine-edge-prior-fill 0|1: the net's search.edgePriorFill (card keys only; default evalSearch.edgePriorFill)
+  // --mine-obs-keys 0|1: the net's search.obsKeys (src/ai/selfplay/obs-keys.ts; default evalSearch.obsKeys)
+  const mineObsKeys = arg('mine-obs-keys');
+  if (mineObsKeys !== undefined && mineObsKeys !== '0' && mineObsKeys !== '1') throw new Error(`--mine-obs-keys must be 0 or 1 (got ${mineObsKeys})`);
   const mineEdgeKeys = arg('mine-edge-keys'), minePriorFill = arg('mine-edge-prior-fill');
   if (minePriorFill !== undefined && minePriorFill !== '0' && minePriorFill !== '1') throw new Error(`--mine-edge-prior-fill must be 0 or 1 (got ${minePriorFill})`);
   if (mineEdgeKeys !== undefined && mineEdgeKeys !== 'object' && mineEdgeKeys !== 'card') throw new Error(`--mine-edge-keys must be object or card (got ${mineEdgeKeys})`);
@@ -131,6 +134,7 @@ async function main() {
     ...(arg('mine-considered') ? { maxConsidered: Number(arg('mine-considered')) } : {}),
     ...(mineEdgeKeys ? { edgeKeys: mineEdgeKeys as 'object' | 'card' } : {}),
     ...(minePriorFill !== undefined ? { edgePriorFill: minePriorFill === '1' } : {}),
+    ...(mineObsKeys !== undefined ? { obsKeys: mineObsKeys === '1' } : {}),
   };
   const caps = { ...cfg.caps, maxTurns: maxTurnsAt(cfg.caps, step) };
   // drawn before any agent uses rng, so the deals are the same for every opponent and reproducible per step
@@ -216,6 +220,7 @@ async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, 
       ...(arg('mine-considered') ? ['--mine-considered', arg('mine-considered')!] : []),
       ...(arg('mine-edge-keys') ? ['--mine-edge-keys', arg('mine-edge-keys')!] : []),
       ...(arg('mine-edge-prior-fill') ? ['--mine-edge-prior-fill', arg('mine-edge-prior-fill')!] : []),
+      ...(arg('mine-obs-keys') ? ['--mine-obs-keys', arg('mine-obs-keys')!] : []),
       ...(arg('env') ? ['--env', arg('env')!] : []), ...(arg('scratch') ? ['--scratch', arg('scratch')!] : [])];
     const c = spawn(process.execPath, [...process.execArgv, process.argv[1], ...a], { stdio: 'inherit' });
     c.on('exit', code => resolve(code ?? 1));

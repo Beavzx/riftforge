@@ -133,6 +133,13 @@ def test_search_edge_keys(tmp_path):
     assert k["evalSearch"]["edgePriorFill"] is False and k["search"]["edgePriorFill"] is True
     with pytest.raises(ValueError, match="edgePriorFill"):
         resolve(load_config(cfg_file, {**base, "search": {"edgePriorFill": "no"}}))
+    assert r["search"]["obsKeys"] is False and r["evalSearch"]["obsKeys"] is False
+    ob = resolve(load_config(cfg_file, {**base, "search": {"obsKeys": True}}))
+    assert ob["search"]["obsKeys"] is True and ob["evalSearch"]["obsKeys"] is True
+    ev = resolve(load_config(cfg_file, {**base, "evalSearch": {"obsKeys": True}}))
+    assert ev["search"]["obsKeys"] is False and ev["evalSearch"]["obsKeys"] is True
+    with pytest.raises(ValueError, match="obsKeys"):
+        resolve(load_config(cfg_file, {**base, "search": {"obsKeys": "yes"}}))
 
 
 def test_elo_and_gating(tmp_path):

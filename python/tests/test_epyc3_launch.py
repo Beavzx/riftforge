@@ -24,6 +24,7 @@ NEW_DEFAULT_KEYS: dict = {
     "search.edgeKeys": "object", "search.edgePriorFill": True,          # card-keyed edges (main d7a3810)
     "evalSearch.edgeKeys": "object", "evalSearch.edgePriorFill": True,
     "env.equipGuard": False,                                             # Azir Equip filter (main d7a3810)
+    "search.obsKeys": False, "evalSearch.obsKeys": False,                # observation-keyed search (main 9c1501f), off
 }
 
 

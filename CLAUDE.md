@@ -48,11 +48,16 @@ are in `docs/agents/*.md`; read the relevant one before changing an area.
      `hideIdleAdds`, `dedupOptions` on; `equipGuard` off (see "Filters only remove moves that are never better"); the
      strategy-probe telemetry (`tools/behaviour-trend.py --deck/--card`); eval `searchai:strong` replaces `searchai:4x`.
      Card-keyed search edges (`search.edgeKeys`) stay off: no gain in the home-PC match.
-   - epyc-3 is built and integrated on `feat/epyc-3` (spec `docs/ai/epyc-3-spec.md`, switch-over runbook TRAINING.md
-     §11 on that branch). Remaining before the switch: the home-PC GPU trial (`docs/runs/home-e3-trial-2026-12-01.md`,
-     bundle `~/handoff/e3-trial-26500.tar`) and the A/B night (`docs/runs/home-e3-ab-2026-11-30.md`, bundle
-     `~/handoff/ab-epyc-2-26500.tar.zst`). Home-PC queue: card-keyed edges match
-     (`docs/runs/home-edge-keys-match-2026-11-30.md`, bundle `~/handoff/sims-match-25750.tar`) → trial → A/B.
+   - **epyc-3 plan as of 2026-12-01 23:30 (after the independent review, `reports/Review last 48h 2026-12-01.md`,
+     not in git; Jonathon approved):** branch `e3/integration` (~/riftforge-e3), merged with main. Launch slimmed to
+     the schema change only: filters, opponent mix (SearchAI 5%) and `fastNoise` exactly as epyc-2; frozen epyc-2 is
+     the main eval line (80 games). Being added before the switch: seen-card memory (new v2 inputs), a determiniser
+     that keeps cards the player knows, and hidden-card prediction labels + head (training target only, loss weight 0
+     at launch, never used by search without Jonathon's sign-off); then a fresh transplant and exactness check. Then
+     switch on the EPYC directly (step-0 mirror eval vs epyc2 is the check; rollback = restart epyc-2); the home-PC
+     trial and A/B night are dropped. Meanwhile a ladder match (latest vs steps 17,750 / 23,841 / 30,000, and EMA vs raw
+     weights) measures epyc-2 against its own past; SearchAI is nearly saturated (92% when SearchAI isn't on Vex).
+     `search.obsKeys` (feat/obs-keys) is right in principle but gains ~1% decisions; not in the epyc-3 launch.
    - Website: a newer net (step 25,750), 96 sims by default and 200/400/800 options are on branches
      `site-next-1130` / `site-build-next-1130`, not live; Jonathon decides when.
    - The box has **one RTX 3060 Ti 8 GB** (sm_86), not several 5070 Tis: `inference.gpus: [0]`, 2 servers, and the
@@ -122,9 +127,17 @@ Training workflow (setup, smoke, start, status, dashboard, stop/pause, fine-tuni
   (3) never justify a rule with telemetry: behaviour numbers are for diagnosis only. `env.equipGuard` failed (2) and
   stays off (equipping in base is sometimes right, e.g. out of Falling Star's range); leaving a held battlefield at 6+
   points is normal Rek'Sai play, not a mistake. Prefer fixes that let the net find the line (engine, action layer,
-  search, inputs) over rules that tell it what to play.
+  search, inputs) over rules that tell it what to play. Card-specific rules are out even when the move is never better
+  (Jonathon, 2026-12-01: "there could be countless interactions like this … i dont know to manually add rules for those"):
+  fix the general cause instead.
+- **When a deck, matchup or behaviour won't improve, follow `docs/ai/sticking-point-playbook.md`** step by step: real or
+  noise, deck or pilot, engine, line offered, inputs, search (validate the test first), practice, the pool. Its
+  "Habits" section is binding: no building before evidence, validate a test before the fix, telemetry never justifies,
+  tell Jonathon what was built in the code's own terms, an unanswered question the plan depends on stops the plan, and
+  every number with its window (and training vs unseen-games loss named).
 - **Battlefield position never matters** (Jonathon): which battlefield it is matters; which slot it sits in doesn't. So
-  swapping battlefield slots is a valid training augmentation (`train.bfSwapProb`, epyc-3).
+  swapping battlefield slots is a valid training augmentation (`train.bfSwapProb`, epyc-3). Random battlefield selection
+  is right for self-play and evals (a Bo3 plays all three); Bo3 and sideboarding can wait.
 
 ## Known limitations
 

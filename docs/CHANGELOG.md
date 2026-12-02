@@ -1833,6 +1833,8 @@ deck's plan is to double-conquer and pull back.
   20-game `best` result is within noise of 50%; watch the next one before reading anything into it.
 - **epyc-2 step 43,500 eval**: SearchAI 70–10 (53–4 off Vex, 17–6 on Vex), `searchai:strong` 33–7, **10–10 against
   `best`** (so 42,000's 6–14 was noise), bot 59–1. No engine errors.
+- **epyc-2 step 45,000 eval**: SearchAI 71–9 (56–1 off Vex, 15–8 on Vex), `searchai:strong` 34–6, 11–9 against `best`,
+  bot 57–3. No engine errors.
 - **Deferred sampling** (`search.deferredSampling` off|own|all, branch `feat/deferred-sampling`, not merged): hidden
   cards are re-dealt inside a simulation only when a step shows them, seen cards stay fixed; +7% (own) / +17% (all) per
   simulation. **Gate failed**: the Sanctum / Void Burrower trigger order (14 real positions × 2 seeds, right order

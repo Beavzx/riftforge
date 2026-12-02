@@ -261,7 +261,10 @@ else {
       'ans:picked', 'usedThisTurn', 'delayed:source', 'delayed:ref', 'link:0', 'link:1', 'link:2', 'link:3', 'tok:mech', 'tok:bomb',
       'tok:sandSoldier', 'tok:shadowClone', 'tok:tentacle', 'me:playsThisTurn', 'opp:playsThisTurn', 'me:gearPlaysThisTurn',
       'opp:gearPlaysThisTurn', 'me:delayed', 'opp:delayed', 'delayed:endOfTurn', 'delayed:endOfCombat', 'delayed:later', 'pending:answered',
-      'pending:partK', 'pending:partN', 'chain:topTgtMine', 'chain:topTgtOpp', 'choose:pickedEarlier']);
+      'pending:partK', 'pending:partN', 'chain:topTgtMine', 'chain:topTgtOpp', 'choose:pickedEarlier',
+      // seen-card memory: asserted in tests/ai/encode/known.test.ts
+      'me:deckKnownTop', 'me:deckKnown', 'opp:deckKnownTop', 'opp:deckKnown', 'opp:handKnown', 'me:handKnownByOpp',
+      'kn:hand', 'kn:facedown', 'kn:deckTop', 'kn:deckNext', 'kn:deckDeep', 'kn:other', 'kn:oppKnows']);
     for (const n of [...GLOBAL_V2_EXT, ...ENTITY_V2_EXT, 'choose:pickedEarlier']) assert.ok(tested.has(n), `no unit test for ${n}`);
   });
 

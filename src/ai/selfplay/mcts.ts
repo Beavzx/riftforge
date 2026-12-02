@@ -29,6 +29,7 @@ import type { Evaluator } from './evaluator.ts';
 import { InferenceError } from './client.ts';
 import { timeoutValues, type CapsConfig, type SearchConfig } from './config.ts';
 import { CardKeyer, SearchProbe } from './edge-keys.ts';
+import type { DeterminizeOptions } from '../determinize.ts';
 
 export interface SearchOpts {
   sims: number;
@@ -117,7 +118,11 @@ export class Mcts<S> {
   evals = 0;
   /** optional instrumentation of mixed edges / nodes below the root (edge-keys.ts); never changes the search */
   probe: SearchProbe | null = null;
-  constructor(private env: SearchEnv<S>, private ev: Evaluator, private cfg: SearchConfig, private caps: CapsConfig) {}
+  /** search.knownCards: determinisations keep the cards the root actor knows (src/ai/determinize.ts) */
+  private readonly det: DeterminizeOptions;
+  constructor(private env: SearchEnv<S>, private ev: Evaluator, private cfg: SearchConfig, private caps: CapsConfig) {
+    this.det = cfg.knownCards ? { known: true } : {};
+  }
 
   /** Game result for each player if the state is terminal (win/loss, or a cap draw), else null. */
   terminal(g: GameState): number[] | null {
@@ -170,7 +175,7 @@ export class Mcts<S> {
     if (keyer) return this.simulateCard(root, real, rootActor, rootKey, r, slot, keyer);
     const pr = this.probe; pr?.begin();
     let s: S;
-    try { s = this.env.determinize(real, rootActor, r); } catch { return false; }
+    try { s = this.env.determinize(real, rootActor, r, this.det); } catch { return false; }
     let node = root;
     const path: { node: Node; edge: Edge; actor: PlayerId }[] = [];
     let values: number[] | null = null;
@@ -214,7 +219,7 @@ export class Mcts<S> {
   private async simulateCard(root: Node, real: S, rootActor: PlayerId, rootKey: string | null, r: () => number, slot: number, keyer: CardKeyer): Promise<boolean> {
     const pr = this.probe; pr?.begin();
     let s: S;
-    try { s = this.env.determinize(real, rootActor, r); } catch { return false; }
+    try { s = this.env.determinize(real, rootActor, r, this.det); } catch { return false; }
     let node = root;
     let inEdge: Edge | null = null;
     const path: { node: Node; edge: Edge; actor: PlayerId }[] = [];
@@ -289,7 +294,7 @@ export class Mcts<S> {
     const n = ch.n, logits = rootEval.logits;
     const root = new Node();
     // edgeKeys 'card': built from the real root state and the actor only (what the actor can see), never from a world
-    const keyer = this.cfg.edgeKeys === 'card' ? new CardKeyer(this.env.game(real), actor) : null;
+    const keyer = this.cfg.edgeKeys === 'card' ? new CardKeyer(this.env.game(real), actor, this.det) : null;
     const priors = softmax(logits);
     root.expand(ch.keys, priors, actor, rootEval.value);
     let sims = 0;

@@ -78,7 +78,7 @@ if (!V2) {
     assert.deepEqual(GLOBAL.names, [...V1_SCHEMA.global.names, ...GLOBAL_V2_EXT]);
     assert.deepEqual(ENTITY.names, [...V1_SCHEMA.entity.names, ...ENTITY_V2_EXT]);
     assert.deepEqual(ACTION.names, [...V1_SCHEMA.action.names, ...ACTION_V2_EXT]);
-    assert.deepEqual([GLOBAL.dim, ENTITY.dim, ACTION.dim], [181, 129, 153]);
+    assert.deepEqual([GLOBAL.dim, ENTITY.dim, ACTION.dim], [187, 136, 153]);
     assert.deepEqual(s.cards.staticNames.slice(0, 154), V1_SCHEMA.cards.staticNames);
     const st = staticTable(); const fxN = st.sources!.effects.nNames;
     assert.ok(s.cards.staticNames.slice(154, 154 + fxN).every((n: string) => n.startsWith('fx:')));
@@ -100,7 +100,7 @@ if (!V2) {
     const f = loadFixture(); let done = false;
     checkFixture(f, { limit: 1, onPosition: (_pi, g, frames) => {
       const u32 = new Uint32Array(frames[0].buffer, frames[0].byteOffset, 11);
-      assert.equal(u32[1], 2); assert.equal(u32[2], schemaHash()); assert.deepEqual([u32[7], u32[8], u32[9]], [181, 129, 153]);
+      assert.equal(u32[1], 2); assert.equal(u32[2], schemaHash()); assert.deepEqual([u32[7], u32[8], u32[9]], [187, 136, 153]);
       const o = encodeObservation(g, g.pending!.player); const u = unpackObs(packObs(o, { n: 0, feats: new Float32Array(0), ptrIdx: new Int32Array(0), ptrRole: new Int32Array(0), ptrVal: new Float32Array(0) }));
       assert.deepEqual(Array.from(u.global), Array.from(o.global)); done = true;
     } });

@@ -7,7 +7,7 @@
 import type { Action, GameState, PlayerId } from '../../engine/types.ts';
 import { applyAction } from '../../engine/index.ts';
 import { factor, isAction, type FactorOptions, type FNode, type SubChoice as FSubChoice } from '../env/factored.ts';
-import { determinize } from '../determinize.ts';
+import { determinize, type DeterminizeOptions } from '../determinize.ts';
 import { encodeSubChoices, type EncodedActions, type Observation } from '../encode/index.ts';
 import { RollbackError, sliceEncoded, type Choices, type SearchEnv } from './env.ts';
 import { dedupFilter, equipGuardFilter, freeAcceptIndex, idleAddFilter } from './env-filters.ts';
@@ -105,8 +105,8 @@ export class FactoredEnv implements SearchEnv<FState> {
     if (r.events[0]?.type === 'rollback') throw new RollbackError(key);
     return { g: r.state, node: null, path: [] };
   }
-  determinize(s: FState, p: PlayerId, rng: () => number): FState {
-    const g = determinize(s.g, p, rng);
+  determinize(s: FState, p: PlayerId, rng: () => number, opts?: DeterminizeOptions): FState {
+    const g = determinize(s.g, p, rng, opts);
     let node = factor(g, this.opts);
     for (const id of s.path) {
       if (!node) throw new Error('factored replay: decision vanished');

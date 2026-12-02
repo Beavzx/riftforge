@@ -7,3 +7,10 @@ if (raw !== undefined && raw !== '' && raw !== '1' && raw !== '2') throw new Err
 
 export const SCHEMA_VERSION: 1 | 2 = raw === '2' ? 2 : 1;
 export const V2 = SCHEMA_VERSION === 2;
+
+// Seen-card memory (src/engine/known.ts): schema v2 reads it (the kn:* columns), so games played by a v2 process record
+// it by default; RIFTFORGE_KNOWN=1 / 0 forces it on / off (e.g. a v1 process that wants the record for the coach).
+// Games that never start it are exactly as before: the engine does nothing without the record.
+const rawKnown = typeof process !== 'undefined' ? process.env.RIFTFORGE_KNOWN : undefined;
+if (rawKnown !== undefined && rawKnown !== '' && rawKnown !== '0' && rawKnown !== '1') throw new Error(`RIFTFORGE_KNOWN=${rawKnown}: expected 0 or 1`);
+export const KNOWN_TRACKING: boolean = rawKnown === '1' || (V2 && rawKnown !== '0');

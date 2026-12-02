@@ -271,6 +271,8 @@ export interface EngineExtra {
   viewKey?: string;
   /** HIDDEN-IDS: per viewer, per hidden zone instance: [alias counter, members at the last checkpoint]. Never in a view. */
   hid?: Record<string, Record<string, [number, string]>>;
+  /** KNOWN-CARDS (engine/known.ts): per observer, what they know of cards hidden from them. Absent = off. Never in a view. */
+  known?: Record<string, Record<ObjId, [string | null, string, number]>>;
 }
 
 // ---- Decisions (what the game is waiting on) ----

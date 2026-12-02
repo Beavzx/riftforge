@@ -17,7 +17,7 @@
 // The root keeps the env's keys: it is the real decision, and its keys must not depend on any sampled world.
 // The set of unfixed ids is computed from the real state and the root actor only (resampledIds), never from a world.
 import type { GameState, ObjId, PlayerId } from '../../engine/types.ts';
-import { resampledIds } from '../determinize.ts';
+import { resampledIds, type DeterminizeOptions } from '../determinize.ts';
 import type { Choices } from './env.ts';
 
 export type EdgeKeyMode = 'object' | 'card';
@@ -41,8 +41,8 @@ export interface CardKeys {
 export class CardKeyer {
   private unfixed: Set<ObjId>;
   private rootIds: Set<ObjId>;
-  constructor(real: GameState, rootActor: PlayerId) {
-    this.unfixed = resampledIds(real, rootActor);
+  constructor(real: GameState, rootActor: PlayerId, det: DeterminizeOptions = {}) {
+    this.unfixed = resampledIds(real, rootActor, det);
     this.rootIds = new Set(Object.keys(real.objects));
   }
   /** true when the object is the same card in every determinisation of the root (visible to the root actor) */

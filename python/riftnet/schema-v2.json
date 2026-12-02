@@ -1,12 +1,12 @@
 {
  "version": 2,
- "schemaHash": 965422224,
+ "schemaHash": 3747784266,
  "maxEntities": 192,
  "maxBattlefields": 4,
  "maxPtrs": 12,
  "labelBuckets": 48,
  "global": {
-  "dim": 181,
+  "dim": 187,
   "names": [
    "myTurn",
    "iAmFirst",
@@ -188,11 +188,17 @@
    "pending:partK",
    "pending:partN",
    "chain:topTgtMine",
-   "chain:topTgtOpp"
+   "chain:topTgtOpp",
+   "me:deckKnownTop",
+   "me:deckKnown",
+   "opp:deckKnownTop",
+   "opp:deckKnown",
+   "opp:handKnown",
+   "me:handKnownByOpp"
   ]
  },
  "entity": {
-  "dim": 129,
+  "dim": 136,
   "names": [
    "kind:object",
    "kind:chainItem",
@@ -322,7 +328,14 @@
    "tok:bomb",
    "tok:sandSoldier",
    "tok:shadowClone",
-   "tok:tentacle"
+   "tok:tentacle",
+   "kn:hand",
+   "kn:facedown",
+   "kn:deckTop",
+   "kn:deckNext",
+   "kn:deckDeep",
+   "kn:other",
+   "kn:oppKnows"
   ]
  },
  "action": {

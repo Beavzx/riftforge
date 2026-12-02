@@ -238,7 +238,7 @@ export function aliasView(state: GameState, s: GameState, viewer: PlayerId, hidd
     A.set(id, 'h' + sha256hex(`${key}|${viewer}|${id}|${o.epoch ?? 0}|${zk}|${counters[zk]?.[0] ?? 0}`).slice(0, 14));
   }
   // engine-internal secrets and bookkeeping never leave the host
-  delete s.ex.viewKey; delete s.ex.hid;
+  delete s.ex.viewKey; delete s.ex.hid; delete s.ex.known;
   s.ex.memo = {};
   s.ex.lastEvents = [];
   s.seed = 0;

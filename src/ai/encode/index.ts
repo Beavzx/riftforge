@@ -7,7 +7,7 @@ import { schemaHash, OBS_MAGIC, RES_MAGIC, OBS_HEADER_WORDS, RES_HEADER_WORDS } 
 import { SCHEMA_VERSION, V2 } from './version.ts';
 
 export { encodeObservation, observedState, toPadded, GLOBAL, ENTITY, MAX_ENTITIES, MAX_BF, ENCODER_VERSION, GLOBAL_V2_EXT, ENTITY_V2_EXT } from './obs.ts';
-export { SCHEMA_VERSION, V2 } from './version.ts';
+export { SCHEMA_VERSION, V2, KNOWN_TRACKING } from './version.ts';
 export type { Observation } from './obs.ts';
 export { encodeActions, encodeSubChoices, ACTION, MAX_PTRS, PTR_ROLES, ACTION_TYPES, SUB_KINDS, ACTION_V2_EXT } from './actions.ts';
 export type { EncodedActions, SubChoice, SubChoiceOption, SubChoicePartial } from './actions.ts';

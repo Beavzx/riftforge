@@ -1,6 +1,8 @@
 // SELFPLAY: play one game with search-based agents; record training positions for self-play.
 import { applyAction, createGame } from '../../engine/index.ts';
 import type { Action, GameState, PlayerId } from '../../engine/types.ts';
+import { startKnownTracking } from '../../engine/known.ts';
+import { KNOWN_TRACKING } from '../encode/version.ts';
 import { cardDb } from '../../../tools/sim-lib.ts';
 import type { CapsConfig, SearchConfig } from './config.ts';
 import { RollbackError, type Choices, type SearchEnv } from './env.ts';
@@ -115,6 +117,8 @@ export async function playGame<S>(o: {
   /** selfplay.recordAux: filled with both players' points at the first decision of each turn (turn → points), for
    *  assignAux. Only written to, never read: the game is the same with or without it. */
   pointsByTurn?: Map<number, number[]>;
+  /** record seen-card memory (state.ex.known); default KNOWN_TRACKING (on in schema-v2 processes) */
+  trackKnown?: boolean;
 }): Promise<GameResult> {
   const t0 = performance.now();
   const names: [string, string] = [o.decks[0].name, o.decks[1].name];
@@ -128,6 +132,9 @@ export async function playGame<S>(o: {
   try {
     g = createGame({ seed: o.seed, cardDb: cardDb(), battlefieldSelection: 'random', firstPlayer: o.firstPlayer, enforceBanlist: false,
       players: [{ name: names[0], deck: o.decks[0].deck }, { name: names[1], deck: o.decks[1].deck }], ...(manualPay ? { manualPay } : {}) });
+    // seen-card memory (src/engine/known.ts): on in schema-v2 processes (its kn:* columns), off otherwise (v1 games are
+    // byte-identical to before); `trackKnown` overrides
+    if (o.trackKnown ?? KNOWN_TRACKING) startKnownTracking(g);
   } catch (e) {
     return { ...base, winner: null, status: 'error', turns: 0, actions: 0, decisions: 0, points: [0, 0], victoryScore: 8, error: `createGame: ${(e as Error).message}`, ms: performance.now() - t0 };
   }

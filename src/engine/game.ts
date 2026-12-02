@@ -20,6 +20,7 @@ import { resetCharsGuards, chars } from './chars.ts';
 import { emit } from './events.ts';
 import { ruleApplies } from './rules.ts';
 import { aliasView, hiddenIdsFor, makeViewKey, scrubber, trackHidden } from './hidden-ids.ts';
+import { trackKnown } from './known.ts';
 import { SYNTHETIC_TOKENS } from '../cards/tokens.ts';
 
 export { EngineError };
@@ -263,6 +264,8 @@ export function applyAction(state: GameState, action: Action): { state: GameStat
   // HIDDEN-IDS: re-alias hidden zones whose members changed (hidden-ids.ts). A cancel returns the exact pre-play state,
   // alias record included: nothing hidden from anyone moved or was shown during a cancelable play (cancel.ts).
   if (action.type !== 'cancel') trackHidden(state, r.state, r.events);
+  // KNOWN-CARDS (known.ts; only when the record exists): a rollback / cancel keeps the record of the state before the play
+  if (state.ex.known && action.type !== 'cancel' && r.events[0]?.type !== 'rollback') trackKnown(state, r.state, r.events);
   return r;
 }
 

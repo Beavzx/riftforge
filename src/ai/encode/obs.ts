@@ -9,7 +9,7 @@
 //
 // Output is compact (nEntities rows, no padding). The network side pads/masks per batch (see python/riftnet).
 import type { Action, Decision, DecisionKind, GameObject, GameState, ObjId, Phase, PlayerId, ZoneKind } from '../../engine/types.ts';
-import { hiddenIdsFor } from '../../engine/hidden-ids.ts';
+import { hiddenIdsFor, zoneInstance } from '../../engine/hidden-ids.ts';
 import { chars, withCharsMemo } from '../../engine/chars.ts';
 import { cancelBase } from '../../engine/cancel.ts';
 import { effectivePlayCost } from '../../engine/play.ts';
@@ -39,6 +39,8 @@ export const GLOBAL_V2_EXT = [
   'me:playsThisTurn', 'opp:playsThisTurn', 'me:gearPlaysThisTurn', 'opp:gearPlaysThisTurn',
   'me:delayed', 'opp:delayed', 'delayed:endOfTurn', 'delayed:endOfCombat', 'delayed:later',
   'pending:answered', 'pending:partK', 'pending:partN', 'chain:topTgtMine', 'chain:topTgtOpp',
+  // seen-card memory (engine/known.ts; zeros when the game has no record)
+  'me:deckKnownTop', 'me:deckKnown', 'opp:deckKnownTop', 'opp:deckKnown', 'opp:handKnown', 'me:handKnownByOpp',
 ];
 /** synthetic token card ids (src/cards/tokens.ts) -> one-hot column; tokens keep card index 1 (spec §3.2) */
 export const TOKEN_COLUMNS: [string, string][] = [['tok-mech', 'tok:mech'], ['tok-bomb', 'tok:bomb'], ['tok-sand-soldier', 'tok:sandSoldier'],
@@ -47,6 +49,9 @@ export const ENTITY_V2_EXT = [
   'tgt:n', 'tgt:byTop', 'tgt:byMine', 'tgt:byOpp', 'tgt:fromTop', 'chain:tgtMine', 'chain:tgtOpp', 'chain:tgtHidden',
   'ans:picked', 'usedThisTurn', 'delayed:source', 'delayed:ref', 'link:0', 'link:1', 'link:2', 'link:3',
   ...TOKEN_COLUMNS.map(([, c]) => c),
+  // seen-card memory on unseen rows (per owner and card: how many of its unseen copies I know, and where) and on my own
+  // hand rows (the opponent knows this card is in my hand)
+  'kn:hand', 'kn:facedown', 'kn:deckTop', 'kn:deckNext', 'kn:deckDeep', 'kn:other', 'kn:oppKnows',
 ];
 function layout(names: string[]): { names: string[]; at: Record<string, number>; dim: number } {
   const at: Record<string, number> = {};
@@ -295,8 +300,10 @@ function encodeInner(g: GameState, me: PlayerId, pending: Decision | null, withC
   let truncated = 0;
   const budget = MAX_ENTITIES - unseenRows.length;
   for (const o of pile) { if (rows.length >= budget) { truncated++; continue; } addObject(o); }
+  const unseenRowOf = V2 ? new Map<string, number>() : null;
   for (const u of unseenRows) {
     if (rows.length >= MAX_ENTITIES) { truncated++; continue; }
+    if (unseenRowOf) unseenRowOf.set(`${u.pl}:${u.idx}`, rows.length);
     const r = SCRATCH.subarray(rows.length * F, (rows.length + 1) * F);
     r[EA['kind:unseen']] = 1; r[EA.known] = 1; r[EA.ownerMe] = isMe(u.pl) ? 1 : 0; r[EA.controllerMe] = r[EA.ownerMe];
     r[EA['unseen:count']] = clip(u.n, 3); r[EA.order] = clip(rows.length, MAX_ENTITIES);
@@ -358,7 +365,7 @@ function encodeInner(g: GameState, me: PlayerId, pending: Decision | null, withC
     s('myUnits', clip(t.myU, 6)); s('oppUnits', clip(t.opU, 6)); s('myMight', clip(t.myM, 20)); s('oppMight', clip(t.opM, 20));
   }
   G[GA.entitiesTruncated] = clip(truncated, 20);
-  if (V2) encodeV2(g, me, pending, hidden, rows.length, entityOf, chainEntityOf, G);
+  if (V2) encodeV2(g, me, pending, hidden, rows.length, entityOf, chainEntityOf, G, unseenRowOf!);
 
   const n = rows.length;
   const entities = SCRATCH.slice(0, n * F);
@@ -379,7 +386,7 @@ const PART_RE = /\((\d+) of (\d+)\)/;
 const TOKEN_AT = new Map(TOKEN_COLUMNS.map(([id, c]) => [id, c]));
 
 function encodeV2(g: GameState, me: PlayerId, pending: Decision | null, hidden: Set<ObjId>, n: number,
-  entityOf: Map<ObjId, number>, chainEntityOf: Map<string, number>, G: Float32Array): void {
+  entityOf: Map<ObjId, number>, chainEntityOf: Map<string, number>, G: Float32Array, unseenRowOf: Map<string, number>): void {
   const F = ENTITY.dim, EA = ENTITY.at, GA = GLOBAL.at, S = SCRATCH;
   const KNOWN = EA.known;
   const known = (r: number) => S[r * F + KNOWN] === 1;
@@ -498,6 +505,72 @@ function encodeV2(g: GameState, me: PlayerId, pending: Decision | null, hidden: 
       if (h !== undefined && known(h)) { linkCode(o, h); linkCode(h * F, h); }
     }
   }
+  if (g.ex.known) encodeKnown(g, me, oppId, hidden, entityOf, unseenRowOf, G);
+}
+
+// --- seen-card memory (engine/known.ts). Only my own record (g.ex.known[me]) describes hidden cards; the opponent's
+// record is read only for its entries on my own hand cards (what they know of my hand, which I can see). Every entry
+// is checked against the observed state (object hidden from me, still in the recorded zone) and read as counts per
+// (owner, card, place) on the unseen rows, never per hidden object: which object holds a known card in a hand or a
+// recycle group is not something the player knows, and determinize() may move it (tests/ai/encode/known.test.ts).
+const KN_TOP = 3;   // "top" = the next KN_TOP draws
+function encodeKnown(g: GameState, me: PlayerId, oppId: PlayerId, hidden: Set<ObjId>, entityOf: Map<ObjId, number>,
+  unseenRowOf: Map<string, number>, G: Float32Array): void {
+  const F = ENTITY.dim, EA = ENTITY.at, GA = GLOBAL.at, S = SCRATCH;
+  const mine = g.ex.known![me];
+  type Cnt = { hand: number; fd: number; top: number; next: number; deep: number; other: number };
+  const cnt = new Map<number, Cnt>();
+  const deckPos = new Map<ObjId, number>();
+  for (const P of g.players) P.mainDeck.forEach((id, i) => deckPos.set(id, i));
+  const groupMax = new Map<number, number>();
+  const known: [ObjId, string | null, string, number][] = [];
+  if (mine) for (const id in mine) {
+    const [card, zone, grp] = mine[id]; const o = g.objects[id];
+    if (!o || !hidden.has(id) || zoneInstance(o) !== zone) continue;
+    known.push([id, card, zone, grp]);
+    if (grp) groupMax.set(grp, Math.max(groupMax.get(grp) ?? -1, deckPos.get(id) ?? Infinity));
+  }
+  const topKnown = [new Set<number>(), new Set<number>()];   // me / opp deck: positions known exactly
+  const deckKnown = [0, 0];
+  let oppHand = 0;
+  for (const [id, card, zone, grp] of known) {
+    if (card === null) continue;
+    const o = g.objects[id];
+    const row = unseenRowOf.get(`${o.owner}:${cardIdxOf(card)}`);
+    const who = o.owner === me ? 0 : 1;
+    let c: Cnt | undefined;
+    if (row !== undefined) { c = cnt.get(row); if (!c) cnt.set(row, c = { hand: 0, fd: 0, top: 0, next: Infinity, deep: 0, other: 0 }); }
+    if (zone.startsWith('hand:')) { if (c) c.hand++; if (who) oppHand++; }
+    else if (zone.startsWith('facedown:')) { if (c) c.fd++; }
+    else if (zone.startsWith('mainDeck:')) {
+      deckKnown[who]++;
+      const pos = deckPos.get(id) ?? Infinity;
+      if (grp === 0) {
+        topKnown[who].add(pos);
+        if (c) { if (pos < KN_TOP) c.top++; else c.deep++; if (pos < c.next) c.next = pos; }
+      } else if (c) { if ((groupMax.get(grp) ?? Infinity) < KN_TOP) c.top++; else c.deep++; }
+    } else if (c) c.other++;
+  }
+  for (const [row, c] of cnt) {
+    const o = row * F;
+    S[o + EA['kn:hand']] = clip(c.hand, 3); S[o + EA['kn:facedown']] = clip(c.fd, 3);
+    S[o + EA['kn:deckTop']] = clip(c.top, 3); S[o + EA['kn:deckNext']] = c.next === Infinity ? 0 : clip(1 + c.next, 8);
+    S[o + EA['kn:deckDeep']] = clip(c.deep, 3); S[o + EA['kn:other']] = clip(c.other, 3);
+  }
+  const run = (s: Set<number>) => { let k = 0; while (s.has(k)) k++; return k; };
+  G[GA['me:deckKnownTop']] = clip(run(topKnown[0]), 4); G[GA['me:deckKnown']] = clip(deckKnown[0], 8);
+  G[GA['opp:deckKnownTop']] = clip(run(topKnown[1]), 4); G[GA['opp:deckKnown']] = clip(deckKnown[1], 8);
+  G[GA['opp:handKnown']] = clip(oppHand, 6);
+  // the opponent's knowledge of my hand (their entries on my hand cards; I see my hand, so this tells me nothing hidden)
+  const theirs = g.ex.known![oppId];
+  let byOpp = 0;
+  if (theirs && oppId !== me) for (const id in theirs) {
+    const o = g.objects[id]; const e = theirs[id];
+    if (!o || o.zone !== 'hand' || o.owner !== me || e[1] !== `hand:${me}` || e[0] === null || hidden.has(id)) continue;
+    byOpp++;
+    const r = entityOf.get(id); if (r !== undefined) S[r * F + EA['kn:oppKnows']] = 1;
+  }
+  G[GA['me:handKnownByOpp']] = clip(byOpp, 6);
 }
 
 /** Pad an observation to MAX_ENTITIES rows (+ mask), for consumers that want fixed shapes. */

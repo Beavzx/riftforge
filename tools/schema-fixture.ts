@@ -30,7 +30,8 @@ import { createGame, applyAction, getLegalActions, validateAction, chooseAction 
 import type { Action, DeckList, GameState, PlayerId } from '../src/engine/types.ts';
 import { SearchAI } from '../src/ai/index.ts';
 import { makeRng } from '../src/engine/rng.ts';
-import { encodeObservation, encodeActions, packObs, withLength, schemaHash, ENCODER_VERSION, GLOBAL, ENTITY, ACTION, MAX_PTRS,
+import { startKnownTracking } from '../src/engine/known.ts';
+import { encodeObservation, encodeActions, packObs, withLength, schemaHash, ENCODER_VERSION, GLOBAL, ENTITY, ACTION, MAX_PTRS, KNOWN_TRACKING,
   type EncodedActions } from '../src/ai/encode/index.ts';
 import { OBS_HEADER_WORDS, OBS_MAGIC } from '../src/ai/encode/wire.ts';
 import { FactoredEnv } from '../src/ai/selfplay/factored-env.ts';
@@ -64,8 +65,12 @@ export interface Fixture {
 export function loadFixture(): Fixture { return JSON.parse(gunzipSync(readFileSync(POSITIONS_FILE)).toString('utf8')); }
 
 function newGame(seed: number, decks: [DeckList, DeckList], names: [string, string], firstPlayer: PlayerId): GameState {
-  return createGame({ seed, cardDb: cardDb(), battlefieldSelection: 'random', firstPlayer, enforceBanlist: false,
+  const g = createGame({ seed, cardDb: cardDb(), battlefieldSelection: 'random', firstPlayer, enforceBanlist: false,
     players: [{ name: names[0], deck: decks[0] }, { name: names[1], deck: decks[1] }] });
+  // schema v2: replay with the seen-card memory, as v2 games are played, so the kn:* columns are exercised (v1 frames
+  // do not read it: the record changes no v1 byte)
+  if (KNOWN_TRACKING) startKnownTracking(g);
+  return g;
 }
 
 // ---------------------------------------------------------------- categories

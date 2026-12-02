@@ -37,6 +37,10 @@ export interface SearchConfig {
   /** edgeKeys 'card' only: price options a visited node below the root has not seen with one network evaluation (which
    *  ends the simulation). false: they get the flat default prior, as in 'object'. Absent = true */
   edgePriorFill?: boolean;
+  /** determinisations keep every card the deciding player knows (seen-card memory, src/engine/known.ts; only games that
+   *  record it, i.e. schema v2) where they know it; only unknown cards are re-dealt (src/ai/determinize.ts). Absent =
+   *  false: the deal before the record existed */
+  knownCards?: boolean;
 }
 
 export interface CapsConfig {

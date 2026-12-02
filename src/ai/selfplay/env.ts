@@ -7,7 +7,7 @@
 // why the interface is generic over S.
 import type { Action, GameState, PlayerId } from '../../engine/types.ts';
 import { applyAction, getLegalActions } from '../../engine/index.ts';
-import { determinize } from '../determinize.ts';
+import { determinize, type DeterminizeOptions } from '../determinize.ts';
 import { encodeActions, MAX_PTRS, ACTION, type EncodedActions, type Observation } from '../encode/index.ts';
 
 /** Keep only the rows `keep` of an encoded option list. */
@@ -51,7 +51,7 @@ export interface SearchEnv<S = GameState> {
   /** the same choices restricted to the options at `keep` (used to mask out rolled-back options) */
   restrict(ch: Choices, keep: number[]): Choices;
   /** a copy of s where everything `p` cannot know is resampled (src/ai/determinize.ts) */
-  determinize(s: S, p: PlayerId, r: () => number): S;
+  determinize(s: S, p: PlayerId, r: () => number, opts?: DeterminizeOptions): S;
   /** true: search agents' seats are created with GameSetup.manualPay and answer payment decisions through the env
    *  (FactoredEnv with env.legendPayment); absent / false: every payment is auto-paid */
   readonly payChoice?: boolean;
@@ -88,7 +88,7 @@ export class EngineEnv implements SearchEnv<GameState> {
     if (r.events[0]?.type === 'rollback') throw new RollbackError(keyOfAction(a));
     return r.state;
   }
-  determinize(s: GameState, p: PlayerId, r: () => number): GameState { return determinize(s, p, r); }
+  determinize(s: GameState, p: PlayerId, r: () => number, opts?: DeterminizeOptions): GameState { return determinize(s, p, r, opts); }
 }
 
 /** env.kind: 'factored' (default: src/ai/env/factored.ts sub-choices, see factored-env.ts) or 'engine' (raw legal list). */

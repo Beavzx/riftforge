@@ -2060,3 +2060,38 @@ epyc-2, the frozen epyc-2 with 80 games the main eval line).
   repros, and the same 200 games with `RIFTFORGE_KNOWN=1` (identical 29,197 actions, 0 signatures); perf-golden
   against a baseline recorded on 7b426ed before any change: **664/664 hashes equal**; leak tests green under v1 and v2;
   surgery exactness bit-identical (above).
+
+## 2026-12-02 — epyc-3 pre-launch review (independent; `e3/integration` 36bf4ec)
+
+No code change. Docs and runbook corrected; everything below ran on the EPYC beside epyc-2, CPU only, `nice -n 19`.
+
+- **Gates on 36bf4ec:** `npx tsc -p .` 3 known `sharp` errors; full suite 9,541 tests: 9,539 pass, 1 fail
+  (`tests/ui/art.test.ts`), 1 todo (RJ#906); pytest 174 passed, 3 skipped (13 passed in `test_epyc3_surgery.py` with
+  `RIFTFORGE_E3_CKPT` on a copy of step 46,750); fuzz 200 games seed 1, 8 workers: 27,959 actions, 1 known soft
+  signature (long game), 0 new repros, and the same 200 games under `RIFTFORGE_SCHEMA=2 RIFTFORGE_KNOWN=1` (identical
+  27,959 actions). Leak tests green under v1 and v2 (in the suite). The counterfactual-worlds test of the `kn:*`
+  columns (`tests/ai/encode/known.test.ts`) also passed on 160 further seeds (100–259, 500 steps each).
+- **Surgery rehearsed on a copy of epyc-2 step 46,750:** level 2 bit-identical on 2,032 positions (2,000 held-out + 32
+  fixture). With `--frames` it took about 4 minutes on the loaded box, not "under a minute".
+- **CPU dry run of `config/train-epyc-3.yaml`** (scratch run dir; 6 workers, 16/8 sims, batch 32, `minPositions` 300,
+  both `allowCpu` keys, that surgered file as `initFrom` and `eval.anchor`): the first end-to-end run of the torch
+  path with schema v2. Surgery guard passed; servers loaded slots 0, 1, 2, 3; 162 trainer steps on v2 shards
+  (1,335 of 1,335 records read back with flag 32 and aux labels, frames 43.3 KB, 90% of frames with a non-zero
+  seen-card column); hot reload; step-0 eval ran through slot 3 (`epyc2` 2–2, SearchAI 2–0, strong 2–0, bot 2–0: four
+  and two games, plumbing only); `scripts/stop.sh` left no process behind; 0 errors. Not covered: CUDA, bf16, GPU memory
+  with 4 servers and the trainer on the 8 GB card.
+- **Rollback rehearsed:** a scratch copy of epyc-2 (`latest.pt` step 46,750, 80 shards, 12 held-out files) resumed on
+  this code with `config/train-epyc-2.yaml` (schema 2349895024, "continuing the stored average (22909 updates)").
+- **Config:** resolved epyc-3 equals epyc-2's live `resolved.json` / `config.json` except `encoder.schema`, the eval
+  line-up, `recordAux` / `recordHidden`, `model.aux` / `hid`, `initFrom`, `minPositions` 200k, `warmupSteps` 1000,
+  `perPositionCap` 3 and keys at their off values.
+- **Corrected:** the fresh-metric reference "1.012 / 0.579" (TRAINING §11, spec §7.3, the config comment) predates the
+  stage-2 filters; epyc-2 reads `fresh_pi_ce` 0.873 / `fresh_v_mse` 0.586 over steps 42,000–46,850 (21 checkpoints;
+  single checkpoints 0.859–0.877 / 0.563–0.606), so the old reference could not have caught a policy regression.
+  TRAINING §11: the merge is `git merge --ff-only e3/integration` after epyc-2 stops (the branch is not on origin), the
+  home-PC trial line removed, the orphan warning (a closed tmux window orphans the children).
+- **Noted, not changed:** the step-0 mirror vs `epyc2` cannot detect a wrong surgery (both sides are the same file); it
+  checks the slot plumbing. The surgery checks are the exactness test and the first 2 h of training-game results vs
+  SearchAI and the bot against epyc-2's last 12 h. `known.ts` follows a known top card into the hand when the draw comes
+  after another player's look in the same step (`l < di`); no card script can reach it today (every private look is
+  followed by a decision, which ends the step and drops the entry), so it is a note for future scripts.

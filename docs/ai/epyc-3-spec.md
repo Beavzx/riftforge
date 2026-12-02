@@ -811,7 +811,7 @@ until step 20,000 (epyc-2 was at ~57); trained games end by about turn 26, so th
 | Step-0 eval (launch) | net vs `epyc2`; vs searchai | 32–48 of 80 (a mirror); searchai near epyc-2's last eval on the same deals | Surgery failed: stop, check §3.4 |
 | 0–2 h (epyc-2 weights) | training-game win rate vs SearchAI and bot vs epyc-2's last 12 h (same weights, same settings) | Unchanged within noise (the new columns start at zero weight) | A drop means something other than the weights changed: stop and diff the configs |
 | 0–2 h | seen-card memory and labels | `kn:*` columns non-zero in most positions (mulligan groups alone do that); shard trailer version 2 with flag 32 | — |
-| First checkpoints | `fresh_pi_ce`, `fresh_v_mse` vs epyc-2's last (1.012, 0.579) | Not worse by > 0.02 / 0.02 within 2,000 steps | Lower LR to 1e-4 (trainer restart) |
+| First checkpoints | `fresh_pi_ce`, `fresh_v_mse` (mean of the first 8 checkpoints) vs epyc-2's last values, read at the stop (not the old 1.012 / 0.579, which predates the stage-2 filters: steps 42,000–46,850 average 0.873 / 0.586 over 21 checkpoints, single checkpoints 0.859–0.877 / 0.563–0.606) | Not worse by > 0.02 / 0.02 within 2,000 steps | Lower LR to 1e-4 (trainer restart) |
 | Day 1–2 | anchor score, `opp-trend --since <launch>`, behaviour tables | Anchor > 50% and rising; SearchAI trend ≥ epyc-2's +6 Elo/h | See rollback |
 | Day 1–3 | entity truncation (`entitiesTruncated`), trainer RSS | unchanged; ≤ 95 GB | — |
 

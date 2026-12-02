@@ -382,8 +382,12 @@ each box. Everything runs in `~/riftforge`, inside tmux session `train`. Heavy o
 Jonathon picks the time. About 30 minutes of work plus waiting for epyc-2's eval.
 
 **Before the day**
-- [ ] `feat/epyc-3` merged to `main` with the gates of spec §9 green, and the home-PC trial (`config/home-e3-trial.yaml`,
-      spec §9 item 9) passed: 0 engine/encoder errors, step-0 `epyc2` eval 3–7 of 10, first `fresh_*` within 0.02.
+- [ ] `e3/integration` has the gates of spec §9 green (it is merged into `main` in step 4, after epyc-2 has stopped:
+      never change the `~/riftforge` checkout under a running run). The home-PC trial was dropped (CHANGELOG 2026-12-01
+      late). In its place a CPU dry run of this config ran on 2026-12-02 (review; scratch run dir, 6 workers, 16 sims,
+      surgered copy of step 46,750): launcher, anchor install, surgery guard, trainer steps on v2 shards with the
+      hidden-card trailer, 4 slots on the servers, hot reload, and the step-0 eval vs `epyc2` all ran with 0 errors. The
+      GPU path (bf16 on CUDA, memory beside 4 servers) is first exercised at the launch itself.
 - [ ] `config/train-epyc-3.yaml` reviewed. Its `env:` block must equal what epyc-2 runs at the switch (since step
       38,892: `legendPayment`, `autoAcceptFree`, `hideIdleAdds`, `dedupOptions` on, `equipGuard` off):
       `diff <(sed -n '/^env:/,/^$/p' config/train-epyc-2.yaml) <(sed -n '/^env:/,/^$/p' config/train-epyc-3.yaml)` shows
@@ -409,14 +413,19 @@ Jonathon picks the time. About 30 minutes of work plus waiting for epyc-2's eval
 **3. Stop epyc-2**
 - [ ] `scripts/stop.sh --run runs/epyc-2` (waits for the final checkpoint; prints `stopped.`).
 - [ ] `pgrep -af 'riftzero|selfplay' | grep -v riftzero.dashboard` prints nothing. Orphans (an old smoke run's trainer,
-      server or workers) must go before the start: `kill <pid>`, then check again.
+      server or workers) must go before the start: `kill <pid>`, then check again. Only ever stop a run with
+      `scripts/stop.sh` (or Ctrl-C in window `launcher`): closing the tmux window or killing the launcher sends it a
+      hang-up it does not handle, and its trainer, servers and workers (each in its own session) keep running.
 - [ ] Stop the dashboard in window `dashboard` (Ctrl-C); it restarts on epyc-3 in step 8.
 - [ ] Note the final checkpoint: `N=$(ls runs/epyc-2/ckpt/step_*.pt | sed 's/.*step_//; s/\.pt//' | sort -n | tail -1); echo $N`
       (`latest.pt` is the same weights). Write N down: it goes into the surgery and the change markers.
 - [ ] Marker in epyc-2's own log: `echo "{\"t\": $(date +%s), \"step\": $N, \"label\": \"epyc-2 stopped for epyc-3 (surgery from step $N)\", \"kind\": \"change\"}" >> runs/epyc-2/events.jsonl`
 
 **4. Update the checkout**
-- [ ] `git status` (only the usual untracked files), `git checkout main && git pull`, `npm install`.
+- [ ] `git status` (branch `main`, only the usual untracked files), then `git merge --ff-only e3/integration` (the
+      branch is local, in the `~/riftforge-e3` worktree; it is not on origin, so `git pull` would not bring it. It
+      already contains `main`, so this is a fast-forward; if it is refused, stop and ask). No new npm packages: skip
+      `npm install`.
 - [ ] `nice -n 19 npx tsc -p .` (only the 3 known `sharp` errors).
 - [ ] `ls runs/epyc-3/ckpt 2>/dev/null` is empty or missing: epyc-3 starts fresh (a `latest.pt` there would be resumed).
 
@@ -429,7 +438,9 @@ Jonathon picks the time. About 30 minutes of work plus waiting for epyc-2's eval
 **6. Surgery from epyc-2's final checkpoint** (CPU, under a minute)
 - [ ] `mkdir -p runs/epyc-3/init && PYTHONPATH=python nice -n 19 .venv/bin/python -m riftzero.surgery --from runs/epyc-2/ckpt/step_$N.pt --old-schema runs/epyc-2/schema.json --new-schema runs/epyc-3/schema.json --out runs/epyc-3/init/epyc2-final-v2.pt`
       It refuses unless the old layouts are a prefix of the new ones and its exactness check (level 2 on 32 fixture
-      positions) passes. Stop here if it refuses. It builds the aux head (`--aux 6`) and the hidden-card head (`--hid 2`,
+      positions) passes. Stop here if it refuses. Add `--frames runs/epyc-2/holdout/*.rfs --max-frames 2000` for the
+      check on real positions (about 4 minutes on the idle-ish box; rehearsed 2026-12-02 on a copy of step 46,750:
+      2,032 positions bit-identical). It builds the aux head (`--aux 6`) and the hidden-card head (`--hid 2`,
       the default) at their initial values. Rehearsed 2026-12-02 on a copy of step 42,500 (schema v2 3747784266, with
       `--frames runs/epyc-2/holdout/*.rfs --max-frames 2000`): 2,032 positions bit-identical.
 - [ ] `PYTHONPATH=python nice -n 19 .venv/bin/python -m pytest python/tests/test_epyc3_surgery.py -q`: level 2 on 2,000
@@ -460,7 +471,7 @@ Jonathon picks the time. About 30 minutes of work plus waiting for epyc-2's eval
 - [ ] First shards: trailer version 2 with flag 32 (hidden-card labels) on most records
       (`PYTHONPATH=python .venv/bin/python -c "from riftzero.dataset import *"` and read one shard, or the trainer log);
       `kn:*` columns non-zero in most frames.
-- [ ] First checkpoints: `fresh_pi_ce` / `fresh_v_mse` within 0.02 of epyc-2's last (1.012 / 0.579) within 2,000 steps,
+- [ ] First checkpoints: `fresh_pi_ce` / `fresh_v_mse` (mean of the first 8 checkpoints) within 0.02 of epyc-2's last values, read at the stop (not the old 1.012 / 0.579, which predates the stage-2 filters: steps 42,000–46,850 average 0.873 / 0.586 over 21 checkpoints, single checkpoints 0.859–0.877 / 0.563–0.606),
       else lower `train.lr` to 1e-4 (trainer restart).
 - [ ] Days 1–2: score vs `epyc2` above 50% and rising; `tools/opp-trend.py --since <launch>` SearchAI trend at least
       epyc-2's +6 Elo/h. Days 1–3: `entitiesTruncated` unchanged, trainer RSS at most 95 GB.

@@ -110,7 +110,8 @@ train:
   keepCheckpoints: 100
   keepShardFiles: 8000  # ~8000 x 8 games x ~40 positions x ~42 KB ≈ 108 GB on disk (2.9 TB free on 2026-11-30)
   emaDecay: 0.999
-  freshCheck: true      # fresh_pi_ce / fresh_v_mse vs epyc-2's last (1.012 / 0.579): not worse by > 0.02 within 2,000 steps
+  freshCheck: true      # fresh_pi_ce / fresh_v_mse vs epyc-2's last, read at the stop (0.873 / 0.586 over steps 42,000-46,850; the old
+                        # 1.012 / 0.579 predates the stage-2 filters): mean of the first 8 checkpoints not worse by > 0.02
   # staged switches (spec §5.3, §7.4), off at launch; each one a trainer restart after its A/B rule passes:
   valueWeight: 1.0      # L+1 d, rule A (with valueLrMult, valueSampleFrac, maxSampleReuse and ckptEverySteps)
   valueLrMult: 1.0

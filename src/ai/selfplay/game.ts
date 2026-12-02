@@ -8,6 +8,7 @@ import type { Evaluator } from './evaluator.ts';
 import { Mcts } from './mcts.ts';
 import { deckHasSkippedAddSource, type NamedDeck } from './decks.ts';
 import { FLAG_AUX, FLAG_FIXED_OPP, FLAG_POLICY, FLAG_TIMEOUT, N_AUX, type Position } from './shards.ts';
+import { hiddenCardLabels } from './hidden-labels.ts';
 
 /** An agent's answer: an option index into the choices, or a whole engine action (engine-level bots). */
 export type Pick = number | { action: Action };
@@ -31,7 +32,10 @@ export class SearchAgent<S> implements Agent<S> {
   positions: Position[] = [];
   sims = 0; searches = 0;
   constructor(public name: string, env: SearchEnv<S>, ev: Evaluator, private cfg: SearchConfig, caps: CapsConfig,
-    private o: { record: boolean; noise: boolean; slot?: number; rng: () => number; playoutCap?: boolean }) {
+    private o: { record: boolean; noise: boolean; slot?: number; rng: () => number; playoutCap?: boolean;
+      /** selfplay.recordHidden: each recorded position also gets the opponent's hidden cards (hidden-labels.ts), a
+       *  training target for the trailer only. Read from the real state after the search; draws no random number */
+      recordHidden?: boolean }) {
     this.mcts = new Mcts(env, ev, cfg, caps);
   }
   private lastRecorded = false;
@@ -45,7 +49,8 @@ export class SearchAgent<S> implements Agent<S> {
       // turn, ply, points, v0 and logits feed the shard v2 trailer (selfplay.recordAux); a version-1 record ignores them
       const g = env.game(s);
       this.positions.push({ obs: res.obs, acts: res.acts, actor, policy: res.policy, q: res.value,
-        turn: g.turn, ply: g.actionCount, pts: g.players.map(p => p.points), v0: res.rootValue, logits: res.logits });
+        turn: g.turn, ply: g.actionCount, pts: g.players.map(p => p.points), v0: res.rootValue, logits: res.logits,
+        ...(this.o.recordHidden ? { hid: hiddenCardLabels(g, actor) } : {}) });
     }
     return res.choice;
   }

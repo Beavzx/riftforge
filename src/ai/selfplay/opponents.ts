@@ -86,8 +86,11 @@ export async function playTrainingGame(o: {
   /** selfplay.recordAux: fill each position's shard v2 trailer (game.ts assignAux) with this `gameId` (shards.ts
    *  gameIdOf). Draws no random number: the game is the same with or without it. */
   recordAux?: boolean; gameId?: number;
+  /** selfplay.recordHidden: the net's recorded positions also carry the opponent's hidden cards (hidden-labels.ts; a
+   *  training target in the shard v2 trailer, never an input). Draws no random number. */
+  recordHidden?: boolean;
 }): Promise<TrainingGame> {
-  const net = new SearchAgent('nn', o.env, o.ev, o.search, o.caps, { record: true, noise: true, rng: o.rng });
+  const net = new SearchAgent('nn', o.env, o.ev, o.search, o.caps, { record: true, noise: true, rng: o.rng, ...(o.recordHidden ? { recordHidden: true } : {}) });
   let agents: [Agent<any>, Agent<any>] = [net, net];
   let opp: Agent<any> | null = null;
   if (o.kind !== 'self') {

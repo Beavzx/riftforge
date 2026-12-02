@@ -10,6 +10,8 @@
 // turn, leaving a held battlefield at 6+ points, optional prompts, standalone Adds); tools/behaviour-trend.py reads them.
 // With `selfplay.recordAux` on (default off), shards are version 2: each record carries a trailer with gameId, ply,
 // oppKind, flags and auxiliary value labels (shards.ts, game.ts assignAux); off, shards are version 1 as before.
+// `selfplay.recordHidden` (needs recordAux, default off) adds the opponent's hidden cards to the trailer (version 2;
+// hidden-labels.ts): a training target only, never an input.
 // SIGTERM/SIGINT or a runs/<name>/STOP file: abandons in-progress games, publishes the open shard, exits 0.
 import { mkdirSync, renameSync, writeFileSync, appendFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -55,7 +57,11 @@ async function main() {
   if (id === 0) for (const w of filterWarnings(picker.allDecks, cfg.env)) console.warn(`[worker] WARNING ${w}`);
   // selfplay.recordAux: version-2 shards with a per-record trailer (shards.ts); off = version 1, as before
   const recordAux = !!cfg.selfplay?.recordAux;
-  const shards = new ShardWriter(join(runDir, 'shards'), id, cfg.workers.gamesPerShard, recordAux ? { aux: true } : undefined);
+  // selfplay.recordHidden (needs recordAux): trailer version 2 with the opponent's hidden cards, a training target only
+  const recordHidden = !!cfg.selfplay?.recordHidden;
+  if (recordHidden && !recordAux) throw new Error('selfplay.recordHidden needs selfplay.recordAux');
+  const shards = new ShardWriter(join(runDir, 'shards'), id, cfg.workers.gamesPerShard,
+    recordAux ? { aux: true, ...(recordHidden ? { hidden: true } : {}) } : undefined);
   const statsDir = join(runDir, 'workers'); mkdirSync(statsDir, { recursive: true });
   const errDir = join(runDir, 'errors'); mkdirSync(errDir, { recursive: true });
   const rng = makeRng(seedToState(cfg.seed * 1000003 + id * 7919 + Date.now() % 100000));
@@ -115,7 +121,8 @@ async function main() {
       try {
         const { r, positions, sims } = await playTrainingGame({ env, ev, search: cfg.search, caps, rng, decks, seed, firstPlayer, kind, netSeat,
           pointsShaping: cfg.target.pointsShaping, searchAiOptions: mix.searchAiOptions, shouldStop: () => stopping,
-          ...(observer ? { observer } : {}), ...(botRollbackFix ? { botRollbackFix } : {}), ...(recordAux ? { recordAux, gameId } : {}) });
+          ...(observer ? { observer } : {}), ...(botRollbackFix ? { botRollbackFix } : {}), ...(recordAux ? { recordAux, gameId } : {}),
+          ...(recordHidden ? { recordHidden } : {}) });
         st.rollbacks += r.rollbacks ?? 0; st.maxTurns = caps.maxTurns;
         st.games++; st.decisions += r.decisions; st.sims += sims; st.turns += r.turns; st.lastGameMs = r.ms;
         if (netSeat !== null) { st.vsFixed++; logOpponent(kind, netSeat, netResult(r, netSeat), r.turns, r.ms); }

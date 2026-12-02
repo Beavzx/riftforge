@@ -42,6 +42,7 @@ selfplay:
   concurrentGames: 4
   gamesPerShard: 4
   recordAux: true
+  recordHidden: true    # hidden-card labels in the trailer (spec §5.5): a training target only, never an input
   opponents:
     weights: { self: 0.88, searchai: 0.09, bot: 0.01, best: 0.02 }
 
@@ -80,6 +81,7 @@ inference:
 model:
   size: medium
   aux: 6
+  hid: 2                # hidden-card head (spec §5.5), loss weight 0; never used in search
   cardIdDropout: 0
 
 train:
@@ -103,6 +105,7 @@ train:
   keepShardFiles: 3000
   emaDecay: 0.999
   freshCheck: true
+  hidWeight: 0.0        # staged switch (spec §5.5)
 
 eval:
   everyCheckpoints: 2   # ~1 h

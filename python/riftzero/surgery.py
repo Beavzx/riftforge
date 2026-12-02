@@ -1,7 +1,7 @@
 """Network surgery: copy a trained net into a net for a wider, strictly additive encoder schema (epyc-3 spec §3.3).
 
     python -m riftzero.surgery --from runs/epyc-2/ckpt/step_N.pt --old-schema runs/epyc-2/schema.json \
-        --new-schema runs/epyc-3/schema.json --out runs/epyc-3/init/epyc2-final-v2.pt [--aux 6] [--frames shard.rfs ...]
+        --new-schema runs/epyc-3/schema.json --out runs/epyc-3/init/epyc2-final-v2.pt [--aux 6] [--hid 2] [--frames shard.rfs ...]
 
 The new net keeps the old input layers at their old widths and adds zero-initialised, bias-free side projections for
 the new columns (`model.py`, `base_dims`), so it reproduces the old net bit for bit on CPU fp32: zero weights times
@@ -10,8 +10,9 @@ finite inputs are exactly 0.0, and y + 0.0 == y.
 Steps (refuses on any failure, writing nothing):
  1. Additivity: for G, F, A and S the old names are exactly the first names of the new layout; card rows (and card ids
     when both runs have card_index.json), MAX_PTRS and the pointer roles are equal; the checkpoint matches the old schema.
- 2. Builds the new model (old size, `base_dims` = old widths, `aux` head), copies every old tensor by name; side layers
-    and the aux head keep their initial values (zeros for the side layers and the aux output layer).
+ 2. Builds the new model (old size, `base_dims` = old widths, `aux` head, `hid` hidden-card head), copies every old
+    tensor by name; side layers and the two heads keep their initial values (zeros for the side layers and the heads'
+    output layers). Neither head feeds value or logits.
  3. Exactness level 2 (§3.4) on its own output: 32 synthetic fixture positions (+ any `--frames`, real v1 frames with
     synthetic values in the new columns), old net on v1 inputs vs new net on v2 inputs, eval and train mode,
     `torch.equal` on value and logits (else the spec's tolerances: value 1e-6, logits 1e-5, same argmax).
@@ -230,7 +231,7 @@ def check_inputs(cfg: dict) -> tuple[dict, dict]:
 
 # ---------------------------------------------------------------- surgery
 
-def surgered_config(old_cfg: dict, old: Schema, new: Schema, aux: int) -> dict:
+def surgered_config(old_cfg: dict, old: Schema, new: Schema, aux: int, hid: int = 0) -> dict:
     if old_cfg.get("base_dims"):
         raise SurgeryError("the checkpoint already has side layers (base_dims); surgery from a surgered net is not supported")
     od = schema_dims(old)
@@ -246,20 +247,24 @@ def surgered_config(old_cfg: dict, old: Schema, new: Schema, aux: int) -> dict:
         cfg["aux"] = int(aux)
     else:
         cfg.pop("aux", None)
+    if hid:
+        cfg["hid"] = int(hid)
+    else:
+        cfg.pop("hid", None)
     return cfg
 
 
-def surger_model(ck: dict, old: Schema, new: Schema, aux: int = 6, seed: int = 0) -> tuple[RiftNet, RiftNet]:
+def surger_model(ck: dict, old: Schema, new: Schema, aux: int = 6, seed: int = 0, hid: int = 2) -> tuple[RiftNet, RiftNet]:
     """(old model, new model) with every old tensor copied into the new one."""
     if int(ck.get("schema_hash", -1)) != old.schema_hash:
         raise SurgeryError(f"checkpoint schema {ck.get('schema_hash')} != old schema {old.schema_hash}")
     old_m = RiftNet(ck["model_cfg"], old.card_static)
     old_m.load_state_dict(ck["model"])
-    cfg = surgered_config(ck["model_cfg"], old, new, aux)
-    torch.manual_seed(seed)   # the aux head's hidden layer is the only random part
+    cfg = surgered_config(ck["model_cfg"], old, new, aux, hid)
+    torch.manual_seed(seed)   # the aux / hidden-card heads' hidden layers are the only random parts
     new_m = RiftNet(cfg, new.card_static)
     res = new_m.load_state_dict(ck["model"], strict=False)
-    new_only = set(SIDE_LAYERS) | {"aux_head"}
+    new_only = set(SIDE_LAYERS) | {"aux_head", "hid_head"}
     bad_missing = [k for k in res.missing_keys if k.split(".")[0] not in new_only]
     if bad_missing or res.unexpected_keys:
         raise SurgeryError(f"state dict mismatch: missing {bad_missing}, unexpected {list(res.unexpected_keys)}")
@@ -301,14 +306,14 @@ def table_base_diff(old: Schema, new: Schema) -> int:
 
 
 def surgery(ck: dict, old: Schema, new: Schema, aux: int = 6, frames: list[bytes] | None = None, src: str = "?",
-            old_dir: Path | None = None, new_dir: Path | None = None, log=print) -> tuple[dict, Level2]:
+            old_dir: Path | None = None, new_dir: Path | None = None, log=print, hid: int = 2) -> tuple[dict, Level2]:
     probs = additivity_problems(old, new, old_dir, new_dir)
     if probs:
         raise SurgeryError("the new schema is not a strictly additive extension of the old one:\n  " + "\n  ".join(probs))
     nt = table_base_diff(old, new)
     if nt:
         log(f"[surgery] WARNING: {nt} card rows have different values in the old static columns; the level-2 check decides")
-    old_m, new_m = surger_model(ck, old, new, aux)
+    old_m, new_m = surger_model(ck, old, new, aux, hid=hid)
     base, full = schema_dims(old), schema_dims(new)
     v1, v2 = check_inputs(new_m.cfg)
     batches = [(v1, v2)]
@@ -335,7 +340,7 @@ def surgery(ck: dict, old: Schema, new: Schema, aux: int = 6, frames: list[bytes
         "card_table_sha256": new.table_sha256, "time": time.time(),
         "surgery": {"from": str(src), "from_step": int(ck.get("step", 0)), "from_schema_hash": old.schema_hash,
                     "from_card_table_sha256": old.table_sha256, "card_table_sha256": new.table_sha256,
-                    "base_dims": base, "aux": int(aux), "level2": str(lv), "check": check},
+                    "base_dims": base, "aux": int(aux), "hid": int(hid), "level2": str(lv), "check": check},
     }
     return out, lv
 
@@ -352,6 +357,8 @@ def main(argv=None):
     ap.add_argument("--new-schema", required=True, help="schema.json of the new run (card_static.f32 next to it)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--aux", type=int, default=6, help="auxiliary value outputs (epyc-3: 6; 0 = no aux head)")
+    ap.add_argument("--hid", type=int, default=2, help="hidden-card outputs per entity token (epyc-3: 2; 0 = no head); a "
+                    "training target only, never used in search")
     ap.add_argument("--frames", nargs="*", default=[], help="v1 .rfs shards / frame files for extra level-2 positions")
     ap.add_argument("--max-frames", type=int, default=2000)
     a = ap.parse_args(argv)
@@ -360,7 +367,7 @@ def main(argv=None):
     ck = torch.load(a.src, map_location="cpu", weights_only=False)
     frames = frames_v1(a.frames, a.max_frames, old.schema_hash) if a.frames else None
     try:
-        out, lv = surgery(ck, old, new, a.aux, frames, src=a.src, old_dir=od, new_dir=nd)
+        out, lv = surgery(ck, old, new, a.aux, frames, src=a.src, old_dir=od, new_dir=nd, hid=a.hid)
     except SurgeryError as e:
         print(f"[surgery] REFUSED: {e}", file=sys.stderr)
         return 2
@@ -372,7 +379,7 @@ def main(argv=None):
     m = out["model_cfg"]
     print(f"[surgery] {a.src} (step {out['surgery']['from_step']}, schema {old.schema_hash}) -> {dst} (schema "
           f"{new.schema_hash}); base_dims {m['base_dims']} -> G {m['G']} F {m['F']} A {m['A']} S {m['static_dim']}; "
-          f"aux {m.get('aux', 0)}")
+          f"aux {m.get('aux', 0)}, hid {m.get('hid', 0)}")
     return 0
 
 

@@ -122,6 +122,9 @@ def test_epyc3_configs():
     assert (tr["valueWeight"], tr["valueLrMult"], tr["valueSampleFrac"], tr["auxWeight"], tr["bfSwapProb"]) == (1.0, 1.0, 1.0, 0.0, 0.0)
     assert tr["auxWeights"] == {} and cfg["model"]["cardIdDropout"] == 0 and cfg["model"]["aux"] == 6
     assert cfg["selfplay"]["recordAux"] is True
+    # hidden-card head (spec §5.5): labels recorded and head present at launch, loss weight 0 (a staged switch)
+    assert cfg["selfplay"]["recordHidden"] is True and r["selfplay"] == {"recordAux": True, "recordHidden": True}
+    assert cfg["model"]["hid"] == 2 and tr["hidWeight"] == 0.0
     # everything else as epyc-2
     e2 = resolve(load_config(ROOT / "config" / "train-epyc-2.yaml"))
     for k in ("decks", "caps", "workers", "servers", "env", "target", "telemetry", "harness", "opponents", "search"):
@@ -132,6 +135,7 @@ def test_epyc3_configs():
     assert h["eval"]["gamesByOpponent"] == {"epyc2": 10, "searchai": 10} and hc["eval"]["everyCheckpoints"] == 2
     assert hc["train"]["minPositions"] == 30000 and hc["train"]["perPositionCap"] == 3
     assert hc["eval"]["anchor"] == hc["train"]["initFrom"]
+    assert h["selfplay"] == {"recordAux": True, "recordHidden": True} and hc["model"]["hid"] == 2 and hc["train"]["hidWeight"] == 0.0
 
 
 def _launcher(tmp_path, cfg_name: str, over: dict | None = None):

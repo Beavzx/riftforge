@@ -2125,6 +2125,15 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   policy 0.854 (EMA weights); epyc-2's last: value 0.569, policy 0.879 (step 47,950; reference band 0.586 / 0.873).
   No regression. Throughput by positions (the status line's games/h uses another window): epyc-3 97.8k positions/h
   and 572 steps/h over 2.4 h, epyc-2 88.2k and 517 over its last 12 h.
+- **epyc-3 step 3,000 eval (18:29, 7,466 s):** epyc2 37–43 (46.3%, Elo −26, 95% −105 to +51), searchai 34–6,
+  searchai:strong 17–3, bot 20–0. No errors. Both evals together vs epyc2: 72–88 of 160 (45.0%, Elo −35, 95% −90 to
+  +20): level with the init net, no sign yet of gain from the `kn:*` inputs. Unseen-game losses at step 4,050–4,200
+  (10.8k positions): value 0.592, policy 0.875 (raw 0.607 / 0.890), within the reference band's noise.
+- **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
+  already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
+  The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on
+  unseen games, add a weighted deal as an off-by-default search setting blended with plain odds, paired match (also
+  vs SearchAI and the bot), switch on only if it wins.
 - **Thermal guard (`~/thermal-guard.sh`, not in git) was half blind.** The cron job writes each sensor block over about
   5 s; the guard read the newest block, which was often still a bare timestamp, and saw 0 °C (258 readings since
   2026-11-28; every minute 09:02–09:14 today). It now uses the newest block with a DDR5 reading; its timestamp still

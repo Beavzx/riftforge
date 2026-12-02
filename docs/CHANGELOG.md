@@ -2120,6 +2120,11 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   failedBatches / oomSplits 0 on all four servers, 0 worker restarts. Self-play 4,721 games/h (epyc-2 over its last
   restart: 4,365/h). Training games, first 2 h (n ≈ 350 each) vs epyc-2's last 6 h (n ≈ 600): SearchAI 80% [75–84]
   vs 82% [79–85], bot 96% vs 95%, best 47% vs 51%. Trainer waiting for minPositions (199,817 of 200,000 at 13:08).
+- **epyc-3 step 1,500 eval (15:55):** epyc2 35–45 (43.8%, Elo −43, 95% −120 to +32), searchai 36–4, searchai:strong
+  19–1, bot 20–0. No errors. Unseen-game losses over the first 8 distinct readings (steps 300–2,550): value 0.587,
+  policy 0.854 (EMA weights); epyc-2's last: value 0.569, policy 0.879 (step 47,950; reference band 0.586 / 0.873).
+  No regression. Throughput by positions (the status line's games/h uses another window): epyc-3 97.8k positions/h
+  and 572 steps/h over 2.4 h, epyc-2 88.2k and 517 over its last 12 h.
 - **Thermal guard (`~/thermal-guard.sh`, not in git) was half blind.** The cron job writes each sensor block over about
   5 s; the guard read the newest block, which was often still a bare timestamp, and saw 0 °C (258 readings since
   2026-11-28; every minute 09:02–09:14 today). It now uses the newest block with a DDR5 reading; its timestamp still

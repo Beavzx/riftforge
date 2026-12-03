@@ -2166,6 +2166,11 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   rate (+65 per 10k steps, so about +78 expected); the interval's top end (+48) is below that. So epyc-3 is improving,
   but more slowly than epyc-2 did at the end. Not acted on yet (sticking-point playbook: next is to check whether the
   comparison is like for like).
+- **epyc-3 step 18,000 eval (21:25):** epyc2 41–39 (51.3%, Elo +9, 95% −68 to +87), searchai 35–5, searchai:strong
+  18–2, bot 20–0, 0 errors. knownCards series so far (steps 16,275–18,000): 80–80 vs epyc2. Fresh losses at step
+  19,200: value MSE 0.624, policy CE 0.852 (step 17,350: 0.559, 0.831; one fresh window each, noisy). Note on the
+  ladder comparison: epyc-2's +65/10k came from matches against nets trained without the stage-2 filters, so it
+  overstates a like-for-like rate by an unknown amount.
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

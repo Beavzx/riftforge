@@ -2152,6 +2152,11 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   9,552 pass; the two not passing are the RJ#906 TODO and tests/ui/art.test.ts (needs the optional `sharp` module, not
   installed on the EPYC). **`search.knownCards: true`** in config/train-epyc-3.yaml, applied at the restart after the
   step 15,000 eval (marker in events.jsonl). Rollback: comment the key out and restart.
+- **epyc-3 step 15,000 eval (16:06, 8,714 s):** epyc2 **49–31 (61.3%, Elo +80, 95% +4 to +164)**, searchai 37–3,
+  searchai:strong 17–3, bot 20–0. The first eval clearly above the anchor (one eval; with the earlier ones, steps
+  1,500–15,000: 400–400 of 800, 50.0%). **Restarted 16:07 at step 16,275 with `search.knownCards` on** (self-play and
+  evalSearch, so both the net and the epyc2 anchor in evals). The launcher's resume eval (step 16,275) is the first of
+  the knownCards eval series.
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

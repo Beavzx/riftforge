@@ -12,7 +12,7 @@ export type { Observation } from './obs.ts';
 export { encodeActions, encodeSubChoices, ACTION, MAX_PTRS, PTR_ROLES, ACTION_TYPES, SUB_KINDS, ACTION_V2_EXT } from './actions.ts';
 export type { EncodedActions, SubChoice, SubChoiceOption, SubChoicePartial } from './actions.ts';
 export { cardIndex, cardIdxOf, staticTable, PAD_IDX, UNKNOWN_IDX } from './cards.ts';
-export { packObs, unpackObs, packResult, unpackResult, withLength, obsFrameBytes, schemaHash } from './wire.ts';
+export { packObs, unpackObs, packResult, unpackResult, withLength, obsFrameBytes, schemaHash, setObsFlags, OBS_FLAG_HID } from './wire.ts';
 
 /** sha256 of the static card table bytes (float32 little-endian, row-major), spec §4.5: static values are not in
  *  schemaHash(), so a changed effect extractor or embedding shows up here instead. */

@@ -701,7 +701,8 @@ from the first arm; halve the bundle if the set would exceed a night).
 ### 5.5 Hidden-card prediction head (built 2026-12-02; labels recorded at launch; loss weight 0, a staged switch)
 
 Jonathon's ruling (2026-12-01): the net may be trained to predict the opponent's hidden cards, with the true cards used
-only as the answer it is graded against, never as an input. The head is not used in search; that needs his sign-off.
+only as the answer it is graded against, never as an input. The head is not used in search; that needs his sign-off
+(given 2026-12-02, gated: `search.hidDeal`, last bullet).
 
 - **Labels** (`src/ai/selfplay/hidden-labels.ts`, `selfplay.recordHidden`, needs `recordAux`): for the actor of each
   recorded position, the opponent-owned cards hidden from the actor in the actor's observed state (`observedState` +
@@ -718,7 +719,8 @@ only as the answer it is graded against, never as an input. The head is not used
   and byte-identical to before.
 - **Model:** `model.hid: 2` adds `hid_head = Linear(d,d) → GELU → Linear(d,2)` on each final entity token, last layer
   zero, created after every other module (all other initialisation unchanged; value and logits unaffected).
-  `forward(..., return_hid=True)` returns the (B, nE, 2) logits. Servers, ONNX and search never compute it. The surgery
+  `forward(..., return_hid=True)` returns the (B, nE, 2) logits. Servers compute it only on request (`OBS_FLAG_HID`,
+  `search.hidDeal`, below); ONNX never does. The surgery
   builds it (`--hid 2`, default).
 - **Loss:** `train.hidWeight × BCE`. On each opponent unseen row of a labelled record, sigmoid(logit_k) is the
   probability that one unseen copy of that card is in the opponent's hand (k=0) or facedown (k=1); target min(n_k, n′)/n′,
@@ -729,8 +731,15 @@ only as the answer it is graded against, never as an input. The head is not used
   observation); labels change no output of the forward pass; `hidWeight` 0 reproduces today's training step exactly;
   round trip TS → Python.
 - **Turn on** (its own slot, §7.4): `hidWeight` 0.1–0.5 after 24 h of labelled data, if `held_hid_bce` falls below the
-  step-0 value (log 2) and fresh value / policy are not worse by more than 0.005. Any use in search (weighting
-  determinisations, the review's "learn what the opponent is hiding") is a separate decision for Jonathon.
+  step-0 value (log 2) and fresh value / policy are not worse by more than 0.005. Use in search: Jonathon approved it
+  gated (2026-12-02): the off-by-default setting **`search.hidDeal`** (λ in [0, 1], `evalSearch.hidDeal` inherits it;
+  CHANGELOG 2026-12-02 "weighted deal"). With λ > 0 the root evaluation of each search also asks the server for the
+  head's logits on the root observation (request flag `OBS_FLAG_HID` in the frame's version word; once per search), and
+  every determinisation of that search deals the opponent's hidden hand / facedown cards by weighted sampling without
+  replacement, each copy weighted (1 − λ)·plain odds + λ·predicted (floored at 2% of plain odds), composing with
+  `search.knownCards`. A model without the head gives the uniform deal. Gate before switching it on: the head beats
+  plain decklist odds on unseen games, then a paired match (`scripts/sims-match.sh <bundle> "96 96h50"` vs SearchAI;
+  `tools/train-eval.ts --mine-hid-deal λ` for the bot or the anchor).
 
 ## 6. Self-play and eval settings
 
@@ -827,6 +836,7 @@ until step 20,000 (epyc-2 was at ~57); trained games end by about turn 26, so th
 | L+5 d | `cardIdDropout` | Trainer | Rule D |
 | L+? (after 24 h of labelled data) | `train.hidWeight` 0.1–0.5 (hidden-card head; a training target only, not in search) | Trainer | `held_hid_bce` below the step-0 value (log 2) and falling; `held_hid_hand_mae` falling; fresh value corr and policy CE not worse by > 0.005 |
 | L+? (any time after L+1 d) | `search.knownCards: true` (determinisations keep known cards; §4.6) | Workers | A paired home-PC match first (epyc-3 net, knownCards off vs on, vs SearchAI, seat-swapped deals); live: SearchAI and anchor trends not down |
+| L+? (after `hidWeight` is on) | `search.hidDeal` λ (weighted deal from the hidden-card head; §5.5) | Workers | The head beats plain decklist odds on unseen games; then a paired home-PC match (`sims-match.sh` "96 96h50", vs SearchAI, and `--mine-hid-deal` vs the bot) wins; live: SearchAI and anchor trends not down |
 | Later, each its own slot | Opponent mix 88/9/1/2; `fastNoise: false` | Workers | Mark a new training-game trend series; anchor trend not down |
 | Later | Search switches (WP-S), coach first | Workers | Paired home-PC matches |
 

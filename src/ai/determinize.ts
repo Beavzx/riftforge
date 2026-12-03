@@ -12,6 +12,16 @@
 // before (same rng draws). Either way the other players' records are rewritten to the dealt world (they "know" the
 // cards their known objects hold there), so a search never reads another player's true private knowledge, and with
 // `opts.known` the player's own record is re-anchored to the objects that hold the known cards in the dealt world.
+//
+// Weighted deal (`opts.hid`, search.hidDeal λ > 0; default off): the other players' hidden hand and facedown cards are
+// dealt from their unseen pool by weighted sampling without replacement instead of a uniform shuffle. Each copy of card c
+// weighs w_c = (1 − λ)·base + λ·p_c, where p_c is the hidden-card head's probability that one unseen copy of c is in
+// the hand (or facedown), predicted once per search from the deciding player's observation only (mcts.ts, hid-deal.ts),
+// and base is the per-copy chance of the uniform deal (hand slots / pool copies; facedown: facedown slots / Hidden-capable
+// copies). Weights are floored at HID_MIN_FRAC·base, so no card is ever ruled out. The decklist stays known and the pool
+// is the same multiset: only which unseen cards land in hand / facedown vs the deck changes; the deck gets the rest in a
+// uniform random order. With `opts.known` the known cards stay put first and only the rest is weighted (p_c is then
+// conditioned on the known copies). λ 0 or no predictions: exactly the deal without it (same rng draws).
 import type { GameState, ObjId, PlayerId } from '../engine/types.ts';
 import type { KnownEntry } from '../engine/known.ts';
 import { zoneInstance } from '../engine/hidden-ids.ts';
@@ -21,7 +31,22 @@ import { clone } from '../engine/util.ts';
 export interface DeterminizeOptions {
   /** keep the cards the player knows (state.ex.known) in their known places (search.knownCards; default false) */
   known?: boolean;
+  /** weighted deal of the other players' hidden hand / facedown cards (search.hidDeal; absent or lambda 0 = off) */
+  hid?: HidDeal | null;
 }
+
+/** Hidden-card predictions for the weighted deal: per card id, the probability that one unseen copy of that card is in
+ *  the opponent's hand / facedown (the hidden-card head on the deciding player's observation; src/ai/selfplay/hid-deal.ts).
+ *  A card with no entry gets plain odds. Two-player games: the maps describe "the opponent". */
+export interface HidDeal {
+  /** λ in [0, 1]: weight of the predictions against plain odds (0 = the uniform deal) */
+  lambda: number;
+  hand: ReadonlyMap<string, number>;
+  facedown: ReadonlyMap<string, number>;
+}
+
+/** The smallest weight of a copy, as a fraction of plain odds (λ 1 never rules a card out) */
+export const HID_MIN_FRAC = 0.02;
 
 const cloneDeep = clone;   // structuredClone semantics for game states, several times faster (engine/util.ts)
 
@@ -56,8 +81,10 @@ export function determinize(real: GameState, p: PlayerId, r: () => number, opts:
   const revealed = shownTo(real, p);
   const perm = new Map<ObjId, string>();
   const K = opts.known && real.ex.known ? validKnown(real, p, revealed) : null;
+  const H = opts.hid && opts.hid.lambda > 0 ? opts.hid : null;
   for (const pl of real.players) {
-    if (K) dealKnown(real, p, pl.id, revealed, K, perm, r);
+    if (K) dealKnown(real, p, pl.id, revealed, K, perm, r, H);
+    else if (H && pl.id !== p) dealWeighted(real, pl.id, revealed, H, perm, r);
     else if (pl.id === p) {
       // own main deck order is unknown to us
       const ids = pl.mainDeck.filter(id => !revealed.has(id));
@@ -152,8 +179,86 @@ function validKnown(real: GameState, p: PlayerId, revealed: Set<ObjId>): Map<Obj
   return out;
 }
 
+// ---------------------------------------------------------------- weighted deal (opts.hid)
+
+const clamp01 = (x: number) => (x > 0 ? (x < 1 ? x : 1) : 0);
+
+/** Weight of one copy of `c`: (1 − λ)·base + λ·p_c (p_c = plain odds when the card has no prediction), floored. */
+export function hidCopyWeight(m: ReadonlyMap<string, number>, c: string, base: number, lambda: number): number {
+  const v = m.get(c);
+  const p = v === undefined || !Number.isFinite(v) ? base : clamp01(v);
+  return Math.max((1 - lambda) * base + lambda * p, HID_MIN_FRAC * base, 1e-12);
+}
+
+/** One weighted draw without replacement from `pool` among the indices where `ok` holds; -1 when none qualifies. */
+function drawWeighted(pool: string[], w: (c: string) => number, r: () => number, ok?: (c: string) => boolean): number {
+  let total = 0;
+  for (const c of pool) if (!ok || ok(c)) total += w(c);
+  if (!(total > 0)) return -1;
+  let x = r() * total, last = -1;
+  for (let i = 0; i < pool.length; i++) {
+    if (ok && !ok(pool[i])) continue;
+    last = i; x -= w(pool[i]);
+    if (x < 0) return i;
+  }
+  return last;   // rounding: the last candidate
+}
+
+/** Weighted deal of facedown slots `fd` and hand slots `hand` from `pool` (copies, consumed); sets `perm` for them and
+ *  returns the rest of the pool in a uniform random order (the deck's cards). Facedown objects get Hidden-capable cards
+ *  (as the uniform deal does); one with none left keeps its own card. */
+function weightedDeal(real: GameState, pool: string[], fd: ObjId[], hand: ObjId[], m: { hand: ReadonlyMap<string, number>; facedown: ReadonlyMap<string, number> },
+  lambda: number, perm: Map<ObjId, string>, r: () => number): string[] {
+  const cid = (id: ObjId) => real.objects[id].cardId;
+  const hideable = (c: string) => isHideable(real, c);
+  if (fd.length) {
+    const nH = pool.filter(hideable).length;
+    const base = nH ? Math.min(1, fd.length / nH) : 1;
+    const w = (c: string) => hidCopyWeight(m.facedown, c, base, lambda);
+    for (const id of fd) {
+      const j = drawWeighted(pool, w, r, hideable);
+      if (j >= 0) { perm.set(id, pool.splice(j, 1)[0]); continue; }
+      perm.set(id, cid(id));
+      const self = pool.indexOf(cid(id)); if (self >= 0) pool.splice(self, 1);
+    }
+  }
+  if (hand.length) {
+    const base = pool.length ? Math.min(1, hand.length / pool.length) : 1;
+    const w = (c: string) => hidCopyWeight(m.hand, c, base, lambda);
+    for (const id of hand) {
+      const j = drawWeighted(pool, w, r);
+      perm.set(id, j >= 0 ? pool.splice(j, 1)[0] : cid(id));
+    }
+  }
+  return shuffled(pool, r);
+}
+
+/** The weighted deal of opponent `q` without opts.known: the same objects as the uniform path. */
+function dealWeighted(real: GameState, q: PlayerId, revealed: Set<ObjId>, H: HidDeal, perm: Map<ObjId, string>, r: () => number): void {
+  const pl = real.players[q];
+  const facedown = Object.values(real.objects).filter(o => o.zone === 'facedown' && o.controller === q && o.owner === q && !revealed.has(o.id)).map(o => o.id);
+  const hand = pl.hand.filter(id => !revealed.has(id));
+  const deck = pl.mainDeck.filter(id => !revealed.has(id));
+  const pool = [...hand, ...deck, ...facedown].map(id => real.objects[id].cardId);
+  const rest = weightedDeal(real, pool, facedown, hand, H, H.lambda, perm, r);
+  deck.forEach((id, i) => perm.set(id, rest[i] ?? real.objects[id].cardId));
+}
+
+/** Predictions conditioned on the known copies (opts.known): the head's p_c is per unseen copy of c, over all n_c of
+ *  them; k_c of them are known (kz_c in zone z), so each of the n_c − k_c copies left to deal is in z with probability
+ *  (p_c·n_c − kz_c) / (n_c − k_c). */
+function condition(m: ReadonlyMap<string, number>, n: Map<string, number>, k: Map<string, number>, kz: Map<string, number>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [c, p] of m) {
+    const nc = n.get(c) ?? 0, kc = k.get(c) ?? 0;
+    if (!Number.isFinite(p) || nc - kc <= 0) continue;
+    out.set(c, clamp01((clamp01(p) * nc - (kz.get(c) ?? 0)) / (nc - kc)));
+  }
+  return out;
+}
+
 /** Deal player `q`'s resampled objects (the same set as the default path) keeping what `p` knows (validKnown). */
-function dealKnown(real: GameState, p: PlayerId, q: PlayerId, revealed: Set<ObjId>, K: Map<ObjId, KnownEntry>, perm: Map<ObjId, string>, r: () => number): void {
+function dealKnown(real: GameState, p: PlayerId, q: PlayerId, revealed: Set<ObjId>, K: Map<ObjId, KnownEntry>, perm: Map<ObjId, string>, r: () => number, H: HidDeal | null = null): void {
   const pl = real.players[q];
   const deck = pl.mainDeck.filter(id => !revealed.has(id));
   const hand = q === p ? [] : pl.hand.filter(id => !revealed.has(id));
@@ -178,6 +283,7 @@ function dealKnown(real: GameState, p: PlayerId, q: PlayerId, revealed: Set<ObjI
   const take = (c: string) => { const i = pool.indexOf(c); if (i < 0) return false; pool.splice(i, 1); return true; };
   for (const gr of groups.values()) gr.cards = gr.cards.filter(take);
   for (const [k, cs] of zones) zones.set(k, cs.filter(take));
+  if (H && q !== p) return dealKnownWeighted(real, q, deck, hand, facedown, fixed, groups, zones, pool, H, perm, r);
   const cids = shuffled(pool, r);
   for (const id of fixed) perm.set(id, cid(id));
   // recycle groups: their known cards plus unknown ones, in a random order over the group's positions
@@ -203,6 +309,40 @@ function dealKnown(real: GameState, p: PlayerId, q: PlayerId, revealed: Set<ObjI
   }
   let k = 0;
   for (const id of [...hand, ...deck]) if (!done.has(id)) perm.set(id, cids[k++] ?? cid(id));
+}
+
+/** dealKnown with the weighted deal (opts.hid) for an opponent: known cards stay put (fixed deck positions, the known
+ *  cards of hand / facedown zones on random members), then the unknown facedown and hand members are dealt weighted from
+ *  the rest of the pool, then recycle groups and the other deck positions get what is left in a uniform random order. */
+function dealKnownWeighted(real: GameState, q: PlayerId, deck: ObjId[], hand: ObjId[], facedown: ObjId[], fixed: Set<ObjId>,
+  groups: Map<number, { members: ObjId[]; cards: string[] }>, zones: Map<string, string[]>, pool: string[], H: HidDeal,
+  perm: Map<ObjId, string>, r: () => number): void {
+  const cid = (id: ObjId) => real.objects[id].cardId;
+  // per card: unseen copies n (pool + known), known copies k, known copies in hand / facedown zones
+  const inc = (m: Map<string, number>, c: string) => m.set(c, (m.get(c) ?? 0) + 1);
+  const n = new Map<string, number>(), k = new Map<string, number>(), kh = new Map<string, number>(), kf = new Map<string, number>();
+  for (const c of pool) inc(n, c);
+  const known = (c: string) => { inc(n, c); inc(k, c); };
+  for (const id of fixed) known(cid(id));
+  for (const gr of groups.values()) for (const c of gr.cards) known(c);
+  for (const [key, cs] of zones) for (const c of cs) { known(c); inc(key.startsWith('facedown:') ? kf : kh, c); }
+  for (const id of fixed) perm.set(id, cid(id));
+  // unordered zones first: the known cards go to random members of the zone
+  const done = new Set<ObjId>([...fixed, ...[...groups.values()].flatMap(gr => gr.members)]);
+  for (const key of [...zones.keys()].sort()) {
+    const cs = zones.get(key)!;
+    const members = shuffled([...hand, ...facedown].filter(id => zoneInstance(real.objects[id]) === key), r);
+    cs.forEach((c, i) => { if (members[i]) { perm.set(members[i], c); done.add(members[i]); } });
+  }
+  const m = { hand: condition(H.hand, n, k, kh), facedown: condition(H.facedown, n, k, kf) };
+  const rest = weightedDeal(real, pool, facedown.filter(id => !done.has(id)), hand.filter(id => !done.has(id)), m, H.lambda, perm, r);
+  for (const gid of [...groups.keys()].sort((a, b) => a - b)) {
+    const gr = groups.get(gid)!;
+    const cards = shuffled([...gr.cards, ...rest.splice(0, gr.members.length - gr.cards.length)], r);
+    gr.members.forEach((id, i) => perm.set(id, cards[i] ?? cid(id)));
+  }
+  let j = 0;
+  for (const id of deck) if (!done.has(id)) perm.set(id, rest[j++] ?? cid(id));
 }
 
 /** Rewrite the records of a dealt state `s`: other players' entries take the dealt cards of their objects; with `own`

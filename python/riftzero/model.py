@@ -26,7 +26,9 @@ today's model exactly:
   hid        hidden-card outputs per entity token (0 = no head; epyc-3: 2). A TRAINING TARGET only (Jonathon's ruling
              2026-12-01): on each opponent unseen row, logit k (0 hand, 1 facedown) = log-odds that one unseen copy of
              that card is in the opponent's hand / facedown, graded against the true cards (shard trailer v2), which are
-             never an input. Computed only by forward(..., return_hid=True); servers, ONNX and search never compute it.
+             never an input. Computed only by forward(..., return_hid=True): the trainer, and the inference server on
+             a request with OBS_FLAG_HID (search.hidDeal, off by default: a weighted deal of the opponent's hidden cards
+             predicted from the deciding player's observation; Jonathon's sign-off 2026-12-02). ONNX never computes it.
   card_id_dropout (constructor argument / attribute, not in model_cfg): in training mode only, each entity's
              `card_emb` index becomes 1 ("unknown") with this probability; the static card features keep the true row.
 """

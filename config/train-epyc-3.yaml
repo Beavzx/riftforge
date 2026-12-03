@@ -66,6 +66,9 @@ search:
                         # (seen-card memory). The memory itself is recorded from the start (schema v2 games) and fills the
                         # kn:* input columns; this key only changes the search. evalSearch inherits it (the net and the
                         # epyc2 anchor), never SearchAI
+  # hidDeal: 0.5        # staged switch (spec §5.5, §7.4), off: determinisations deal the opponent's hidden hand /
+                        # facedown cards weighted by the hidden-card head (needs train.hidWeight on and a paired match
+                        # first: scripts/sims-match.sh "96 96h50"). evalSearch inherits it
 
 evalSearch:
   fullSims: 96          # both the net and the anchor search at 96

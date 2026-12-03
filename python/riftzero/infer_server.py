@@ -3,7 +3,9 @@
     python -m riftzero.infer_server --run runs/<name> --port 47000 [--gpu 0] [--backend torch|mock]
 
 Protocol: see wire.py. Requests from all connections are pooled and evaluated in dynamic batches (up to
-inference.maxBatch, waiting at most inference.batchTimeoutMs for a batch to fill). Model slots: 0 = latest checkpoint,
+inference.maxBatch, waiting at most inference.batchTimeoutMs for a batch to fill). A request with OBS_FLAG_HID (wire.py;
+search.hidDeal) also gets the hidden-card head's logits in the result's extra block when the slot's model has the head
+(backend.infer returns (value, logits, extra-or-None) for it). Model slots: 0 = latest checkpoint,
 1 = best checkpoint, 2 = the pinned eval checkpoint, 3 = the frozen anchor (ckpt/anchor.pt, only when the run has one).
 A request for a slot with no model is answered with an error frame (SlotNotLoaded); only best/eval fall back to latest
 while their file does not exist (torch_backend.py). The torch backend reloads
@@ -129,9 +131,9 @@ class Server:
                     if self.consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
                         raise RuntimeError(f"{self.consecutive_failures} consecutive failed batches; exiting so the launcher restarts the server") from e
                     continue
-                for (o, w), (value, logits) in zip(group, results):
+                for (o, w), res in zip(group, results):
                     try:
-                        w.write(with_length(pack_result(o.tag, value, logits)))
+                        w.write(with_length(pack_result(o.tag, res[0], res[1], res[2] if len(res) > 2 else None)))
                     except Exception:
                         pass
             self.stats["requests"] += len(items)
@@ -178,7 +180,8 @@ def make_backend(kind: str, run_dir: Path, schema, cfg: dict, gpu: int | None, a
     if kind == "mock":
         from .mock_backend import MockBackend
         return MockBackend(slot_value=bool(getattr(args, "mock_slot_value", False)), fail_first=int(getattr(args, "mock_fail_first", 0) or 0),
-                           oom_above=int(getattr(args, "mock_oom_above", 0) or 0), run_dir=run_dir)
+                           oom_above=int(getattr(args, "mock_oom_above", 0) or 0), run_dir=run_dir,
+                           hid=bool(getattr(args, "mock_hid", False)))
     from .torch_backend import TorchBackend  # imports torch
     return TorchBackend(run_dir, schema, cfg, gpu)
 
@@ -209,6 +212,7 @@ def main(argv=None):
     ap.add_argument("--mock-slot-value", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--mock-fail-first", type=int, default=0, help=argparse.SUPPRESS)
     ap.add_argument("--mock-oom-above", type=int, default=0, help=argparse.SUPPRESS)
+    ap.add_argument("--mock-hid", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     try:
         asyncio.run(amain(args))

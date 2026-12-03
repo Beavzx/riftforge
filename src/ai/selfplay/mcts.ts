@@ -27,6 +27,11 @@
 // the root actor (what it saw on the way: looked-at, revealed, drawn, played cards), so a decision after a look can
 // depend on what was seen. A twin tree keyed without the observations sets the depth and pools statistics, so a branch
 // that shows many different cards is not searched shallower than one that shows none.
+//
+// search.hidDeal λ > 0 (default 0 = off; hid-deal.ts, determinize.ts opts.hid): the root evaluation also asks for the
+// hidden-card head's logits on the root observation (once per search, never per simulation), and every determinisation
+// of this search deals the opponent's hidden hand / facedown cards weighted by them, blended with plain odds. A server or
+// model without the head returns none, and the search deals uniformly as before.
 import type { GameState, PlayerId } from '../../engine/types.ts';
 import { encodeObservation, type EncodedActions, type Observation } from '../encode/index.ts';
 import { RollbackError, type Choices, type SearchEnv } from './env.ts';
@@ -36,6 +41,7 @@ import { timeoutValues, type CapsConfig, type SearchConfig } from './config.ts';
 import { CardKeyer, SearchProbe } from './edge-keys.ts';
 import type { DeterminizeOptions } from '../determinize.ts';
 import { ObsKeyer } from './obs-keys.ts';
+import { hidDealFromObs } from './hid-deal.ts';
 
 export interface SearchOpts {
   sims: number;
@@ -128,6 +134,8 @@ export class Mcts<S> {
   probe: SearchProbe | null = null;
   /** search.knownCards: determinisations keep the cards the root actor knows (src/ai/determinize.ts) */
   private readonly det: DeterminizeOptions;
+  /** search.hidDeal: searches that asked for the hidden-card head / got its predictions and dealt weighted */
+  hidAsked = 0; hidDealt = 0;
   constructor(private env: SearchEnv<S>, private ev: Evaluator, private cfg: SearchConfig, private caps: CapsConfig) {
     this.det = cfg.knownCards ? { known: true } : {};
   }
@@ -139,12 +147,12 @@ export class Mcts<S> {
     return null;
   }
 
-  private async evaluate(s: S, actor: PlayerId, ch: Choices, slot: number) {
+  private async evaluate(s: S, actor: PlayerId, ch: Choices, slot: number, hid = false) {
     const obs = encodeObservation(this.env.game(s), actor);
     const acts = ch.encode(obs);
     this.evals++;
-    const r = await this.ev.evaluate({ obs, acts }, slot);
-    return { value: Math.max(-1, Math.min(1, r.value)), logits: r.logits, obs, acts };
+    const r = hid ? await this.ev.evaluate({ obs, acts }, slot, { hid: true }) : await this.ev.evaluate({ obs, acts }, slot);
+    return { value: Math.max(-1, Math.min(1, r.value)), logits: r.logits, obs, acts, hid: r.hid };
   }
 
   /** Advance forced moves. Returns the state, its actor and choices, or terminal values. */
@@ -196,12 +204,12 @@ export class Mcts<S> {
   }
 
   /** One simulation from the real root state. `rootKey` forces the first move (Gumbel). Returns false if wasted. */
-  private async simulate(root: Node, real: S, rootActor: PlayerId, rootKey: string | null, r: () => number, slot: number, keyer: CardKeyer | ObsKeyer | null = null): Promise<boolean> {
-    if (keyer instanceof ObsKeyer) return this.simulateObs(root, real, rootActor, rootKey, r, slot, keyer);
-    if (keyer) return this.simulateCard(root, real, rootActor, rootKey, r, slot, keyer);
+  private async simulate(root: Node, real: S, rootActor: PlayerId, rootKey: string | null, r: () => number, slot: number, keyer: CardKeyer | ObsKeyer | null = null, det: DeterminizeOptions = this.det): Promise<boolean> {
+    if (keyer instanceof ObsKeyer) return this.simulateObs(root, real, rootActor, rootKey, r, slot, keyer, det);
+    if (keyer) return this.simulateCard(root, real, rootActor, rootKey, r, slot, keyer, det);
     const pr = this.probe; pr?.begin();
     let s: S;
-    try { s = this.env.determinize(real, rootActor, r, this.det); } catch { return false; }
+    try { s = this.env.determinize(real, rootActor, r, det); } catch { return false; }
     let node = root;
     const path: { node: Node; edge: Edge; actor: PlayerId }[] = [];
     let values: number[] | null = null;
@@ -243,10 +251,10 @@ export class Mcts<S> {
   }
 
   /** One simulation with edgeKeys 'card' (edge-keys.ts). Same contract as simulate(). */
-  private async simulateCard(root: Node, real: S, rootActor: PlayerId, rootKey: string | null, r: () => number, slot: number, keyer: CardKeyer): Promise<boolean> {
+  private async simulateCard(root: Node, real: S, rootActor: PlayerId, rootKey: string | null, r: () => number, slot: number, keyer: CardKeyer, det: DeterminizeOptions = this.det): Promise<boolean> {
     const pr = this.probe; pr?.begin();
     let s: S;
-    try { s = this.env.determinize(real, rootActor, r, this.det); } catch { return false; }
+    try { s = this.env.determinize(real, rootActor, r, det); } catch { return false; }
     let node = root;
     let inEdge: Edge | null = null;
     const path: { node: Node; edge: Edge; actor: PlayerId }[] = [];
@@ -346,10 +354,10 @@ export class Mcts<S> {
    *  that world (the net sees the cards). A new information state therefore never ends a simulation: a branch that shows
    *  many different cards is searched as deep as one that shows none (ending it there evaluated such branches shallower:
    *  CHANGELOG, card-keyed edges' wrong-way lean). */
-  private async simulateObs(root: Node, real: S, rootActor: PlayerId, rootKey: string | null, r: () => number, slot: number, ok: ObsKeyer): Promise<boolean> {
+  private async simulateObs(root: Node, real: S, rootActor: PlayerId, rootKey: string | null, r: () => number, slot: number, ok: ObsKeyer, det: DeterminizeOptions = this.det): Promise<boolean> {
     const pr = this.probe; pr?.begin();
     let s: S;
-    try { s = this.env.determinize(real, rootActor, r, this.det); } catch { return false; }
+    try { s = this.env.determinize(real, rootActor, r, det); } catch { return false; }
     const kappa = this.cfg.obsBackoff ?? 1;
     let t = root, o = root, tParent: Node | null = null, oParent: Node | null = null, via = '';
     const path: { t: Node; et: Edge; o: Node; eo: Edge; actor: PlayerId }[] = [];
@@ -454,7 +462,15 @@ export class Mcts<S> {
   async search(real: S, actor: PlayerId, ch: Choices, o: SearchOpts): Promise<SearchResult> {
     const slot = o.slot ?? 0;
     const evals0 = this.evals;
-    const rootEval = await this.evaluate(real, actor, ch, slot);
+    // search.hidDeal: the head's predictions on the root observation only (what the actor sees), once per search
+    const lambda = this.cfg.hidDeal ?? 0;
+    const rootEval = await this.evaluate(real, actor, ch, slot, lambda > 0);
+    let det = this.det;
+    if (lambda > 0) {
+      this.hidAsked++;
+      const hid = hidDealFromObs(rootEval.obs, rootEval.hid, lambda, this.env.game(real).players.length);
+      if (hid) { det = { ...this.det, hid }; this.hidDealt++; }
+    }
     const n = ch.n, logits = rootEval.logits;
     const root = new Node();
     // edgeKeys 'card': built from the real root state and the actor only (what the actor can see), never from a world
@@ -485,7 +501,7 @@ export class Mcts<S> {
       for (let ph = 0; ph < phases && budget > 0 && cand.length > 0; ph++) {
         const per = Math.max(1, Math.floor(o.sims / (phases * cand.length)));
         for (const i of cand) for (let k = 0; k < per && budget > 0; k++, budget--) {
-          if (await this.simulate(root, real, actor, ch.keys[i], o.rng, slot, keyer)) sims++;
+          if (await this.simulate(root, real, actor, ch.keys[i], o.rng, slot, keyer, det)) sims++;
         }
         if (cand.length > 1) cand = cand.sort((a, b) => score(b) - score(a)).slice(0, Math.ceil(cand.length / 2));
       }
@@ -504,7 +520,7 @@ export class Mcts<S> {
         const d = dirichlet(n, this.cfg.dirichletAlpha, o.rng), f = this.cfg.dirichletFrac;
         ch.keys.forEach((k, i) => { const e = root.edges.get(k); if (e) e.prior = (1 - f) * priors[i] + f * d[i]; });
       }
-      for (let k = 0; k < o.sims; k++) if (await this.simulate(root, real, actor, null, o.rng, slot, keyer)) sims++;
+      for (let k = 0; k < o.sims; k++) if (await this.simulate(root, real, actor, null, o.rng, slot, keyer, det)) sims++;
       const visits = new Float32Array(n); let tot = 0;
       for (let i = 0; i < n; i++) { visits[i] = visitsOf(i); tot += visits[i]; }
       policy = tot > 0 ? visits.map(v => v / tot) : priors.slice();

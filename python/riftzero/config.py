@@ -34,7 +34,12 @@ DEFAULTS: dict = {
                # obsKeys: key the tree below the root by the root actor's information state (src/ai/selfplay/obs-keys.ts),
                # so a decision after a look / reveal / draw can depend on what was seen. Opt-in (2026-12-01); takes
                # precedence over edgeKeys; evalSearch inherits it unless set there
-               "edgeKeys": "object", "edgePriorFill": True, "obsKeys": False},
+               # hidDeal: weighted deal λ in [0, 1] (src/ai/selfplay/hid-deal.ts, src/ai/determinize.ts): determinisations
+               # deal the opponent's hidden hand / facedown cards weighted by the hidden-card head's predictions on the
+               # root observation (one server request per search), blended with plain odds. Needs a model with the head
+               # (model.hid) trained (train.hidWeight > 0); without it the deal is uniform. 0 = off (2026-12-02);
+               # evalSearch inherits it unless set there
+               "edgeKeys": "object", "edgePriorFill": True, "obsKeys": False, "hidDeal": 0.0},
     "evalSearch": {"fullSims": 64},
     # move filters (docs/ai/selfplay-action-filters.md): on by default since 2026-11-29; a run that wants the raw
     # option list sets them false
@@ -53,8 +58,8 @@ DEFAULTS: dict = {
     # epyc-3 (WP3, docs/ai/epyc-3-spec.md §5.1, §5.3): aux = auxiliary value outputs of a freshly built net (a surgered
     # or resumed net keeps its checkpoint's model_cfg); cardIdDropout = training-mode card-identity dropout (a model
     # attribute, not in model_cfg, so a restart can turn it on for a resumed run; the trainer sets it)
-    # hid = hidden-card outputs per entity token of a freshly built net (epyc-3: 2; a training target only, never used
-    # in search; surgery.py --hid builds it into a surgered net)
+    # hid = hidden-card outputs per entity token of a freshly built net (epyc-3: 2; a training target; used in search only
+    # through search.hidDeal, off by default; surgery.py --hid builds it into a surgered net)
     "model": {"size": "small", "aux": 0, "hid": 0, "cardIdDropout": 0.0},
     "train": {"gpu": 0, "batchSize": 256, "lr": 3e-4, "warmupSteps": 500, "schedule": "cosine", "totalSteps": 200000,
               "minLrFrac": 0.1, "weightDecay": 1e-4, "valueWeight": 1.0, "gradClip": 1.0, "minPositions": 20000,
@@ -230,6 +235,11 @@ def resolve(cfg: dict) -> dict:
             raise ValueError(f"{name}.knownCards must be true or false (got {sc.get('knownCards')!r})")
         if not isinstance(sc.get("obsKeys", False), bool):
             raise ValueError(f"{name}.obsKeys must be true or false (got {sc.get('obsKeys')!r})")
+        hd = sc.get("hidDeal", 0.0)
+        if isinstance(hd, bool) or not isinstance(hd, (int, float)) or not math.isfinite(hd) or not 0 <= hd <= 1:
+            raise ValueError(f"{name}.hidDeal must be a number in [0, 1] (got {hd!r})")
+        if "hidDeal" in sc:
+            sc["hidDeal"] = float(hd)
     return {
         "runName": cfg["run"]["name"], "runDir": str(rd), "repoRoot": str(REPO_ROOT), "seed": int(cfg["run"]["seed"]),
         "decks": {

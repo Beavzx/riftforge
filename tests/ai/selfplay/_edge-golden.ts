@@ -3,7 +3,7 @@
 // Regenerate (only after an intended engine/search behaviour change): UPDATE_GOLDEN=1 npx tsx --test tests/ai/selfplay/edge-keys.test.ts
 import { EngineEnv, type SearchEnv } from '../../../src/ai/selfplay/env.ts';
 import { FactoredEnv } from '../../../src/ai/selfplay/factored-env.ts';
-import { HashEvaluator } from '../../../src/ai/selfplay/evaluator.ts';
+import { HashEvaluator, type Evaluator } from '../../../src/ai/selfplay/evaluator.ts';
 import { Mcts } from '../../../src/ai/selfplay/mcts.ts';
 import { SearchProbe } from '../../../src/ai/selfplay/edge-keys.ts';
 import { DEFAULT_CAPS, DEFAULT_SEARCH, type SearchConfig } from '../../../src/ai/selfplay/config.ts';
@@ -12,7 +12,7 @@ import { samplePositions } from './_util.ts';
 
 export interface GoldenRow { case: string; choice: number; visits: number[]; policy: number[]; value: number; sims: number; evals: number }
 
-export async function goldenRows(extra: Partial<SearchConfig> = {}, probe = false): Promise<GoldenRow[]> {
+export async function goldenRows(extra: Partial<SearchConfig> = {}, probe = false, mkEv: () => Evaluator = () => new HashEvaluator()): Promise<GoldenRow[]> {
   const positions = [...samplePositions(5, 3), ...samplePositions(11, 3, 5)];
   const rows: GoldenRow[] = [];
   for (const algorithm of ['gumbel', 'puct'] as const) {
@@ -20,7 +20,7 @@ export async function goldenRows(extra: Partial<SearchConfig> = {}, probe = fals
       for (const noise of [false, true]) {
         for (let p = 0; p < positions.length; p++) {
           const env: SearchEnv<any> = kind === 'engine' ? new EngineEnv() : new FactoredEnv();
-          const mcts = new Mcts(env, new HashEvaluator(), { ...DEFAULT_SEARCH, algorithm, ...extra }, DEFAULT_CAPS);
+          const mcts = new Mcts(env, mkEv(), { ...DEFAULT_SEARCH, algorithm, ...extra }, DEFAULT_CAPS);
           if (probe) mcts.probe = new SearchProbe(true);
           const s = env.root(positions[p]); const actor = env.actor(s)!;
           const ch = env.choices(s, actor);

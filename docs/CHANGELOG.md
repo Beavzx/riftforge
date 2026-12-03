@@ -2133,6 +2133,11 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   No errors. Three evals together vs epyc2: 112–128 of 240 (46.7%, Elo −23, 95% −68 to +21): still level with the
   init net. Unseen-game losses at step 5,650: value 0.597, corr 0.637, policy 0.866 (step 4,200: 0.592 / 0.645 / 0.875);
   the value drift is small and inside the reading-to-reading noise so far, watched.
+- **epyc-3 evals 6,000–10,500 (to 2026-12-03 ~06:00):** vs epyc2 39–41, 37–43, 40–40, 40–40; searchai 33–34 of 40,
+  searchai:strong 18–2 at 9,000 and 10,500, bot 19–20 of 20. No errors. Steps 1,500–10,500 together vs epyc2: 268–292
+  of 560 (47.9%, Elo −15, 95% −44 to +14). epyc-2's self-ladder gained +65 ± 10 Elo per 10k steps at its end, so
+  epyc-3 is so far improving more slowly than epyc-2 was (setups differ: anchor eval vs ladder; to be checked).
+  Unseen-game losses at step 12,150: value 0.583, corr 0.649, policy 0.864.
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

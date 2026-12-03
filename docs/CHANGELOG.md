@@ -2160,6 +2160,12 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
 - **epyc-3 step 16,275 eval (18:15, 5,209 s; first with knownCards on for both sides):** epyc2 39–41 (48.8%, Elo −9,
   95% −87 to +68), searchai 37–3, searchai:strong 19–1, bot 20–0, 0 errors. Fresh (unseen self-play) losses at step
   17,350: value MSE 0.559, policy CE 0.831 (step 12,150: 0.583, 0.864). No engine errors in the run so far.
+- **Ladder match result (19:54): epyc-3 step 13,500 vs step 1,500** (400 games = 200 seat-swapped deals, CPU, same
+  search for both, knownCards off): **211–189 (52.8%, +19 Elo; paired by deal, 95% −9 to +48)**, 0 errors. Deal pairs:
+  131 split, 40 won both seats, 29 lost both. Over these 12,000 steps epyc-3 gained less than epyc-2's late self-ladder
+  rate (+65 per 10k steps, so about +78 expected); the interval's top end (+48) is below that. So epyc-3 is improving,
+  but more slowly than epyc-2 did at the end. Not acted on yet (sticking-point playbook: next is to check whether the
+  comparison is like for like).
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

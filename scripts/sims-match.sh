@@ -11,6 +11,7 @@
 #                                                                         # search.edgeKeys card (src/ai/selfplay/edge-keys.ts);
 #                                                                         # k: card keys without prior-fill (edgePriorFill false)
 #                                                                         # o: search.obsKeys (src/ai/selfplay/obs-keys.ts)
+#                                                                         # w: search.knownCards (worlds keep the cards the net knows)
 #   scripts/sims-match.sh runs/sims-match-9751 "96 96h50 96h100"         # hNN: the net searches with search.hidDeal NN/100
 #                                                                         # (weighted deal from the hidden-card head; needs a
 #                                                                         # checkpoint with a trained head; src/ai/selfplay/hid-deal.ts)
@@ -65,10 +66,10 @@ summary() {
 import glob, json, math, os, re, sys
 b = sys.argv[1]; rows = []
 for f in glob.glob(os.path.join(b, "sims-*.json")):
-    mt = re.fullmatch(r"sims-(\d+)(?:m(\d+))?([cko])?(?:h(\d+))?\.json", os.path.basename(f))
+    mt = re.fullmatch(r"sims-(\d+)(?:m(\d+))?([ckow])?(?:h(\d+))?\.json", os.path.basename(f))
     if not mt: continue
-    n, m, c, hd = int(mt[1]), int(mt[2]) if mt[2] else None, {"c": 1, "k": 2, "o": 3}.get(mt[3], 0), int(mt[4]) if mt[4] else 0
-    rows.append(((n, m or 0, c, hd), (f"{n}m{m}" if m else str(n)) + ("", "c", "k", "o")[c] + (f"h{hd}" if hd else ""), json.load(open(f))["results"][0]))
+    n, m, c, hd = int(mt[1]), int(mt[2]) if mt[2] else None, {"c": 1, "k": 2, "o": 3, "w": 4}.get(mt[3], 0), int(mt[4]) if mt[4] else 0
+    rows.append(((n, m or 0, c, hd), (f"{n}m{m}" if m else str(n)) + ("", "c", "k", "o", "w")[c] + (f"h{hd}" if hd else ""), json.load(open(f))["results"][0]))
 rows.sort(key=lambda x: x[0])
 pg_of = lambda r: {g["k"]: g["result"] for g in r.get("perGame", [])}
 plain = {key[0]: (label, r) for key, label, r in rows if key[1] == 0 and key[2] == 0 and key[3] == 0}
@@ -83,7 +84,7 @@ for (n, mc, cc, hd), label, r in rows:
     ref = by_key.get((n, mc, cc, 0)) if hd else by_key.get((n, mc, 0, 0)) if cc else plain.get(n) if mc else ref0
     pg = pg_of(r); base = pg_of(ref[1]) if ref else {}
     flips = (sum(1 for k, v in pg.items() if v == "W" and base.get(k) == "L"), sum(1 for k, v in pg.items() if v == "L" and base.get(k) == "W"))
-    tag = f"{n} sims" + (f" m{mc}" if mc else "") + ("", " card", " card-nofill", " obs")[cc] + (f" hid{hd / 100:g}" if hd else "")
+    tag = f"{n} sims" + (f" m{mc}" if mc else "") + ("", " card", " card-nofill", " obs", " known")[cc] + (f" hid{hd / 100:g}" if hd else "")
     hs = r.get("hidSearches")
     print(f"  {tag:>16}: {w}-{l}-{d}  {100 * p:5.1f}% (95% {100 * (c - h):.0f}-{100 * (c + h):.0f}%)  {elo:+.0f} Elo"
           f"  avg turns {r['avgTurns']:.1f}  {r['sec'] / 60:.0f} min"
@@ -92,7 +93,7 @@ for (n, mc, cc, hd), label, r in rows:
 EOF
 }
 for S in $SIMS; do
-  [[ $S =~ ^([0-9]+)(m([0-9]+))?([cko])?(h([0-9]+))?$ ]] || { echo "bad budget '$S' (want N or NmM, optionally + c, k or o, then optionally hNN)"; exit 1; }
+  [[ $S =~ ^([0-9]+)(m([0-9]+))?([ckow])?(h([0-9]+))?$ ]] || { echo "bad budget '$S' (want N or NmM, optionally + c, k, o or w, then optionally hNN)"; exit 1; }
   N=${BASH_REMATCH[1]}; M=${BASH_REMATCH[3]}; C=${BASH_REMATCH[4]}; H=${BASH_REMATCH[6]}
   [ -n "$H" ] && [ "$H" -gt 100 ] && { echo "bad budget '$S': hNN takes 0-100 (search.hidDeal NN/100)"; exit 1; }
   [ -f "$B/sims-$S.json" ] && { echo "sims $S: done already"; continue; }
@@ -100,6 +101,7 @@ for S in $SIMS; do
   nice -n 5 node --import tsx tools/train-eval.ts --run "$B" --step "$STEP" --opponents searchai --games "$GAMES" --mine-sims "$N" \
     ${M:+--mine-considered "$M"} $([ "$C" = c ] || [ "$C" = k ] && echo "--mine-edge-keys card --mine-edge-prior-fill $([ "$C" = k ] && echo 0 || echo 1)") \
     $([ "$C" = o ] && echo "--mine-obs-keys 1") \
+    $([ "$C" = w ] && echo "--mine-known-cards 1") \
     $([ -n "$H" ] && echo "--mine-hid-deal $(awk "BEGIN{print $H/100}")") \
     --slot best --port "$PORT" --procs "$PROCS" --scratch "$B/logs" --out "$B/sims-$S.json" > "$B/logs/sims-$S.log" 2>&1 \
     || { echo "sims $S failed: $B/logs/sims-$S.log"; tail -5 "$B/logs/sims-$S.log"; continue; }

@@ -5,7 +5,7 @@
 // slot 2 (older protocol) falls back to slot 0.
 // Opponents: best = the same search with the best checkpoint (slot 1); searchai = the hand-built SearchAI (src/ai);
 // bot = the engine's rules bot; searchai:strong = SearchAI with a wider planner and reply simulation (about +74 Elo,
-// opponents.ts STRONG_SEARCHAI); --mine-sims / --mine-considered / --mine-edge-keys / --mine-edge-prior-fill / --mine-obs-keys / --mine-hid-deal change only the net's search (paired
+// opponents.ts STRONG_SEARCHAI); --mine-sims / --mine-considered / --mine-edge-keys / --mine-edge-prior-fill / --mine-obs-keys / --mine-known-cards / --mine-hid-deal change only the net's search (paired
 // budget or search-variant matches, scripts/sims-match.sh); searchai:<m>x = SearchAI with m times its engine-step budgets (turnNodes, replanNodes,
 // turnBudget, maxNodes; on top of eval.searchAi), an eval-only yardstick (e.g. searchai:4x; pipeline audit 2026-11-30).
 // eval.rngPerGame (default off): each game k gets its own search rng from (run seed, deal key, k) instead of one rng
@@ -128,7 +128,11 @@ async function main() {
   // --mine-obs-keys 0|1: the net's search.obsKeys (src/ai/selfplay/obs-keys.ts; default evalSearch.obsKeys)
   // --mine-hid-deal λ: the net's search.hidDeal in [0, 1] (weighted deal from the hidden-card head, src/ai/selfplay/hid-deal.ts;
   //   default evalSearch.hidDeal); the opponents keep evalSearch
+  // --mine-known-cards 0|1: the net's search.knownCards (determinisations keep the cards the net knows, src/ai/determinize.ts;
+  //   default evalSearch.knownCards); the opponents keep evalSearch
   const mineObsKeys = arg('mine-obs-keys');
+  const mineKnown = arg('mine-known-cards');
+  if (mineKnown !== undefined && mineKnown !== '0' && mineKnown !== '1') throw new Error(`--mine-known-cards must be 0 or 1 (got ${mineKnown})`);
   const mineHidDeal = arg('mine-hid-deal');
   if (mineHidDeal !== undefined && !(Number(mineHidDeal) >= 0 && Number(mineHidDeal) <= 1)) throw new Error(`--mine-hid-deal must be a number in [0, 1] (got ${mineHidDeal})`);
   if (mineObsKeys !== undefined && mineObsKeys !== '0' && mineObsKeys !== '1') throw new Error(`--mine-obs-keys must be 0 or 1 (got ${mineObsKeys})`);
@@ -142,6 +146,7 @@ async function main() {
     ...(mineEdgeKeys ? { edgeKeys: mineEdgeKeys as 'object' | 'card' } : {}),
     ...(minePriorFill !== undefined ? { edgePriorFill: minePriorFill === '1' } : {}),
     ...(mineObsKeys !== undefined ? { obsKeys: mineObsKeys === '1' } : {}),
+    ...(mineKnown !== undefined ? { knownCards: mineKnown === '1' } : {}),
     ...(mineHidDeal !== undefined ? { hidDeal: Number(mineHidDeal) } : {}),
   };
   const caps = { ...cfg.caps, maxTurns: maxTurnsAt(cfg.caps, step) };
@@ -233,6 +238,7 @@ async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, 
       ...(arg('mine-edge-keys') ? ['--mine-edge-keys', arg('mine-edge-keys')!] : []),
       ...(arg('mine-edge-prior-fill') ? ['--mine-edge-prior-fill', arg('mine-edge-prior-fill')!] : []),
       ...(arg('mine-obs-keys') ? ['--mine-obs-keys', arg('mine-obs-keys')!] : []),
+      ...(arg('mine-known-cards') ? ['--mine-known-cards', arg('mine-known-cards')!] : []),
       ...(arg('mine-hid-deal') ? ['--mine-hid-deal', arg('mine-hid-deal')!] : []),
       ...(arg('env') ? ['--env', arg('env')!] : []), ...(arg('scratch') ? ['--scratch', arg('scratch')!] : [])];
     const c = spawn(process.execPath, [...process.execArgv, process.argv[1], ...a], { stdio: 'inherit' });

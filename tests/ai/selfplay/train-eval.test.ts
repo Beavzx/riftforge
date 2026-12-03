@@ -126,3 +126,13 @@ test('--mine-hid-deal: only the net\'s search gets it, sharding passes it on; wi
     assert.throws(() => evalRun(dir, 'bad.json', ['--opponents', 'bot', '--procs', '1', '--mine-hid-deal', '1.5']));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('--mine-known-cards: sharding passes it on; a bad value is refused', { timeout: 900_000 }, () => {
+  const dir = runDir({ rngPerGame: true }, 10);
+  try {
+    const one = evalRun(dir, 'k1.json', ['--opponents', 'bot', '--procs', '1', '--concurrent', '2', '--mine-sims', '8', '--mine-known-cards', '1']);
+    const two = evalRun(dir, 'k2.json', ['--opponents', 'bot', '--procs', '2', '--mine-sims', '8', '--mine-known-cards', '1']);
+    assert.deepEqual(two.bot, one.bot);
+    assert.throws(() => evalRun(dir, 'bad.json', ['--opponents', 'bot', '--procs', '1', '--mine-known-cards', 'yes']));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

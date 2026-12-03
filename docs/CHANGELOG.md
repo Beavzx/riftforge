@@ -2157,6 +2157,9 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   1,500–15,000: 400–400 of 800, 50.0%). **Restarted 16:07 at step 16,275 with `search.knownCards` on** (self-play and
   evalSearch, so both the net and the epyc2 anchor in evals). The launcher's resume eval (step 16,275) is the first of
   the knownCards eval series.
+- **epyc-3 step 16,275 eval (18:15, 5,209 s; first with knownCards on for both sides):** epyc2 39–41 (48.8%, Elo −9,
+  95% −87 to +68), searchai 37–3, searchai:strong 19–1, bot 20–0, 0 errors. Fresh (unseen self-play) losses at step
+  17,350: value MSE 0.559, policy CE 0.831 (step 12,150: 0.583, 0.864). No engine errors in the run so far.
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

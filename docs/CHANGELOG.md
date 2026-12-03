@@ -2148,6 +2148,10 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
 - **epyc-3 step 13,500 eval (13:10, 8,413 s):** epyc2 41–39, searchai 36–4, searchai:strong 15–5, bot 20–0. Steps
   1,500–13,500 vs epyc2: 351–369 of 720 (48.8%, Elo −9, 95% −34 to +17). Ladder match epyc-3 step 13,500 vs step
   1,500 (400 games, CPU) started 13:50.
+- **feat/hid-deal merged** (`search.hidDeal`, off; `train-eval --mine-known-cards`). Full suite on the branch: 9,550 of
+  9,552 pass; the two not passing are the RJ#906 TODO and tests/ui/art.test.ts (needs the optional `sharp` module, not
+  installed on the EPYC). **`search.knownCards: true`** in config/train-epyc-3.yaml, applied at the restart after the
+  step 15,000 eval (marker in events.jsonl). Rollback: comment the key out and restart.
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

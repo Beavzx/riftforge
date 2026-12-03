@@ -62,7 +62,8 @@ search:
   fastNoise: true       # as epyc-2. Turning it off is a separate change (Fable review 2026-12-01: it removes exploration from
                         # most self-play moves, and the planned check could only pass); not at launch
   maxConsidered: 16
-  # knownCards: true    # staged switch (spec §4.6, §7.4), off at launch: determinisations keep the cards the player knows
+  knownCards: true      # ON from the 2026-12-03 restart (paired match at step 12,000: +16 Elo, 95% -13..+44; CHANGELOG).
+                        # Staged switch (spec §4.6, §7.4), off at launch: determinisations keep the cards the player knows
                         # (seen-card memory). The memory itself is recorded from the start (schema v2 games) and fills the
                         # kn:* input columns; this key only changes the search. evalSearch inherits it (the net and the
                         # epyc2 anchor), never SearchAI

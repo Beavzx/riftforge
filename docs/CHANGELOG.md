@@ -2185,6 +2185,9 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
 - **epyc-3 step 24,000 eval (08:15):** epyc2 42–38 (52.5%, Elo +17, 95% −59 to +96), searchai 36–4,
   searchai:strong 19–1, bot 20–0, 0 errors. knownCards series (steps 16,275–24,000): 249–231 of 480 vs epyc2 (Elo +13,
   95% −18 to +44). Fresh losses at step 25,300: value MSE 0.532, policy CE 0.802, the lowest yet on both.
+- **epyc-3 step 25,500 eval (10:50):** epyc2 44–36 (55.0%, Elo +35, 95% −41 to +114), searchai 33–7,
+  searchai:strong 18–2, bot 20–0, 0 errors. knownCards series (steps 16,275–25,500): 293–267 of 560 vs epyc2 (Elo +16,
+  95% −13 to +45). Fresh losses at step 26,700: value MSE 0.568, policy CE 0.819.
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

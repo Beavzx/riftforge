@@ -2205,6 +2205,12 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   before it: fresh value MSE 0.545 (corr 0.67), policy CE 0.784 (EMA, 10,723 new positions); held-out games value MSE
   0.516 (corr 0.69), policy CE 0.882. First steps: `loss_hid` 0.364 at step 28,350 (note: log 2 is an easy bar, since
   most unseen copies are not in hand; the real test is beating plain decklist odds, still to be measured).
+- **epyc-3 step 28,296 eval (resume, 15:50; first with hidWeight on):** epyc2 43–37 (53.8%, Elo +26, 95% −50 to
+  +105), searchai 36–4, searchai:strong 16–4, bot 20–0, 0 errors. Hidden head at step 29,500: `held_hid_bce` 0.610 →
+  0.458 → 0.322 → 0.240 over the first four checkpoints (falling; below log 2); predicted opponent hand size 14.9 →
+  7.4 vs true 3.2 (MAE 4.2): still too high, as expected while the EMA weights (decay 0.999) catch up with a head that
+  started at zero (training `loss_hid` 0.171). Value / policy: held-out games value MSE 0.514 (corr 0.69), policy CE
+  0.885, unchanged from before the switch (0.516, 0.882); fresh 0.543–0.579 / 0.787–0.808, within batch noise.
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

@@ -2194,6 +2194,11 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   that is about +67 Elo per 10k steps (roughly +22 to +112), against about +16 per 10k (−8 to +40) for steps
   1,500–13,500. So epyc-3 is now clearly improving, at about epyc-2's late rate. Whether knownCards caused the speed-up
   or it is a later training phase can't be told from these two matches (different nets, different windows).
+- **`train.hidWeight: 0.2`** in config/train-epyc-3.yaml (the next staged switch, spec §5.5; one change at a time:
+  knownCards has run ~10k steps with no harm). Applied at the restart after the step 27,000 eval (marker in
+  events.jsonl). Training target only; search is unchanged (`search.hidDeal` stays 0). Gate: `held_hid_bce` below
+  log 2 (0.693) and falling, `held_hid_hand_mae` falling, fresh value / policy not worse beyond their batch-to-batch
+  noise (about ±0.03 value MSE). Rollback: set 0.0 and restart. 14 hidden-head Python tests pass.
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

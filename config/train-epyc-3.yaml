@@ -123,7 +123,9 @@ train:
   auxWeight: 0.0        # L+2 d, rule B: { fdiff: 1, pts2: 0.5, pts4: 0.5 } x 0.5
   auxWeights: {}
   bfSwapProb: 0.0       # L+3 d, rule C: 0.5
-  hidWeight: 0.0        # staged switch (spec §5.5, §7.4): per-copy BCE of the hidden-card head; training target only
+  hidWeight: 0.2        # ON from the 2026-12-04 restart (was 0.0; spec §5.5, §7.4): per-copy BCE of the hidden-card head;
+                        # training target only, not in search. Gate: held_hid_bce below log 2 and falling; fresh value /
+                        # policy not clearly worse. Rollback: 0.0 and restart.
 
 eval:
   everyCheckpoints: 6   # every 1,500 steps (~2.7 h); if the first two evals take > 2.6 h, set 8 (spec §6.3)

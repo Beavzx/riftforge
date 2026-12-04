@@ -2171,6 +2171,10 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   19,200: value MSE 0.624, policy CE 0.852 (step 17,350: 0.559, 0.831; one fresh window each, noisy). Note on the
   ladder comparison: epyc-2's +65/10k came from matches against nets trained without the stage-2 filters, so it
   overstates a like-for-like rate by an unknown amount.
+- **epyc-3 step 19,500 eval (00:15, 2026-12-04):** epyc2 39–41 (48.8%, Elo −9, 95% −87 to +68), searchai 33–7,
+  searchai:strong 20–0, bot 20–0, 0 errors. knownCards series (steps 16,275–19,500): 119–121 of 240 vs epyc2 (Elo −3,
+  95% −47 to +41). Fresh losses at step 20,800: value MSE 0.557, policy CE 0.825 (back down from 0.624 / 0.852 at
+  19,200, so that rise was batch noise).
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

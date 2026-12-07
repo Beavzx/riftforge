@@ -2250,6 +2250,11 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   offline A/B (docs/runs/home-e3-ab-2026-11-30.md) was never run; the live gate stands in: fresh value corr / policy CE
   not worse beyond batch noise over 24 h. Rollback: 0 and restart. This is a trainer change, so the hidDeal match
   (fixed step 62,500 net) is unaffected.
+- **Checkpoint archive (2026-12-07, Jonathon asked for it):** `train.keepCheckpoints` (100) prunes everything older
+  than ~25k steps. A user crontab job (`*/10 * * * * ~/ckpt-archive/archive.sh`, not in git) copies every epyc-3
+  checkpoint at a multiple of 1,500 steps (the eval steps) to `~/ckpt-archive/epyc-3/` (~78 MB each). Already there:
+  steps 1,500, 13,500, 16,275, 22,500, 32,750 (copies kept from ladder matches) and 39,000 onwards. Stop it by removing
+  the crontab line.
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

@@ -2258,6 +2258,18 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
 - **epyc-3 step 61,500 eval (02:17):** epyc2 48–32, searchai 37–3, searchai:strong 18–2, bot 19–1, 0 errors.
   **Restarted 02:20 at step 62,723 with `model.cardIdDropout: 0.1`** (marker in events.jsonl). Baseline for the 24 h
   gate: fresh value MSE 0.52–0.59 (corr ~0.67), policy CE 0.746–0.754; held-out games 0.533 / 0.917.
+- **Probes on epyc-3 step 61,500 (EMA, CPU; held-out 16,517 positions / 568 games of 2026-12-02, fresh 21,151 / 720
+  games written after the checkpoint; 95% CIs by game; scratchpad probes/RESULT.md, not in git):**
+  - *Battlefield-slot swap* (the trainer's `BfSwap`): mean |v − v_swapped| **0.145** held-out (0.136–0.155), 0.159
+    fresh, the same as epyc-2's 0.145, so 60k steps did not teach the invariance. Averaging both views raises value
+    corr +0.009 (+0.001 to +0.016) held-out, +0.008 fresh. Largest in turns 4–8. So `train.bfSwapProb 0.5` is worth its
+    slot: next, after cardIdDropout's 24 h gate.
+  - *Name-blind* (every `card_emb` row → unknown, the 282 static features kept): value unchanged (corr −0.0002,
+    −0.016 to +0.017), so the value head reads cards by features. Policy CE **+0.030** held-out (+3.3%), **+0.065**
+    fresh (+8.6%), against epyc-2's +1.4% (design B §2.12): the policy has come to lean on names. Per deck (only cards
+    no other pool deck uses, positions with ≥ 3 of them), fresh policy CE: Azir +0.034, Mordekaiser +0.023, Rek'Sai
+    +0.026, Vex +0.051, all CIs above 0. This is the baseline cardIdDropout should shrink; rerun the probe after a
+    few days of dropout.
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

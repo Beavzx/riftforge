@@ -2222,6 +2222,26 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   searchai:strong 18–2, bot 20–0, 0 errors. Series since knownCards (steps 16,275–31,500, eleven evals): 480–400 of
   880 vs epyc2 (54.5%, Elo +32, 95% +9 to +55). Hidden head at step 32,800: `held_hid_bce` 0.163, hand 2.89 vs 3.19
   (MAE 0.67). Held-out games value MSE 0.521 (corr 0.69), policy CE 0.888.
+- **Hidden head vs plain decklist odds (step 32,750, EMA; held-out 16,517 positions / 568 games, and 19,137 fresh
+  positions / 664 games written after the checkpoint; scratchpad hidgate/RESULT.md, not in git):** hand BCE per copy:
+  plain odds 0.3091 / 0.3135, the current (uniform, knownCards) deal 0.3050 / 0.3099, head as is 0.3067 / 0.3106 (beats
+  plain odds, 95% CI excludes 0; not the current deal: it under-counted the hand, 2.89 vs 3.18), head rescaled to the
+  known hand size 0.3013 / 0.3056 (beats the current deal by 1.2–1.4%, CI excludes 0). Gains are against Vex and Azir
+  and in turns 4–12; worse against Rek'Sai and in turns 12+. Facedown: the head is worse than the current deal (+3–5%).
+  `held_hid_bce` ≈ plain odds' value, so "below log 2" never measured skill. Next step: the paired `search.hidDeal`
+  match (the deal draws a fixed hand size, so it uses the head's relative weights, like the rescaled version).
+- **epyc-3 weekend (2026-12-04 21:40 → 12-07 02:00), steps 31,500–62,550, no restarts, 0 engine errors, 201k
+  self-play games, 120 workers, ~3,500 games/h.** Evals vs epyc2, steps 33,000–60,000 (19 evals): 922–598 of 1,520
+  (60.7%, Elo +75, 95% +58 to +93); first half (33,000–46,500) 474–326 (59.3%), second half (48,000–60,000) 448–272
+  (62.2%). SearchAI 34–39 of 40, searchai:strong 16–19 of 20, bot 19–20 of 20 throughout. Since knownCards (steps
+  16,275–60,000): 1,402–998 of 2,400 (Elo +59, +45 to +73). Hidden head: hand 3.19 vs 3.19, MAE 0.35 (0.57 at 34,200).
+  Fresh losses at ~62,500: value MSE 0.52–0.59, policy CE 0.746–0.754 (0.80–0.82 at 31,000). Held-out games (from
+  2026-12-02) drift up: value MSE 0.533, policy CE 0.917 (0.521, 0.888 at 32,800), read as the policy moving away
+  from old search targets while fresh policy CE falls. Checkpoints before step 37,750 are pruned by
+  `train.keepCheckpoints` (100); the ladder copies of 1,500 / 13,500 / 16,275 / 22,500 / 32,750 are in the scratchpad.
+- **The hidDeal paired match started 2026-12-04 21:51 never played** (its processes ended with the Claude session).
+  Restarted 2026-12-07 02:02, detached (setsid): step 62,500 with `--mine-hid-deal 0.5` vs itself at 0, 400 games, then
+  ladder step 62,500 vs 32,750 (400 games).
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

@@ -91,7 +91,10 @@ model:
   aux: 6                # auxiliary value head present (spec §5.1); its loss weight stays 0 until rule B passes
   hid: 2                # hidden-card head present (spec §5.5; the surgery builds it, `--hid 2`); loss weight 0 at launch,
                         # a staged switch; never used in search (that needs Jonathon's sign-off)
-  cardIdDropout: 0      # staged switch (L+5 d, rule D)
+  cardIdDropout: 0.1    # ON from the 2026-12-07 restart (was 0; Jonathon 2026-12-07: understanding cards by their
+                        # features, not their identity, is critical). Training mode only: 10% of card-name embeddings
+                        # are hidden, the 282 static features stay. Live gate (rule D): fresh value corr / policy CE no
+                        # worse beyond batch noise over 24 h. Rollback: 0 and restart.
 
 train:
   gpu: 0

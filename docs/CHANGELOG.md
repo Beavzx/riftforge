@@ -2242,6 +2242,14 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
 - **The hidDeal paired match started 2026-12-04 21:51 never played** (its processes ended with the Claude session).
   Restarted 2026-12-07 02:02, detached (setsid): step 62,500 with `--mine-hid-deal 0.5` vs itself at 0, 400 games, then
   ladder step 62,500 vs 32,750 (400 games).
+- **Decision (Jonathon, 2026-12-07): the net must understand cards by what they are and do, not only by identity.**
+  **`model.cardIdDropout: 0.1`** in config/train-epyc-3.yaml, applied at the restart after the step 61,500 eval (marker
+  in events.jsonl). Each card already enters with 282 static features (type, domain, costs, Might, 23 keywords with
+  values, 43 tags, 95 `fx:*` effect verbs, a 32-d rules-text embedding); the dropout hides the per-card identity
+  embedding for 10% of entities in training, so the net has to read those cards from their features. The rule-D
+  offline A/B (docs/runs/home-e3-ab-2026-11-30.md) was never run; the live gate stands in: fresh value corr / policy CE
+  not worse beyond batch noise over 24 h. Rollback: 0 and restart. This is a trainer change, so the hidDeal match
+  (fixed step 62,500 net) is unaffected.
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

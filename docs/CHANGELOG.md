@@ -2277,6 +2277,22 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   help search at this strength, so there is nothing to check against SearchAI and the bot; `search.hidDeal` stays 0.
   Consistent with the gate's earlier finding that the head is weakest where search would use it most (facedown cards,
   Rek'Sai, turns 12+). Retry only after the head improves (re-run hidgate's unseen-games check first).
+- **Ladder: epyc-3 step 62,500 vs step 32,750 (2026-12-07 14:09):** 55.3% (221–179, 0 draws / timeouts / errors),
+  paired 95% CI 50.8–59.7%, **+37 Elo (+6 to +68)**; deals won in both seats 52, lost in both 31 (sign test p 0.03).
+  EMA weights, 96 sims both sides, no noise, 200 seat-swapped deals (CPU, nice 19; scratchpad ladder6/). No config change
+  inside the window (hidWeight went on at 28,296, cardIdDropout at 62,723). So **about +12 Elo per 10k steps (+2 to
+  +23)** over the last 30k steps, against epyc-2's +65 ± 10 at its end and +67 per 10k for epyc-3's 16,275 → 22,500.
+  Progress against its own past is slowing while the epyc2 anchor still edges up (59.3% → 62.2% between the two halves
+  of 33,000–60,000). Not acted on yet: it is the main input to the epyc-4 talk (pool, model size). The large-vs-medium
+  test (offline) comes next.
+- **Coach (branch `nn-coach-review`, not on main): epyc-3 calibration.** `tools/calibrate-nn.py` on epyc-3 step 64,500
+  (EMA; 400 shard files the checkpoint had not seen = 3,200 games / 95,566 positions; checked on the 484-game held-out
+  set). The v2 net is already close to calibrated: on held-out games ECE 0.029 raw → 0.010 calibrated, Brier 0.1327 →
+  0.1318; the 96-sim search value is left uncorrected (the fit gains nothing). Unlike epyc-2's, no turn stage is "mostly
+  the matchup": in turns 0–3 the decklists and who goes first explain 83% of the net's skill, not ≥ 100%, so reviews
+  no longer star early turns. Written to `data/nn-calibration-v2.json`; `NN_CALIBRATION_PATH` picks it under
+  RIFTFORGE_SCHEMA=2 (v1 keeps `data/nn-calibration.json`). Coach tests 30 / 30 under both schemas (the review test's
+  early-turn checks now follow the calibration instead of assuming turns 0–3).
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

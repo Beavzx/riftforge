@@ -1758,6 +1758,660 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
    eval-series break in `events.jsonl`.
 2. About a day later, once telemetry has a baseline: the four move filters, ideally after a paired A/B with
    `tools/train-eval.ts --env '{...}'` on fixed deals.
+- **epyc-2 step 23,841 eval** (first of the new series: per-game eval rng, EMA restart point): SearchAI 60–20 (75%),
+  `searchai:4x` 32–8 (80%), 11–9 against `best`, rules bot 58–2. **`searchai:4x` is not a stronger opponent:**
+  measured on 90 main-phase positions, 4x budgets take only 1.63x the time per move and change the move in 4 of 90,
+  because SearchAI's turn planner is limited by its width (beam 4, k0 7, k 5), not its node budget. Its 40 games took
+  22 min, the same per game as default SearchAI. Testing wider planner settings with `tools/ai-bench.ts` (vs default
+  SearchAI, 200 games) before choosing a replacement.
+- **First fresh-data and EMA readings** (step 24,200): on positions the trainer had not yet seen, the averaged weights
+  score value MSE 0.579 / corr 0.645 / policy CE 1.012 against 0.590 / 0.637 / 1.020 for the raw weights; on the
+  frozen held-out set 0.5960 vs 0.5971.
+
+## 2026-11-30 — epyc-3: schema v2 (additive), surgery, anchor eval, new eval line-up (branch feat/epyc-3)
+
+Build specification: `docs/ai/epyc-3-spec.md`. Six work packages built in parallel (WP1–WP6, spec §8), merged in the
+order WP2 → WP1 → WP3 → WP4 → WP5 → WP6. Each package's entry below is filled in at the merge; *(integrator)* marks
+what is still open.
+
+**Status** *(integrator)*: merged to main on —; gates of spec §9 —; home-PC trial —; launched on the EPYC —.
+
+**WP1 encoder v2** (`src/ai/encode/*`, `RIFTFORGE_SCHEMA=2`) *(integrator)*: schema hash v1 / v2; G/F/A/S widths; exactness
+level 1 (64 + 2,000 positions); hidden-information tests; v2 encode cost vs v1.
+
+**WP2 card static features** (`data/card-effect-features.json`, `data/card-text-embeddings.json`) *(integrator)*: extractor
+coverage; embedding model revision and gate results.
+
+**WP3 model, surgery, serving** (`python/riftzero/surgery.py`, slot 3) *(integrator)*: exactness level 2 (synthetic, real);
+strict slots; ONNX export of a v2 net.
+
+**WP4 self-play data** (shard v2 trailer, aux labels, `selfplay.recordAux`) *(integrator)*: shard bytes with defaults;
+round trip; label tests.
+
+**WP5 trainer and A/B harness** (`train.perPositionCap`, decoupled heads, aux loss, `bfSwapProb`, surgery guard)
+*(integrator)*: defaults leave loss and checkpoints unchanged; A/B rules A–D results when they exist.
+
+**WP6 eval, launch, docs** (`tools/train-eval.ts`, `src/ai/selfplay/client.ts`, `python/riftzero/{config,launch,dashboard}.py`)
+- Eval opponent **`epyc2`** (generic name `anchor`): a frozen network served from inference slot 3 (`ckpt/anchor.pt`),
+  played with the same eval search as the net (no noise, `evalSearch.fullSims` on both sides). `client.ts`
+  `SLOT_ANCHOR = 3`; `anchorSlot()` refuses a server that offers fewer than 4 slots, so an old server can't answer
+  from slot 0 and turn the anchor match into a mirror.
+- **Eval opponent names are validated** before anything runs: `config.py` `check_eval_opponents` (at config load, so
+  the launcher refuses) and `train-eval.ts` `isEvalOpponent` (also for `--opponents`). Known: `best`, `searchai`,
+  `bot`, `searchai:strong`, `searchai:<m>x`, `epyc2` / `anchor`, `raw`, `net:<sims>`. The anchor names need
+  `eval.anchor`.
+- **`encoder.schema`** (1 | 2, default 1): the launcher sets `RIFTFORGE_SCHEMA` for every child. `resolved.json` gets
+  `encoder: {schema: 2}` only for schema 2, and `train-eval.ts` refuses a run whose schema differs from its own
+  `RIFTFORGE_SCHEMA` (a hand-run eval on epyc-3 needs `RIFTFORGE_SCHEMA=2`).
+- **`eval.anchor: <path>`**: copied once to `ckpt/anchor.pt` with `ckpt/anchor.json` {source, sha256, copied}; never
+  rewritten (a restart with a different source is refused); its schema hash is checked against the run's at launch.
+  An eval with the anchor starts only when every server reports slot 3 loaded (`slotSteps["3"]`).
+- **`eval.atStart: true`**: the launcher also evaluates step 0 (the `initFrom` weights) once per run. For epyc-3 that
+  is the surgery's launch check (vs `epyc2` a mirror, 15–25 of 40) and the "before" reading vs SearchAI. Added because
+  the launcher never evaluated step 0 (spec §3.4 level 5 needs it).
+- The launch log lists games per opponent (`gamesByOpponent`), not `gamesPerOpponent`.
+- Configs: **`config/train-epyc-3.yaml`** (spec §5.2, §6: schema 2, `initFrom` = `eval.anchor` = the surgered file,
+  opponents 88/9/1/2, `fastNoise: false`, `minPositions` 200k, `perPositionCap` 3, warm-up 1,000, `recordAux`, aux head
+  present, staged switches listed at their off values; eval `epyc2` 40, `searchai:strong` 40, `searchai` 40, `bot` 20,
+  every 6 checkpoints, no `best`) and **`config/home-e3-trial.yaml`** (spec §9 item 9: 14 workers, `minPositions` 30k,
+  checkpoints every 125 steps, eval every 2 with `epyc2` 10 / `searchai` 10, step 0 included).
+- Dashboard: "epyc-2 (frozen)" and "SearchAI strong" series on the Elo chart, a "Score vs epyc-2 (frozen)" tile, the
+  running-eval tile counts per opponent from `gamesByOpponent`, and the ETA of a new line-up's first eval uses relative
+  cost priors (anchor 2.15, strong 1.6, SearchAI 1, bot 0.78) for opponents not measured before.
+- `resolve(config/train-epyc-2.yaml)` is unchanged (golden `python/tests/fixtures/resolved-epyc-2.json`); the launcher
+  only adds `RIFTFORGE_SCHEMA=1` to the children's environment, which is the default. epyc-2 restarts from main as
+  before.
+- **Eval time**, estimated from epyc-2's step-23,841 eval (per-process game intervals at 8 processes, 3 lanes each:
+  net vs net 439 s, SearchAI 204 s, bot 158 s; `searchai:strong` = bot + 3.6 × SearchAI's share = 324 s) and the pair
+  split over 8 processes (the slowest process plays 6 games each vs `epyc2`, `searchai:strong`, `searchai`, 4 vs
+  `bot`), scaled by the 12% that model underestimated step 23,841 (104 vs 117 min): **about 2.0 h per eval**
+  (spec §6.3: 2.4 h; today 1.95 h). The first two evals give the real figure; above 2.6 h set `everyCheckpoints: 8`.
+- Switch-over runbook and rollback: TRAINING.md section 11.
+- Tests: `python/tests/test_epyc3_launch.py` (10), `tests/ai/selfplay/eval-anchor.test.ts` (6; the slot-3 mock-server
+  round trip skips without WP3's mock; it passes with WP3's 717f5b9 applied). Mock smoke (`riftzero.smoke --backend
+  mock`, CPU, nice 19, scratch run dir) with a tiny copy of the epyc-3 config (schema 2, anchor, step-0 eval vs the
+  four opponents incl. `searchai:strong` from main 16643a7) on WP6 + WP3 717f5b9 + main 16643a7: all checks pass,
+  405 games / 0 errors, servers report slots 0–3, eval JSON with perGame for each opponent.
+
+**Gates (spec §9)** *(integrator)*: types; unit tests; leak test both schemas; exactness 1–2; perf-golden with defaults;
+full suite; fuzzer; mock smoke; home-PC trial; optional level 4.
+
+**Launch** *(after the switch)*: epyc-2 stopped at step —; surgery hash —; step-0 eval (`epyc2` —/40, `searchai` —/40,
+`searchai:strong` —/40, bot —/20); first `fresh_*`; games/h vs epyc-2; frame bytes per position; eval duration.
+- **Eval opponent `searchai:strong`** (`src/ai/selfplay/opponents.ts` `STRONG_SEARCHAI`, `evalSearchAiOptions`):
+  SearchAI with a wider turn planner (beam 8, k0 10, k 7) that also simulates the opponent's reply for its 3 best
+  lines, budgets turn 520 / replan 240 / turn total 1360. `tools/ai-bench.ts --vs ai`, 200 games on the meta decks vs
+  default SearchAI: **60.5% (95% CI 53.6–67.0, about +74 Elo)** at about 3.6x the time per decision. A cheaper
+  reply-only variant (2x budgets + reply 3) scored 58.5% (51.6–65.1) at 2.4x. Replaces `searchai:4x` in
+  `config/train-epyc-2.yaml` from the next restart (stage 2); `searchai:4x` stays available but is not a stronger
+  opponent.
+- **`env.equipGuard`** (default off; audit behaviour#3, Azir's rune-recycling Equips; `src/ai/selfplay/env-filters.ts`
+  `equipGuardFilter`, docs/ai/selfplay-action-filters.md section 7). Every Equip in the pool costs [C], paid by
+  recycling a rune; the net's Azir telemetry shows 5.4 / 5.2 / 4.2 runes in play at turns 4 / 6 / 8 (other decks rise).
+  While an Equip would recycle a rune (no power in the pool, rune deck 2+): hides Equip onto an exhausted unit in base
+  (all decks; exceptions when Azir, Tideturner or Fiora could still bring the unit into a fight), and a second paid
+  Equip in a turn for Weaponmaster legends (Azir). Replays of 18 recorded net-vs-SearchAI games: all 55 net Azir Equips
+  recycled a rune, only 4 while the legend's free Weaponmaster Soldier was on offer; the filter hides 18 and redirects
+  14 targets. 32 paired uniform-search games: Azir Equips per turn 0.88 → 0.43, runes at turns 4/6/8 4.9/5.2/7.0 →
+  5.6/7.5/8.6; Vex unchanged. Off byte-identical (tested). Decided by tomorrow's stage-2 paired match.
+- **Card-keyed search edges, opt-in** (`search.edgeKeys: card`, `search.edgePriorFill`; `src/ai/selfplay/edge-keys.ts`).
+  Below the root, objects hidden from the root actor (or created after the root) are keyed by card instead of object
+  id, each decision behind an edge gets its own node, and (prior-fill) options a node has not priced get the net's
+  priors from one evaluation, which ends the simulation. Root and default (`object`) unchanged (golden test).
+  `tools/edge-mix.ts` (rules-bot positions, training env, HashEvaluator), simulations through a mixed edge, node or
+  unpriced option: object 33% at 96 sims / 74% at 800; card 0% / 0% but shallower (mean path 2.9 vs 3.6 edges);
+  card without prior-fill 26.5% (only unpriced options), path 3.5. Key cost ~0.06–0.08 ms per simulation. Motivated
+  by the facedown weakness (telemetry: the net attacks into opposing facedown cards 0.71 times a game and conquers
+  14%; SearchAI 0.34 and 26%). Paired match: `scripts/sims-match.sh <bundle> "96 96c 96k 800 800c 800k"`
+  (c = card keys, k = card keys without prior-fill), or `tools/train-eval.ts --mine-edge-keys card
+  [--mine-edge-prior-fill 0]`. Off in training until a paired match shows a gain.
+- Checks on the merge (main + both): full suite 9,475 / 9,478 (the `sharp` and RJ#906 todos, and the known flaky
+  "several units move together", 3/3 alone), fuzz 200 games 0 new repros, perf-golden 664/664 hashes equal to main
+  878171e.
+- **epyc-2 step 25,500 eval** (new series): SearchAI 65–15 (81.3%, best so far; deal by deal vs step 23,841: +12 / −7),
+  `searchai:4x` 30–10, 13–7 against `best`, rules bot 57–3. Training games vs SearchAI per 2-hour bin since the 17:58
+  restart: 64, 64, 70%; whole run +6.1 Elo/h (z 19.6). EMA at step 26,750: fresh value MSE 0.573 vs raw 0.593, fresh
+  policy CE 0.963 vs 0.974 (1.012 at the restart); held-out value MSE 0.590 vs 0.600.
+- **epyc-2 step 27,000 eval** (new series): SearchAI 64–16 (80%; deal by deal vs step 25,500: +5 / −6), `searchai:4x`
+  32–8, 9–11 against `best`, rules bot 60–0. Training games vs SearchAI since the 17:58 restart: 69.3% over 1,255
+  games, +12.9 Elo/h (z 2.4); whole run +6.3 Elo/h (z 21.6).
+- **epyc-2 step 28,500 eval** (new series): SearchAI 66–14 (82.5%, best so far; deal by deal vs step 27,000: +11 / −9),
+  `searchai:4x` 33–7, 11–9 against `best`, rules bot 58–2. Training games vs SearchAI since the 17:58 restart: 69.4%
+  over 1,733 games.
+- **Stage-2 paired match** (EPYC, CPU inference server, overnight 2026-11-30/12-01; epyc-2 step 25,750 vs SearchAI,
+  100 seat-swapped deals, per-game rng, 96 sims): filters off 166–34 (83.0%), all five filters on (`legendPayment`,
+  `autoAcceptFree`, `hideIdleAdds`, `dedupOptions`, `equipGuard`) 166–34 (83.0%); deal by deal +23 / −23 (p 1.0).
+  By the net's deck, off → on: Azir 46–7 → 43–10, Mordekaiser 35–9 → 39–5, Rek'Sai 36–13 → 35–14, Vex 49–5 → 49–5
+  (~50 games each; no difference is significant). Games 14.37 → 14.05 turns, 109 → 99 min for 200 games. Neutral for a
+  net that never trained with them, as required; the expected gain comes through training. **All five go on at the
+  stage-2 restart.** Watch: Azir's runes by turn and its training-game results (if runes recover but results drop,
+  turn `equipGuard` off first), Mordekaiser's unspent legend Adds, Gloomist accepts.
+  (A stray copy of the first, failed attempt also played 200 games against the same server and deleted the off arm's
+  shard files; the off arm was rerun alone 03:06–04:55. The stray result was discarded.)
+- **Stage 2 goes on without `equipGuard`** (Jonathon, 2026-12-01). A paid Equip onto a unit in base is sometimes right
+  (e.g. moving it out of Falling Star's range), and the guard's one-paid-Equip-a-turn cap is a heuristic. Project rule:
+  a filter may only remove moves that are never better; deck strategy is left to self-play. So the four filters on are
+  `legendPayment` (adds a choice), `autoAcceptFree`, `hideIdleAdds`, `dedupOptions`; `equipGuard` stays built and off.
+  The overnight match tested all five together (neutral), so the four-filter set is untested as a set; the behaviour
+  telemetry and the training-game trend are the check after the restart.
+- **epyc-2 step 30,000 eval** (new series): SearchAI 69–11 (86.3%, best so far; deal by deal vs step 28,500: +9 / −6),
+  `searchai:4x` 31–9, 11–9 against `best`, rules bot 59–1. Training games vs SearchAI since the 17:58 restart: 69.9%
+  over 2,208 games. The new series so far (steps 23,841 → 30,000): 60, 65, 64, 66, 69 of 80.
+- **epyc-2 step 31,500 eval** (new series): SearchAI 67–13 (83.8%; deal by deal vs step 30,000: +4 / −6),
+  `searchai:4x` 30–10, 11–9 against `best`, rules bot 57–3. Training games vs SearchAI since the 17:58 restart: 70.5%
+  over 2,624 games, +4.5 Elo/h (z 2.4).
+- **Dashboard: loss charts show the fresh-data lines** (`python/riftzero/dashboard.{py,html}`). Value and policy loss
+  now plot three series: training batches, **new games** (`fresh_*`: positions scored before the trainer learns from
+  them, train.freshCheck; "the honest number") and the **frozen set** (`held_*`). The policy chart says why the frozen
+  line rises: its targets are the searches of the old nets that recorded it (steps 600–8,700 on epyc-2), so it climbs
+  as the net outgrows them (1.085 → 1.125 while fresh policy CE fell 0.968 → 0.93 and training 1.07 → 0.95).
+- **Dashboard: "How are we doing?", training games over time, behaviour** (`python/riftzero/dashboard.{py,html}`).
+  A panel at the top gives three plain-language lines with a traffic-light dot. **Strength**: the latest eval vs
+  SearchAI (and `searchai:strong` / `searchai:4x`) with win % and Elo, the best of the current eval series and whether
+  the change from the previous eval is real, from the deal-by-deal flips (perGame by k) and an exact two-sided sign
+  test ("same as the step 30,000 eval (won 4 it lost, lost 6 it won: noise)"); the series starts at the newest change
+  marker naming "eval series" / "dealSeed" / "rngPerGame" (23,841 on epyc-2). **Trend**: training games vs SearchAI
+  over the last 4 h and 24 h and the logistic trend in Elo/hour with z (`tools/opp-trend.py`'s fit, ported to plain
+  Python), since the newest change marker and over the whole run. **Health**: engine errors (red if any in the last
+  6 h), workers alive, newest checkpoint age (red over 45 min while running), DDR5, thermal guard. New charts: the
+  training-game win rate vs SearchAI and the bot in 4-hour clock bins with Wilson 95% bands and the change markers;
+  a Behaviour panel (only with behaviour files) with six small charts for the net's seats (facedown attacks per game
+  and the share conquering, SearchAI's seats dashed; Azir's runes at turn 8 vs the other decks; Gloomist accepts;
+  Mordekaiser's standalone Adds per game and unspent share), each saying what good looks like. The value-loss tile
+  shows the new-games number (`fresh_v_mse`) when present. The workers' opponent and behaviour files (~40 MB on
+  epyc-2) are read incrementally per file (byte offset, re-read on truncation), so after the first read (~1.2 s, done
+  at server start) /api/data takes ~0.15 s. Tests: sign test, trend sign / z (and agreement with the numpy fit),
+  bins / windows / incremental reads, eval series and flips, health levels, behaviour aggregation.
+
+## 2026-12-01 — Strategy probes in the behaviour telemetry (branch feat/strategy-probes)
+Diagnosis only, never a training signal: they show whether self-play finds a deck's real plan by itself (Jonathon's
+principle: filters remove only moves that are never better; strategy is left to the net, and human knowledge is used to
+check it). Prompted by the Rek'Sai investigation: the list is tournament-proven and wins ~50% when SearchAI plays both
+seats, but the net plays it at 37% non-mirror. No engine or action-layer blocker was found (Void Burrower's full cost
+matches RJ#284 / RJ#9215; Undertitan's reveal Add is in the pool before the pick; Accelerate is offered for units the
+legend plays; moves and card plays can come in any order). What differs is play: the net declines Void Burrower ~28% of
+the time even with 5-6 energy, 28% of its triggers come with 0-1 energy, and it fights defended battlefields where the
+deck's plan is to double-conquer and pull back.
+- `BehaviourObserver` (src/ai/selfplay/telemetry.ts) also counts per seat: `scored` (conquer / hold events),
+  `conquerTurns` (own turns with 0 / 1 / 2+ conquers), `firstAct` (own turns whose first move-or-play was a standard move
+  or a card from hand), `mayEnergy` (per optional prompt's source card: offered, sum of ready runes + pool, offered with
+  0-1). Observe only, as before (the on/off test plays identical games); additive fields, so older lines still read.
+- `tools/behaviour-trend.py --deck <deck> --card <name>`: a strategy-probe table per time bin and by player, e.g.
+  `--deck home-rek-sai --card "Void Burrower"`. Rek'Sai plan to watch: 2+conq up, move 1st up, Void Burrower yes up,
+  low-energy share down.
+- Takes effect at the next restart of epyc-2 (workers load the observer at start); no config change, no schema change.
+- Not to become filters: declining Void Burrower can be right (top cards already known, e.g. after The Candlelit Sanctum),
+  equipping a base unit can be right (out of Falling Star range; Jonathon), and leaving a held battlefield at 6+ points
+  is normal Rek'Sai play.
+- **epyc-2 evals, steps 33,000–36,000** (new series, SearchAI / `searchai:4x` / `best` / bot): 33,000: 64–16 / 34–6 /
+  10–10 / 58–2; 34,500: 68–12 / 35–5 / 9–11 / 56–4; **36,000: 70–10 (87.5%, best so far) / 34–6 / 12–8 / 57–3**.
+- **Rule recorded in CLAUDE.md: filters only remove moves that are never better** (with the three steps: write the
+  dominance argument, ask Jonathon when it depends on strategy, never justify a rule with telemetry). Also recorded:
+  battlefield slot position never matters, so slot swapping is a valid augmentation.
+- **Dashboard behaviour panel: neutral wording.** The "Good:" verdicts ("fewer", "rising", "falling towards 0") became
+  "Reading it:" comparisons (SearchAI's line, other decks, before/after the stage-2 marker), so the charts inform
+  without suggesting what the right strategy is.
+- **Card-keyed edges match** (home PC, 2026-12-01; epyc-2 step 25,750 vs SearchAI, 100 seat-swapped deals, per-game
+  rng): 96 sims 85–15; card keys 76–24 (vs 96: +7 / −16, p 0.09); card keys without prior-fill 84–16 (+7 / −8);
+  800 sims 94–6 (vs 96: +13 / −4, p 0.05); 800 card 94–6 (+5 / −5); 800 card without prior-fill 90–10 (+3 / −7).
+  **No gain at either budget, and prior-fill's shallower search looks worse at 96. `search.edgeKeys` stays `object`**
+  (built, off). The net's facedown-attack habit is not explained by mixed tree statistics; the epyc-3 inputs and
+  training are next to watch for it. 800 sims vs 96 is the large lever (+9 points), as in the 2026-11-29 match.
+- **Rek'Sai interactions checked (Jonathon's questions): both correct; regression tests added**
+  (`tests/cards/B7/reksai-interactions.test.ts`). (1) Undertitan revealed by Void Burrower: its [Add] [2] is in the
+  pool before the banish-and-play choice and can pay for Undertitan itself. (2) The Candlelit Sanctum + Void Burrower on
+  one conquer: the engine asks the player to order the triggers (`orderTriggers`); with Void Burrower first on the
+  chain, Sanctum resolves first and Void Burrower reveals the cards Sanctum left on top. Void Burrower's "may exhaust"
+  is decided as its trigger goes on the chain (CR 383.3), before Sanctum's look. The net gets both decisions with what
+  it needs: pool energy is an input column, ordering options point at each trigger's source (legend / battlefield),
+  revealed cards are offered as options. SearchAI orders triggers with its fast policy (no search).
+- **epyc-2 step 37,500 eval**: SearchAI 68–12, `searchai:4x` 31–9, 8–12 against `best`, bot 60–0. **Step 38,892** (the
+  stage-2 restart point, first eval with the four filters on and `searchai:strong`): SearchAI 68–12 (85%),
+  **`searchai:strong` 35–5 (87.5%)**, 14–6 against `best`, bot 58–2. The net beats the stronger SearchAI as often as the
+  default one (40 games, ±10 points).
+- **epyc-2 step 40,500 eval**: SearchAI 68–12, `searchai:strong` 31–9, 12–8 against `best`, bot 58–2. **Step 42,000**:
+  SearchAI 70–10 (87.5%; 53–4 when SearchAI isn't on Vex, 17–6 when it is), `searchai:strong` 30–10, **6–14 against
+  `best`** (20 games: 30%, 95% interval about 12–54%; 0–7 when `best` had Vex), bot 59–1. No engine errors. One
+  20-game `best` result is within noise of 50%; watch the next one before reading anything into it.
+- **epyc-2 step 43,500 eval**: SearchAI 70–10 (53–4 off Vex, 17–6 on Vex), `searchai:strong` 33–7, **10–10 against
+  `best`** (so 42,000's 6–14 was noise), bot 59–1. No engine errors.
+- **epyc-2 step 45,000 eval**: SearchAI 71–9 (56–1 off Vex, 15–8 on Vex), `searchai:strong` 34–6, 11–9 against `best`,
+  bot 57–3. No engine errors.
+- **epyc-2 step 46,500 eval**: SearchAI 68–12 (54–3 off Vex, 14–9 on Vex), `searchai:strong` 33–7, 7–13 against `best`
+  (1–6 when `best` had Vex; four `best` evals since 42,000: 34–46, 20 games each), bot 58–2. No engine errors.
+- **epyc-2 self-ladder (2026-12-02, CPU, 96 sims both sides, no noise, 200 seat-swapped deals per match = 400 games,
+  eval.dealSeed 1, rngPerGame, today's stage-2 action layer for every net):** step 42,000 (EMA weights) vs step 30,000
+  246–154, 61.5% (95% 57.3–65.7%), **+81 Elo** (+51 to +113; deals won in both seats 64, lost in both 18); vs 23,841
+  282–118, +151 (+121 to +185); vs 17,750 272–128, +131 (+99 to +165). Fit through zero over the three gaps:
+  **+65 ± 10 Elo per 10,000 steps** (an upper-side estimate: the older nets never trained with the stage-2 filters).
+  epyc-2 was still improving at a steady rate when it stopped; SearchAI no longer shows it. EMA (0.999) vs raw weights
+  at the same step: 214–186, 53.5% (49.2–57.8%), +24 Elo (−5 to +54), not significant. Rek'Sai in the new net's hands:
+  mirror 55–17 against older nets (76%), but 49% / 50% / 40% vs older Azir / Mordekaiser / Vex, so most of its gap in
+  this pool is the deck, not only the pilot. Tools: scratchpad `ladder/` (`analyze.py`), not in git.
+- **Deferred sampling** (`search.deferredSampling` off|own|all, branch `feat/deferred-sampling`, not merged): hidden
+  cards are re-dealt inside a simulation only when a step shows them, seen cards stay fixed; +7% (own) / +17% (all) per
+  simulation. **Gate failed**: the Sanctum / Void Burrower trigger order (14 real positions × 2 seeds, right order
+  chosen at 96/400/800 sims) stays at chance: off 16/13/13, own 13/16/18, all 16/16/16 of 28. For the own deck,
+  dealing unseen cards at reveal time is the same distribution as dealing them up front, so values can't change. The
+  real gap is strategy fusion: the decision after Sanctum's look (which card to recycle) is a tree node keyed by object
+  ids that stand for different cards in each sampled world, so it can't depend on what was seen. Card-keyed edges
+  condition it but lean to the wrong order (6/5/9 of 28), a bias still unexplained. Not adopted.
+- **Observation-keyed search, opt-in** (`search.obsKeys`, `search.obsBackoff`; `src/ai/selfplay/obs-keys.ts`,
+  `mcts.ts simulateObs`; merged into main switched off 2026-12-02; not in the epyc-3 launch). Goal: strategy fusion. Below the root, a node pools
+  worlds that showed the root actor different cards, so a decision after a look/reveal/draw can't depend on what was
+  seen. This option fixes that for every card, with no card-specific rules.
+  - **Why card-keyed edges leaned the wrong way (measured).** Card keys' prior-fill evaluation ends the simulation. The
+    branch whose next decisions name more card-distinct options (Sanctum first: two looked-at cards, then the reveal) hits
+    unpriced options almost every time. On the 14 Sanctum positions at 400 sims, 66% of that branch's simulations ended
+    in a fill at depth 2–3; the other branch ended at depth 4–8 (probe `endings`). Its Q is then the raw net value at the
+    look decision (pos 6: fill 0.682, q 0.683). The net's value mid trigger resolution is 0.05–0.15 below its value once
+    the triggers have resolved, on the same worlds with the net's own greedy follow-up (pos 6: 0.70 → 0.85; pos 9:
+    0.49 → 0.60). That is far larger than the order effect. Removing the truncation (fill without ending the
+    simulation, or `edgePriorFill` false) brings the gate to chance (13/15 and 15/14/11 of 28). Lesson for any
+    observation-conditioned tree: a branch that shows more distinct cards must not be evaluated shallower than its
+    siblings. Pure POMCP keys (a new information state expanded with one evaluation that ends the simulation) failed the
+    same way: Sanctum 4/28 and 1/28 at 96/400.
+  - **Design.** Two trees share each simulation. (1) A twin tree keyed by the root actor's view of each choice
+    (another player's options with the ids the root actor can't see replaced by their location; never a hidden card)
+    pools all worlds, decides depth (a simulation ends only where the twin is unexpanded) and holds pooled statistics.
+    Unpriced options there get priors from one evaluation, and the simulation continues. (2) Information-state nodes add
+    what the root actor saw on the way: card tokens of objects whose card the root doesn't fix and that
+    `hiddenIdsFor` says the root actor sees, collected at every state passed (forced steps too), plus the public
+    hand/deck counts. They choose the move with their own statistics shrunk towards the twin's,
+    Q = (W + κ·Q_twin)/(N + κ), κ = `obsBackoff` (default 1). At the root actor's first decision after it saw something
+    new they get priors from one evaluation of that world (the net sees the cards). Edges are keyed in the acting
+    player's view.
+  - **Sanctum gate (14 positions × 2 seeds, 96/400/800 sims): obs keys 13/12/13 of 28** (object 16/13/13, card
+    6/5/9). The wrong-way lean is gone, but the order is not dominated in the engine's card texts. Void Burrower
+    reveals the top **two**, plays one and recycles the rest. Burrower first plays the better of A, B *and* lets
+    Sanctum filter C, D for the next draw. Sanctum first can dig deeper for the immediate play but leaves the next draw
+    unfiltered; keeping both cards gives the same play and a worse next draw. With paired worlds and the net's greedy
+    follow-up, the gap at the next quiet state is ≤ 0.015, positive in 7 positions and negative in 5 (pos 11:
+    −0.05 ± 0.018). This gate can't confirm a fix; it now needs Jonathon's judgement of the rule.
+  - **Generality gate: Mordekaiser, Kai'Sa ("When I conquer, draw 1") + Zaun Warrens ("discard 1, then draw 1") /
+    Ruined Monastery ("may discard 1 and channel")**. Drawing first is never worse: the same two cards are drawn in
+    both orders, and drawing first only adds the new card to the discard choice. Positions: 63 from 720 SearchAI games;
+    33 where the order can change the outcome (paired-world check). 4 seeds each. Right order chosen: object 58/132
+    (96) and 56/132 (400); obs keys 72/132 and 71/132. Paired with object on the same position and seed: 96 sims
+    +29/−15 (sign test p 0.049), qR−qW +0.012 ± 0.005 per position; 400 sims +36/−21 (p 0.063), +0.011 ± 0.005. κ = 4 at 400
+    sims was weaker than κ = 1 (vs object +33/−24; vs κ = 1: qR−qW −0.003 ± 0.002), so the default stays 1.
+  - **No strength loss: head-to-head, obs keys on vs off at 96 sims** (same epyc-2 step 39,000 weights both sides, CPU
+    inference on the EPYC, 200 seat-swapped deal pairs over deal seeds 1/2/3, per-game rng): **211–189 (52.7%, 95%
+    47.9–57.6%, +19 Elo, −15 to +53)**; per deal pair obs keys won both seats 44 times, lost both 33. No errors, no
+    timeouts.
+  - **Recommendation**: worth an A/B in epyc-3 self-play, not a straight switch. It fixes a measured, general gap and
+    doesn't lose at 96 sims, but it costs evaluations (below) on a box whose one GPU is shared with the trainer.
+    Single-observer limits remain: the other player's decisions are still pooled over its hidden hand, and
+    determinisation still ignores what the opponent's play reveals.
+  - **Cost** (HashEvaluator, 34 SearchAI-game positions, 96 sims): 1.00 → 1.67 network evaluations per simulation
+    (0.25 informed evaluations after a new observation, 0.41 twin prior fills, mostly at the other player's decisions),
+    +10% CPU per simulation.
+  - Tests: `tests/ai/selfplay/obs-keys.test.ts` covers off = the golden results; no leak (observation, next-decision
+    signature and edge views equal in every world the root actor can't tell apart, over 200+ states); same seed, same
+    search; rollbacks masked; the tree splits after Sanctum's look. Python config validation; train-eval
+    `--mine-obs-keys`; sims-match suffix `o`.
+  - Head-to-head 211–189 split by the deck each side piloted (non-mirror games, about 70 per deck; each rate has a
+    95% interval of roughly ±11 points, so none is significant alone): Azir 62% with obs keys vs 52% without,
+    Mordekaiser 52% vs 35%, Rek'Sai 38% vs 31%, Vex 70% vs 59%. Every deck is higher, none worse; Rek'Sai's gap is
+    not specially helped. Mirrors 47–57. 96 sims, step-39,000 weights on both sides.
+  - Merged switched off (2026-12-02), per the review: not in the epyc-3 launch. Going on needs an A/B in self-play;
+    cost 1.67 network evaluations per simulation on a GPU the trainer shares.
+
+## 2026-12-01 (late) — Independent review; playbook; epyc-3 launch slimmed
+
+- **Review** of 2026-11-29 to 2026-12-01 by a separate model (`reports/Review last 48h 2026-12-01.md`, not in git).
+  Verdict: mostly the right direction. Corrections to earlier statements:
+  - The Sanctum/Void Burrower order is **not** a valid test of the search. Under the engine's rules (and Jonathon
+    confirms the Void Burrower decision is made before Sanctum's look) the two orders trade a better card to play now
+    against a filtered next draw; on paired deals the gap is ≤ 0.015 and goes both ways. "The search provably failed"
+    does not stand.
+  - Rek'Sai with SearchAI in both seats is 42%, not about 50%.
+  - The SearchAI eval is near saturation: 631–53 (92%) when SearchAI isn't on Vex, 166–110 when it is (12 evals from
+    step 23,841). Training-game Elo vs SearchAI: about +6.5/h over the first 40 h of epyc-2, about +3.3/h over the last
+    24 h. Value loss on unseen games 0.61 (training batches 0.26); held-out correlation flat since about step 16,000.
+- **New:** `docs/ai/sticking-point-playbook.md` (steps for a deck, matchup or behaviour that won't improve, what is
+  allowed, binding habits) and a `CLAUDE.md` rule pointing to it. Card-specific rules are out even when never-worse.
+- **Jonathon's answers (2026-12-01):** Void Burrower is decided before Sanctum's look (engine correct); random
+  battlefield selection is right; Vex's stun hits tokens (engine correct); the net may be trained to predict the
+  opponent's hidden cards as a graded target, never as an input; seen-card memory goes into schema v2.
+- **epyc-3 (`e3/integration`, 7b426ed):** merged with main; config slimmed so only the schema changes at launch: env
+  filters as epyc-2 (the file had the four stage-2 filters off), opponent mix as epyc-2 (SearchAI 5%, not 9%),
+  `fastNoise` true as epyc-2; eval `epyc2` 80 / `searchai` 40 / `searchai:strong` 20 / `bot` 20. The home-PC trial and
+  A/B night are dropped: the switch happens on the EPYC with the step-0 mirror eval as the check.
+
+## 2026-12-02 — epyc-3: seen-card memory, known-card determinisation, hidden-card head (branch `e3/integration`)
+
+Approved by Jonathon on 2026-12-01 after the review of the last 48 hours (§5–§6, §8). Spec: `docs/ai/epyc-3-spec.md`
+§4.6, §5.5, §1 items 30–32 (and §1, §6 brought in line with the slim launch of 7b426ed: opponent mix and `fastNoise` as
+epyc-2, the frozen epyc-2 with 80 games the main eval line).
+
+- **Seen-card memory** (`src/engine/known.ts`, `state.ex.known`). Per player, the identities of cards in zones hidden
+  from them that they legitimately know: the cards The Candlelit Sanctum left on top (and their order), a card revealed
+  and recycled to the bottom, a unit Rebuke or Bedeviling Stranger returned to hand, The Good Stuff returning to hand,
+  a mulligan's recycled cards. Entries `[card | null, zone instance, group]`: exact deck positions; several cards
+  recycled at once form a group (random order, CR 416.4); hands, facedown and set aside are counts (a copy leaving in
+  sight, or any card leaving unseen, costs a known copy, so which object holds a known card never carries
+  information). Gained from the state the player was last shown and the step's `reveal` / `revealedFromDeck` /
+  `lookedAt` / `draw` / `recycle` / `burnOut` events; a known top card drawn is followed into the hand; lost on another
+  player's private look, a shuffle, an unseen reorder or move. **Off unless started** (`startKnownTracking`; every
+  schema-v2 process starts it, `KNOWN_TRACKING`, `RIFTFORGE_KNOWN=0|1`). Engine footprint: the new file, one call in
+  `applyAction` (not on a rollback or cancel), the field's type, one `delete` in `aliasView` (never in a view). No
+  Decision / Action or UI change; with the record off states, events and views are byte-identical.
+- **Schema v2 columns** (appended; hash **3747784266**, G 187, F 136, A 153, S 282; v1 unchanged): globals
+  `me:deckKnownTop`, `me:deckKnown`, `opp:deckKnownTop`, `opp:deckKnown`, `opp:handKnown`, `me:handKnownByOpp`; on the
+  unseen rows (one per owner and card) `kn:hand`, `kn:facedown`, `kn:deckTop`, `kn:deckNext`, `kn:deckDeep`,
+  `kn:other`; on my own hand rows `kn:oppKnows`. Read as counts from my own record only (the opponent's only for its
+  entries on my hand).
+- **Determiniser** `determinize(real, p, r, {known})`: exact positions keep their card, a group's known cards are dealt
+  inside the group, a hand's / facedown zone's known cards go to random members of that zone; the rest as before.
+  Always, when the record exists: the other players' records are rewritten to the dealt world, so a search never
+  reads another player's true private knowledge. Without `known` the deal is the old one (same rng draws; tested).
+  Switches, **all off**: `search.knownCards` (self-play; `evalSearch` inherits it), `SearchOptions.knownCards`
+  (SearchAI; stays off so the yardstick does not move), `AnalyseOptions.knownCards` (coach worlds and hand reads).
+  `config/train-epyc-3.yaml` lists it commented out, a staged switch (spec §7.4) after a paired home-PC match.
+- **Hidden-card prediction head** (a training target only; Jonathon's ruling 2026-12-01: the true cards are the answer
+  key, never an input; not used in search). `selfplay.recordHidden` (needs `recordAux`) writes shard trailer version 2
+  with the opponent's hidden hand and facedown cards per record: one entry per distinct card `[cardIdx u16, nHand u8,
+  nFacedown u8]`, aligned with the encoder's opponent unseen rows, and flag 32 (about 4 + 4n bytes per record). Also
+  `model.hid: 2` (`hid_head` on entity tokens, zero last layer, created last; the surgery builds it with `--hid 2`,
+  the default) and `train.hidWeight` (default 0; per-copy BCE weighted by the unseen copies; `loss_hid`, `held_hid_*`).
+  Every default is byte-identical to before (v1 and trailer-v1 bytes, model init and outputs, the trainer step). The
+  epyc-3 and home-trial configs record the labels and build the head with weight 0. Built in its own clone
+  (`e3/hidden-labels` 65de11e), merged.
+- **Tests**: `tests/cards/known-cards.test.ts` (13: Sanctum keep both / recycle both / recycle one / the two known top
+  cards recycled together later (a group again); Void Burrower play one / none; Rebuke; another copy played; a card hidden facedown; The Good Stuff; a revealed top card drawn; a private
+  look; burn out; mulligan), `tests/ai/known.test.ts` (9: the record changes nothing else over random games; visibility
+  rule = `hiddenIdsFor`; every entry true and hidden from its observer; Sanctum / Rebuke / group / revealed top in the
+  determiniser; determinism; the old deal without `known`), `tests/ai/encode/known.test.ts` (8, schema v2: columns on
+  scripted states for both players; leak test with the record and `known` on and off; counterfactual worlds — a
+  player's `kn:*` columns are equal whenever their observations are; the opponent's record outside my hand changes
+  nothing), `tests/ai/selfplay/hidden-labels.test.ts` (5), `python/tests/test_hidden_head.py` (9). The existing leak
+  and v2 tests now play their games with the record (schema v2); `tools/fuzz-lib.ts` starts it under
+  `RIFTFORGE_KNOWN=1`.
+- **Surgery re-done** from a copy of epyc-2 step 42,500 (`runs/e3-surgery/`, not in git; epyc-2's run directory only
+  read): `epyc2-final-v2.pt` sha256 7802a371…; level 2 bit-identical on 2,032 positions (2,000 held-out + 32 fixture) in
+  the tool and on 2,256 positions (2,000 real + 256 synthetic) in `test_epyc3_surgery.py`: max |value diff| 0, max
+  |logit diff| 0.
+- **Cost**: with the record off (v1, the default) nothing changes. Schema v2 self-play with the record on vs off
+  (`tools/perf-golden.ts selfplay`, 24 games each side by side, uniform evaluator, identical games): 8.59 → 8.92 ms per
+  simulation (**+3.8%**; +6.3% before the fast paths). `determinize()` on states with the record +11%, `known` on +1.4%
+  more. In epyc-3 the record is on from launch, so expect about 3–4% fewer games/h than epyc-3 without it.
+- **Gates** (e3/integration c1ead4e + docs): `npx tsc -p .` clean (the 3 known `sharp` errors); full suite 9,534
+  tests: 9,532 pass, 1 fail (`tests/ui/art.test.ts`, `sharp`), 1 todo (RJ#906); pytest 175 passed, 2 skipped (with
+  `RIFTFORGE_E3_CKPT` on the step-42,500 copy, so the real level-2 test ran); fuzz 200 games, 0 signatures, 0 new
+  repros, and the same 200 games with `RIFTFORGE_KNOWN=1` (identical 29,197 actions, 0 signatures); perf-golden
+  against a baseline recorded on 7b426ed before any change: **664/664 hashes equal**; leak tests green under v1 and v2;
+  surgery exactness bit-identical (above).
+
+## 2026-12-02 — epyc-3 pre-launch review (independent; `e3/integration` 36bf4ec)
+
+No code change. Docs and runbook corrected; everything below ran on the EPYC beside epyc-2, CPU only, `nice -n 19`.
+
+- **Gates on 36bf4ec:** `npx tsc -p .` 3 known `sharp` errors; full suite 9,541 tests: 9,539 pass, 1 fail
+  (`tests/ui/art.test.ts`), 1 todo (RJ#906); pytest 174 passed, 3 skipped (13 passed in `test_epyc3_surgery.py` with
+  `RIFTFORGE_E3_CKPT` on a copy of step 46,750); fuzz 200 games seed 1, 8 workers: 27,959 actions, 1 known soft
+  signature (long game), 0 new repros, and the same 200 games under `RIFTFORGE_SCHEMA=2 RIFTFORGE_KNOWN=1` (identical
+  27,959 actions). Leak tests green under v1 and v2 (in the suite). The counterfactual-worlds test of the `kn:*`
+  columns (`tests/ai/encode/known.test.ts`) also passed on 160 further seeds (100–259, 500 steps each).
+- **Surgery rehearsed on a copy of epyc-2 step 46,750:** level 2 bit-identical on 2,032 positions (2,000 held-out + 32
+  fixture). With `--frames` it took about 4 minutes on the loaded box, not "under a minute".
+- **CPU dry run of `config/train-epyc-3.yaml`** (scratch run dir; 6 workers, 16/8 sims, batch 32, `minPositions` 300,
+  both `allowCpu` keys, that surgered file as `initFrom` and `eval.anchor`): the first end-to-end run of the torch
+  path with schema v2. Surgery guard passed; servers loaded slots 0, 1, 2, 3; 162 trainer steps on v2 shards
+  (1,335 of 1,335 records read back with flag 32 and aux labels, frames 43.3 KB, 90% of frames with a non-zero
+  seen-card column); hot reload; step-0 eval ran through slot 3 (`epyc2` 2–2, SearchAI 2–0, strong 2–0, bot 2–0: four
+  and two games, plumbing only); `scripts/stop.sh` left no process behind; 0 errors. Not covered: CUDA, bf16, GPU memory
+  with 4 servers and the trainer on the 8 GB card.
+- **Rollback rehearsed:** a scratch copy of epyc-2 (`latest.pt` step 46,750, 80 shards, 12 held-out files) resumed on
+  this code with `config/train-epyc-2.yaml` (schema 2349895024, "continuing the stored average (22909 updates)").
+- **Config:** resolved epyc-3 equals epyc-2's live `resolved.json` / `config.json` except `encoder.schema`, the eval
+  line-up, `recordAux` / `recordHidden`, `model.aux` / `hid`, `initFrom`, `minPositions` 200k, `warmupSteps` 1000,
+  `perPositionCap` 3 and keys at their off values.
+- **Corrected:** the fresh-metric reference "1.012 / 0.579" (TRAINING §11, spec §7.3, the config comment) predates the
+  stage-2 filters; epyc-2 reads `fresh_pi_ce` 0.873 / `fresh_v_mse` 0.586 over steps 42,000–46,850 (21 checkpoints;
+  single checkpoints 0.859–0.877 / 0.563–0.606), so the old reference could not have caught a policy regression.
+  TRAINING §11: the merge is `git merge --ff-only e3/integration` after epyc-2 stops (the branch is not on origin), the
+  home-PC trial line removed, the orphan warning (a closed tmux window orphans the children).
+- **Noted, not changed:** the step-0 mirror vs `epyc2` cannot detect a wrong surgery (both sides are the same file); it
+  checks the slot plumbing. The surgery checks are the exactness test and the first 2 h of training-game results vs
+  SearchAI and the bot against epyc-2's last 12 h. `known.ts` follows a known top card into the hand when the draw comes
+  after another player's look in the same step (`l < di`); no card script can reach it today (every private look is
+  followed by a decision, which ends the step and drops the entry), so it is a note for future scripts.
+
+## 2026-12-02 — epyc-3 launched; thermal guard fix
+
+- **Switch at 11:03** after the pre-launch review (GO WITH FIXES, runbook fixes in f0db326) and the self-ladder:
+  epyc-2 stopped cleanly at step 47,988 (marker in its events.jsonl); `main` fast-forwarded to `e3/integration`;
+  schema v2 regenerated (3747784266); surgery from `runs/epyc-2/ckpt/step_47988.pt`: exactness level 2 bit-identical
+  on 2,032 positions, `test_epyc3_surgery.py` 13 passed on the real checkpoint; `epyc2-final-v2.pt` sha256 b1fcf862….
+  Launch: 4 servers, 120 workers, all four slots loaded on every server, anchor = the surgered file; GPU 2.5 of 8 GB at
+  start; step-0 eval vs epyc2 80 / searchai 40 / searchai:strong 20 / bot 20 started 11:03:35.
+- **epyc-3 step-0 checks (13:08, 2 h 5 min after start, all pass):** step-0 eval epyc2 38–42 (47.5%, inside 32–48 of
+  80; plumbing only, same weights), searchai 35–5, searchai:strong 15–5, bot 19–1. No engine errors, no OOM,
+  failedBatches / oomSplits 0 on all four servers, 0 worker restarts. Self-play 4,721 games/h (epyc-2 over its last
+  restart: 4,365/h). Training games, first 2 h (n ≈ 350 each) vs epyc-2's last 6 h (n ≈ 600): SearchAI 80% [75–84]
+  vs 82% [79–85], bot 96% vs 95%, best 47% vs 51%. Trainer waiting for minPositions (199,817 of 200,000 at 13:08).
+- **epyc-3 step 1,500 eval (15:55):** epyc2 35–45 (43.8%, Elo −43, 95% −120 to +32), searchai 36–4, searchai:strong
+  19–1, bot 20–0. No errors. Unseen-game losses over the first 8 distinct readings (steps 300–2,550): value 0.587,
+  policy 0.854 (EMA weights); epyc-2's last: value 0.569, policy 0.879 (step 47,950; reference band 0.586 / 0.873).
+  No regression. Throughput by positions (the status line's games/h uses another window): epyc-3 97.8k positions/h
+  and 572 steps/h over 2.4 h, epyc-2 88.2k and 517 over its last 12 h.
+- **epyc-3 step 3,000 eval (18:29, 7,466 s):** epyc2 37–43 (46.3%, Elo −26, 95% −105 to +51), searchai 34–6,
+  searchai:strong 17–3, bot 20–0. No errors. Both evals together vs epyc2: 72–88 of 160 (45.0%, Elo −35, 95% −90 to
+  +20): level with the init net, no sign yet of gain from the `kn:*` inputs. Unseen-game losses at step 4,050–4,200
+  (10.8k positions): value 0.592, policy 0.875 (raw 0.607 / 0.890), within the reference band's noise.
+- **epyc-3 step 4,500 eval (21:02, 7,287 s):** epyc2 40–40 (50.0%), searchai 34–6, searchai:strong 16–4, bot 19–1.
+  No errors. Three evals together vs epyc2: 112–128 of 240 (46.7%, Elo −23, 95% −68 to +21): still level with the
+  init net. Unseen-game losses at step 5,650: value 0.597, corr 0.637, policy 0.866 (step 4,200: 0.592 / 0.645 / 0.875);
+  the value drift is small and inside the reading-to-reading noise so far, watched.
+- **epyc-3 evals 6,000–10,500 (to 2026-12-03 ~06:00):** vs epyc2 39–41, 37–43, 40–40, 40–40; searchai 33–34 of 40,
+  searchai:strong 18–2 at 9,000 and 10,500, bot 19–20 of 20. No errors. Steps 1,500–10,500 together vs epyc2: 268–292
+  of 560 (47.9%, Elo −15, 95% −44 to +14). epyc-2's self-ladder gained +65 ± 10 Elo per 10k steps at its end, so
+  epyc-3 is so far improving more slowly than epyc-2 was (setups differ: anchor eval vs ladder; to be checked).
+  Unseen-game losses at step 12,150: value 0.583, corr 0.649, policy 0.864.
+- **epyc-3 step 12,000 eval (10:19, 8,057 s):** epyc2 42–38 (52.5%), searchai 31–9, searchai:strong 17–3, bot 20–0. No
+  errors. Steps 1,500–12,000 vs epyc2: 310–330 of 640 (48.4%, Elo −11, 95% −38 to +16). SearchAI 31–9 is the lowest of
+  the series (n = 40 each; not significant alone). Paired `search.knownCards` match (epyc-3 step 12,000, on vs off,
+  400 games, CPU server, `train-eval --mine-known-cards`, feat/hid-deal cbc58c5) started 08:36.
+- **Paired `search.knownCards` match result (13:41):** epyc-3 step 12,000, knownCards on vs off (same net, 96 sims,
+  200 seat-swapped deals): **209–191 (52.3%, +16 Elo; paired by deal, 95% −13 to +44)**, 0 errors. Deal pairs: 131
+  split, 39 won both seats, 30 lost both. No sign of harm; a large play-time gain is ruled out.
+- **epyc-3 step 13,500 eval (13:10, 8,413 s):** epyc2 41–39, searchai 36–4, searchai:strong 15–5, bot 20–0. Steps
+  1,500–13,500 vs epyc2: 351–369 of 720 (48.8%, Elo −9, 95% −34 to +17). Ladder match epyc-3 step 13,500 vs step
+  1,500 (400 games, CPU) started 13:50.
+- **feat/hid-deal merged** (`search.hidDeal`, off; `train-eval --mine-known-cards`). Full suite on the branch: 9,550 of
+  9,552 pass; the two not passing are the RJ#906 TODO and tests/ui/art.test.ts (needs the optional `sharp` module, not
+  installed on the EPYC). **`search.knownCards: true`** in config/train-epyc-3.yaml, applied at the restart after the
+  step 15,000 eval (marker in events.jsonl). Rollback: comment the key out and restart.
+- **epyc-3 step 15,000 eval (16:06, 8,714 s):** epyc2 **49–31 (61.3%, Elo +80, 95% +4 to +164)**, searchai 37–3,
+  searchai:strong 17–3, bot 20–0. The first eval clearly above the anchor (one eval; with the earlier ones, steps
+  1,500–15,000: 400–400 of 800, 50.0%). **Restarted 16:07 at step 16,275 with `search.knownCards` on** (self-play and
+  evalSearch, so both the net and the epyc2 anchor in evals). The launcher's resume eval (step 16,275) is the first of
+  the knownCards eval series.
+- **epyc-3 step 16,275 eval (18:15, 5,209 s; first with knownCards on for both sides):** epyc2 39–41 (48.8%, Elo −9,
+  95% −87 to +68), searchai 37–3, searchai:strong 19–1, bot 20–0, 0 errors. Fresh (unseen self-play) losses at step
+  17,350: value MSE 0.559, policy CE 0.831 (step 12,150: 0.583, 0.864). No engine errors in the run so far.
+- **Ladder match result (19:54): epyc-3 step 13,500 vs step 1,500** (400 games = 200 seat-swapped deals, CPU, same
+  search for both, knownCards off): **211–189 (52.8%, +19 Elo; paired by deal, 95% −9 to +48)**, 0 errors. Deal pairs:
+  131 split, 40 won both seats, 29 lost both. Over these 12,000 steps epyc-3 gained less than epyc-2's late self-ladder
+  rate (+65 per 10k steps, so about +78 expected); the interval's top end (+48) is below that. So epyc-3 is improving,
+  but more slowly than epyc-2 did at the end. Not acted on yet (sticking-point playbook: next is to check whether the
+  comparison is like for like).
+- **epyc-3 step 18,000 eval (21:25):** epyc2 41–39 (51.3%, Elo +9, 95% −68 to +87), searchai 35–5, searchai:strong
+  18–2, bot 20–0, 0 errors. knownCards series so far (steps 16,275–18,000): 80–80 vs epyc2. Fresh losses at step
+  19,200: value MSE 0.624, policy CE 0.852 (step 17,350: 0.559, 0.831; one fresh window each, noisy). Note on the
+  ladder comparison: epyc-2's +65/10k came from matches against nets trained without the stage-2 filters, so it
+  overstates a like-for-like rate by an unknown amount.
+- **epyc-3 step 19,500 eval (00:15, 2026-12-04):** epyc2 39–41 (48.8%, Elo −9, 95% −87 to +68), searchai 33–7,
+  searchai:strong 20–0, bot 20–0, 0 errors. knownCards series (steps 16,275–19,500): 119–121 of 240 vs epyc2 (Elo −3,
+  95% −47 to +41). Fresh losses at step 20,800: value MSE 0.557, policy CE 0.825 (back down from 0.624 / 0.852 at
+  19,200, so that rise was batch noise).
+- **epyc-3 step 21,000 eval (02:45):** epyc2 44–36 (55.0%, Elo +35, 95% −41 to +114), searchai 34–6,
+  searchai:strong 18–2, bot 20–0, 0 errors. knownCards series (steps 16,275–21,000): 163–157 of 320 vs epyc2 (Elo +7,
+  95% −32 to +45). Fresh losses at step 22,250: value MSE 0.581, policy CE 0.817.
+- **epyc-3 step 22,500 eval (05:20):** epyc2 44–36 (55.0%, Elo +35, 95% −41 to +114), searchai 36–4,
+  searchai:strong 14–6, bot 19–1, 0 errors. knownCards series (steps 16,275–22,500): 207–193 of 400 vs epyc2 (Elo +12,
+  95% −22 to +46). Fresh losses at step 23,700: value MSE 0.551, policy CE 0.820. Ladder match step 22,500 vs 16,275
+  (both trained and searching with knownCards; 400 games, CPU) started 05:30.
+- **epyc-3 step 24,000 eval (08:15):** epyc2 42–38 (52.5%, Elo +17, 95% −59 to +96), searchai 36–4,
+  searchai:strong 19–1, bot 20–0, 0 errors. knownCards series (steps 16,275–24,000): 249–231 of 480 vs epyc2 (Elo +13,
+  95% −18 to +44). Fresh losses at step 25,300: value MSE 0.532, policy CE 0.802, the lowest yet on both.
+- **epyc-3 step 25,500 eval (10:50):** epyc2 44–36 (55.0%, Elo +35, 95% −41 to +114), searchai 33–7,
+  searchai:strong 18–2, bot 20–0, 0 errors. knownCards series (steps 16,275–25,500): 293–267 of 560 vs epyc2 (Elo +16,
+  95% −13 to +45). Fresh losses at step 26,700: value MSE 0.568, policy CE 0.819.
+- **Ladder match result (11:34): epyc-3 step 22,500 vs step 16,275** (both trained and searching with knownCards;
+  400 games = 200 seat-swapped deals, CPU, 96 sims, same setup as the 13,500 vs 1,500 match): **224–176 (56.0%, +42 Elo;
+  paired by deal, 95% +14 to +70)**, 0 errors. Deal pairs: 132 split, 46 won both seats, 22 lost both. Over 6,225 steps
+  that is about +67 Elo per 10k steps (roughly +22 to +112), against about +16 per 10k (−8 to +40) for steps
+  1,500–13,500. So epyc-3 is now clearly improving, at about epyc-2's late rate. Whether knownCards caused the speed-up
+  or it is a later training phase can't be told from these two matches (different nets, different windows).
+- **`train.hidWeight: 0.2`** in config/train-epyc-3.yaml (the next staged switch, spec §5.5; one change at a time:
+  knownCards has run ~10k steps with no harm). Applied at the restart after the step 27,000 eval (marker in
+  events.jsonl). Training target only; search is unchanged (`search.hidDeal` stays 0). Gate: `held_hid_bce` below
+  log 2 (0.693) and falling, `held_hid_hand_mae` falling, fresh value / policy not worse beyond their batch-to-batch
+  noise (about ±0.03 value MSE). Rollback: set 0.0 and restart. 14 hidden-head Python tests pass.
+- **epyc-3 step 27,000 eval (13:38):** epyc2 47–33 (58.8%, Elo +61, 95% −14 to +143), searchai 38–2,
+  searchai:strong 17–3, bot 20–0, 0 errors. knownCards series (steps 16,275–27,000): 340–300 of 640 vs epyc2 (Elo +22,
+  95% −5 to +49). **Restarted 13:41 at step 28,296 with `train.hidWeight: 0.2`** (marker in events.jsonl). Baseline
+  before it: fresh value MSE 0.545 (corr 0.67), policy CE 0.784 (EMA, 10,723 new positions); held-out games value MSE
+  0.516 (corr 0.69), policy CE 0.882. First steps: `loss_hid` 0.364 at step 28,350 (note: log 2 is an easy bar, since
+  most unseen copies are not in hand; the real test is beating plain decklist odds, still to be measured).
+- **epyc-3 step 28,296 eval (resume, 15:50; first with hidWeight on):** epyc2 43–37 (53.8%, Elo +26, 95% −50 to
+  +105), searchai 36–4, searchai:strong 16–4, bot 20–0, 0 errors. Hidden head at step 29,500: `held_hid_bce` 0.610 →
+  0.458 → 0.322 → 0.240 over the first four checkpoints (falling; below log 2); predicted opponent hand size 14.9 →
+  7.4 vs true 3.2 (MAE 4.2): still too high, as expected while the EMA weights (decay 0.999) catch up with a head that
+  started at zero (training `loss_hid` 0.171). Value / policy: held-out games value MSE 0.514 (corr 0.69), policy CE
+  0.885, unchanged from before the switch (0.516, 0.882); fresh 0.543–0.579 / 0.787–0.808, within batch noise.
+- **epyc-3 step 30,000 eval (18:55):** epyc2 47–33 (58.8%, Elo +61, 95% −14 to +143), searchai 35–5,
+  searchai:strong 17–3, bot 20–0, 0 errors. Series since knownCards (steps 16,275–30,000, ten evals): **430–370 of 800
+  vs epyc2 (53.8%, Elo +26, 95% +2 to +50)**, the first time the combined interval is above the anchor. Hidden head at
+  step 31,250: `held_hid_bce` 0.166, predicted opponent hand 2.81 vs true 3.19 (MAE 0.82; it was 14.9 / 11.7 at the
+  first checkpoint). Held-out games value MSE 0.522 (corr 0.69), policy CE 0.886: inside the 0.515–0.522 range the
+  same set showed in the 8k steps before hidWeight went on. Next: measure the head against plain decklist odds on
+  unseen games (the §5.5 gate before any `search.hidDeal` match).
+- **epyc-3 step 31,500 eval (21:40):** epyc2 **50–30 (62.5%, Elo +89, 95% +13 to +174)**, searchai 37–3,
+  searchai:strong 18–2, bot 20–0, 0 errors. Series since knownCards (steps 16,275–31,500, eleven evals): 480–400 of
+  880 vs epyc2 (54.5%, Elo +32, 95% +9 to +55). Hidden head at step 32,800: `held_hid_bce` 0.163, hand 2.89 vs 3.19
+  (MAE 0.67). Held-out games value MSE 0.521 (corr 0.69), policy CE 0.888.
+- **Hidden head vs plain decklist odds (step 32,750, EMA; held-out 16,517 positions / 568 games, and 19,137 fresh
+  positions / 664 games written after the checkpoint; scratchpad hidgate/RESULT.md, not in git):** hand BCE per copy:
+  plain odds 0.3091 / 0.3135, the current (uniform, knownCards) deal 0.3050 / 0.3099, head as is 0.3067 / 0.3106 (beats
+  plain odds, 95% CI excludes 0; not the current deal: it under-counted the hand, 2.89 vs 3.18), head rescaled to the
+  known hand size 0.3013 / 0.3056 (beats the current deal by 1.2–1.4%, CI excludes 0). Gains are against Vex and Azir
+  and in turns 4–12; worse against Rek'Sai and in turns 12+. Facedown: the head is worse than the current deal (+3–5%).
+  `held_hid_bce` ≈ plain odds' value, so "below log 2" never measured skill. Next step: the paired `search.hidDeal`
+  match (the deal draws a fixed hand size, so it uses the head's relative weights, like the rescaled version).
+- **epyc-3 weekend (2026-12-04 21:40 → 12-07 02:00), steps 31,500–62,550, no restarts, 0 engine errors, 201k
+  self-play games, 120 workers, ~3,500 games/h.** Evals vs epyc2, steps 33,000–60,000 (19 evals): 922–598 of 1,520
+  (60.7%, Elo +75, 95% +58 to +93); first half (33,000–46,500) 474–326 (59.3%), second half (48,000–60,000) 448–272
+  (62.2%). SearchAI 34–39 of 40, searchai:strong 16–19 of 20, bot 19–20 of 20 throughout. Since knownCards (steps
+  16,275–60,000): 1,402–998 of 2,400 (Elo +59, +45 to +73). Hidden head: hand 3.19 vs 3.19, MAE 0.35 (0.57 at 34,200).
+  Fresh losses at ~62,500: value MSE 0.52–0.59, policy CE 0.746–0.754 (0.80–0.82 at 31,000). Held-out games (from
+  2026-12-02) drift up: value MSE 0.533, policy CE 0.917 (0.521, 0.888 at 32,800), read as the policy moving away
+  from old search targets while fresh policy CE falls. Checkpoints before step 37,750 are pruned by
+  `train.keepCheckpoints` (100); the ladder copies of 1,500 / 13,500 / 16,275 / 22,500 / 32,750 are in the scratchpad.
+- **The hidDeal paired match started 2026-12-04 21:51 never played** (its processes ended with the Claude session).
+  Restarted 2026-12-07 02:02, detached (setsid): step 62,500 with `--mine-hid-deal 0.5` vs itself at 0, 400 games, then
+  ladder step 62,500 vs 32,750 (400 games).
+- **Decision (Jonathon, 2026-12-07): the net must understand cards by what they are and do, not only by identity.**
+  **`model.cardIdDropout: 0.1`** in config/train-epyc-3.yaml, applied at the restart after the step 61,500 eval (marker
+  in events.jsonl). Each card already enters with 282 static features (type, domain, costs, Might, 23 keywords with
+  values, 43 tags, 95 `fx:*` effect verbs, a 32-d rules-text embedding); the dropout hides the per-card identity
+  embedding for 10% of entities in training, so the net has to read those cards from their features. The rule-D
+  offline A/B (docs/runs/home-e3-ab-2026-11-30.md) was never run; the live gate stands in: fresh value corr / policy CE
+  not worse beyond batch noise over 24 h. Rollback: 0 and restart. This is a trainer change, so the hidDeal match
+  (fixed step 62,500 net) is unaffected.
+- **Checkpoint archive (2026-12-07, Jonathon asked for it):** `train.keepCheckpoints` (100) prunes everything older
+  than ~25k steps. A user crontab job (`*/10 * * * * ~/ckpt-archive/archive.sh`, not in git) copies every epyc-3
+  checkpoint at a multiple of 1,500 steps (the eval steps) to `~/ckpt-archive/epyc-3/` (~78 MB each). Already there:
+  steps 1,500, 13,500, 16,275, 22,500, 32,750 (copies kept from ladder matches) and 39,000 onwards. Stop it by removing
+  the crontab line.
+- **epyc-3 step 61,500 eval (02:17):** epyc2 48–32, searchai 37–3, searchai:strong 18–2, bot 19–1, 0 errors.
+  **Restarted 02:20 at step 62,723 with `model.cardIdDropout: 0.1`** (marker in events.jsonl). Baseline for the 24 h
+  gate: fresh value MSE 0.52–0.59 (corr ~0.67), policy CE 0.746–0.754; held-out games 0.533 / 0.917.
+- **Probes on epyc-3 step 61,500 (EMA, CPU; held-out 16,517 positions / 568 games of 2026-12-02, fresh 21,151 / 720
+  games written after the checkpoint; 95% CIs by game; scratchpad probes/RESULT.md, not in git):**
+  - *Battlefield-slot swap* (the trainer's `BfSwap`): mean |v − v_swapped| **0.145** held-out (0.136–0.155), 0.159
+    fresh, the same as epyc-2's 0.145, so 60k steps did not teach the invariance. Averaging both views raises value
+    corr +0.009 (+0.001 to +0.016) held-out, +0.008 fresh. Largest in turns 4–8. So `train.bfSwapProb 0.5` is worth its
+    slot: next, after cardIdDropout's 24 h gate.
+  - *Name-blind* (every `card_emb` row → unknown, the 282 static features kept): value unchanged (corr −0.0002,
+    −0.016 to +0.017), so the value head reads cards by features. Policy CE **+0.030** held-out (+3.3%), **+0.065**
+    fresh (+8.6%), against epyc-2's +1.4% (design B §2.12): the policy has come to lean on names. Per deck (only cards
+    no other pool deck uses, positions with ≥ 3 of them), fresh policy CE: Azir +0.034, Mordekaiser +0.023, Rek'Sai
+    +0.026, Vex +0.051, all CIs above 0. This is the baseline cardIdDropout should shrink; rerun the probe after a
+    few days of dropout.
+- **Gate step 3 for `search.hidDeal`: no gain, stays off (2026-12-07 08:03).** Step 62,500 (EMA, trained head) with
+  `search.hidDeal 0.5` against the same net with 0, 96 sims both sides, 400 games = 200 seat-swapped deals (CPU, nice 19;
+  scratchpad hiddeal2/, not in git): **49.3%** (197–203, 0 draws, 0 timeouts, 0 errors), paired 95% CI 45.1–53.5%,
+  **−5 Elo (−35 to +24)**; deals won in both seats 35, lost in both 38 (sign test p 0.82). The weighted deal doesn't
+  help search at this strength, so there is nothing to check against SearchAI and the bot; `search.hidDeal` stays 0.
+  Consistent with the gate's earlier finding that the head is weakest where search would use it most (facedown cards,
+  Rek'Sai, turns 12+). Retry only after the head improves (re-run hidgate's unseen-games check first).
+- **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
+  already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
+  The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on
+  unseen games, add a weighted deal as an off-by-default search setting blended with plain odds, paired match (also
+  vs SearchAI and the bot), switch on only if it wins.
+- **Thermal guard (`~/thermal-guard.sh`, not in git) was half blind.** The cron job writes each sensor block over about
+  5 s; the guard read the newest block, which was often still a bare timestamp, and saw 0 °C (258 readings since
+  2026-11-28; every minute 09:02–09:14 today). It now uses the newest block with a DDR5 reading; its timestamp still
+  drives the 10-minute stale stop. Separately, the guard's tmux window vanished between 09:14:02 and 09:15 (no OOM, no
+  journal entry; cause unknown); restarted 09:15 in window `guard` with the fix. Old script kept as
+  `~/thermal-guard.sh.bak-2026-12-02`.
+- **Weighted deal from the hidden-card head: `search.hidDeal` (built, off; branch `feat/hid-deal`).** The search
+  setting Jonathon approved above, gated; nothing changes until it is set, and it needs `train.hidWeight` on first.
+  - *Setting:* `search.hidDeal` λ in [0, 1], default 0 (`src/ai/selfplay/config.ts`, `python/riftzero/config.py`,
+    validated there; `evalSearch.hidDeal` inherits it). `config/train-epyc-3.yaml` has it commented out.
+  - *Search (`mcts.ts search()`):* with λ > 0 the root evaluation also asks for the head's logits on the root
+    observation (`Evaluator.evaluate(req, slot, { hid: true })`), once per search and never per simulation.
+    `src/ai/selfplay/hid-deal.ts` reads the opponent's unseen rows of that frame (kind:unseen 1, ownerMe 0, one per
+    distinct card) and turns them into per-card probabilities, sigmoid(logit): one for the hand and one for facedown.
+    Every determinisation of that search passes them to `determinize(…, { hid })`. Counters `Mcts.hidAsked` /
+    `hidDealt` count the searches that asked and the ones that got an answer.
+  - *Deal (`src/ai/determinize.ts`, opts.hid):* the opponent's facedown objects, then the hand objects, are dealt by
+    weighted sampling without replacement from the same unseen pool, using the search rng. Each copy of card c has weight
+    (1 − λ)·base + λ·p_c, floored at 2% of base (`HID_MIN_FRAC`), so no card is ever ruled out. base is the uniform
+    deal's per-copy chance: hand slots / pool copies, or facedown slots / Hidden-capable copies. A card without a
+    prediction gets base. The deck gets the rest in a uniform random order. Facedown objects still get Hidden cards.
+    With `knownCards`, the known cards stay where they are first (deck positions, hand/facedown zones on random members),
+    and p_c is conditioned on the known copies: (p_c·n_c − known in that zone) / (n_c − known). Only the rest is weighted.
+    λ 0, or no predictions, takes the old code path unchanged.
+  - *Wire (backward compatible, schema hash unchanged):* request flag `OBS_FLAG_HID` = 0x10000 in the high 16 bits of
+    the RFO1 version word (`encode/wire.ts`, `wire.py`; the low 16 bits are still the encoder version). The answer uses
+    the RFR1 `extra` block that was already there and unused: nE × 2 floats. `torch_backend.py` runs
+    `forward(return_hid=True)` only when a request in the batch asks for it and the model has `hid_head`, and gives
+    those rows only to the requests that asked. Value and logits are the same computation either way. A model without
+    the head answers nExtra 0. A server from before the flag ignores the word and answers a plain result. In both cases
+    the client returns no `hid` and the deal is uniform. Shard frames never carry the flag, PROTO_VERSION stays 1, and
+    ONNX is unchanged. The mock backend has `--mock-hid` for tests.
+  - *Leak safety:* the predictions come only from the frame `encodeObservation(real, actor)` builds, which is what the
+    root evaluation always sends, so they are the same in every world of the real state. The true hidden cards never
+    reach them (labels stay in the shard trailer).
+  - *Paired match:* `tools/train-eval.ts --mine-hid-deal λ` changes only the net's search; sharded children get it too.
+    Each result gets `hidSearches: [asked, dealt]`, plus a warning when the server answered no head (a uniform-vs-uniform
+    match). `scripts/sims-match.sh <bundle> "96 96h50"` adds a `hNN` suffix (λ = NN/100). An `…hNN` row is compared deal
+    by deal with the same row without it, and the summary shows how many searches were weighted. Not run yet: the head
+    is untrained (hidWeight 0; its zero-initialised last layer gives p = 0.5 for every card, which deals uniformly).
+  - *Tests:* `tests/ai/selfplay/hid-deal.test.ts` (10), new golden `fixtures/determinize-golden.json` recorded on
+    d0e1b38 before the change (144 worlds: 18 tracked positions × 2 players × known on/off × 2 seeds; card per object,
+    rng, seen-card records, and the next rng draw). Covered: off is bit-identical in the determiniser (absent, λ 0
+    with predictions, null); off and "λ > 0 with no head" are bit-identical in the search (`edge-keys-golden.json`, 48
+    searches); λ 1 with the head changes some searches; zone sizes and the pool multiset are kept; facedown objects get
+    Hidden cards; determinism; `knownCards` composition; the weight is never 0; one head request per search; and the
+    same weights from the real state and from two of its worlds (also on tracked positions with schema v2's `kn:*` columns). Also `server.test.ts` (the head only when asked and
+    present, TS ↔ Python), `train-eval.test.ts` (`--mine-hid-deal`) and `python/tests/test_hid_deal.py` (config,
+    flag round trip, mock and torch backends on a surgered net with a perturbed head; extra block only for flagged
+    requests; value / logits unchanged). `NEW_DEFAULT_KEYS` gains `search.hidDeal` / `evalSearch.hidDeal` 0.0.
+  - *Results (2026-12-02, CPU, nice 19 alongside epyc-3):* `npx tsc -p .` clean (apart from the missing optional
+    `sharp`, as on main). Targeted TS: `tests/ai/selfplay/*.test.ts`, `tests/ai/known.test.ts`,
+    `tests/ai/encode/{leak,actions}.test.ts` and `tests/ai/search-ai.test.ts` passed 123 of 123. `hid-deal.test.ts`
+    passed 10 of 10 (leak and composition tests under `RIFTFORGE_SCHEMA=2` too), and the v2 leak test 2 of 2. Python
+    `pytest python/tests` passed 178, with 3 skipped (real-checkpoint tests). Deal statistics over 300 seeds: a card with
+    one copy predicted at 0.95 in hand was in the opponent's hand in 35 deals uniform (32 expected), 169 at λ 0.5 and
+    246 at λ 1. Flat predictions gave 25, as uniform. A facedown Hidden card predicted at 0.95 was facedown in 117
+    deals uniform and 273 at λ 1. With `knownCards`, over 200 seeds, a bounced card predicted at 0 stayed in the hand
+    in 200; a single deck card predicted at 0.95 was in the hand in 199 (64 uniform). Engine untouched, so no fuzz run.
 - **`feat/nn-coach` reviewed and brought up to date with `main`** (2026-11-30, EPYC session). The interrupted
   agent's last commit (2e15fe6: `tools/net-game.ts`, its test, a CPU thread-count fix in `tools/coach-server.ts`) is
   complete and kept: the tool plays a game with the net in a seat, records every engine action and replays the record
@@ -1766,3 +2420,8 @@ sections 3–6; tests `tests/ai/selfplay/env-filters.test.ts`, `legend-payment.t
   end to end on the CPU here with epyc-2 step 24,000 (a 16-sim review of a website game in 22 s; a `net-game` game).
   Known limit: the win% calibration is fitted on self-play games, and the audit found the value reads low against
   other opponents. First GPU run: `docs/runs/home-coach-review-2026-11-30.md`.
+- **`nn-coach-review` merged with `main` again (2026-12-07, EPYC session; 117 commits: schema v2, seen-card memory,
+  `search.hidDeal`).** One code conflict, `src/ai/determinize.ts`: `canonical` is now a `DeterminizeOptions` field.
+  While it runs every shuffle is a sort and the seed is 1; with `known` the cards the player has seen stay where they
+  know them first (the coach's `publicState` passes `known` whenever the state has seen-card records, so a schema-v2
+  net's `kn:*` inputs stay true), and `hid` is ignored. Without `canonical` the deal is unchanged.

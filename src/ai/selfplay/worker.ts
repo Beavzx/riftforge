@@ -8,6 +8,10 @@
 // With `telemetry.behaviour` on (default off), every finished game also appends one line to
 // runs/<name>/workers/wNNN-behaviour.jsonl (telemetry.ts BehaviourLine: per seat, facedown attacks, Equip, runes by
 // turn, leaving a held battlefield at 6+ points, optional prompts, standalone Adds); tools/behaviour-trend.py reads them.
+// With `selfplay.recordAux` on (default off), shards are version 2: each record carries a trailer with gameId, ply,
+// oppKind, flags and auxiliary value labels (shards.ts, game.ts assignAux); off, shards are version 1 as before.
+// `selfplay.recordHidden` (needs recordAux, default off) adds the opponent's hidden cards to the trailer (version 2;
+// hidden-labels.ts): a training target only, never an input.
 // SIGTERM/SIGINT or a runs/<name>/STOP file: abandons in-progress games, publishes the open shard, exits 0.
 import { mkdirSync, renameSync, writeFileSync, appendFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,7 +32,7 @@ import { UniformEvaluator, type Evaluator } from './evaluator.ts';
 import { DeckPicker, filterWarnings } from './decks.ts';
 import { Aborted } from './game.ts';
 import { drawOpponent, netResult, opponentMix, playTrainingGame } from './opponents.ts';
-import { ShardWriter } from './shards.ts';
+import { gameIdOf, ShardWriter } from './shards.ts';
 import { BehaviourObserver } from './telemetry.ts';
 import { GLOBAL } from '../encode/index.ts';
 
@@ -51,7 +55,13 @@ async function main() {
   const ev: Evaluator = arg('backend') === 'inproc' ? new UniformEvaluator() : await InferenceClient.connect({ host, port, clientId: id });
   const picker = new DeckPicker(cfg.decks);
   if (id === 0) for (const w of filterWarnings(picker.allDecks, cfg.env)) console.warn(`[worker] WARNING ${w}`);
-  const shards = new ShardWriter(join(runDir, 'shards'), id, cfg.workers.gamesPerShard);
+  // selfplay.recordAux: version-2 shards with a per-record trailer (shards.ts); off = version 1, as before
+  const recordAux = !!cfg.selfplay?.recordAux;
+  // selfplay.recordHidden (needs recordAux): trailer version 2 with the opponent's hidden cards, a training target only
+  const recordHidden = !!cfg.selfplay?.recordHidden;
+  if (recordHidden && !recordAux) throw new Error('selfplay.recordHidden needs selfplay.recordAux');
+  const shards = new ShardWriter(join(runDir, 'shards'), id, cfg.workers.gamesPerShard,
+    recordAux ? { aux: true, ...(recordHidden ? { hidden: true } : {}) } : undefined);
   const statsDir = join(runDir, 'workers'); mkdirSync(statsDir, { recursive: true });
   const errDir = join(runDir, 'errors'); mkdirSync(errDir, { recursive: true });
   const rng = makeRng(seedToState(cfg.seed * 1000003 + id * 7919 + Date.now() % 100000));
@@ -74,7 +84,11 @@ async function main() {
     /** behaviour telemetry (review 2026-11-29): at the net's recorded decisions on its own turn, by its own turns taken
      *  (1..8), [sum of its runes in play, sum of the opponent's, count]; keyed by opponent kind (self, bot, ...).
      *  Like the counters above it covers this worker process only. */
-    runesByTurn: {} as Record<string, Record<string, [number, number, number]>> };
+    runesByTurn: {} as Record<string, Record<string, [number, number, number]>>,
+    /** next game counter for the shard v2 gameId (gameIdOf(id, counter)); carries over from this worker id's previous
+     *  stats file, +64 for games started after its last write (a crash), so ids rarely repeat across restarts. Even
+     *  then (shard file, gameId) stays unique: a game is written into one file. */
+    nextGame: 0 };
   const statsPath = join(statsDir, `w${String(id).padStart(3, '0')}.json`);
   const oppPath = join(statsDir, `w${String(id).padStart(3, '0')}-opponents.jsonl`);
   const logOpponent = (kind: string, seat: number, result: string, turns: number, ms: number) =>
@@ -82,7 +96,11 @@ async function main() {
   const behaviourPath = join(statsDir, `w${String(id).padStart(3, '0')}-behaviour.jsonl`);
   const behaviour = !!cfg.telemetry?.behaviour;
   const botRollbackFix = !!cfg.harness?.botRollbackFix;
-  try { st.matchups = JSON.parse(readFileSync(statsPath, 'utf8')).matchups ?? {}; } catch { /* first start */ }
+  try {
+    const prev = JSON.parse(readFileSync(statsPath, 'utf8'));
+    st.matchups = prev.matchups ?? {};
+    if (Number.isFinite(prev.nextGame)) st.nextGame = prev.nextGame + 64;
+  } catch { /* first start */ }
   const writeStats = () => {
     st.updated = Date.now(); st.evals = ev.count; st.positions = shards.positions;
     writeFileSync(statsPath + '.tmp', JSON.stringify(st)); renameSync(statsPath + '.tmp', statsPath);
@@ -98,11 +116,13 @@ async function main() {
       const caps = { ...cfg.caps, maxTurns: maxTurnsAt(cfg.caps, trainerStep(runDir)) };
       const firstPlayer = rng() < 0.5 ? 0 : 1;
       const { kind, netSeat } = drawOpponent(mix, rng);   // draws nothing in pure self-play (the default)
+      const gameId = gameIdOf(id, st.nextGame++);
       const observer = behaviour ? new BehaviourObserver() : undefined;
       try {
         const { r, positions, sims } = await playTrainingGame({ env, ev, search: cfg.search, caps, rng, decks, seed, firstPlayer, kind, netSeat,
           pointsShaping: cfg.target.pointsShaping, searchAiOptions: mix.searchAiOptions, shouldStop: () => stopping,
-          ...(observer ? { observer } : {}), ...(botRollbackFix ? { botRollbackFix } : {}) });
+          ...(observer ? { observer } : {}), ...(botRollbackFix ? { botRollbackFix } : {}), ...(recordAux ? { recordAux, gameId } : {}),
+          ...(recordHidden ? { recordHidden } : {}) });
         st.rollbacks += r.rollbacks ?? 0; st.maxTurns = caps.maxTurns;
         st.games++; st.decisions += r.decisions; st.sims += sims; st.turns += r.turns; st.lastGameMs = r.ms;
         if (netSeat !== null) { st.vsFixed++; logOpponent(kind, netSeat, netResult(r, netSeat), r.turns, r.ms); }

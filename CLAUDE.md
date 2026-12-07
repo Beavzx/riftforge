@@ -43,6 +43,23 @@ are in `docs/agents/*.md`; read the relevant one before changing an area.
    (`tools/behaviour-trend.py --run runs/epyc-2`), bot rollback fix; evals use per-game rng (a new eval series from
    step 23,841) and add `searchai:4x`. Stage 2 (the four `env.*` move filters, off) is due about a day later, after a
    paired A/B; when it goes on, set `TRAINING_FILTERS` in `src/ai/selfplay/nn-evaluator.ts` to match.
+   **State on 2026-11-30 22:45 (handover notes):**
+   - **Stage 2 deployed 2026-12-01 17:58 at step 38,892** (marker in events.jsonl): `legendPayment`, `autoAcceptFree`,
+     `hideIdleAdds`, `dedupOptions` on; `equipGuard` off (see "Filters only remove moves that are never better"); the
+     strategy-probe telemetry (`tools/behaviour-trend.py --deck/--card`); eval `searchai:strong` replaces `searchai:4x`.
+     Card-keyed search edges (`search.edgeKeys`) stay off: no gain in the home-PC match.
+   - **epyc-3 started 2026-12-02 11:03** (config/train-epyc-3.yaml, same tmux windows; epyc-2 **stopped at step 47,988**,
+     its rollback path: `scripts/start.sh --config config/train-epyc-2.yaml`). Schema v2 (hash 3747784266): seen-card
+     memory (`src/engine/known.ts`, `kn:*` inputs), hidden-card labels + head (`train.hidWeight` 0, never used in
+     search); net surgered bit-exact from epyc-2 step 47,988. Filters, opponent mix and search exactly as epyc-2.
+     **Off at launch, staged:** `search.knownCards` (determiniser keeps known cards; run its paired match early: with
+     it off, search worlds contradict the `kn:*` inputs) and `search.obsKeys` (merged off; +1.67 evals/sim). The step-0
+     mirror vs epyc2 only checks plumbing (same weights); the surgery gate is the exactness test. Early checks: no
+     OOM / errors in 30 min, training-game results vs SearchAI and bot and games/h ≥ 90% of epyc-2 in 2 h, fresh
+     losses vs epyc-2's last (policy 0.873, value 0.586). epyc-2's self-ladder: +65 ± 10 Elo per 10k steps at the end.
+     Pre-launch review and runbook: CHANGELOG 2026-12-02, TRAINING.md §11.
+   - Website: a newer net (step 25,750), 96 sims by default and 200/400/800 options are on branches
+     `site-next-1130` / `site-build-next-1130`, not live; Jonathon decides when.
    - The box has **one RTX 3060 Ti 8 GB** (sm_86), not several 5070 Tis: `inference.gpus: [0]`, 2 servers, and the
      trainer shares the same card. ~3,700 games/h. More workers (192/240, using SMT) gave +1%; the GPU is not the
      limit either. Engine speed is now the throughput lever on this box.
@@ -103,6 +120,24 @@ Training workflow (setup, smoke, start, status, dashboard, stop/pause, fine-tuni
   play ends by about turn 26); maxActions 1500; maxMainPerTurn 40. Score a timeout as a draw, well below a win.
 - **Determinism.** Same seed and same actions give the same game. All randomness goes through `state.rng`.
 - **Documentation.** Changes go in `docs/CHANGELOG.md`.
+- **Filters only remove moves that are never better** (Jonathon, 2026-12-01). Self-play has to discover deck strategy;
+  nobody can supply it for every meta deck. Before adding or switching on any move filter, coach flag, scripted rule or
+  shaping reward: (1) write down why the removed move is never better (e.g. "the two options are the same card in the
+  same state"); (2) if that argument depends on strategy ("equipping in base is pointless"), ask Jonathon first;
+  (3) never justify a rule with telemetry: behaviour numbers are for diagnosis only. `env.equipGuard` failed (2) and
+  stays off (equipping in base is sometimes right, e.g. out of Falling Star's range); leaving a held battlefield at 6+
+  points is normal Rek'Sai play, not a mistake. Prefer fixes that let the net find the line (engine, action layer,
+  search, inputs) over rules that tell it what to play. Card-specific rules are out even when the move is never better
+  (Jonathon, 2026-12-01: "there could be countless interactions like this … i dont know to manually add rules for those"):
+  fix the general cause instead.
+- **When a deck, matchup or behaviour won't improve, follow `docs/ai/sticking-point-playbook.md`** step by step: real or
+  noise, deck or pilot, engine, line offered, inputs, search (validate the test first), practice, the pool. Its
+  "Habits" section is binding: no building before evidence, validate a test before the fix, telemetry never justifies,
+  tell Jonathon what was built in the code's own terms, an unanswered question the plan depends on stops the plan, and
+  every number with its window (and training vs unseen-games loss named).
+- **Battlefield position never matters** (Jonathon): which battlefield it is matters; which slot it sits in doesn't. So
+  swapping battlefield slots is a valid training augmentation (`train.bfSwapProb`, epyc-3). Random battlefield selection
+  is right for self-play and evals (a Bo3 plays all three); Bo3 and sideboarding can wait.
 
 ## Known limitations
 

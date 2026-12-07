@@ -115,3 +115,28 @@ test('client reports a lost server (isClosed) so a worker can exit and be restar
     await assert.rejects(c.evaluate(sampleReq()), /closed/);
   } finally { srv.kill(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('hidden-card head on request (search.hidDeal): only when asked and only from a model with the head', { skip: !hasPy && 'python3 with numpy+pyyaml not available' }, async () => {
+  const dir = makeRun();
+  const [p1, p2] = [await freePort(), await freePort()];
+  const withHead = await startServer(dir, p1, ['--mock-hid']);
+  const noHead = await startServer(dir, p2);
+  try {
+    const req = sampleReq();
+    const nE = req.obs.nEntities;
+    // the mock head (mock_backend.py mock_hid_logits): hand (idx % 5) - 2, facedown (idx % 3) - 1 per row's card index
+    const want = Array.from(req.obs.cardIdx).flatMap(i => [(i % 5) - 2, (i % 3) - 1]);
+    const c = await InferenceClient.connect({ port: p1, retries: 5 });
+    const [plain, asked] = await Promise.all([c.evaluate(req), c.evaluate(req, 0, { hid: true })]);
+    assert.equal(plain.hid, undefined, 'not asked: no head output');
+    assert.equal(asked.hid?.length, 2 * nE);
+    assert.deepEqual(Array.from(asked.hid!), want);
+    assert.equal(asked.value, plain.value); assert.deepEqual(Array.from(asked.logits), Array.from(plain.logits));
+    await c.close();
+    const c2 = await InferenceClient.connect({ port: p2, retries: 5 });
+    const r2 = await c2.evaluate(req, 0, { hid: true });
+    assert.equal(r2.hid, undefined, 'a model without the head answers a plain result');
+    assert.equal(r2.logits.length, req.n);
+    await c2.close();
+  } finally { withHead.kill(); noHead.kill(); rmSync(dir, { recursive: true, force: true }); }
+});

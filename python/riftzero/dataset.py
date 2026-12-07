@@ -2,7 +2,18 @@
 of the most recent positions in memory, and build padded numpy minibatches. numpy only (torch not needed).
 
 Shard file:  u32[4] header = 0x31534652 "RFS1" | version | schemaHash | workerId
-Record:      u32 recBytes | u32 obsBytes | RFO1 frame | f32 z | f32 q | u32 nA | f32 pi[nA]
+Record:      u32 recBytes | u32 obsBytes | RFO1 frame | f32 z | f32 q | u32 nA | f32 pi[nA] [| trailer]
+Trailer (version-2 shards, selfplay.recordAux; epyc-3 spec section 5.1), little-endian, 24 + 4 * nAux bytes:
+             u16 trailerVersion (1) | u16 nAux (6) | u32 flags | u32 gameId | u16 ply | u8 oppKind | u8 turn
+             | f32 v0 | f32 priorKL | f32 aux[nAux]
+             flags: 1 aux labels valid, 2 policy target valid, 4 back-filled, 8 fixed-opponent game, 16 timeout.
+             aux: fdiff, pts2_me, pts2_opp, pts4_me, pts4_opp, turnsLeft (AUX_NAMES). A version-1 shard (or a record
+             without a trailer) reads with flags 0, so its aux labels are masked (`aux_mask` False in make_batch).
+Hidden-card labels (trailerVersion 2, selfplay.recordHidden; a TRAINING TARGET only, never an input), after aux[nAux]:
+             u16 nHid | u8 oppHandHidden | u8 oppFacedownHidden | nHid x (u16 cardIdx | u8 nHand | u8 nFacedown)
+             the opponent's cards hidden from the actor in hand / facedown, one entry per distinct card (encoder card
+             index, sorted). flags 32 (FLAG_HIDDEN) = labels valid. Kept as the raw block (Record.hid, ~4 + 4n bytes);
+             make_batch(..., hid_cols=...) expands it onto the frame's opponent unseen rows (hid_targets).
 """
 from __future__ import annotations
 
@@ -25,12 +36,33 @@ from .wire import parse_obs
 SHARD_MAGIC = 0x31534652
 
 
-@dataclass
+# shard v2 trailer (src/ai/selfplay/shards.ts)
+AUX_NAMES = ("fdiff", "pts2_me", "pts2_opp", "pts4_me", "pts4_opp", "turnsLeft")
+N_AUX = len(AUX_NAMES)
+OPP_KINDS = ("self", "best", "bot", "searchai")   # oppKind tag -> name (src/ai/selfplay/opponents.ts OPP_KIND_TAG)
+FLAG_AUX, FLAG_POLICY, FLAG_BACKFILLED, FLAG_FIXED_OPP, FLAG_TIMEOUT, FLAG_HIDDEN = 1, 2, 4, 8, 16, 32
+TRAILER_VERSION_HIDDEN = 2
+# entity columns the hidden-card targets are aligned with (v1 names, present in every schema)
+HID_COL_NAMES = ("kind:unseen", "ownerMe", "unseen:count")
+_TRAILER_HEAD = struct.Struct("<HHIIHBBff")   # 24 bytes, then f32 aux[nAux]
+
+
+@dataclass(slots=True)
 class Record:
     frame: bytes      # RFO1 observation frame
     z: float          # outcome target
     q: float          # search value
     pi: np.ndarray    # policy target (nA,)
+    # shard v2 trailer; the defaults are what a version-1 record reads as (no labels, unknown game)
+    flags: int = 0                    # FLAG_* bits; FLAG_AUX clear = aux masked
+    game_id: int = -1                 # worker id * 2**20 + the worker's game counter; unique within a shard file
+    ply: int = -1                     # engine actions taken before this decision (g.actionCount)
+    opp_kind: int = -1                # OPP_KINDS index (the net's opponent in this game)
+    turn: int = -1                    # g.turn at this decision (clipped at 255)
+    v0: float = math.nan              # raw network value of the root (before search), actor's view
+    prior_kl: float = math.nan        # KL(search policy || network prior over the root options)
+    aux: np.ndarray | None = None     # (nAux,) float32 labels, AUX_NAMES order; None when absent
+    hid: bytes | None = None          # trailer v2 hidden-card block (u16 n | u8 hand | u8 fd | n x (u16 idx, u8, u8)); None when absent
 
 
 def read_shard(path: str | Path, expect_hash: int | None = None) -> list[Record]:
@@ -54,7 +86,24 @@ def read_shard(path: str | Path, expect_hash: int | None = None) -> list[Record]
         frame = data[k:k + ob]; k += ob
         z, q, n_a = struct.unpack_from("<ffI", data, k); k += 12
         pi = np.frombuffer(data, dtype="<f4", count=n_a, offset=k).copy()
-        out.append(Record(frame=frame, z=z, q=q, pi=pi))
+        k += 4 * n_a
+        if version >= 2 and k + _TRAILER_HEAD.size <= end:
+            _tv, n_aux, flags, gid, ply, okind, turn, v0, kl = _TRAILER_HEAD.unpack_from(data, k)
+            k += _TRAILER_HEAD.size
+            n_aux = min(n_aux, (end - k) // 4)
+            aux = np.frombuffer(data, dtype="<f4", count=n_aux, offset=k).copy() if n_aux else None
+            k += 4 * n_aux
+            hid = None
+            if _tv >= TRAILER_VERSION_HIDDEN and k + 4 <= end:
+                (n_hid,) = struct.unpack_from("<H", data, k)
+                if k + 4 + 4 * n_hid <= end:
+                    hid = bytes(data[k:k + 4 + 4 * n_hid])
+            if hid is None:
+                flags &= ~FLAG_HIDDEN
+            out.append(Record(frame=frame, z=z, q=q, pi=pi, flags=flags, game_id=gid, ply=ply, opp_kind=okind, turn=turn,
+                              v0=v0, prior_kl=kl, aux=aux, hid=hid))
+        else:
+            out.append(Record(frame=frame, z=z, q=q, pi=pi))
         off = end
     return out
 
@@ -68,7 +117,8 @@ class ReplayWindow:
 
     def __init__(self, shard_dir: str | Path, capacity: int, schema_hash: int | None = None, seed: int = 0,
                  preseen: set[str] | None = None, holdout_every: int = 0, holdout_keep: int = 4096,
-                 frozen_dir: str | Path | None = None, holdout_after: int = 0, fresh_frac: float = 0.0, fresh_cap: int = 512):
+                 frozen_dir: str | Path | None = None, holdout_after: int = 0, fresh_frac: float = 0.0, fresh_cap: int = 512,
+                 per_position_cap: int = 0):
         """`preseen`: shard names already counted before a resume — loaded into the window but not counted again.
         `holdout_every` N > 0: one new shard file in N (by a hash of its name) never enters the window; its newest
         `holdout_keep` positions are kept in `held` to measure loss on games the net was not trained on. Whole files are
@@ -86,7 +136,13 @@ class ReplayWindow:
         `fresh_frac` > 0 (train.freshCheck): of the positions each refresh() adds to the window from files new to this
         process, a random `fresh_frac` (at most `fresh_cap` per refresh) are also put in `fresh`, for the trainer to
         score before its next step (a prequential check: the net has not trained on them yet). The choice uses its own
-        generator, so the training sample stream (`rng`) is the same with the check on or off."""
+        generator, so the training sample stream (`rng`) is the same with the check on or off.
+
+        `per_position_cap` K > 0 (train.perPositionCap, epyc-3 spec section 5.2): while the window is below `capacity`
+        (the cold-start fill), no record is sampled more than K times; a draw of a record at the cap is redrawn. If
+        fewer than a batch of draws are left under the cap, sample() returns None (the Prefetcher waits for new
+        shards). Once the window is full the cap no longer applies. 0 (default) = off: sample() is exactly as before
+        (same rng stream)."""
         self.preseen = set(preseen or ())
         self.holdout_after = int(holdout_after)
         self.new_positions = 0   # positions from files new to this process (not preseen)
@@ -118,6 +174,11 @@ class ReplayWindow:
         self.fresh_frac, self.fresh_cap = float(fresh_frac), int(fresh_cap)
         self.fresh: list[Record] = []
         self.fresh_rng = np.random.default_rng([int(seed), 0x46524553]) if self.fresh_frac > 0 else None
+        self.per_position_cap = int(per_position_cap)
+        # times each slot of `buf` was sampled (only kept while the cap is on); cap_redraws / cap_waits: telemetry
+        self.uses = np.zeros(capacity if self.per_position_cap > 0 else 0, np.uint16)
+        self.cap_redraws = 0
+        self.cap_waits = 0
 
     def refresh(self) -> int:
         """Load shards that appeared since the last call. Returns the number of new positions."""
@@ -182,15 +243,52 @@ class ReplayWindow:
             if len(self.buf) < cap:
                 self.buf.append(r)
             else:
+                if len(self.uses):
+                    self.uses[self._head] = 0
                 self.buf[self._head] = r
                 self._head = (self._head + 1) % cap
 
     def __len__(self) -> int:
         return len(self.buf)
 
-    def sample(self, batch_size: int) -> list[Record]:
+    def sample(self, batch_size: int) -> list[Record] | None:
+        """`batch_size` records drawn uniformly with replacement. With `per_position_cap` on and the window not yet
+        full: None when the records still under the cap cannot fill a batch."""
         idx = self.rng.integers(0, len(self.buf), size=batch_size)
-        return [self.buf[i] for i in idx]
+        if self.per_position_cap <= 0 or len(self.buf) >= self.capacity:
+            return [self.buf[i] for i in idx]
+        picked = self._capped(idx, batch_size)
+        return None if picked is None else [self.buf[i] for i in picked]
+
+    def _capped(self, idx: np.ndarray, batch_size: int) -> list[int] | None:
+        """Accept draws of records below the cap (counting draws within this batch too); redraw the rest a few times,
+        then fill exactly from the remaining per-record allowance. Rolls back and returns None if that is too small."""
+        n, cap, uses = len(self.buf), self.per_position_cap, self.uses
+        out: list[int] = []
+        for _round in range(4):
+            for i in idx.tolist():
+                if uses[i] < cap:
+                    uses[i] += 1
+                    out.append(i)
+            need = batch_size - len(out)
+            if need == 0:
+                return out
+            self.cap_redraws += need
+            if _round < 3:
+                idx = self.rng.integers(0, n, size=need)
+        left = cap - uses[:n].astype(np.int64)
+        elig = np.flatnonzero(left > 0)
+        if int(left[elig].sum()) < need:
+            for i in out:
+                uses[i] -= 1
+            self.cap_waits += 1
+            return None
+        pool = np.repeat(elig, left[elig])
+        extra = self.rng.choice(pool, size=need, replace=False)
+        for i in extra.tolist():
+            uses[i] += 1
+            out.append(i)
+        return out
 
     def prune_files(self, keep_files: int) -> None:
         """Delete the oldest shard files beyond `keep_files` (data is already in memory)."""
@@ -210,9 +308,10 @@ class Prefetcher:
     """
 
     def __init__(self, window: ReplayWindow, batch_size: int, max_entities: int | None, min_len: int = 1, depth: int = 4,
-                 hide_cols: list[int] | None = None):
+                 hide_cols: list[int] | None = None, hid_cols: tuple[int, int, int] | None = None):
         self.window, self.bs, self.me, self.min_len = window, batch_size, max_entities, max(1, min_len)
         self.hide_cols = list(hide_cols or [])
+        self.hid_cols = hid_cols   # train.hidWeight > 0: batches carry the hidden-card targets
         self.q: queue.Queue = queue.Queue(maxsize=depth)
         self.lock = threading.Lock()
         self.stop = False
@@ -228,7 +327,7 @@ class Prefetcher:
                 if recs is None:
                     time.sleep(0.2)
                     continue
-                b = make_batch(recs, self.me, self.hide_cols)
+                b = make_batch(recs, self.me, self.hide_cols, self.hid_cols)
                 while not self.stop:
                     try:
                         self.q.put(b, timeout=0.5)
@@ -333,7 +432,10 @@ def hide_option_rows(b: dict[str, np.ndarray], pi: np.ndarray, cols: list[int]) 
     pi[rows] = np.where(tot > 0, sub / np.maximum(tot, 1e-12), 0.0)
 
 
-def make_batch(records: list[Record], max_entities: int | None = None, hide_cols: list[int] | None = None) -> dict[str, np.ndarray]:
+def make_batch(records: list[Record], max_entities: int | None = None, hide_cols: list[int] | None = None,
+               hid_cols: tuple[int, int, int] | None = None) -> dict[str, np.ndarray]:
+    """Padded numpy batch. `hid_cols` (the entity columns HID_COL_NAMES, train.hidWeight > 0 or a hidden-card readout)
+    adds the hidden-card targets (hid_targets); without it the batch is exactly as before."""
     b = collate([r.frame for r in records], max_entities)
     nA = b["actions"].shape[1]
     pi = np.zeros((len(records), nA), np.float32)
@@ -343,4 +445,67 @@ def make_batch(records: list[Record], max_entities: int | None = None, hide_cols
     b["pi"] = pi
     b["z"] = np.array([r.z for r in records], np.float32)
     b["q"] = np.array([r.q for r in records], np.float32)
+    aux, aux_mask = aux_targets(records)
+    b["aux"] = aux
+    b["aux_mask"] = aux_mask
+    if hid_cols is not None:
+        b.update(hid_targets(records, b, hid_cols))
     return b
+
+
+def hid_cols_of(schema) -> tuple[int, int, int]:
+    """Entity columns (kind:unseen, ownerMe, unseen:count) of a run schema, for make_batch(hid_cols=...)."""
+    return tuple(schema.index("entity", n) for n in HID_COL_NAMES)  # type: ignore[return-value]
+
+
+def hid_label_counts(rec: Record) -> dict[int, tuple[int, int]] | None:
+    """cardIdx -> (nHand, nFacedown) of a record's hidden-card label, or None when it has none (FLAG_HIDDEN clear)."""
+    if not (rec.flags & FLAG_HIDDEN) or rec.hid is None:
+        return None
+    (n,) = struct.unpack_from("<H", rec.hid, 0)
+    a = np.frombuffer(rec.hid, dtype=np.uint8, count=4 * n, offset=4).reshape(n, 4) if n else np.zeros((0, 4), np.uint8)
+    idx = a[:, 0].astype(np.int64) | (a[:, 1].astype(np.int64) << 8)
+    return {int(i): (int(h), int(f)) for i, h, f in zip(idx, a[:, 2], a[:, 3])}
+
+
+def hid_targets(records: list[Record], b: dict[str, np.ndarray], cols: tuple[int, int, int]) -> dict[str, np.ndarray]:
+    """Hidden-card targets aligned to the frame's entity rows (epyc-3 hidden-card head; training target only).
+
+    A row is a target row when it is an opponent unseen row (kind:unseen = 1, ownerMe = 0, inside entity_mask) of a
+    record whose label is valid. Per target row: hid (2,) = the true (nHand, nFacedown) of that card (matched by the row's
+    card index; 0 when the label has no entry), hid_n = n' = round(unseen:count x 3) (the encoder writes min(n, 3) / 3,
+    so n' is the number of unseen copies, capped at 3). hid_rowmask (B, E) marks target rows, hid_mask (B,) records with
+    a valid label."""
+    E = b["entities"]
+    B, nE = E.shape[0], E.shape[1]
+    c_kind, c_own, c_cnt = cols
+    rows = (E[..., c_kind] > 0.5) & (E[..., c_own] < 0.5) & b["entity_mask"]
+    hid = np.zeros((B, nE, 2), np.float32)
+    hid_n = np.zeros((B, nE), np.float32)
+    rowmask = np.zeros((B, nE), bool)
+    mask = np.zeros((B,), bool)
+    for i, r in enumerate(records):
+        lab = hid_label_counts(r)
+        if lab is None:
+            continue
+        mask[i] = True
+        for j in np.flatnonzero(rows[i]):
+            rowmask[i, j] = True
+            hid_n[i, j] = float(np.rint(E[i, j, c_cnt] * 3.0))
+            h = lab.get(int(b["card_idx"][i, j]))
+            if h is not None:
+                hid[i, j, 0], hid[i, j, 1] = h
+    return {"hid": hid, "hid_n": hid_n, "hid_rowmask": rowmask, "hid_mask": mask}
+
+
+def aux_targets(records: list[Record]) -> tuple[np.ndarray, np.ndarray]:
+    """Auxiliary value labels (B, N_AUX) float32 in AUX_NAMES order, and their mask (B,) bool: True only for records
+    whose trailer has FLAG_AUX. Masked rows are zeros (version-1 records, back-fills without labels)."""
+    aux = np.zeros((len(records), N_AUX), np.float32)
+    mask = np.zeros((len(records),), bool)
+    for i, r in enumerate(records):
+        if r.flags & FLAG_AUX and r.aux is not None:
+            k = min(N_AUX, r.aux.shape[0])
+            aux[i, :k] = r.aux[:k]
+            mask[i] = True
+    return aux, mask

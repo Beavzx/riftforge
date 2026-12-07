@@ -11,6 +11,10 @@ Frames (all little-endian, 4-byte aligned):
   ERROR  (server) "RFE1": header u32[4] = magic | tag | msgBytes | 0 ; utf-8 message (the request failed; the
                   connection stays usable — the client rejects that one request)
 tag bits 0-23 = request id, bits 24-31 = model slot (0 = latest, 1 = best, 2 = pinned eval checkpoint).
+Request flags (2026-12-02) ride in the high 16 bits of the OBS `encoderVersion` word (low 16 bits = the encoder version):
+  OBS_FLAG_HID  also answer the hidden-card head's logits as RESULT extra = f32[nE*2] (row-major (nE, 2)); a model without
+                the head answers nExtra 0 (search.hidDeal, src/ai/selfplay/hid-deal.ts). Servers before the flag ignore
+                the word, so the request degrades to a plain evaluation. Shard frames never carry a flag.
 """
 from __future__ import annotations
 
@@ -29,6 +33,7 @@ OBS_HEADER_WORDS = 11
 RES_HEADER_WORDS = 4
 
 ACK_OK, ACK_SCHEMA_MISMATCH, ACK_PROTO_MISMATCH = 0, 1, 2
+OBS_FLAG_HID = 0x10000   # OBS version-word flag: return the hidden-card head's logits (see the module doc)
 
 
 @dataclass
@@ -45,10 +50,15 @@ class Obs:
     ptr_role: np.ndarray  # (nA, P) i32
     ptr_val: np.ndarray   # (nA, P) f32
     schema_hash: int = 0
+    flags: int = 0        # request flags: the high 16 bits of the version word (OBS_FLAG_*)
 
     @property
     def slot(self) -> int:
         return (self.tag >> 24) & 0xFF
+
+    @property
+    def want_hid(self) -> bool:
+        return bool(self.flags & OBS_FLAG_HID)
 
 
 def parse_obs(buf: bytes | memoryview, expect_hash: int | None = None) -> Obs:
@@ -77,6 +87,7 @@ def parse_obs(buf: bytes | memoryview, expect_hash: int | None = None) -> Obs:
         ptr_role=take("<i4", n_a * P, (n_a, P)),
         ptr_val=take("<f4", n_a * P, (n_a, P)),
         schema_hash=shash,
+        flags=version & 0xFFFF0000,
     )
 
 
@@ -89,7 +100,7 @@ def obs_frame_bytes(buf: bytes | memoryview) -> int:
 def pack_obs(o: Obs, shash: int, version: int = 1) -> bytes:
     """Python-side writer (tests / tools). Mirrors packObs in wire.ts."""
     G, F, A, P = o.global_.shape[0], o.entities.shape[1], o.actions.shape[1], o.ptr_idx.shape[1]
-    hdr = np.array([OBS_MAGIC, version, shash, o.tag, o.player, o.n_e, o.n_a, G, F, A, P], dtype="<u4")
+    hdr = np.array([OBS_MAGIC, (version & 0xFFFF) | (o.flags & 0xFFFF0000), shash, o.tag, o.player, o.n_e, o.n_a, G, F, A, P], dtype="<u4")
     parts = [hdr.tobytes(), o.global_.astype("<f4").tobytes(), o.entities.astype("<f4").tobytes(), o.card_idx.astype("<i4").tobytes(),
              o.actions.astype("<f4").tobytes(), o.ptr_idx.astype("<i4").tobytes(), o.ptr_role.astype("<i4").tobytes(), o.ptr_val.astype("<f4").tobytes()]
     return b"".join(parts)

@@ -1,0 +1,151 @@
+# epyc-3 (docs/ai/epyc-3-spec.md): epyc-2's setup with the additive encoder schema v2 (chain targets, earlier answers,
+# per-turn history, Equipment links, token identity, card effect and text features), started from epyc-2's final
+# weights copied into the wider net (surgery: at step 0 it plays exactly like epyc-2). The same weights, frozen, are
+# the eval opponent `epyc2` (slot 3). Same deck pool, same model size, empty replay window (v1 frames can't be reused).
+# Launch: the switch-over checklist in TRAINING.md ("epyc-3 switch-over"); rollback: start config/train-epyc-2.yaml.
+# Settings not given here use python/riftzero/config.py's defaults. At launch only what is established is on; the
+# staged switches (spec §7.4) are listed below at their off values, one at a time, each with its own 24 h window.
+#   scripts/start.sh --config config/train-epyc-3.yaml
+
+run:
+  name: epyc-3
+  seed: 1
+  runsDir: runs
+
+encoder:
+  schema: 2             # the launcher sets RIFTFORGE_SCHEMA=2 for every child. Never change it within a run
+
+decks:
+  mode: pool
+  pool:                 # same four lists as epyc-2
+    - decks/home-azir.json
+    - decks/home-vex.json
+    - decks/home-rek-sai.json
+    - decks/home-mordekaiser.json
+  allowMirror: true
+
+caps:                   # as epyc-2. The anneal is keyed to the trainer step, which restarts at 0: maxTurns stays 60
+  maxTurns: 60          # until step 20,000 (epyc-2 was at ~57 at the switch; trained play ends by about turn 26, so
+  maxTurnsAnneal: { to: 40, startStep: 20000, endStep: 60000 }   # the cap rarely binds)
+  timeoutShaping: 0.2
+  maxActions: 1500
+  maxMainPerTurn: 40
+
+selfplay:
+  workers: 120          # as epyc-2 (more workers gave +1%; engine speed is the lever)
+  concurrentGames: 4
+  gamesPerShard: 8
+  recordAux: true       # shard v2: per-record trailer (gameId, ply, oppKind, flags, aux labels); spec §5.1, WP4
+  recordHidden: true    # trailer v2: the opponent's hidden hand / facedown cards per record, the hidden-card head's answer
+                        # key (spec §5.5). Jonathon's ruling 2026-12-01: the net may be trained to predict the opponent's
+                        # hidden cards; the true cards are only what it is graded against, never an input
+  opponents:            # as epyc-2 (Fable review 2026-12-01: slim launch; change the mix later as its own step, and keep
+                        # SearchAI at 5% or less: it is also the eval yardstick). The anchor and searchai:strong are never
+                        # training opponents
+    weights: { self: 0.85, best: 0.05, bot: 0.05, searchai: 0.05 }
+
+env:                    # exactly as epyc-2 runs them (stage 2, since step 38,892; Fable review 2026-12-01: this file had them off)
+  kind: factored
+  hideRuneActions: true
+  autoPassOwnChain: false
+  legendPayment: true
+  autoAcceptFree: true
+  hideIdleAdds: true
+  dedupOptions: true
+  equipGuard: false     # off (Jonathon, 2026-12-01): equipping in base is sometimes right; filters only remove never-better moves
+
+search:
+  algorithm: gumbel
+  fullSims: 96
+  fastSims: 24
+  fullProb: 0.25
+  fastNoise: true       # as epyc-2. Turning it off is a separate change (Fable review 2026-12-01: it removes exploration from
+                        # most self-play moves, and the planned check could only pass); not at launch
+  maxConsidered: 16
+  knownCards: true      # ON from the 2026-12-03 restart (paired match at step 12,000: +16 Elo, 95% -13..+44; CHANGELOG).
+                        # Staged switch (spec §4.6, §7.4), off at launch: determinisations keep the cards the player knows
+                        # (seen-card memory). The memory itself is recorded from the start (schema v2 games) and fills the
+                        # kn:* input columns; this key only changes the search. evalSearch inherits it (the net and the
+                        # epyc2 anchor), never SearchAI
+  # hidDeal: 0.5        # staged switch (spec §5.5, §7.4), off: determinisations deal the opponent's hidden hand /
+                        # facedown cards weighted by the hidden-card head (needs train.hidWeight on and a paired match
+                        # first: scripts/sims-match.sh "96 96h50"). evalSearch inherits it
+
+evalSearch:
+  fullSims: 96          # both the net and the anchor search at 96
+
+inference:
+  backend: torch
+  host: 127.0.0.1
+  basePort: 47000       # epyc-2's ports: epyc-2 must be stopped first (the launcher refuses ports in use)
+  gpus: [0]             # one RTX 3060 Ti 8 GB
+  serversPerGpu: 4
+  maxBatch: 512
+  batchTimeoutMs: 2.0
+  dtype: bf16
+  reloadEverySec: 20
+  memoryFraction: 0.15  # each server now also holds the anchor (one more medium model, ~19 MB fp32)
+
+model:
+  size: medium          # as epyc-2 (+~38k side-projection parameters from the surgery, +67k aux head)
+  aux: 6                # auxiliary value head present (spec §5.1); its loss weight stays 0 until rule B passes
+  hid: 2                # hidden-card head present (spec §5.5; the surgery builds it, `--hid 2`); loss weight 0 at launch,
+                        # a staged switch; never used in search (that needs Jonathon's sign-off)
+  cardIdDropout: 0.1    # ON from the 2026-12-07 restart (was 0; Jonathon 2026-12-07: understanding cards by their
+                        # features, not their identity, is critical). Training mode only: 10% of card-name embeddings
+                        # are hidden, the 282 static features stay. Live gate (rule D): fresh value corr / policy CE no
+                        # worse beyond batch noise over 24 h. Rollback: 0 and restart.
+
+train:
+  gpu: 0
+  batchSize: 256
+  lr: 3.0e-4
+  warmupSteps: 1000     # the zero-initialised side layers get full Adam steps from step 1 (spec §5.2)
+  schedule: cosine
+  totalSteps: 400000
+  minPositions: 200000  # ~1.8 h; with perPositionCap ends the 5-7x over-sampling of the first positions (audit)
+  perPositionCap: 3     # a record sampled 3 times is skipped while the window fills (WP4/WP5)
+  replayPositions: 2000000   # ~85 GB RSS with v2 frames (~42 KB per position); fills in ~18 h
+  maxSampleReuse: 1.5
+  valueTargetQ: 0.25
+  initFrom: runs/epyc-3/init/epyc2-final-v2.pt   # the surgered epyc-2 final checkpoint (python -m riftzero.surgery); the
+                                                 # trainer checks its side layers are zero and its fixture sums match
+  holdoutAfterPositions: 150000
+  holdoutKeep: 16384
+  holdoutFreeze: true   # a new frozen unseen-games set (epyc-2's is v1 frames)
+  ckptEverySteps: 250   # scale with reuse (250 x reuse / 1.5) when the decoupled-heads switch changes it
+  keepCheckpoints: 100
+  keepShardFiles: 8000  # ~8000 x 8 games x ~40 positions x ~42 KB ≈ 108 GB on disk (2.9 TB free on 2026-11-30)
+  emaDecay: 0.999
+  freshCheck: true      # fresh_pi_ce / fresh_v_mse vs epyc-2's last, read at the stop (0.873 / 0.586 over steps 42,000-46,850; the old
+                        # 1.012 / 0.579 predates the stage-2 filters): mean of the first 8 checkpoints not worse by > 0.02
+  # staged switches (spec §5.3, §7.4), off at launch; each one a trainer restart after its A/B rule passes:
+  valueWeight: 1.0      # L+1 d, rule A (with valueLrMult, valueSampleFrac, maxSampleReuse and ckptEverySteps)
+  valueLrMult: 1.0
+  valueSampleFrac: 1.0
+  auxWeight: 0.0        # L+2 d, rule B: { fdiff: 1, pts2: 0.5, pts4: 0.5 } x 0.5
+  auxWeights: {}
+  bfSwapProb: 0.0       # L+3 d, rule C: 0.5
+  hidWeight: 0.2        # ON from the 2026-12-04 restart (was 0.0; spec §5.5, §7.4): per-copy BCE of the hidden-card head;
+                        # training target only, not in search. Gate: held_hid_bce below log 2 and falling; fresh value /
+                        # policy not clearly worse. Rollback: 0.0 and restart.
+
+eval:
+  everyCheckpoints: 6   # every 1,500 steps (~2.7 h); if the first two evals take > 2.6 h, set 8 (spec §6.3)
+  atStart: true         # evaluate step 0 (= epyc-2's weights) once: vs epyc2 a mirror, 32-48 of 80 expected, anything else
+                        # is a failed surgery (spec §3.4 level 5); vs searchai/searchai:strong the "before" reading
+  gamesPerOpponent: 40
+  gamesByOpponent: { epyc2: 80, searchai: 40, "searchai:strong": 20, bot: 20 }   # ≈2 h per eval. The frozen epyc-2 is the main
+                        # progress line (Fable review 2026-12-01: SearchAI is nearly saturated, 92% when not on Vex)
+  opponents: [epyc2, searchai, "searchai:strong", bot]   # no `best` (20 games carried ±22 points for 33 min)
+  anchor: runs/epyc-3/init/epyc2-final-v2.pt   # copied once to ckpt/anchor.pt (slot 3); never rewritten in this run
+  rngPerGame: true
+  concurrentGames: 8
+  dealSeed: 1           # the same deals as epyc-2's series (its first 40 SearchAI deals are these 40)
+  gating: { enabled: false, threshold: 0.55 }
+
+telemetry:
+  behaviour: true
+
+harness:
+  botRollbackFix: true

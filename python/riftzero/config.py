@@ -5,6 +5,7 @@ import copy
 import json
 import math
 import os
+import re
 from pathlib import Path
 
 import yaml
@@ -17,9 +18,28 @@ DEFAULTS: dict = {
     "caps": {"maxTurns": 60, "maxTurnsAnneal": None, "timeoutShaping": 0.2, "maxActions": 1500, "maxMainPerTurn": 40},
     "selfplay": {"workers": "auto", "reserveThreads": 2, "concurrentGames": 4, "gamesPerShard": 4, "statsEverySec": 10,
                  # fixed opponents mixed into self-play; weights None = pure self-play (see opponent_weights)
-                 "opponents": {"weights": None, "searchAiOptions": {}}},
+                 "opponents": {"weights": None, "searchAiOptions": {}},
+                 # recordAux: version-2 shards with a per-record trailer (gameId, ply, oppKind, flags, auxiliary value
+                 # labels; src/ai/selfplay/shards.ts, epyc-3 spec 5.1). Off = version-1 shards, byte-identical to before
+                 # recordHidden (needs recordAux): trailer version 2 also carries the opponent's hidden hand / facedown
+                 # cards (src/ai/selfplay/hidden-labels.ts), a training target for the hidden-card head only, never an input
+                 "recordAux": False, "recordHidden": False},
     "search": {"algorithm": "gumbel", "fullSims": 64, "fastSims": 16, "fullProb": 0.25, "fastNoise": True, "maxConsidered": 16, "cVisit": 50,
-               "cScale": 1.0, "cPuct": 1.5, "dirichletAlpha": 0.3, "dirichletFrac": 0.25, "temperatureMoves": 12, "forcedStepCap": 64},
+               "cScale": 1.0, "cPuct": 1.5, "dirichletAlpha": 0.3, "dirichletFrac": 0.25, "temperatureMoves": 12, "forcedStepCap": 64,
+               # edgeKeys: how the tree below the root keys options and nodes (src/ai/selfplay/edge-keys.ts). "object" = the
+               # search before 2026-11-30; "card" = hidden/new objects keyed by card, one node per decision behind an edge,
+               # unpriced options get the net's priors. Opt-in, untested in training; evalSearch inherits it unless set there
+               # edgePriorFill (card keys only): price unseen options below the root with one net evaluation; False = flat
+               # default prior as with "object"
+               # obsKeys: key the tree below the root by the root actor's information state (src/ai/selfplay/obs-keys.ts),
+               # so a decision after a look / reveal / draw can depend on what was seen. Opt-in (2026-12-01); takes
+               # precedence over edgeKeys; evalSearch inherits it unless set there
+               # hidDeal: weighted deal λ in [0, 1] (src/ai/selfplay/hid-deal.ts, src/ai/determinize.ts): determinisations
+               # deal the opponent's hidden hand / facedown cards weighted by the hidden-card head's predictions on the
+               # root observation (one server request per search), blended with plain odds. Needs a model with the head
+               # (model.hid) trained (train.hidWeight > 0); without it the deal is uniform. 0 = off (2026-12-02);
+               # evalSearch inherits it unless set there
+               "edgeKeys": "object", "edgePriorFill": True, "obsKeys": False, "hidDeal": 0.0},
     "evalSearch": {"fullSims": 64},
     # move filters (docs/ai/selfplay-action-filters.md): on by default since 2026-11-29; a run that wants the raw
     # option list sets them false
@@ -28,13 +48,19 @@ DEFAULTS: dict = {
     # legendPayment (default off): the net's seats choose "auto-pay" or "pay using an Add source" (Mordekaiser's legend)
     # when that recycles fewer runes than auto-pay (audit 2026-11-30 finding 1); bots still auto-pay.
     # autoAcceptFree / hideIdleAdds / dedupOptions (2026-11-30 audit): built, off until a restart turns them on
+    # equipGuard (audit behaviour#3, Azir's rune-recycling Equips): built, off until a paired A/B says otherwise
     "env": {"kind": "factored", "hideRuneActions": True, "autoPassOwnChain": False, "legendPayment": False,
-            "autoAcceptFree": False, "hideIdleAdds": False, "dedupOptions": False},
+            "autoAcceptFree": False, "hideIdleAdds": False, "dedupOptions": False, "equipGuard": False},
     "target": {"pointsShaping": 0.0},
     "inference": {"backend": "torch", "host": "127.0.0.1", "basePort": 47000, "gpus": [0], "serversPerGpu": 1, "maxBatch": 256, "batchTimeoutMs": 2.0,
                   "dtype": "bf16", "reloadEverySec": 20, "memoryFraction": 0.3,
                   "allowCpu": False, "maxServerRestarts": 5},
-    "model": {"size": "small"},
+    # epyc-3 (WP3, docs/ai/epyc-3-spec.md §5.1, §5.3): aux = auxiliary value outputs of a freshly built net (a surgered
+    # or resumed net keeps its checkpoint's model_cfg); cardIdDropout = training-mode card-identity dropout (a model
+    # attribute, not in model_cfg, so a restart can turn it on for a resumed run; the trainer sets it)
+    # hid = hidden-card outputs per entity token of a freshly built net (epyc-3: 2; a training target; used in search only
+    # through search.hidDeal, off by default; surgery.py --hid builds it into a surgered net)
+    "model": {"size": "small", "aux": 0, "hid": 0, "cardIdDropout": 0.0},
     "train": {"gpu": 0, "batchSize": 256, "lr": 3e-4, "warmupSteps": 500, "schedule": "cosine", "totalSteps": 200000,
               "minLrFrac": 0.1, "weightDecay": 1e-4, "valueWeight": 1.0, "gradClip": 1.0, "minPositions": 20000,
               "replayPositions": 400000, "maxSampleReuse": 4.0, "ckptEverySteps": 1000, "keepCheckpoints": 20,
@@ -49,11 +75,32 @@ DEFAULTS: dict = {
               # prequential check: score a random freshCheckFrac (<= freshCheckMaxPerRefresh per 10 s refresh) of each
               # batch of new positions with the published net before it trains on them; logged at each checkpoint as
               # fresh_* in metrics.jsonl (policy targets are current, unlike the frozen held-out set's). Off by default
-              "freshCheck": False, "freshCheckFrac": 0.25, "freshCheckMaxPerRefresh": 512},
+              "freshCheck": False, "freshCheckFrac": 0.25, "freshCheckMaxPerRefresh": 512,
+              # epyc-3 trainer options (WP5, docs/ai/epyc-3-spec.md §5.2-5.4). Every default reproduces the trainer
+              # without them (one optimizer group, same loss, same checkpoint keys and metrics).
+              # valueLrMult / auxLrMult != 1: the value / aux head gets its own AdamW group at lr x mult (decoupled heads)
+              # valueSampleFrac < 1: the value (and aux) loss on a seeded random part of each batch, / the full batch size
+              # auxWeight x auxWeights {fdiff, pts2, pts4, turnsLeft, or one side e.g. pts2_me}: MSE of the aux head on
+              # rows with valid aux labels (shard v2); auxUseBackfilled false drops tools/backfill-aux.py labels
+              # bfSwapProb: swap the two battlefield slots of a sample with this probability (train.BfSwap)
+              # perPositionCap > 0: while the window fills, a position is sampled at most this many times (3 in epyc-3)
+              # hidWeight > 0: per-copy BCE of the hidden-card head (model.hid) against the opponent's true hidden cards
+              # (selfplay.recordHidden shards); a staged switch, 0 at the epyc-3 launch
+              "valueLrMult": 1.0, "auxLrMult": 1.0, "valueSampleFrac": 1.0, "auxWeight": 0.0, "auxWeights": {},
+              "auxUseBackfilled": True, "bfSwapProb": 0.0, "perPositionCap": 0, "hidWeight": 0.0},
     "eval": {"everyCheckpoints": 5, "gamesPerOpponent": 20, "opponents": ["best", "searchai", "bot"], "concurrentGames": 4, "dealSeed": None,
              "gating": {"enabled": False, "threshold": 0.55}, "searchAi": {},
              # rngPerGame: each eval game gets its own search rng (results independent of sharding); off = shared rng
-             "rngPerGame": False},
+             "rngPerGame": False,
+             # anchor (epyc-3): a frozen checkpoint the launcher copies once to ckpt/anchor.pt, served as slot 3 and played
+             # by the eval opponent `epyc2` (alias `anchor`). Required when either name is in eval.opponents
+             "anchor": None,
+             # atStart (epyc-3): also evaluate the run's first checkpoint (step 0, the initFrom weights) once, as the
+             # launch check (vs the anchor it is a mirror match) and the "before" reading; off = first eval after `every`
+             "atStart": False},
+    # encoder schema version (epyc-3 spec §3.1): the launcher sets RIFTFORGE_SCHEMA for every child from it. 1 = the
+    # schema epyc-1/epyc-2 use; 2 = additive v2 (new columns appended). A run must keep its schema for its whole life
+    "encoder": {"schema": 1},
     # behaviour: workers append per-game behaviour counts to workers/wNNN-behaviour.jsonl (src/ai/selfplay/telemetry.ts)
     "telemetry": {"behaviour": False},
     # botRollbackFix: an engine bot's rolled-back action is reported to the bot instead of masking an arbitrary option
@@ -90,6 +137,7 @@ def resolve_deck(p: str) -> str:
 
 
 OPPONENT_KINDS = ("self", "best", "bot", "searchai")
+EDGE_KEYS = ("object", "card")   # search.edgeKeys (src/ai/selfplay/config.ts SearchConfig.edgeKeys)
 
 
 def opponent_weights(w: dict | None) -> dict:
@@ -116,6 +164,38 @@ def opponent_weights(w: dict | None) -> dict:
     return {k: v / total for k, v in out.items()}
 
 
+ANCHOR_OPPONENTS = ("epyc2", "anchor")
+
+
+def is_eval_opponent(name: str) -> bool:
+    """Names tools/train-eval.ts plays (same list as its isEvalOpponent): best, searchai, bot, searchai:strong,
+    searchai:<m>x (m > 0), epyc2 / anchor (the frozen slot-3 net), and the side-experiment names raw and net:<sims>."""
+    if name in ("best", "searchai", "bot", "searchai:strong", "raw", *ANCHOR_OPPONENTS) or re.fullmatch(r"net:\d+", name):
+        return True
+    m = re.fullmatch(r"searchai:(\d+(?:\.\d+)?)x", name)
+    return bool(m) and float(m.group(1)) > 0
+
+
+def check_eval_opponents(ev: dict) -> None:
+    """eval.opponents: every name known, and eval.anchor set when the anchor plays. Raises ValueError."""
+    names = [str(o) for o in ev.get("opponents") or []]
+    bad = [n for n in names if not is_eval_opponent(n)]
+    if bad:
+        raise ValueError(f"eval.opponents: unknown opponent(s) {', '.join(bad)} (use best, searchai, bot, searchai:strong, "
+                         f"searchai:<m>x, epyc2 / anchor, raw, net:<sims>)")
+    if any(n in ANCHOR_OPPONENTS for n in names) and not ev.get("anchor"):
+        raise ValueError("eval.opponents has the anchor (epyc2 / anchor) but eval.anchor is not set: point it at the frozen "
+                         "checkpoint (epyc-3: the surgered runs/epyc-3/init/epyc2-final-v2.pt)")
+
+
+def encoder_schema(cfg: dict) -> int:
+    """encoder.schema (1 or 2; absent = 1)."""
+    v = (cfg.get("encoder") or {}).get("schema", 1)
+    if isinstance(v, bool) or v not in (1, 2):
+        raise ValueError(f"encoder.schema must be 1 or 2 (got {v!r})")
+    return int(v)
+
+
 def threads() -> int:
     return os.cpu_count() or 4
 
@@ -130,6 +210,10 @@ def run_dir(cfg: dict) -> Path:
 def resolve(cfg: dict) -> dict:
     """The JSON the Node side reads (src/ai/selfplay/config.ts ResolvedConfig)."""
     sp, inf = cfg["selfplay"], cfg["inference"]
+    check_eval_opponents(cfg["eval"])
+    if sp.get("recordHidden") and not sp.get("recordAux"):
+        raise ValueError("selfplay.recordHidden needs selfplay.recordAux (the labels live in the shard v2 trailer)")
+    schema = encoder_schema(cfg)
     opp = sp.get("opponents") or {}
     n_servers = max(1, len(inf["gpus"] or [0])) * max(1, int(inf.get("serversPerGpu", 1))) if inf["backend"] != "mock" else 1
     workers = sp["workers"]
@@ -140,6 +224,22 @@ def resolve(cfg: dict) -> dict:
     search = dict(cfg["search"])
     eval_search = {**search, "fullProb": 1.0, **cfg.get("evalSearch", {})}
     eval_search["fastSims"] = eval_search["fullSims"]
+    for name, sc in (("search", search), ("evalSearch", eval_search)):
+        if sc.get("edgeKeys", "object") not in EDGE_KEYS:
+            raise ValueError(f"{name}.edgeKeys must be one of {', '.join(EDGE_KEYS)} (got {sc.get('edgeKeys')!r})")
+        if not isinstance(sc.get("edgePriorFill", True), bool):
+            raise ValueError(f"{name}.edgePriorFill must be true or false (got {sc.get('edgePriorFill')!r})")
+        # knownCards (default absent = off): determinisations keep the cards the deciding player knows (seen-card
+        # memory, src/engine/known.ts; recorded in schema-v2 games). Absent from resolved.json unless set
+        if not isinstance(sc.get("knownCards", False), bool):
+            raise ValueError(f"{name}.knownCards must be true or false (got {sc.get('knownCards')!r})")
+        if not isinstance(sc.get("obsKeys", False), bool):
+            raise ValueError(f"{name}.obsKeys must be true or false (got {sc.get('obsKeys')!r})")
+        hd = sc.get("hidDeal", 0.0)
+        if isinstance(hd, bool) or not isinstance(hd, (int, float)) or not math.isfinite(hd) or not 0 <= hd <= 1:
+            raise ValueError(f"{name}.hidDeal must be a number in [0, 1] (got {hd!r})")
+        if "hidDeal" in sc:
+            sc["hidDeal"] = float(hd)
     return {
         "runName": cfg["run"]["name"], "runDir": str(rd), "repoRoot": str(REPO_ROOT), "seed": int(cfg["run"]["seed"]),
         "decks": {
@@ -161,6 +261,10 @@ def resolve(cfg: dict) -> dict:
         # off (the default) leaves resolved.json as it was; the Node side reads an absent key as off
         **({"telemetry": {"behaviour": True}} if (cfg.get("telemetry") or {}).get("behaviour") else {}),
         **({"harness": {"botRollbackFix": True}} if (cfg.get("harness") or {}).get("botRollbackFix") else {}),
+        **({"selfplay": {"recordAux": True, **({"recordHidden": True} if sp.get("recordHidden") else {})}}
+           if sp.get("recordAux") else {}),
+        # schema 1 (the default) leaves resolved.json as it was; tools/train-eval.ts checks it against RIFTFORGE_SCHEMA
+        **({"encoder": {"schema": schema}} if schema != 1 else {}),
         "opponents": {"weights": opponent_weights(opp.get("weights")), "searchAiOptions": opp.get("searchAiOptions") or {}},
     }
 

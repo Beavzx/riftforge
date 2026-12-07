@@ -86,7 +86,7 @@ inference server, workers. Everything for a run lives in `runs/<name>/`:
 | path | what |
 |---|---|
 | `logs/` | launch, trainer, server, eval and per-worker logs |
-| `ckpt/` | `step_N.pt`, `latest.pt` (what self-play uses), `best.pt`, `eval.pt` (the checkpoint being evaluated) |
+| `ckpt/` | `step_N.pt`, `latest.pt` (what self-play uses), `best.pt`, `eval.pt` (the checkpoint being evaluated), `anchor.pt` + `anchor.json` (the frozen eval opponent, only with `eval.anchor`) |
 | `shards/` | self-play training data (`.rfs`); old files are deleted past `train.keepShardFiles` |
 | `metrics.jsonl`, `tb/` | trainer metrics (TensorBoard: `.venv/bin/tensorboard --logdir runs`) |
 | `elo.csv`, `eval/` | evaluation matches |
@@ -132,15 +132,32 @@ or on the command line: `scripts/start.sh --set selfplay.opponents.weights.bot=0
 scripts/status.sh --watch
 scripts/dashboard.sh             # live web dashboard: open http://localhost:8050 (also from Windows when run in WSL)
 ```
-The dashboard shows, top to bottom: tiles (win rate vs the rules bot, held-out value loss, Elo vs SearchAI, trainer
-step, next eval, games per hour, positions, workers, thermal health); Elo against the fixed eval opponents (bot,
-SearchAI); the training games vs fixed opponents; whether each eval beats the previous checkpoint; value/policy loss
+The dashboard shows, top to bottom: "How are we doing?" (three plain-language lines with a green / amber / red dot,
+below); tiles (win rate vs the rules bot, value loss on new games, Elo vs SearchAI, trainer step, next eval, games per
+hour, positions, workers, thermal health); Elo against the fixed eval opponents (bot, SearchAI); the training games vs
+SearchAI and the bot over time (4-hour bins); behaviour telemetry over time (only with `telemetry.behaviour`); the
+training games vs fixed opponents; whether each eval beats the previous checkpoint; value/policy loss
 and entropy (raw + smoothed, with the held-out line); self-play throughput; the latest eval by deck; the logged
 changes; the eval history; and, collapsed under "Details", the self-play deck win rates and matchup matrix. Each
 chart has a one-line "how to read this". It refreshes every 30 s.
 It only reads files, so starting or stopping it never affects training. For a remote box, forward the
 port instead of exposing it: `ssh -L 8050:localhost:8050 <host>`, then open http://localhost:8050 locally.
 What to look at:
+- **How are we doing?** **Strength**: the latest eval vs SearchAI (win %, Elo; also `searchai:strong` / `searchai:4x`
+  when evaluated), compared deal by deal with the previous eval and the best of the current eval series (the same
+  deals, so only deals whose result changed count, with an exact two-sided sign test: "noise" when p ≥ 0.05). The
+  series starts at the newest change marker whose label names "eval series", "dealSeed" or "rngPerGame". Amber = the
+  latest eval is really worse than the previous one, red = really worse than the best. **Trend**: the training games
+  vs SearchAI over the last 4 h and 24 h, and a logistic fit of win ~ time (decisive games, as `tools/opp-trend.py`)
+  in Elo/hour with its z, since the newest change marker (its first 15 minutes left out) and over the whole run:
+  "improving (confident)" z ≥ 2, "probably improving" 1–2, "flat" |z| < 1, "falling" ≤ −1; the dot follows the
+  since-the-change fit. **Health**: engine errors (red if any in the last 6 h), workers alive, the trainer's newest
+  checkpoint (red when older than 45 min while running), DDR5 and the thermal guard. The workers' opponent and
+  behaviour files are read incrementally (only new bytes on each refresh), so page loads stay fast.
+- **Behaviour** (`workers/wNNN-behaviour.jsonl`, `telemetry.behaviour`): for the net's seats, per 4-hour bin, attacks
+  into an opposing facedown card per game and the share that conquer (SearchAI's seats dashed), Azir's runes at its
+  8th turn vs the other decks, Mordekaiser's standalone Adds per game and the unspent share, and Vex's Gloomist accept
+  rate. Each chart says what good looks like. `tools/behaviour-trend.py` prints the full table.
 - **Win rate vs the rules bot** (the big tile) is the near-term yardstick: the training games against the bot over
   the last 24 h (hundreds a day, with a 95% range) next to the latest 40-game eval. It should climb past 50%.
   **Elo vs SearchAI** is the longer-term one; the net starts far below it (a random network loses nearly every game).
@@ -154,8 +171,8 @@ What to look at:
   (1 − q) z + q · search value, so it drops at that change and can't be compared across it. The held-out loss is
   always scored against z. With a frozen set (`train.holdoutFreeze`) its policy targets come from old nets, so
   `held_pi_ce` shows no policy progress; use `fresh_pi_ce` for that.
-- **New positions before training** (`fresh_*` in metrics.jsonl, only with `train.freshCheck: true`; not on the
-  dashboard yet): a random `train.freshCheckFrac` of each batch of new positions (at most
+- **New positions before training** (`fresh_*` in metrics.jsonl, only with `train.freshCheck: true`; the "new games"
+  lines on the loss charts, and the value-loss tile's number when present): a random `train.freshCheckFrac` of each batch of new positions (at most
   `train.freshCheckMaxPerRefresh` per 10 s refresh) is scored by the published net before it trains on them, and the
   numbers are logged at each checkpoint (`fresh_pi_ce`, `fresh_v_mse`, `fresh_v_corr`, by game stage, and `fresh_n`
   positions). The policy targets are current, so `fresh_pi_ce` shows policy progress the frozen set can't. The check
@@ -217,6 +234,33 @@ Each eval plays one fixed checkpoint: the launcher copies `step_N.pt` to `ckpt/e
 servers have loaded it (slot 2), and only then starts the matches. The `elo.csv` row for step N is therefore exactly
 step N's weights, even though the trainer keeps publishing newer checkpoints meanwhile. Gating promotes that same
 file.
+
+**Eval opponents (`eval.opponents`, games each in `eval.gamesByOpponent`).** Every name is checked when the config is
+loaded and again by `tools/train-eval.ts` before the first game, so a typo fails at once, not hours in:
+
+| name | what |
+|---|---|
+| `searchai` | the hand-built SearchAI (`src/ai`), options from `eval.searchAi` |
+| `searchai:strong` | SearchAI with a wider turn planner and reply simulation: about +74 Elo over `searchai`, about 3.6x its time per decision |
+| `searchai:<m>x` | SearchAI with m times its engine-step budgets (e.g. `searchai:4x`; not stronger: the planner is width-limited) |
+| `bot` | the engine's rules bot |
+| `best` | the same net search with `best.pt` (slot 1): "beats the previous checkpoint?" |
+| `epyc2` (alias `anchor`) | a **frozen** network, `ckpt/anchor.pt` served from slot 3, with the same eval search as the net. Needs `eval.anchor` |
+| `raw`, `net:<sims>` | side experiments: the evaluated net itself with no search / N simulations |
+
+`eval.anchor: <path>` (epyc-3: the surgered epyc-2 final checkpoint) is copied by the launcher **once** to
+`ckpt/anchor.pt` and never rewritten while the run lives: restarting with a different file is refused (delete
+`ckpt/anchor.pt` on purpose to change it, and mark the new series in `events.jsonl`). The file must have the run's
+encoder schema (checked at launch). An eval that includes the anchor waits until every inference server reports slot 3
+loaded, and `tools/train-eval.ts` refuses a server without slot 3 (an older server would otherwise answer from another
+slot and turn the anchor match into a mirror). `eval.atStart: true` also evaluates step 0 (the `initFrom` weights)
+once at the start of a run: with the anchor it is a mirror match and the check that the start weights are what you
+think they are.
+
+**Encoder schema (`encoder.schema`, 1 or 2).** The launcher sets `RIFTFORGE_SCHEMA` for every child process from it
+(default 1, the schema of epyc-1 and epyc-2). A run keeps its schema for life: checkpoints and shards of one schema
+don't load in the other. Running a tool by hand on a schema-2 run needs the variable too, e.g.
+`RIFTFORGE_SCHEMA=2 node --import tsx tools/train-eval.ts --run runs/epyc-3 ...` (train-eval refuses otherwise).
 
 If an inference server crashes (e.g. a CUDA out-of-memory error it couldn't recover from by splitting the batch),
 the launcher restarts it and the workers reconnect on their own. Only more than `inference.maxServerRestarts` (5)
@@ -334,4 +378,124 @@ cheaper state clones).
 | WSL killed / out of RAM | raise `memory=` in `.wslconfig`; lower `train.replayPositions` or `selfplay.workers` |
 | a worker keeps restarting | `runs/<name>/logs/worker-NNN.log`; engine errors go to `errors/` (the game is dropped, the run continues) |
 | very slow everything on WSL | the repo is under `/mnt/c`: move it to `~/riftforge` |
-| eval takes hours | lower `eval.gamesPerOpponent`, drop `bot` from `eval.opponents`, or set `eval.searchAi` budgets lower |
+| eval takes hours | lower `eval.gamesPerOpponent` / `eval.gamesByOpponent`, drop `bot` from `eval.opponents`, or set `eval.searchAi` budgets lower |
+| `unknown eval opponent` | a typo in `eval.opponents` / `--opponents`; the valid names are in section 4 |
+| `has no anchor slot` in eval.log | the inference server predates slot 3; update the checkout and restart the run |
+| `inference servers did not load eval.pt ... and anchor.pt (slot 3)` | `logs/server-*.log`: the anchor failed to load (wrong schema?) |
+| `eval.anchor ... differs from the installed` | the anchor is fixed for a run; see section 4 (Eval opponents) |
+| `uses encoder schema 2 but this process encodes schema 1` | set `RIFTFORGE_SCHEMA=2` when running tools by hand on a schema-2 run |
+
+## 11. epyc-3 switch-over on the EPYC (runbook)
+
+Replaces epyc-2 with epyc-3 (`docs/ai/epyc-3-spec.md` §7). A checklist for the session on the EPYC, in order; tick
+each box. Everything runs in `~/riftforge`, inside tmux session `train`. Heavy one-off commands run under `nice -n 19`.
+Jonathon picks the time. About 30 minutes of work plus waiting for epyc-2's eval.
+
+**Before the day**
+- [ ] `e3/integration` has the gates of spec §9 green (it is merged into `main` in step 4, after epyc-2 has stopped:
+      never change the `~/riftforge` checkout under a running run). The home-PC trial was dropped (CHANGELOG 2026-12-01
+      late). In its place a CPU dry run of this config ran on 2026-12-02 (review; scratch run dir, 6 workers, 16 sims,
+      surgered copy of step 46,750): launcher, anchor install, surgery guard, trainer steps on v2 shards with the
+      hidden-card trailer, 4 slots on the servers, hot reload, and the step-0 eval vs `epyc2` all ran with 0 errors. The
+      GPU path (bf16 on CUDA, memory beside 4 servers) is first exercised at the launch itself.
+- [ ] `config/train-epyc-3.yaml` reviewed. Its `env:` block must equal what epyc-2 runs at the switch (since step
+      38,892: `legendPayment`, `autoAcceptFree`, `hideIdleAdds`, `dedupOptions` on, `equipGuard` off):
+      `diff <(sed -n '/^env:/,/^$/p' config/train-epyc-2.yaml) <(sed -n '/^env:/,/^$/p' config/train-epyc-3.yaml)` shows
+      only comment differences (or none). The slim launch (7b426ed) also keeps epyc-2's opponent mix and `fastNoise: true`.
+- [ ] What is on at launch, besides schema v2 and the surgered net: the seen-card memory is recorded in every game
+      (schema v2 processes start it; its `kn:*` columns are in the frame), shard trailer v2 carries the aux labels and
+      the hidden-card labels (`recordAux`, `recordHidden`), the aux and hidden-card heads exist with loss weight 0.
+      Off at launch (staged switches, spec §7.4): `search.knownCards`, `train.auxWeight(s)`, `train.hidWeight`, the
+      decoupled-head keys, `bfSwapProb`, `cardIdDropout`.
+
+**1. Thermal guard and machine state**
+- [ ] `tmux list-windows -t train` lists `guard`, and `tail -1 ~/thermal-guard.log` is under 3 minutes old with
+      `ddr5_max` below 80. If not: start `bash ~/thermal-guard.sh` in window `guard` first. Never run at full load
+      without it (CLAUDE.md, the 2026-11-27 crash).
+- [ ] `df -h ~` shows at least 200 GB free (epyc-3 keeps ~110 GB of shards; epyc-2's stay on disk for a rollback).
+- [ ] Nothing else heavy running: `uptime` load near epyc-2's usual level; the tmux `eval` window idle.
+
+**2. Let epyc-2's current eval finish**
+- [ ] `S=$(cat runs/epyc-2/ckpt/eval_step.txt); tail -1 runs/epyc-2/eval/progress-$S.jsonl` ends with `"done": true`
+      and `runs/epyc-2/eval/step-$S.json` exists (or the dashboard shows "Next eval", not "Eval running"). Stopping
+      mid-eval loses that eval.
+
+**3. Stop epyc-2**
+- [ ] `scripts/stop.sh --run runs/epyc-2` (waits for the final checkpoint; prints `stopped.`).
+- [ ] `pgrep -af 'riftzero|selfplay' | grep -v riftzero.dashboard` prints nothing. Orphans (an old smoke run's trainer,
+      server or workers) must go before the start: `kill <pid>`, then check again. Only ever stop a run with
+      `scripts/stop.sh` (or Ctrl-C in window `launcher`): closing the tmux window or killing the launcher sends it a
+      hang-up it does not handle, and its trainer, servers and workers (each in its own session) keep running.
+- [ ] Stop the dashboard in window `dashboard` (Ctrl-C); it restarts on epyc-3 in step 8.
+- [ ] Note the final checkpoint: `N=$(ls runs/epyc-2/ckpt/step_*.pt | sed 's/.*step_//; s/\.pt//' | sort -n | tail -1); echo $N`
+      (`latest.pt` is the same weights). Write N down: it goes into the surgery and the change markers.
+- [ ] Marker in epyc-2's own log: `echo "{\"t\": $(date +%s), \"step\": $N, \"label\": \"epyc-2 stopped for epyc-3 (surgery from step $N)\", \"kind\": \"change\"}" >> runs/epyc-2/events.jsonl`
+
+**4. Update the checkout**
+- [ ] `git status` (branch `main`, only the usual untracked files), then `git merge --ff-only e3/integration` (the
+      branch is local, in the `~/riftforge-e3` worktree; it is not on origin, so `git pull` would not bring it. It
+      already contains `main`, so this is a fast-forward; if it is refused, stop and ask). No new npm packages: skip
+      `npm install`.
+- [ ] `nice -n 19 npx tsc -p .` (only the 3 known `sharp` errors).
+- [ ] `ls runs/epyc-3/ckpt 2>/dev/null` is empty or missing: epyc-3 starts fresh (a `latest.pt` there would be resumed).
+
+**5. Schema v2 for the new run**
+- [ ] `RIFTFORGE_SCHEMA=2 node --import tsx tools/train-schema.ts --out runs/epyc-3` (the launcher repeats it; it is
+      needed now for the surgery).
+- [ ] `python3 -c "import json; a=json.load(open('runs/epyc-2/schema.json')); b=json.load(open('runs/epyc-3/schema.json')); print(a['schemaHash'], b['schemaHash'])"`:
+      two different hashes (the second is v2).
+
+**6. Surgery from epyc-2's final checkpoint** (CPU, under a minute)
+- [ ] `mkdir -p runs/epyc-3/init && PYTHONPATH=python nice -n 19 .venv/bin/python -m riftzero.surgery --from runs/epyc-2/ckpt/step_$N.pt --old-schema runs/epyc-2/schema.json --new-schema runs/epyc-3/schema.json --out runs/epyc-3/init/epyc2-final-v2.pt`
+      It refuses unless the old layouts are a prefix of the new ones and its exactness check (level 2 on 32 fixture
+      positions) passes. Stop here if it refuses. Add `--frames runs/epyc-2/holdout/*.rfs --max-frames 2000` for the
+      check on real positions (about 4 minutes on the idle-ish box; rehearsed 2026-12-02 on a copy of step 46,750:
+      2,032 positions bit-identical). It builds the aux head (`--aux 6`) and the hidden-card head (`--hid 2`,
+      the default) at their initial values. Rehearsed 2026-12-02 on a copy of step 42,500 (schema v2 3747784266, with
+      `--frames runs/epyc-2/holdout/*.rfs --max-frames 2000`): 2,032 positions bit-identical.
+- [ ] `PYTHONPATH=python nice -n 19 .venv/bin/python -m pytest python/tests/test_epyc3_surgery.py -q`: level 2 on 2,000
+      positions with the real checkpoint (`runs/epyc-2/ckpt/latest.pt`). Must pass.
+- [ ] `sha256sum runs/epyc-3/init/epyc2-final-v2.pt` noted (the launcher logs the same hash when it installs the anchor).
+
+**7. Start epyc-3** (window `launcher`)
+- [ ] `scripts/start.sh --config config/train-epyc-3.yaml`. Both `train.initFrom` and `eval.anchor` point at the surgered
+      file. `runs/epyc-3/logs/launch.log` must show, in order: `encoder schema <hash> (RIFTFORGE_SCHEMA=2)`,
+      `anchor: copied ... -> ckpt/anchor.pt (sha256 <same hash>)`, `anchor: step 0, surgered from ... (step N)`, the
+      trainer's first checkpoint, the servers, 120 workers, then `evaluating step 0 vs epyc2 (80), searchai (40),
+      searchai:strong (20), bot (20)` (eval.atStart) once the servers report slots 2 and 3 loaded.
+- [ ] `grep -h "slot" runs/epyc-3/logs/server-*.log` shows `slot 3 <- anchor.pt` on all 4 servers.
+
+**8. Dashboard and change marker**
+- [ ] Window `dashboard`: the same command as before with `--run runs/epyc-3` (bound to the tailscale IP as before).
+- [ ] `H=$(python3 -c "import json; print(json.load(open('runs/epyc-3/schema.json'))['schemaHash'])"); echo "{\"t\": $(date +%s), \"step\": 0, \"label\": \"epyc-3 start: schema v2 $H (incl. seen-card memory), surgered from epyc-2 step $N; new eval series (epyc2 80, searchai 40, searchai:strong 20, bot 20; no best); opponents, fastNoise and filters as epyc-2; hidden-card labels recorded, heads at weight 0\", \"kind\": \"change\"}" >> runs/epyc-3/events.jsonl`
+
+**9. First readings** (spec §7.3; stop and fix on any failure, or roll back)
+- [ ] 0–30 min: `ls runs/epyc-3/errors/` empty; worker logs without errors; `scripts/status.sh` shows games finishing.
+- [ ] 0–2 h: games/h at least 90% of epyc-2's last 12 h (dashboard throughput; more than 20% down: roll back and profile
+      the encoder); frame bytes per position ~42 KB (`ls -l runs/epyc-3/shards | head`: file size / positions).
+- [ ] Step-0 eval (about 2 h after the start): **`epyc2` 32–48 of 80** (a mirror: anything outside is a failed
+      surgery, spec §3.4, so stop and check); `searchai` near epyc-2's last eval on these deals.
+- [ ] 0–2 h (still epyc-2's exact weights, same settings): training-game win rates vs SearchAI and the bot unchanged
+      within noise from epyc-2's last 12 h (the new columns start at zero weight); a drop means something else changed:
+      stop and diff the configs.
+- [ ] First shards: trailer version 2 with flag 32 (hidden-card labels) on most records
+      (`PYTHONPATH=python .venv/bin/python -c "from riftzero.dataset import *"` and read one shard, or the trainer log);
+      `kn:*` columns non-zero in most frames.
+- [ ] First checkpoints: `fresh_pi_ce` / `fresh_v_mse` (mean of the first 8 checkpoints) within 0.02 of epyc-2's last values, read at the stop (not the old 1.012 / 0.579, which predates the stage-2 filters: steps 42,000–46,850 average 0.873 / 0.586 over 21 checkpoints, single checkpoints 0.859–0.877 / 0.563–0.606),
+      else lower `train.lr` to 1e-4 (trainer restart).
+- [ ] Days 1–2: score vs `epyc2` above 50% and rising; `tools/opp-trend.py --since <launch>` SearchAI trend at least
+      epyc-2's +6 Elo/h. Days 1–3: `entitiesTruncated` unchanged, trainer RSS at most 95 GB.
+- [ ] If the first two evals take more than 2.6 h, set `eval.everyCheckpoints: 8`.
+- [ ] After launch: update CLAUDE.md's status block (epyc-3 running, epyc-2 stopped at step N) and docs/CHANGELOG.md's
+      epyc-3 section (launch readings).
+
+**Rollback**
+- *Within epyc-3*: every staged switch (spec §7.4) is one config key: revert it and restart the component it belongs
+  to (workers: `scripts/stop.sh --run runs/epyc-3` then `scripts/start.sh --config config/train-epyc-3.yaml`; it
+  resumes). Mark it in `events.jsonl`.
+- *To epyc-2*, when the anchor score is below 45% after 24 h of training, the SearchAI trend is negative over 24 h,
+  or errors keep coming: wait for or cut the running eval, `scripts/stop.sh --run runs/epyc-3`, the `pgrep` check of
+  step 3, then `scripts/start.sh --config config/train-epyc-2.yaml` from the same main checkout. Schema 1 is the
+  default, so epyc-2 resumes from `runs/epyc-2/ckpt/latest.pt` and refills its window from its own shards (epyc-3
+  only read its checkpoint). Point the dashboard back at `runs/epyc-2`, add an `incident` marker to both runs'
+  `events.jsonl`, and note it in the CHANGELOG. Keep `runs/epyc-3` for the post-mortem.

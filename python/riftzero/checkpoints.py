@@ -8,14 +8,27 @@
   eval.pt       the checkpoint being evaluated, pinned (inference slot 2) so an eval plays one fixed set of weights
                 while the trainer keeps publishing latest.pt; eval_step.txt holds its step
   step.txt      newest step number (workers read it for cap annealing)
+  anchor.pt     a frozen eval opponent (inference slot 3, eval opponent `epyc2`/`anchor`): copied once from
+                eval.anchor at run start by install_anchor() and never rewritten
 All writes go to a temporary name first and are renamed into place, so readers never see half a file.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
 from pathlib import Path
+
+# inference slots: (slot, file in ckpt/). Slot 3 is the anchor (spec §3.5); client.ts mirrors the numbers.
+SLOT_LATEST, SLOT_BEST, SLOT_EVAL, SLOT_ANCHOR = 0, 1, 2, 3
+SLOT_FILES = ((SLOT_LATEST, "latest.pt"), (SLOT_BEST, "best.pt"), (SLOT_EVAL, "eval.pt"), (SLOT_ANCHOR, "anchor.pt"))
+ANCHOR_FILE = "anchor.pt"
+
+
+class SlotNotLoaded(LookupError):
+    """A request named an inference slot that has no model loaded (answered with an error frame, never with another
+    slot's weights: an anchor match must not silently become a mirror match)."""
 
 
 def ckpt_dir(run_dir: str | Path) -> Path:
@@ -76,3 +89,28 @@ def promote_best(run_dir: str | Path, step: int) -> bool:
 def best_step(run_dir: str | Path) -> int | None:
     p = ckpt_dir(run_dir) / "best_step.txt"
     return int(p.read_text().strip()) if p.exists() else None
+
+
+def _sha256(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def install_anchor(run_dir: str | Path, src: str | Path) -> Path:
+    """Copy the frozen anchor checkpoint to ckpt/anchor.pt (inference slot 3) once. Never rewritten: an existing
+    anchor.pt with the same bytes is kept as it is (no mtime change, so servers do not reload it); one with other bytes
+    is an error (a run's anchor must not change; remove the file by hand to change it deliberately)."""
+    src = Path(src)
+    if not src.is_file():
+        raise FileNotFoundError(f"eval.anchor: {src} does not exist")
+    dst = ckpt_dir(run_dir) / ANCHOR_FILE
+    if dst.exists():
+        if _sha256(dst) != _sha256(src):
+            raise RuntimeError(f"{dst} exists and differs from eval.anchor {src}; the anchor of a run never changes "
+                               "(delete ckpt/anchor.pt by hand to replace it deliberately)")
+        return dst
+    atomic_copy(src, dst)
+    return dst

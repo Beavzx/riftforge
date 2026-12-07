@@ -29,6 +29,30 @@ export interface SearchConfig {
   temperatureMoves: number;
   /** max engine steps when auto-advancing forced moves inside the search */
   forcedStepCap: number;
+  /** how the tree below the root identifies options and nodes (src/ai/selfplay/edge-keys.ts). 'object' (default; absent
+   *  = 'object'): the env's option keys, which name engine object ids, and one child per edge (the search before
+   *  2026-11-30). 'card': hidden or new objects are keyed by card, each decision behind an edge gets its own node, and
+   *  options a node has not priced yet get the network's priors from one evaluation. The root is the same in both. */
+  edgeKeys?: 'object' | 'card';
+  /** edgeKeys 'card' only: price options a visited node below the root has not seen with one network evaluation (which
+   *  ends the simulation). false: they get the flat default prior, as in 'object'. Absent = true */
+  edgePriorFill?: boolean;
+  /** determinisations keep every card the deciding player knows (seen-card memory, src/engine/known.ts; only games that
+   *  record it, i.e. schema v2) where they know it; only unknown cards are re-dealt (src/ai/determinize.ts). Absent =
+   *  false: the deal before the record existed */
+  knownCards?: boolean;
+  /** key the tree below the root by the root actor's information state (src/ai/selfplay/obs-keys.ts): a node is the
+   *  sequence of (root actor's view of the choice, cards it saw), so decisions after a look / reveal / draw can depend on
+   *  what was seen. Takes precedence over edgeKeys. Absent / false = off (the search before 2026-12-01) */
+  obsKeys?: boolean;
+  /** obsKeys: how many visits of the pooled twin node an information-state node's option value is shrunk with (κ in
+   *  mcts.ts selectKeyObs). Absent = 1 */
+  obsBackoff?: number;
+  /** weighted deal λ in [0, 1] (src/ai/selfplay/hid-deal.ts, src/ai/determinize.ts opts.hid): determinisations deal the
+   *  opponent's hidden hand / facedown cards weighted by the hidden-card head's predictions on the root observation
+   *  (asked for once per search), blended with plain odds: w = (1 − λ)·plain + λ·predicted. Needs a server whose model
+   *  has the head (model.hid); without it the deal is uniform. Absent / 0 = off (the deal before 2026-12-02) */
+  hidDeal?: number;
 }
 
 export interface CapsConfig {
@@ -82,7 +106,7 @@ export interface ResolvedConfig {
   servers: { host: string; ports: number[] };
   /** self-play move filters (docs/ai/selfplay-action-filters.md, src/ai/selfplay/factored-env.ts EnvFilters); absent = off */
   env: { kind: 'engine' | 'factored'; hideRuneActions?: boolean; autoPassOwnChain?: boolean; legendPayment?: boolean;
-    autoAcceptFree?: boolean; hideIdleAdds?: boolean; dedupOptions?: boolean };
+    autoAcceptFree?: boolean; hideIdleAdds?: boolean; dedupOptions?: boolean; equipGuard?: boolean };
   target: { pointsShaping: number };
   eval: { gamesPerOpponent: number; opponents: ('best' | 'searchai' | 'bot')[]; searchAiOptions?: Record<string, unknown>;
     /** set: every eval plays the same deals (seeded by this, not by the step), so checkpoints compare deal by deal */
@@ -95,6 +119,12 @@ export interface ResolvedConfig {
   telemetry?: { behaviour?: boolean };
   /** harness.botRollbackFix: an engine bot's rolled-back action is reported to the bot (game.ts). Absent = off */
   harness?: { botRollbackFix?: boolean };
+  /** selfplay.recordAux: workers write version-2 shards (shards.ts trailer: gameId, ply, oppKind, flags, auxiliary
+   *  value labels). Absent = off (version-1 shards, byte-identical to before) */
+  selfplay?: { recordAux?: boolean;
+    /** selfplay.recordHidden (needs recordAux): trailer version 2 with the opponent's hidden hand / facedown cards per
+     *  record (hidden-labels.ts), a training target for the hidden-card head only. Absent = off */
+    recordHidden?: boolean };
   /** fixed opponents mixed into self-play; absent in runs started before it existed (= pure self-play) */
   opponents?: OpponentsConfig;
 }
@@ -128,6 +158,7 @@ export function loadResolved(runDir: string): ResolvedConfig {
 export const DEFAULT_SEARCH: SearchConfig = {
   algorithm: 'gumbel', fullSims: 64, fastSims: 16, fullProb: 0.25, maxConsidered: 16, cVisit: 50, cScale: 1.0,
   cPuct: 1.5, dirichletAlpha: 0.3, dirichletFrac: 0.25, temperatureMoves: 12, forcedStepCap: 64,
+  edgeKeys: 'object', edgePriorFill: true, obsKeys: false, hidDeal: 0,
 };
 // fuzz-agent recommendation for RL: 60 turns early (anneal to 40 once play is sensible; trained play ends ~turn 26),
 // 1500 actions, 40 main-phase actions per turn

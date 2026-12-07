@@ -103,6 +103,7 @@ def test_config_resolution(tmp_path):
     # self-play move filters (docs/ai/selfplay-action-filters.md): the 2026-11-30 ones default to off
     assert r["env"]["hideRuneActions"] is True and r["env"]["autoPassOwnChain"] is False
     assert r["env"]["autoAcceptFree"] is False and r["env"]["hideIdleAdds"] is False and r["env"]["dedupOptions"] is False
+    assert r["env"]["equipGuard"] is False
     on = resolve(load_config(cfg_file, {"run": {"runsDir": str(tmp_path)}, "env": {"dedupOptions": True}}))
     assert on["env"]["dedupOptions"] is True and on["env"]["hideRuneActions"] is True
     assert r["workers"]["count"] >= 1
@@ -112,6 +113,33 @@ def test_config_resolution(tmp_path):
     for f in ("train-epyc.yaml", "smoke.yaml"):
         rr = resolve(load_config(ROOT / "config" / f, {"run": {"runsDir": str(tmp_path)}}))
         assert rr["servers"]["ports"]
+
+
+def test_search_edge_keys(tmp_path):
+    """search.edgeKeys (src/ai/selfplay/edge-keys.ts): 'object' by default in both searches; evalSearch inherits it and can
+    override it alone (a coach / eval-only switch); anything else is refused."""
+    cfg_file = ROOT / "config" / "train.yaml"
+    base = {"run": {"runsDir": str(tmp_path)}}
+    r = resolve(load_config(cfg_file, base))
+    assert r["search"]["edgeKeys"] == "object" and r["evalSearch"]["edgeKeys"] == "object"
+    e = resolve(load_config(cfg_file, {**base, "evalSearch": {"edgeKeys": "card"}}))
+    assert e["search"]["edgeKeys"] == "object" and e["evalSearch"]["edgeKeys"] == "card"
+    c = resolve(load_config(cfg_file, {**base, "search": {"edgeKeys": "card"}}))
+    assert c["search"]["edgeKeys"] == "card" and c["evalSearch"]["edgeKeys"] == "card"
+    with pytest.raises(ValueError, match="edgeKeys"):
+        resolve(load_config(cfg_file, {**base, "search": {"edgeKeys": "cards"}}))
+    assert r["search"]["edgePriorFill"] is True and r["evalSearch"]["edgePriorFill"] is True
+    k = resolve(load_config(cfg_file, {**base, "evalSearch": {"edgeKeys": "card", "edgePriorFill": False}}))
+    assert k["evalSearch"]["edgePriorFill"] is False and k["search"]["edgePriorFill"] is True
+    with pytest.raises(ValueError, match="edgePriorFill"):
+        resolve(load_config(cfg_file, {**base, "search": {"edgePriorFill": "no"}}))
+    assert r["search"]["obsKeys"] is False and r["evalSearch"]["obsKeys"] is False
+    ob = resolve(load_config(cfg_file, {**base, "search": {"obsKeys": True}}))
+    assert ob["search"]["obsKeys"] is True and ob["evalSearch"]["obsKeys"] is True
+    ev = resolve(load_config(cfg_file, {**base, "evalSearch": {"obsKeys": True}}))
+    assert ev["search"]["obsKeys"] is False and ev["evalSearch"]["obsKeys"] is True
+    with pytest.raises(ValueError, match="obsKeys"):
+        resolve(load_config(cfg_file, {**base, "search": {"obsKeys": "yes"}}))
 
 
 def test_elo_and_gating(tmp_path):

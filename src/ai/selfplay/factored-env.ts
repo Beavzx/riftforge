@@ -7,10 +7,10 @@
 import type { Action, GameState, PlayerId } from '../../engine/types.ts';
 import { applyAction } from '../../engine/index.ts';
 import { factor, isAction, type FactorOptions, type FNode, type SubChoice as FSubChoice } from '../env/factored.ts';
-import { determinize } from '../determinize.ts';
+import { determinize, type DeterminizeOptions } from '../determinize.ts';
 import { encodeSubChoices, type EncodedActions, type Observation } from '../encode/index.ts';
 import { RollbackError, sliceEncoded, type Choices, type SearchEnv } from './env.ts';
-import { dedupFilter, freeAcceptIndex, idleAddFilter } from './env-filters.ts';
+import { dedupFilter, equipGuardFilter, freeAcceptIndex, idleAddFilter } from './env-filters.ts';
 
 export interface FState { g: GameState; node: FNode | null; path: string[] }
 
@@ -30,6 +30,9 @@ export interface EnvFilters {
   hideIdleAdds?: boolean;
   /** one option per group of options that are identical from the actor's view (copies in hand, identical units) */
   dedupOptions?: boolean;
+  /** hide paid Equips that recycle a rune while the rune deck holds 2+: onto an exhausted unit in base, or (Weaponmaster
+   *  legend: Azir) a second one in the same turn (env-filters.ts equipGuardFilter) */
+  equipGuard?: boolean;
 }
 
 export const isRuneAction = (a: Action | undefined): boolean => !!a && a.type === 'activate' && (a.abilityIndex === 950 || a.abilityIndex === 951);
@@ -73,6 +76,7 @@ export class FactoredEnv implements SearchEnv<FState> {
     if (this.filters.hideRuneActions) { const k = map.filter(i => !isRuneAction(c.options[i].action)); if (k.length) map = k; }
     if (this.filters.autoAcceptFree && !s.path.length) { const y = freeAcceptIndex(s.g, actor, c); if (y >= 0 && map.includes(y)) map = [y]; }
     if (this.filters.hideIdleAdds && !s.path.length) { const k = idleAddFilter(s.g, actor, c, map); if (k.length) map = k; }
+    if (this.filters.equipGuard && !s.path.length) { const k = equipGuardFilter(s.g, actor, c, map); if (k.length) map = k; }
     if (this.filters.dedupOptions) { const k = dedupFilter(s.g, actor, c, map); if (k.length) map = k; }
     const keys = map.map(i => { const o = c.options[i]; return o.action ? JSON.stringify(o.action) : `${c.kind}:${c.step}:${o.id}`; });
     const actions = map.every(i => c.options[i].action) ? map.map(i => c.options[i].action!) : undefined;
@@ -101,8 +105,8 @@ export class FactoredEnv implements SearchEnv<FState> {
     if (r.events[0]?.type === 'rollback') throw new RollbackError(key);
     return { g: r.state, node: null, path: [] };
   }
-  determinize(s: FState, p: PlayerId, rng: () => number): FState {
-    const g = determinize(s.g, p, rng);
+  determinize(s: FState, p: PlayerId, rng: () => number, opts?: DeterminizeOptions): FState {
+    const g = determinize(s.g, p, rng, opts);
     let node = factor(g, this.opts);
     for (const id of s.path) {
       if (!node) throw new Error('factored replay: decision vanished');

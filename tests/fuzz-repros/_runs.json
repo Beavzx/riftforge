@@ -2573,5 +2573,75 @@
     ]
    }
   ]
+ },
+ {
+  "date": "2026-11-30T21:13:13.478Z",
+  "seed": 2,
+  "games": 200,
+  "workers": 4,
+  "seconds": 98,
+  "steps": 27917,
+  "turns": 3735,
+  "ended": 198,
+  "newRepros": 0,
+  "stats": {
+   "probesIllegal": 95429,
+   "probesLegal": 3985,
+   "enumChecks": 1961,
+   "jsonChecks": 1685,
+   "viewChecks": 4378,
+   "rollbacks": 43
+  },
+  "signatures": [
+   {
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 2,
+    "cards": [
+     "Frozen Fortress"
+    ],
+    "seeds": [
+     37,
+     61
+    ]
+   }
+  ]
+ },
+ {
+  "date": "2026-11-30T21:53:33.145Z",
+  "seed": 3,
+  "games": 200,
+  "workers": 4,
+  "seconds": 85,
+  "steps": 28104,
+  "turns": 3755,
+  "ended": 198,
+  "newRepros": 0,
+  "stats": {
+   "probesIllegal": 95957,
+   "probesLegal": 4001,
+   "enumChecks": 1978,
+   "jsonChecks": 1706,
+   "viewChecks": 4411,
+   "rollbacks": 43
+  },
+  "signatures": [
+   {
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 2,
+    "cards": [
+     "Frozen Fortress"
+    ],
+    "seeds": [
+     37,
+     61
+    ]
+   }
+  ]
  }
 ]

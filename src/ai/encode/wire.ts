@@ -9,6 +9,10 @@
 //   magic 0x31524652 | tag | nA | nExtra
 //   f32 value | f32 logits[nA] | f32 extra[nExtra]
 // `tag` is caller-defined (request id). schemaHash = schemaHash() (changes whenever any feature list changes).
+// Request flags (2026-12-02) ride in the high 16 bits of the observation's `version` word; the low 16 bits are the encoder
+// version. OBS_FLAG_HID: also answer the hidden-card head's logits as `extra` = f32[nE*2] (row-major (nE, 2)); a server or
+// model without the head answers nExtra 0. A server from before the flag ignores it (it never checks the word), so the
+// request degrades to a plain evaluation. Frames written for shards never carry a flag.
 import { ACTION, MAX_PTRS, type EncodedActions } from './actions.ts';
 import { ENCODER_VERSION, ENTITY, GLOBAL, type Observation } from './obs.ts';
 import { staticTable } from './cards.ts';
@@ -17,6 +21,14 @@ export const OBS_MAGIC = 0x314f4652;   // bytes "RFO1"
 export const RES_MAGIC = 0x31524652;   // bytes "RFR1"
 export const OBS_HEADER_WORDS = 11;
 export const RES_HEADER_WORDS = 4;
+/** observation `version` word flag: return the hidden-card head's logits (search.hidDeal; see the header) */
+export const OBS_FLAG_HID = 0x10000;
+
+/** Set request flags (OBS_FLAG_*) on a packed observation frame (no length prefix). */
+export function setObsFlags(frame: Uint8Array, flags: number): void {
+  const dv = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  dv.setUint32(4, ((dv.getUint32(4, true) & 0xffff) | (flags & 0xffff0000)) >>> 0, true);
+}
 
 let HASH: number | null = null;
 /** FNV-1a over every feature name of every layout (+ version). */

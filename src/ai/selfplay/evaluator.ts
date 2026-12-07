@@ -7,10 +7,20 @@ import type { EncodedActions, Observation } from '../encode/index.ts';
 import { makeRng } from '../../engine/rng.ts';
 
 export interface EvalRequest { obs: Observation; acts: EncodedActions }
-export interface EvalResult { value: number; logits: Float32Array }
+export interface EvalResult {
+  value: number; logits: Float32Array;
+  /** the hidden-card head's logits, (nEntities × 2) row-major: only when asked for (EvalOptions.hid) and the model has
+   *  the head (search.hidDeal, hid-deal.ts); absent otherwise */
+  hid?: Float32Array;
+}
+/** Extra outputs a caller can ask for. Evaluators without them ignore the request (the result then lacks them). */
+export interface EvalOptions {
+  /** also return the hidden-card head's logits (one request per search, on the root observation: mcts.ts) */
+  hid?: boolean;
+}
 
 export interface Evaluator {
-  evaluate(req: EvalRequest, slot?: number): Promise<EvalResult>;
+  evaluate(req: EvalRequest, slot?: number, opts?: EvalOptions): Promise<EvalResult>;
   /** number of evaluations served so far (stats) */
   readonly count: number;
   close?(): Promise<void> | void;

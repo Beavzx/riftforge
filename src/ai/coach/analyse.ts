@@ -51,6 +51,9 @@ export interface AnalyseOptions {
   seed?: number;
   weights?: Partial<EvalWeights>;
   usePlans?: boolean;
+  /** worlds and hand reads keep the cards the player knows (seen-card memory, state.ex.known; src/ai/determinize.ts).
+   *  Default false */
+  knownCards?: boolean;
 }
 
 export interface CandidateResult {
@@ -95,7 +98,7 @@ export interface Analysis {
   ms: number;
 }
 
-const DEFAULTS = { determinizations: 2, contNodes: 50, settleCap: 40, maxCandidates: 8, handSamples: 200, pvOpponentSteps: 6, seed: 1, usePlans: true };
+const DEFAULTS = { determinizations: 2, contNodes: 50, settleCap: 40, maxCandidates: 8, handSamples: 200, pvOpponentSteps: 6, seed: 1, usePlans: true, knownCards: false };
 
 /** A key that ignores the payment plan and object identity of identical copies (same card, same zone). */
 export function looseKey(g: GameState, a: Action): string {
@@ -239,7 +242,7 @@ export function analyse(state: GameState, p: PlayerId, opts: AnalyseOptions = {}
   const po: PlannerOpts = { ...PLANNER_DEFAULTS, oppResponds: true, replyTop: 0 };
   const rng = makeRng(o.seed);
   const worlds: GameState[] = [];
-  for (let k = 0; k < o.determinizations; k++) { try { worlds.push(determinize(state, p, rng)); } catch { /* skip */ } }
+  for (let k = 0; k < o.determinizations; k++) { try { worlds.push(determinize(state, p, rng, { known: o.knownCards })); } catch { /* skip */ } }
   if (!worlds.length) worlds.push(state);
   let nodes = 0;
   const firstSteps = new Map<string, Step[]>();
@@ -262,7 +265,7 @@ export function analyse(state: GameState, p: PlayerId, opts: AnalyseOptions = {}
   const best = results.find(r => !r.invalid) ?? null;
   const unseen = new Set(state.players[p].mainDeck);
   const line = best ? expectedLine(worlds[0], p, firstSteps.get(keyOf(best.action)) ?? [{ a: best.action }], o.pvOpponentSteps, unseen) : [];
-  const reads = o.handSamples > 0 ? handReads(state, p, o.handSamples, o.seed + 17) : null;
+  const reads = o.handSamples > 0 ? handReads(state, p, o.handSamples, o.seed + 17, { known: o.knownCards }) : null;
   return { ...base, candidates: results, best, expectedLine: line, handReads: reads, trivial: false, nodes, ms: performance.now() - t0 };
 }
 
@@ -369,9 +372,10 @@ let CAL: NNCalibration | null = null;
 const defaultCalibration = (): NNCalibration => CAL ??= loadNNCalibration();
 
 /** `state` as `p` knows it: every group of cards p cannot tell apart is in a fixed order and the RNG is fixed
- *  (determinize, canonical). Two games that differ only in what p cannot see give the same result. */
+ *  (determinize, canonical). Two games that differ only in what p cannot see give the same result. Cards p has seen
+ *  (schema-v2 seen-card memory, state.ex.known) stay where p knows them, so the net's kn:* inputs stay true. */
 export function publicState(state: GameState, p: PlayerId): GameState {
-  return determinize(state, p, () => 0, { canonical: true });
+  return determinize(state, p, () => 0, { canonical: true, known: !!state.ex.known });
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);

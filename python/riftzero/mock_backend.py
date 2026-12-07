@@ -4,33 +4,60 @@ Test hooks (infer_server --mock-slot-value / --mock-fail-first / --mock-oom-abov
   slot_value   value = slot × 0.1 instead of 0 (lets a test see which slot answered)
   fail_first   the first N infer() calls raise RuntimeError
   oom_above    batches larger than this raise a CUDA-style "out of memory" error (tests the split-and-retry path)
+  hid          the mock has a hidden-card head: requests with OBS_FLAG_HID get extra = mock_hid_logits(obs) (nE*2
+               floats, a function of each row's card index); without it they get none (a model without the head)
+
+Slots: 0, 1 and 2 always answer (the mock has no files); slot 3 (the anchor) answers only when the run has
+ckpt/anchor.pt (or `anchor=True`), as in the torch backend. Any other slot is an error (SlotNotLoaded), never another
+slot's answer. Advertised slots: 4 with the anchor, else 3.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
+from .checkpoints import ANCHOR_FILE, SLOT_ANCHOR, SlotNotLoaded
 from .wire import Obs
+
+
+def mock_hid_logits(o: Obs) -> np.ndarray:
+    """The mock head's logits (nE*2, row-major): hand ((idx % 5) - 2), facedown ((idx % 3) - 1) of each row's card index."""
+    idx = o.card_idx.astype(np.int64)
+    return np.stack([(idx % 5) - 2.0, (idx % 3) - 1.0], axis=1).astype(np.float32).reshape(-1)
 
 
 class MockBackend:
     name = "mock"
-    n_slots = 3
     device = "mock"
 
     def __init__(self, value: float = 0.0, noise: float = 0.0, seed: int = 0, slot_value: bool = False,
-                 fail_first: int = 0, oom_above: int = 0):
+                 fail_first: int = 0, oom_above: int = 0, run_dir: str | Path | None = None, anchor: bool | None = None,
+                 hid: bool = False):
         self.value = value
         self.noise = noise
         self.rng = np.random.default_rng(seed)
         self.step = 0
+        self.run_dir = Path(run_dir) if run_dir is not None else None
+        self.anchor_forced = anchor
         self.slot_steps: dict[int, int] = {0: 0, 1: 0, 2: 0}
+        self.maybe_reload()
         self.slot_value = slot_value
         self.fail_left = fail_first
         self.oom_above = oom_above
+        self.hid = hid
         self.calls = 0
 
-    def infer(self, batch: list[Obs]) -> list[tuple[float, np.ndarray]]:
+    @property
+    def n_slots(self) -> int:
+        return 4 if SLOT_ANCHOR in self.slot_steps else 3
+
+    def infer(self, batch: list[Obs]) -> list[tuple]:
         self.calls += 1
+        slot = batch[0].slot
+        if slot not in self.slot_steps:
+            raise SlotNotLoaded(f"slot {slot} has no model loaded (mock backend; slots {sorted(self.slot_steps)})"
+                                + (" (no ckpt/anchor.pt: set eval.anchor)" if slot == SLOT_ANCHOR else ""))
         if self.fail_left > 0:
             self.fail_left -= 1
             raise RuntimeError("mock backend: injected failure")
@@ -41,11 +68,15 @@ class MockBackend:
             logits = np.zeros(o.n_a, np.float32)
             if self.noise:
                 logits += self.rng.normal(0, self.noise, o.n_a).astype(np.float32)
-            out.append((o.slot * 0.1 if self.slot_value else self.value, logits))
+            v = o.slot * 0.1 if self.slot_value else self.value
+            out.append((v, logits, mock_hid_logits(o)) if self.hid and o.want_hid else (v, logits))
         return out
 
     def on_oom(self) -> None:
         pass
 
     def maybe_reload(self) -> None:
-        pass
+        has = self.anchor_forced if self.anchor_forced is not None else bool(
+            self.run_dir is not None and (self.run_dir / "ckpt" / ANCHOR_FILE).exists())
+        if has:
+            self.slot_steps.setdefault(SLOT_ANCHOR, 0)

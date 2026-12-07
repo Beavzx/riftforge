@@ -167,7 +167,8 @@ def test_off_writes_plain_checkpoints_and_metrics(runs):
     rd = runs["off"]
     c = ck(rd)
     assert c["step"] == STEPS and "model_raw" not in c and "ema" not in c
-    assert set(c) == {"model", "model_cfg", "schema_hash", "step", "optimizer", "scheduler", "state", "time"}
+    # card_table_sha256: the static card table hash (epyc-3 spec §4.5), written when the schema provides it
+    assert set(c) - {"card_table_sha256"} == {"model", "model_cfg", "schema_hash", "step", "optimizer", "scheduler", "state", "time"}
     keys = set().union(*(r.keys() for r in rows(rd)))
     assert "held_v_mse" in keys and not any(k.startswith(("fresh_", "held_raw_")) for k in keys)
 

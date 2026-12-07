@@ -13,6 +13,9 @@ Start (`start:` in the arm or its defaults):
             what lets the baseline arm reproduce live.pt (the validity check); an initFrom start would reset the
             optimizer, rerun the warm-up and restart the average, which live.pt never did.
   initFrom  as train.initFrom: the published weights, a fresh optimizer and schedule, a fresh average.
+  scratch   a randomly initialised net (torch seed run.seed), a fresh optimizer, schedule and average; `model.size`
+            (small | medium | large) may differ from init.pt's: the capacity test (does a larger net fit the same
+            data better at the same number of steps?). init.pt only supplies the input layout (G, F, A, ...).
 Sampling (`sampling:`):
   stream    (default) the live loop: the window starts with the bundle's pre-window shards (positions the live
             window held at init.pt), training shards arrive in order, and a step is taken whenever samples <=
@@ -42,7 +45,7 @@ import torch
 
 from .config import deep_merge
 from .dataset import BadStepGuard, make_batch
-from .model import RiftNet, batch_to_torch
+from .model import SIZES, RiftNet, batch_to_torch
 from .schema import load_schema
 from .score import (bundle_files, ensure_aux, held_out_cards, hide_cols_of, read_records, save_scores,
                     score_checkpoint_sets)
@@ -147,13 +150,22 @@ def build_model(ck: dict, spec: dict, schema, table: np.ndarray, sdim: int, star
     if sdim != int(cfg["static_dim"]):
         bd = dict(cfg.get("base_dims") or {"G": cfg["G"], "F": cfg["F"], "A": cfg["A"], "S": cfg["static_dim"]})
         cfg["base_dims"], cfg["static_dim"] = bd, sdim
+    if start == "scratch":
+        size = str(mc.get("size") or cfg["size"])
+        if size not in SIZES:
+            raise SystemExit(f"[abtrain] model.size {size!r} (use {', '.join(SIZES)})")
+        cfg.update(SIZES[size])
+        cfg["size"] = size
     model = RiftNet(cfg, table)
     if cfg.get("aux") and getattr(model, "aux_head", None) is None:
         raise SystemExit("[abtrain] model.aux needs the epyc-3 model (aux head)")
     if sdim != schema.static_dim and not hasattr(model, "side_layers"):
         raise SystemExit("[abtrain] a v2 static table needs the epyc-3 model (side projections)")
-    sd = ck["model_raw"] if (start == "resume" and "model_raw" in ck) else ck["model"]
-    missing = load_init(model, sd)
+    if start == "scratch":
+        missing = []
+    else:
+        sd = ck["model_raw"] if (start == "resume" and "model_raw" in ck) else ck["model"]
+        missing = load_init(model, sd)
     apply_model_opts(model, mc)
     return model, missing
 
@@ -171,8 +183,8 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     schema = load_schema(bundle)
     table, sdim = static_table(bundle, schema, spec.get("static"))
     start, sampling = spec.get("start", "resume"), spec.get("sampling", "stream")
-    if start not in ("resume", "initFrom") or sampling not in ("stream", "live", "uniform"):
-        raise SystemExit(f"[abtrain] start {start!r} / sampling {sampling!r} (use resume|initFrom, stream|live|uniform)")
+    if start not in ("resume", "initFrom", "scratch") or sampling not in ("stream", "live", "uniform"):
+        raise SystemExit(f"[abtrain] start {start!r} / sampling {sampling!r} (use resume|initFrom|scratch, stream|live|uniform)")
     torch.manual_seed(seed)
     ck = torch.load(bundle / "init.pt", map_location="cpu", weights_only=False)
     if int(ck["schema_hash"]) != schema.schema_hash:
@@ -322,7 +334,7 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     out.mkdir(parents=True, exist_ok=True)
     (out / "ckpt").mkdir(exist_ok=True)
     ck_out = {"model": pub.state_dict(), "model_cfg": pub.cfg, "schema_hash": schema.schema_hash,
-              "step": int(ck.get("step", 0) or 0) + steps, "time": time.time(),
+              "step": (0 if start == "scratch" else int(ck.get("step", 0) or 0)) + steps, "time": time.time(),
               "ab": {"arm": name, "spec": spec, "steps": steps, "samples": samples, "positions": arrived,
                      "init_step": ck.get("step"), "start": start, "sampling": sampling}}
     if "card_table_sha256" in ck and sdim == schema.static_dim:

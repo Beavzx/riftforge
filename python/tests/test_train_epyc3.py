@@ -899,3 +899,21 @@ def test_make_ab_bundle_on_a_fake_run(tmp_path):
     for f in ("init.pt", "live.pt", "schema.json", "card_static.f32", "config.json"):
         assert (b / f).exists(), f
     assert all((b / "shards" / p / n).exists() for p in ("train", "pre", "test") for n in man["files"][p])
+
+
+def test_ab_scratch_start_trains_another_size(tmp_path, no_cuda):
+    """start: scratch = a fresh random net of model.size (the capacity test); init.pt only gives the input layout."""
+    from riftzero.model import SIZES
+    bundle = make_bundle(tmp_path / "b")
+    arms = tmp_path / "arms.yaml"
+    arms.write_text(ARMS_YAML + "  cap_small: {start: scratch, sampling: uniform, model: {size: small}, train: {maxSampleReuse: 1}}\n"
+                                "  cap_bad: {start: scratch, model: {size: huge}}\n")
+    _abtrain(bundle, arms, "cap_small", "--no-score")
+    out = torch.load(bundle / "ab" / "ckpt" / "cap_small.pt", weights_only=False)
+    assert out["ab"]["start"] == "scratch" and out["model_cfg"]["size"] == "small"
+    assert {k: out["model_cfg"][k] for k in SIZES["small"]} == SIZES["small"]
+    init = torch.load(bundle / "init.pt", weights_only=False)
+    assert out["model_cfg"]["d_model"] != init["model_cfg"]["d_model"]
+    assert out["ab"]["steps"] > 0 and out["step"] == out["ab"]["steps"]   # a scratch net's step count starts at 0
+    with pytest.raises(SystemExit):
+        _abtrain(bundle, arms, "cap_bad", "--no-score")

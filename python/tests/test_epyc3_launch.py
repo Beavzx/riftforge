@@ -122,15 +122,19 @@ def test_epyc3_configs():
     assert tr["freshCheck"] is True and tr["holdoutFreeze"] is True and tr["holdoutAfterPositions"] == 150000
     # staged switches off at launch (spec §7.4)
     assert (tr["valueWeight"], tr["valueLrMult"], tr["valueSampleFrac"], tr["auxWeight"], tr["bfSwapProb"]) == (1.0, 1.0, 1.0, 0.0, 0.0)
-    assert tr["auxWeights"] == {} and cfg["model"]["cardIdDropout"] == 0 and cfg["model"]["aux"] == 6
+    # switched on since launch, each at a restart (CHANGELOG): hidWeight 0.2 (2026-12-04), cardIdDropout 0.1 (2026-12-07)
+    assert tr["auxWeights"] == {} and cfg["model"]["cardIdDropout"] == 0.1 and cfg["model"]["aux"] == 6
     assert cfg["selfplay"]["recordAux"] is True
     # hidden-card head (spec §5.5): labels recorded and head present at launch, loss weight 0 (a staged switch)
     assert cfg["selfplay"]["recordHidden"] is True and r["selfplay"] == {"recordAux": True, "recordHidden": True}
-    assert cfg["model"]["hid"] == 2 and tr["hidWeight"] == 0.0
+    assert cfg["model"]["hid"] == 2 and tr["hidWeight"] == 0.2
     # everything else as epyc-2
     e2 = resolve(load_config(ROOT / "config" / "train-epyc-2.yaml"))
-    for k in ("decks", "caps", "workers", "servers", "env", "target", "telemetry", "harness", "opponents", "search"):
+    for k in ("decks", "caps", "workers", "servers", "env", "target", "telemetry", "harness", "opponents"):
         assert r[k] == e2[k], k
+    # search as epyc-2 apart from knownCards (switched on at step 16,275, CHANGELOG 2026-12-02)
+    assert r["search"]["knownCards"] is True and {k: v for k, v in r["search"].items() if k != "knownCards"} == \
+        {k: v for k, v in e2["search"].items() if k != "knownCards"}
     h = resolve(load_config(ROOT / "config" / "home-e3-trial.yaml"))
     hc = load_config(ROOT / "config" / "home-e3-trial.yaml")
     assert h["encoder"] == {"schema": 2} and h["workers"]["count"] == 14 and h["eval"]["opponents"] == ["epyc2", "searchai"]

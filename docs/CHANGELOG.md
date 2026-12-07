@@ -2255,6 +2255,9 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   checkpoint at a multiple of 1,500 steps (the eval steps) to `~/ckpt-archive/epyc-3/` (~78 MB each). Already there:
   steps 1,500, 13,500, 16,275, 22,500, 32,750 (copies kept from ladder matches) and 39,000 onwards. Stop it by removing
   the crontab line.
+- **epyc-3 step 61,500 eval (02:17):** epyc2 48–32, searchai 37–3, searchai:strong 18–2, bot 19–1, 0 errors.
+  **Restarted 02:20 at step 62,723 with `model.cardIdDropout: 0.1`** (marker in events.jsonl). Baseline for the 24 h
+  gate: fresh value MSE 0.52–0.59 (corr ~0.67), policy CE 0.746–0.754; held-out games 0.533 / 0.917.
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

@@ -2270,6 +2270,13 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
     no other pool deck uses, positions with ≥ 3 of them), fresh policy CE: Azir +0.034, Mordekaiser +0.023, Rek'Sai
     +0.026, Vex +0.051, all CIs above 0. This is the baseline cardIdDropout should shrink; rerun the probe after a
     few days of dropout.
+- **Gate step 3 for `search.hidDeal`: no gain, stays off (2026-12-07 08:03).** Step 62,500 (EMA, trained head) with
+  `search.hidDeal 0.5` against the same net with 0, 96 sims both sides, 400 games = 200 seat-swapped deals (CPU, nice 19;
+  scratchpad hiddeal2/, not in git): **49.3%** (197–203, 0 draws, 0 timeouts, 0 errors), paired 95% CI 45.1–53.5%,
+  **−5 Elo (−35 to +24)**; deals won in both seats 35, lost in both 38 (sign test p 0.82). The weighted deal doesn't
+  help search at this strength, so there is nothing to check against SearchAI and the bot; `search.hidDeal` stays 0.
+  Consistent with the gate's earlier finding that the head is weakest where search would use it most (facedown cards,
+  Rek'Sai, turns 12+). Retry only after the head improves (re-run hidgate's unseen-games check first).
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

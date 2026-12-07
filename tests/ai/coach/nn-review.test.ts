@@ -12,7 +12,7 @@ import { createGame, applyAction, getLegalActions, getView } from '../../../src/
 import type { Action, GameSetup, GameState, PlayerId } from '../../../src/engine/types.ts';
 import { clone } from '../../../src/engine/util.ts';
 import { fastPolicy } from '../../../src/ai/index.ts';
-import { analyse, analyseNet, analyseWith, publicState, labelAction } from '../../../src/ai/coach/index.ts';
+import { analyse, analyseNet, analyseWith, publicState, labelAction, MATCHUP_SHARE_EARLY } from '../../../src/ai/coach/index.ts';
 import { loadNNCalibration, calibrate } from '../../../src/ai/coach/nn-calibration.ts';
 import { NNCoach } from '../../../src/ai/selfplay/nn-evaluator.ts';
 import { UniformEvaluator, type EvalRequest, type EvalResult, type Evaluator } from '../../../src/ai/selfplay/evaluator.ts';
@@ -89,9 +89,13 @@ test('net review: a complete review of a recorded game, with calibrated win chan
     } else assert.ok(d.note, 'an unscored move needs a note');
     // calibrated: the number shown is the search value through the calibration of this turn's stage
     assert.ok(Math.abs(d.winProbBefore - calibrate(cal, d.valueBefore!, d.turn, 'search').winProb) < 1e-12);
-    if (d.turn < 4) { assert.equal(d.early, true); early++; } else { assert.equal(d.early, undefined); late++; }
+    // early = the turn's stage is one where the deck matchup alone explains at least half the net's skill (the epyc-2
+    // calibration: turns 0-3; the epyc-3 one: none)
+    const st = cal.matchup?.byStage.find(x => x.tag !== 'all' && d.turn >= x.lo && (x.hi === null || d.turn < x.hi));
+    if (st && st.skillShare !== null && st.skillShare >= MATCHUP_SHARE_EARLY) { assert.equal(d.early, true); early++; } else { assert.equal(d.early, undefined); late++; }
   }
-  assert.ok(early > 0 && late > 0, `early ${early}, late ${late}`);
+  const anyEarly = cal.matchup?.byStage.some(x => x.tag !== 'all' && x.skillShare !== null && x.skillShare >= MATCHUP_SHARE_EARLY);
+  assert.ok((anyEarly ? early > 0 : early === 0) && late > 0, `early ${early}, late ${late}`);
   assert.ok(r.mistakes.length > 0 && r.mistakes.every((m, i) => i === 0 || r.mistakes[i - 1].cost >= m.cost));
   assert.ok(r.mistakes.every(m => m.handReads), 'mistakes get a hand read');
   assert.ok(r.mistakes.some(m => m.expectedLine.length > 0), 'no net line for any mistake');
@@ -101,8 +105,11 @@ test('net review: a complete review of a recorded game, with calibrated win chan
   assert.deepEqual(r.settings.net!.warnings, []);
   const md = toMarkdown(r);
   for (const re of [/^# Game review:/, /## Overview/, /## Biggest mistakes/, /## All analysed decisions/, /## Talking it through/, /Net preferred: \*\*/, /You played: \*\*/,
-    /Net's ranking/, /16 simulations per decision/, /ranked \d+ of \d+ by the net/, /Win chance before your move/, /mostly the matchup/, /\| Before \| After \| Rank \| Cost \|/,
-    /has not been checked against results yet/, /Azir won \d+% against Vex/]) assert.ok(re.test(md), `${re} not in the markdown:\n${md.slice(0, 6000)}`);
+    /Net's ranking/, /16 simulations per decision/, /ranked \d+ of \d+ by the net/, /Win chance before your move/, /\| Before \| After \| Rank \| Cost \|/,
+    /has not been checked against results yet/]) assert.ok(re.test(md), `${re} not in the markdown:\n${md.slice(0, 6000)}`);
+  // the early-turns note (with the matchup's own win rate) follows the calibration
+  assert.equal(/mostly the matchup/.test(md), !!anyEarly);
+  assert.equal(/Azir won \d+% against Vex/.test(md), !!anyEarly);
   assert.ok(!/undefined|NaN|\[object/.test(md), 'bad text in the markdown');
   assert.deepEqual(JSON.parse(JSON.stringify(r)).decisions.length, r.decisions.length);
   // the same review again is the same review (seeds are per decision, not per run), also split over two "processes"

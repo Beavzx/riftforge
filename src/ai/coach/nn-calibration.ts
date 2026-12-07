@@ -22,10 +22,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { schemaHash } from '../encode/index.ts';
+import { V2 } from '../encode/version.ts';
 
 export const NN_CALIBRATION_FORMAT = 'riftforge-nn-calibration';
 export const NN_CALIBRATION_VERSION = 1;
-export const NN_CALIBRATION_PATH = join(import.meta.dirname, '../../../data/nn-calibration.json');
+/** data/nn-calibration.json for schema v1 (epyc-2), data/nn-calibration-v2.json for schema v2 (epyc-3, RIFTFORGE_SCHEMA=2) */
+export const NN_CALIBRATION_PATH = join(import.meta.dirname, V2 ? '../../../data/nn-calibration-v2.json' : '../../../data/nn-calibration.json');
 
 export type NNValueSource = 'value' | 'search';
 

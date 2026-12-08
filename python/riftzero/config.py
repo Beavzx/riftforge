@@ -18,7 +18,7 @@ DEFAULTS: dict = {
     "caps": {"maxTurns": 60, "maxTurnsAnneal": None, "timeoutShaping": 0.2, "maxActions": 1500, "maxMainPerTurn": 40},
     "selfplay": {"workers": "auto", "reserveThreads": 2, "concurrentGames": 4, "gamesPerShard": 4, "statsEverySec": 10,
                  # fixed opponents mixed into self-play; weights None = pure self-play (see opponent_weights)
-                 "opponents": {"weights": None, "searchAiOptions": {}},
+                 "opponents": {"weights": None, "searchAiOptions": {}, "bestFull": False},
                  # recordAux: version-2 shards with a per-record trailer (gameId, ply, oppKind, flags, auxiliary value
                  # labels; src/ai/selfplay/shards.ts, epyc-3 spec 5.1). Off = version-1 shards, byte-identical to before
                  # recordHidden (needs recordAux): trailer version 2 also carries the opponent's hidden hand / facedown
@@ -265,7 +265,9 @@ def resolve(cfg: dict) -> dict:
            if sp.get("recordAux") else {}),
         # schema 1 (the default) leaves resolved.json as it was; tools/train-eval.ts checks it against RIFTFORGE_SCHEMA
         **({"encoder": {"schema": schema}} if schema != 1 else {}),
-        "opponents": {"weights": opponent_weights(opp.get("weights")), "searchAiOptions": opp.get("searchAiOptions") or {}},
+        "opponents": {"weights": opponent_weights(opp.get("weights")), "searchAiOptions": opp.get("searchAiOptions") or {},
+                      # bestFull: the fixed `best` checkpoint plays at full strength (exploiter runs); only written when on
+                      **({"bestFull": True} if opp.get("bestFull") else {})},
     }
 
 

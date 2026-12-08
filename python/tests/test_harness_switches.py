@@ -76,3 +76,19 @@ def test_behaviour_trend_reads_worker_lines(tmp_path):
     empty = subprocess.run([sys.executable, str(ROOT / "tools" / "behaviour-trend.py"), "--run", str(tmp_path / "none")],
                            capture_output=True, text=True, check=True).stdout
     assert "no behaviour telemetry" in empty
+
+
+def test_exploit_1_config():
+    """exploit-1: every game vs the frozen best.pt at full strength; best never promoted; otherwise epyc-3's switches."""
+    r = resolve(load_config(ROOT / "config" / "exploit-1.yaml"))
+    e3 = resolve(load_config(ROOT / "config" / "train-epyc-3.yaml"))
+    assert r["opponents"]["weights"] == {"self": 0.0, "best": 1.0, "bot": 0.0, "searchai": 0.0}
+    assert r["opponents"]["bestFull"] is True and "bestFull" not in e3["opponents"]
+    cfg = load_config(ROOT / "config" / "exploit-1.yaml")
+    assert cfg["eval"]["gating"]["enabled"] and cfg["eval"]["gating"]["threshold"] > 1
+    assert "best" in cfg["eval"]["opponents"] and cfg["train"]["initFrom"] == "runs/exploit-1/init/frozen.pt"
+    c3 = load_config(ROOT / "config" / "train-epyc-3.yaml")
+    assert cfg["env"] == c3["env"] and cfg["search"] == c3["search"] and cfg["model"] == c3["model"]
+    assert cfg["decks"]["pool"] == c3["decks"]["pool"] and cfg["encoder"] == c3["encoder"]
+    for k in ("bfSwapProb", "hidWeight", "valueTargetQ", "emaDecay", "batchSize"):
+        assert cfg["train"][k] == c3["train"][k], k

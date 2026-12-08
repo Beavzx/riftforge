@@ -2328,6 +2328,26 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   06:15; the loaded kernel module is still 595.99.02, so `nvidia-smi` / NVML fail. torch CUDA in new processes still
   works (the run restarts fine); the thermal guard does not use nvidia-smi. A reboot fixes it
   (`/var/run/reboot-required`); Jonathon's call because the JESS server runs on the box.
+- **Exploiter test `exploit-1` (Jonathon 2026-12-08: run it now, on the EPYC; no more home-PC runs).** The evals
+  only measure the net against yardsticks that never adapt to it, and self-play can't expose a habit both seats share.
+  An exploiter (a copy of the net) trains only against the frozen net, to find out whether it has holes a dedicated
+  opponent can learn to use, and whether they are hidden-information ones (our search deals hands from decklist
+  priors and never reads them from play), which is the evidence for or against poker-style belief search.
+  - *New switch `selfplay.opponents.bestFull`* (default off; resolved.json only carries it when on): in `best` games the
+    fixed checkpoint searches every move at `fullSims` without root noise, as in eval, instead of like the self-play net
+    (playout-cap randomisation, noise). Otherwise the exploiter would learn to beat a weakened net (three moves in four
+    at 24 sims). Off is unchanged (same agent options, same rng stream); epyc-3 never sets it. Tests:
+    `opponents.test.ts` (agent options on/off, determinism, a game against each), `test_exploit_1_config`.
+  - *`config/exploit-1.yaml`:* every game against `best` (weights `{self: 0, best: 1}`), best.pt = step 0 = `initFrom`
+    `runs/exploit-1/init/frozen.pt` (the frozen epyc-3 EMA checkpoint, copied at launch) and never promoted (gating
+    threshold 1.01); evals: best 80 games (step 0 = the frozen net against itself, the 50% baseline), SearchAI 40, bot
+    20, every 1,000 steps. Everything else as epyc-3 (pool, filters, search, model switches; `test_exploit_1_config`
+    checks it). Own ports (47100). The 8 GB card can't hold two runs (1.4 GB free beside epyc-3), so epyc-3 is
+    stopped while it runs (after its bfSwap 24 h gate; resume with `scripts/start.sh --config config/train-epyc-3.yaml`).
+  - *Read-out:* exploiter vs frozen well above 50% and holding, then confirmed by a paired match (same deals, seats
+    swapped, both at eval strength); lower or equal SearchAI / bot results mean a specialised exploit rather than a
+    better recipe. Then where the frozen net loses: decks, turns, decision kinds (behaviour telemetry, coach reviews).
+    A negative result only says "no easy holes".
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

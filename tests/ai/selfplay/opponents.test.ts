@@ -9,7 +9,7 @@ import { assignOutcome, playGame, SearchAgent } from '../../../src/ai/selfplay/g
 import { DEFAULT_CAPS, DEFAULT_SEARCH, opponentWeights } from '../../../src/ai/selfplay/config.ts';
 import { loadDeckFile, type NamedDeck } from '../../../src/ai/selfplay/decks.ts';
 import { encodeRecord, type Position } from '../../../src/ai/selfplay/shards.ts';
-import { drawOpponent, netResult, opponentMix, playTrainingGame, type OpponentKind } from '../../../src/ai/selfplay/opponents.ts';
+import { drawOpponent, makeOpponent, netResult, opponentMix, playTrainingGame, type OpponentKind } from '../../../src/ai/selfplay/opponents.ts';
 import { makeRng } from '../../../src/engine/rng.ts';
 import type { PlayerId } from '../../../src/engine/types.ts';
 
@@ -112,4 +112,23 @@ test('netResult reads the result from the net\'s seat', () => {
   assert.equal(netResult({ ...base, winner: null, status: 'timeout' }, 0), 'timeout');
   assert.equal(netResult({ ...base, winner: null, status: 'ok' }, 0), 'draw');
   assert.equal(netResult({ ...base, winner: null, status: 'error' }, 0), 'error');
+});
+
+test('bestFull: a `best` opponent searches every move at fullSims without noise (exploiter runs); off = as before', async () => {
+  assert.equal(opponentMix(MIX).bestFull, false);
+  assert.equal(opponentMix({ ...MIX, bestFull: true }).bestFull, true);
+  const env = new FactoredEnv(), ev = new UniformEvaluator();
+  const mk = (bestFull?: boolean) => makeOpponent('best', { env, ev, search: fast, caps, rng: makeRng(5), seed: 5, ...(bestFull !== undefined ? { bestFull } : {}) }) as SearchAgent<any>;
+  const o = (a: SearchAgent<any>) => (a as unknown as { o: { noise: boolean; playoutCap?: boolean; record: boolean } }).o;
+  for (const a of [mk(), mk(false)]) assert.deepEqual([o(a).noise, o(a).playoutCap, o(a).record], [true, true, false]);
+  assert.deepEqual([o(mk(true)).noise, o(mk(true)).playoutCap, o(mk(true)).record], [false, false, false]);
+  // in a game: the full-strength opponent's searches all use fullSims (fullSims 5 / fastSims 2 tell them apart)
+  const s5 = { ...fast, fullSims: 5, fastSims: 2, fullProb: 0.25 };
+  const run = (bestFull: boolean) => playTrainingGame({ env, ev, search: s5, caps, rng: makeRng(41), decks, seed: 41, firstPlayer: 0,
+    kind: 'best', netSeat: 0, pointsShaping: 0, bestFull });
+  const full = await run(true), capped = await run(false);
+  for (const g of [full, capped]) assert.notEqual(g.r.status, 'error', g.r.error ?? '');
+  const again = await run(true);
+  assert.equal(again.sims, full.sims); assert.equal(hashPositions(again.positions), hashPositions(full.positions));
+  assert.ok(full.sims !== capped.sims, 'the opponent searched differently');
 });

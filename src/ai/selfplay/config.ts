@@ -91,6 +91,10 @@ export interface OpponentsConfig {
   weights?: Partial<Record<OpponentKind, number>> | null;
   /** SearchAI options for `searchai` games (src/ai/search.ts SearchOptions; same shape as eval.searchAiOptions) */
   searchAiOptions?: Record<string, unknown>;
+  /** `best` games: the fixed checkpoint plays at full strength, as in eval (every move at fullSims, no root noise)
+   *  instead of searching like the self-play net (playout-cap randomisation and noise). For exploiter runs, where the
+   *  frozen net is the target and must be the one a player meets. Absent / false = as before. */
+  bestFull?: boolean;
 }
 
 export interface ResolvedConfig {

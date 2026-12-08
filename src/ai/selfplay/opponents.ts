@@ -33,7 +33,7 @@ export type { OpponentKind } from './config.ts';
 export const OPP_KIND_TAG: Readonly<Record<OpponentKind, number>> = { self: 0, best: 1, bot: 2, searchai: 3 };
 
 /** The kinds with weight > 0 (OPPONENT_KINDS order) and their cumulative probabilities. */
-export interface OpponentMix { kinds: OpponentKind[]; cum: number[]; searchAiOptions: SearchOptions }
+export interface OpponentMix { kinds: OpponentKind[]; cum: number[]; searchAiOptions: SearchOptions; bestFull: boolean }
 
 export function opponentMix(c?: OpponentsConfig | null): OpponentMix {
   const w = opponentWeights(c);
@@ -41,7 +41,7 @@ export function opponentMix(c?: OpponentsConfig | null): OpponentMix {
   let acc = 0;
   const cum = kinds.map(k => (acc += w[k]));
   cum[cum.length - 1] = 1;   // no rounding gap at the top
-  return { kinds, cum, searchAiOptions: (c?.searchAiOptions ?? {}) as SearchOptions };
+  return { kinds, cum, searchAiOptions: (c?.searchAiOptions ?? {}) as SearchOptions, bestFull: !!c?.bestFull };
 }
 
 /** This game's opponent and, for a fixed opponent, the net's seat. Draws nothing when only one kind is weighted, and
@@ -53,8 +53,9 @@ export function drawOpponent(m: OpponentMix, rng: () => number): { kind: Opponen
 }
 
 /** The opponent agent for a non-self game. `seed` seeds SearchAI (unless searchAiOptions sets one). */
-export function makeOpponent(kind: Exclude<OpponentKind, 'self'>, o: { env: SearchEnv<any>; ev: Evaluator; search: SearchConfig; caps: CapsConfig; rng: () => number; seed: number; searchAiOptions?: SearchOptions }): Agent<any> {
-  if (kind === 'best') return new SearchAgent('best', o.env, o.ev, o.search, o.caps, { record: false, noise: true, slot: SLOT_BEST, rng: o.rng, playoutCap: true });
+export function makeOpponent(kind: Exclude<OpponentKind, 'self'>, o: { env: SearchEnv<any>; ev: Evaluator; search: SearchConfig; caps: CapsConfig; rng: () => number; seed: number; searchAiOptions?: SearchOptions; bestFull?: boolean }): Agent<any> {
+  // bestFull (selfplay.opponents.bestFull): every move a full search without noise, as in eval
+  if (kind === 'best') return new SearchAgent('best', o.env, o.ev, o.search, o.caps, { record: false, noise: !o.bestFull, slot: SLOT_BEST, rng: o.rng, playoutCap: !o.bestFull });
   if (kind === 'bot') return new EngineBotAgent('bot', (g: GameState, p) => chooseAction(g, p));
   if (kind === 'searchai') {
     const ai = new SearchAI({ seed: o.seed, ...(o.searchAiOptions ?? {}) });
@@ -81,6 +82,8 @@ export async function playTrainingGame(o: {
   decks: [NamedDeck, NamedDeck]; seed: number; firstPlayer: PlayerId;
   kind: OpponentKind; netSeat: PlayerId | null; pointsShaping: number;
   searchAiOptions?: SearchOptions; shouldStop?: () => boolean;
+  /** selfplay.opponents.bestFull: a `best` opponent plays at full strength (see makeOpponent) */
+  bestFull?: boolean;
   /** telemetry.behaviour (observes only) and harness.botRollbackFix: passed to playGame */
   observer?: GameObserver; botRollbackFix?: boolean;
   /** selfplay.recordAux: fill each position's shard v2 trailer (game.ts assignAux) with this `gameId` (shards.ts

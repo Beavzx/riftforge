@@ -1,0 +1,13 @@
+# Capacity test (2026-12-07): does a larger net fit epyc-3's data better at the same number of steps?
+# Both arms start from scratch (abtrain start: scratch) on the same bundle (tools/make-ab-bundle.sh runs/epyc-3
+# --train-hours 12 --pre-hours 0: ~1.1M positions of steps 62,750-69,250) with uniform sampling, reuse 3 (~13k steps
+# at batch 256) and a cosine schedule that ends with the run. Read: value MSE / corr and policy CE on the bundle's
+# unseen games (test), and the memorising gap (train sample vs test), large against medium.
+# The hidden-card loss is not wired into abtrain (hidWeight 0); model.cardIdDropout stays as the run (0.1) in both.
+defaults:
+  start: scratch
+  sampling: uniform
+  train: {maxSampleReuse: 3, totalSteps: 13000, warmupSteps: 1000, hidWeight: 0.0, auxWeight: 0.0}
+arms:
+  cap_medium: {rule: null, model: {size: medium}}
+  cap_large: {rule: null, model: {size: large}}

@@ -121,7 +121,7 @@ def test_epyc3_configs():
     assert (tr["minPositions"], tr["perPositionCap"], tr["warmupSteps"], tr["replayPositions"], tr["emaDecay"]) == (200000, 3, 1000, 2000000, 0.999)
     assert tr["freshCheck"] is True and tr["holdoutFreeze"] is True and tr["holdoutAfterPositions"] == 150000
     # staged switches off at launch (spec §7.4)
-    assert (tr["valueWeight"], tr["valueLrMult"], tr["valueSampleFrac"], tr["auxWeight"], tr["bfSwapProb"]) == (1.0, 1.0, 1.0, 0.0, 0.0)
+    assert (tr["valueWeight"], tr["valueLrMult"], tr["valueSampleFrac"], tr["auxWeight"], tr["bfSwapProb"]) == (1.0, 1.0, 1.0, 0.0, 0.5)
     # switched on since launch, each at a restart (CHANGELOG): hidWeight 0.2 (2026-12-04), cardIdDropout 0.1 (2026-12-07)
     assert tr["auxWeights"] == {} and cfg["model"]["cardIdDropout"] == 0.1 and cfg["model"]["aux"] == 6
     assert cfg["selfplay"]["recordAux"] is True

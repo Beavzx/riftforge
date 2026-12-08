@@ -2293,6 +2293,41 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   no longer star early turns. Written to `data/nn-calibration-v2.json`; `NN_CALIBRATION_PATH` picks it under
   RIFTFORGE_SCHEMA=2 (v1 keeps `data/nn-calibration.json`). Coach tests 30 / 30 under both schemas (the review test's
   early-turn checks now follow the calibration instead of assuming turns 0–3).
+- **Value is the sticking point (corrected reading, 2026-12-07).** Held-out value MSE has been flat for 50k steps
+  (0.523 at step 20,000, 0.509 at 40,000, 0.524 at 60,000, 0.531 at 69,000) while fresh policy CE kept falling (0.852 →
+  0.755). The trainer's `loss_value` (~0.235) is *not* comparable with `held_v_mse` / `fresh_v_mse`: it is on the
+  0.75 z + 0.25 q target (`valueTargetQ`) with the raw weights, the held/fresh metrics are z-only with EMA weights. Like
+  for like (EMA, z, step ~69,000): positions trained on 0.515, held-out 0.527, fresh 0.559. So the value head is **not
+  memorising**; it is underfitting or at the noise floor of z. The capacity test below tells the two apart.
+- **cardIdDropout 0.1: 24 h gate passed (2026-12-08), stays on.** Fresh (mean of the last 20 checks to step 80,850):
+  value MSE 0.530, corr 0.683, policy CE 0.736, against 0.52–0.59 / ~0.67 / 0.746–0.754 before the change. Held-out
+  value MSE 0.542 vs 0.533 (within its spread), held-out policy CE drifts up as expected (the set ages). Training-game
+  results unchanged (evals at 77,750 / 79,250: SearchAI 35/40 and 39/40, bot 20/20 twice, epyc2 67.5% / 66.3% of 80).
+- **Capacity test (offline, `feat/ab-scratch`, not on main):** `abtrain` gains `start: scratch` (a fresh random net of
+  `model.size`; init.pt only gives the input layout). `config/ab-arms-capacity.yaml`: medium vs large from scratch on
+  one bundle (`tools/make-ab-bundle.sh runs/epyc-3 --train-hours 12`: 1,103,097 positions of steps 62,750–69,250; test
+  46,346 held-out positions), uniform sampling, 3 samples per position (~12,900 steps), CPU at nice 19 with a DIMM
+  brake (pause at 74 °C). Fix found on launch: `perPositionCap` (the run's cold-start rule) applied to every position of
+  a uniform window (capacity 2^40) and sized a 2 TiB array; now off outside stream sampling (regression in
+  `test_ab_scratch_start_trains_another_size`). Results on the test positions:
+
+  | net | value corr | value MSE | MSE turns 0–4 | MSE turns 12+ | policy CE | top-1 |
+  |---|---|---|---|---|---|---|
+  | live net, step 69,250 (all of epyc-3) | 0.706 | 0.495 | 0.785 | 0.315 | 0.810 | 0.753 |
+  | medium, scratch, 12 h of data | 0.687 | 0.522 | 0.791 | 0.368 | 0.848 | 0.726 |
+  | large, scratch, 12 h of data | running (~3x slower per step on CPU) | | | | | |
+
+  Large vs medium (same data, same steps) is the comparison; the live net is the reference.
+- **`train.bfSwapProb` 0.5 (staged switch, rule C), on from the restart after the step ~81,000 eval.** Baseline:
+  mean |v − v_swapped| 0.145 held-out at step 61,500 (probe above). Gate after 24 h: `held_bfswap_absdiff` about halves
+  and value corr not worse. Rollback: 0.0 and restart.
+- **Engine error (1 in the run so far since 2026-12-04):** `no legal options for chooseTargets (all rolled back)`, Vex
+  vs Rek'Sai, seed 532083962, first player 0, turn 6 (`runs/epyc-3/errors/w109.jsonl`, 2026-12-07 23:34). Same message
+  as the earlier Mordekaiser / Rek'Sai cases; not investigated yet.
+- **Box: NVIDIA userspace / kernel module mismatch.** unattended-upgrades installed userspace 595.112.07 on 2026-12-05
+  06:15; the loaded kernel module is still 595.99.02, so `nvidia-smi` / NVML fail. torch CUDA in new processes still
+  works (the run restarts fine); the thermal guard does not use nvidia-smi. A reboot fixes it
+  (`/var/run/reboot-required`); Jonathon's call because the JESS server runs on the box.
 - **Decision (Jonathon, 2026-12-02): both decklists are always known, in every match** (as `src/ai/determinize.ts`
   already does: it deals from the game state, which holds both full decks; website games included). No deck guesser.
   The hidden-card head may go into search, gated: train it (`train.hidWeight`), check it beats plain decklist odds on

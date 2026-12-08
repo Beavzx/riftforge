@@ -125,7 +125,8 @@ train:
   valueSampleFrac: 1.0
   auxWeight: 0.0        # L+2 d, rule B: { fdiff: 1, pts2: 0.5, pts4: 0.5 } x 0.5
   auxWeights: {}
-  bfSwapProb: 0.0       # L+3 d, rule C: 0.5
+  bfSwapProb: 0.5       # ON from the 2026-12-08 restart (rule C; was 0.0). Gate: held_bfswap_absdiff about halves from
+                        # 0.145 (step 61,500 probe), value corr not worse. Rollback: 0.0 and restart.
   hidWeight: 0.2        # ON from the 2026-12-04 restart (was 0.0; spec §5.5, §7.4): per-copy BCE of the hidden-card head;
                         # training target only, not in search. Gate: held_hid_bce below log 2 and falling; fresh value /
                         # policy not clearly worse. Rollback: 0.0 and restart.

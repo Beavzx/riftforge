@@ -905,6 +905,9 @@ def test_ab_scratch_start_trains_another_size(tmp_path, no_cuda):
     """start: scratch = a fresh random net of model.size (the capacity test); init.pt only gives the input layout."""
     from riftzero.model import SIZES
     bundle = make_bundle(tmp_path / "b")
+    cfg = json.loads((bundle / "config.json").read_text())
+    cfg["train"]["perPositionCap"] = 3   # as in an epyc-3 bundle: the run's cold-start cap must not apply to uniform
+    (bundle / "config.json").write_text(json.dumps(cfg))
     arms = tmp_path / "arms.yaml"
     arms.write_text(ARMS_YAML + "  cap_small: {start: scratch, sampling: uniform, model: {size: small}, train: {maxSampleReuse: 1}}\n"
                                 "  cap_bad: {start: scratch, model: {size: huge}}\n")

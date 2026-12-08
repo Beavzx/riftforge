@@ -221,8 +221,10 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     bfswap = BfSwap(schema.raw)
     bf_rng = np.random.default_rng([seed, 0x42465357])
     vs_gen = torch.Generator().manual_seed(seed * 1_000_003 + 0x5653) if lo.value_sample_frac < 1.0 else None
-    # the live window's capacity (stream: older positions drop out as in the run); uniform keeps every position
-    wtc = tc if sampling == "stream" else {**tc, "replayPositions": 1 << 40}
+    # the live window's capacity (stream: older positions drop out as in the run); uniform keeps every position.
+    # perPositionCap is the run's cold-start rule (while its window fills): off here, where nothing fills (all loaded
+    # up front), else it would cap every position and size a uses array for 2^40 records
+    wtc = tc if sampling == "stream" else {**tc, "replayPositions": 1 << 40, "perPositionCap": 0}
     window = make_window(bundle / "shards" / ".none", wtc, schema.schema_hash, seed=seed)
     pre_recs: list = []
     for f in bundle_files(bundle, "pre"):

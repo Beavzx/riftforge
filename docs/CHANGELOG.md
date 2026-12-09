@@ -2315,9 +2315,15 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   |---|---|---|---|---|---|---|
   | live net, step 69,250 (all of epyc-3) | 0.706 | 0.495 | 0.785 | 0.315 | 0.810 | 0.753 |
   | medium, scratch, 12 h of data | 0.687 | 0.522 | 0.791 | 0.368 | 0.848 | 0.726 |
-  | large, scratch, 12 h of data | running (~3x slower per step on CPU) | | | | | |
+  | large, scratch, 12 h of data | 0.685 | 0.525 | 0.789 | 0.371 | 0.851 | 0.725 |
 
-  Large vs medium (same data, same steps) is the comparison; the live net is the reference.
+  **Result (2026-12-09): large is no better.** Large − medium, paired by game (1,581 test games, 95% bootstrap CIs):
+  value MSE +0.0025 (−0.0015 to +0.0063), value corr −0.0018 (−0.0046 to +0.0010), policy CE +0.0027 (+0.0008 to
+  +0.0048, slightly worse). Large doesn't fit the training positions better either (value MSE on a sample of them 0.463
+  vs medium's 0.464). So at this data size the value head is not capacity-limited: the floor is the data (z, one noisy
+  game result per position) or the targets, not the net. epyc-4 stays `medium`. Caveat: 12,900 steps on 1.1M positions;
+  a larger net can need more data to pull ahead, but nothing here points that way. Large took 29.8 h on 24 CPU threads
+  (medium 7.7 h).
 - **`train.bfSwapProb` 0.5 (staged switch, rule C), on from the restart after the step ~81,000 eval.** Baseline:
   mean |v − v_swapped| 0.145 held-out at step 61,500 (probe above). Gate after 24 h: `held_bfswap_absdiff` about halves
   and value corr not worse. Rollback: 0.0 and restart.

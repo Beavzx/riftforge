@@ -76,7 +76,8 @@ def score_records_multi(models, recs, max_entities, dev, amp, hide_cols=None, tu
                 for model, (V, Z, CE, T) in zip(models, out):
                     v, lg = forward_batch(model, b)
                     lp = Fn.log_softmax(lg.float(), dim=-1).masked_fill(~b["action_mask"], 0.0)
-                    CE.append((-(b["pi"] * lp).sum(-1)).cpu()); V.append(v.float().cpu()); Z.append(b["z"].cpu())
+                    ce = (-(b["pi"] * lp).sum(-1)).masked_fill(b["pi"].sum(-1) <= 0, float("nan"))   # no target: not scored
+                    CE.append(ce.cpu()); V.append(v.float().cpu()); Z.append(b["z"].cpu())
                     if turn_col is not None:
                         T.append((b["global"][:, turn_col].float() * 30).round().cpu())   # obs.ts: turn clipped at 30, /30
     except Exception as e:
@@ -101,7 +102,7 @@ def _corr(v, z) -> float:
 
 def summarize_scores(V, Z, CE, T, prefix: str = "held_", stages: bool = True) -> dict:
     """{prefix}v_mse / v_corr / pi_ce / n, and with `stages` the value corr and mse by game stage (STAGES)."""
-    out = {f"{prefix}v_mse": float(((V - Z) ** 2).mean()), f"{prefix}v_corr": _corr(V, Z), f"{prefix}pi_ce": float(CE.mean()),
+    out = {f"{prefix}v_mse": float(((V - Z) ** 2).mean()), f"{prefix}v_corr": _corr(V, Z), f"{prefix}pi_ce": float(CE.float().nanmean()),
            f"{prefix}n": len(V)}
     if stages and T is not None:   # by game stage (review 2026-11-29: the overall number hides an early game with almost no signal)
         for lo, hi in STAGES:
@@ -154,7 +155,7 @@ class FreshScores:
         if self.raw and sum(len(r[0]) for r in self.raw) == len(V):
             RV, RCE = torch.cat([r[0] for r in self.raw]), torch.cat([r[1] for r in self.raw])
             out.update({"fresh_raw_v_mse": float(((RV - Z) ** 2).mean()), "fresh_raw_v_corr": _corr(RV, Z),
-                        "fresh_raw_pi_ce": float(RCE.mean())})
+                        "fresh_raw_pi_ce": float(RCE.float().nanmean())})
         self.parts, self.raw = [], []
         return out
 
@@ -203,6 +204,9 @@ class LossOpts:
     def __init__(self, tc: dict):
         self.value_weight = float(tc["valueWeight"])
         self.qmix = float(tc.get("valueTargetQ", 0.0))
+        # policyLossValidRows: average the policy CE over the rows that have a policy target (pi sums > 0) instead of the
+        # whole batch, so value-only rows (selfplay.opponents.bestValueTargets) don't dilute the policy gradient
+        self.pi_valid_rows = bool(tc.get("policyLossValidRows", False))
         self.value_sample_frac = float(tc.get("valueSampleFrac", 1.0))
         if not 0.0 < self.value_sample_frac <= 1.0:
             raise SystemExit(f"[train] train.valueSampleFrac must be in (0, 1] (got {self.value_sample_frac})")
@@ -280,7 +284,12 @@ def compute_losses(value, logits, aux, b: dict, lo: LossOpts, gen: torch.Generat
     """The training loss of one batch (outside autocast, as the trainer always did). Returns loss, pi, v, logp and
     aux (None when the term is off or no row of the batch has aux labels: the term is then skipped)."""
     logp = Fn.log_softmax(logits.float(), dim=-1).masked_fill(~b["action_mask"], 0.0)
-    loss_pi = -(b["pi"] * logp).sum(-1).mean()
+    ce = -(b["pi"] * logp).sum(-1)
+    if lo.pi_valid_rows:
+        has = (b["pi"].sum(-1) > 0).float()
+        loss_pi = (ce * has).sum() / has.sum().clamp(min=1.0)
+    else:
+        loss_pi = ce.mean()
     # value target: the game outcome z, optionally blended with the root search value q (Lc0 q_ratio;
     # lower-variance than z alone). Held-out scoring always uses z: the real outcome is what we predict.
     zt = b["z"] if lo.qmix == 0 else (1 - lo.qmix) * b["z"] + lo.qmix * b["q"]

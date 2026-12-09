@@ -2441,3 +2441,37 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
 - Exploiter runs: "best" that never changes is named "Frozen net (step N)"; its eval card reads "Score vs the frozen
   net" and shows only when there are evals against best; the over-time chart and the Trend line use whichever fixed
   opponent the training games played most. Step charts with a single eval no longer label the axis -1…1.
+
+## 2026-12-10: exploit-1 stopped (the exploiter got weaker); exploit-2 records value targets from both seats
+
+- **What happened.** exploit-1 (2026-12-09 14:58 → 23:13, exploiter steps 0–1,278) got weaker instead of specialising.
+  Training games vs the frozen net, by the weights live at the time: step 0 37.0% (n=3,187), 250 32.7%, 500 30.8%,
+  750 28.3%, 1,000 28.0% (n=2,491). Evals (80 / 40 / 20 games, same deals): step 0 vs frozen 39-41, SearchAI 38-2, bot
+  20-0; step 1,000: 35-45, 32-8, 20-0. The frozen-net drop is noise (p 0.63); the SearchAI drop is not (one-sided Fisher
+  p 0.044; epyc-3's last six SearchAI evals were 233/240).
+- **Cause (diagnosis by a Fable review, checked against the code).** Only the exploiter's decisions were recorded
+  (`makeOpponent`: `record: false` for best) and z is from the recorded actor's seat, so every value target came from a
+  seat that loses about two games in three. The value head learnt "the side to move is losing": on 3,000 neutral epyc-3
+  positions the exploiter's value minus the frozen net's was −0.114 at step 250, −0.165 at 1,000, −0.172 at 1,250 (−0.34
+  in the undecided middle third); value MSE on them 0.497 → 0.600. The search scores both players' nodes with the same
+  head, so the shift distorts both sides' moves: search value minus raw root value went from −0.011 (step-0 weights)
+  to +0.080 (step 750+), +0.265 at turns 0–4; epyc-3 self-play sits at −0.014. Mean z fell −0.17 → −0.34 (more losses →
+  more pessimism). The policy head barely moved (CE on the neutral positions 0.729 → 0.737). Ruled out: slots (best.pt
+  stayed step 0, slot 0 reloaded every 250 steps), seat balance, errors, the learning rate (3e-4 vs epyc-3's 2.65e-4),
+  the empty first buffer. The 37% starting level is the training handicap (the exploiter plays 75% of its moves at
+  24 sims with noise, the frozen net 96 sims without), not a reading of the trained net.
+- **Fix (exploit-2).** `selfplay.opponents.bestValueTargets`: the frozen `best` agent records a fraction `fullProb` of
+  its full searches as **value-only** positions (policy target all zero, so the exploiter never imitates it; z from the
+  frozen seat; each record is the mover's own observation, no hidden information). `train.policyLossValidRows` averages
+  the policy CE over the rows that have a target (pi sums > 0) so value-only rows don't halve the policy gradient;
+  config refuses bestValueTargets without it. Held-out / fresh policy CE now skip rows with no target (before, such
+  rows, rare after the rune-column hiding, counted as CE 0). Both switches off by default: epyc-3 unchanged (its data
+  has no empty-policy rows: 0 of 6,694 sampled). Tests: `tests/ai/selfplay/opponents.test.ts` (both seats recorded,
+  value-only policy, z per seat, off = learner only), `python/tests/test_value_only_rows.py`,
+  `test_harness_switches.py::test_exploit_2_config`. Mock dry run: 90 value-only + 105 learner rows, flags right,
+  loss finite.
+- **exploit-2 pass criteria, first ~6 h** (set before launch): mean z within ±0.05 of 0; search-minus-raw value within
+  ±0.02; value shift on epyc-3 self-play positions within ±0.03; training win rate holding at the ~37% step-0 baseline
+  (± 1.5) after the step-250 and step-500 publishes; SearchAI at step 1,000 at least 36/40. Climbing above the baseline
+  is the goal, not expected within 6 h. Not done (later, separately): using the frozen net's priors at the opponent's
+  nodes (a best-response search); 80-game evals are ±11 points, so read the training games against the 37% baseline.

@@ -33,7 +33,7 @@ export type { OpponentKind } from './config.ts';
 export const OPP_KIND_TAG: Readonly<Record<OpponentKind, number>> = { self: 0, best: 1, bot: 2, searchai: 3 };
 
 /** The kinds with weight > 0 (OPPONENT_KINDS order) and their cumulative probabilities. */
-export interface OpponentMix { kinds: OpponentKind[]; cum: number[]; searchAiOptions: SearchOptions; bestFull: boolean }
+export interface OpponentMix { kinds: OpponentKind[]; cum: number[]; searchAiOptions: SearchOptions; bestFull: boolean; bestValueTargets: boolean }
 
 export function opponentMix(c?: OpponentsConfig | null): OpponentMix {
   const w = opponentWeights(c);
@@ -41,7 +41,7 @@ export function opponentMix(c?: OpponentsConfig | null): OpponentMix {
   let acc = 0;
   const cum = kinds.map(k => (acc += w[k]));
   cum[cum.length - 1] = 1;   // no rounding gap at the top
-  return { kinds, cum, searchAiOptions: (c?.searchAiOptions ?? {}) as SearchOptions, bestFull: !!c?.bestFull };
+  return { kinds, cum, searchAiOptions: (c?.searchAiOptions ?? {}) as SearchOptions, bestFull: !!c?.bestFull, bestValueTargets: !!c?.bestValueTargets };
 }
 
 /** This game's opponent and, for a fixed opponent, the net's seat. Draws nothing when only one kind is weighted, and
@@ -53,9 +53,10 @@ export function drawOpponent(m: OpponentMix, rng: () => number): { kind: Opponen
 }
 
 /** The opponent agent for a non-self game. `seed` seeds SearchAI (unless searchAiOptions sets one). */
-export function makeOpponent(kind: Exclude<OpponentKind, 'self'>, o: { env: SearchEnv<any>; ev: Evaluator; search: SearchConfig; caps: CapsConfig; rng: () => number; seed: number; searchAiOptions?: SearchOptions; bestFull?: boolean }): Agent<any> {
+export function makeOpponent(kind: Exclude<OpponentKind, 'self'>, o: { env: SearchEnv<any>; ev: Evaluator; search: SearchConfig; caps: CapsConfig; rng: () => number; seed: number; searchAiOptions?: SearchOptions; bestFull?: boolean; bestValueTargets?: boolean; recordHidden?: boolean }): Agent<any> {
   // bestFull (selfplay.opponents.bestFull): every move a full search without noise, as in eval
-  if (kind === 'best') return new SearchAgent('best', o.env, o.ev, o.search, o.caps, { record: false, noise: !o.bestFull, slot: SLOT_BEST, rng: o.rng, playoutCap: !o.bestFull });
+  if (kind === 'best') return new SearchAgent('best', o.env, o.ev, o.search, o.caps, { record: false, noise: !o.bestFull, slot: SLOT_BEST, rng: o.rng, playoutCap: !o.bestFull,
+    ...(o.bestValueTargets ? { valueOnly: true, ...(o.recordHidden ? { recordHidden: true } : {}) } : {}) });
   if (kind === 'bot') return new EngineBotAgent('bot', (g: GameState, p) => chooseAction(g, p));
   if (kind === 'searchai') {
     const ai = new SearchAI({ seed: o.seed, ...(o.searchAiOptions ?? {}) });
@@ -84,6 +85,8 @@ export async function playTrainingGame(o: {
   searchAiOptions?: SearchOptions; shouldStop?: () => boolean;
   /** selfplay.opponents.bestFull: a `best` opponent plays at full strength (see makeOpponent) */
   bestFull?: boolean;
+  /** selfplay.opponents.bestValueTargets: a `best` opponent's full searches are also recorded, value-only (SearchAgent valueOnly) */
+  bestValueTargets?: boolean;
   /** telemetry.behaviour (observes only) and harness.botRollbackFix: passed to playGame */
   observer?: GameObserver; botRollbackFix?: boolean;
   /** selfplay.recordAux: fill each position's shard v2 trailer (game.ts assignAux) with this `gameId` (shards.ts
@@ -106,7 +109,9 @@ export async function playTrainingGame(o: {
   const pointsByTurn = o.recordAux ? new Map<number, number[]>() : undefined;
   const r = await playGame({ env: o.env, agents, decks: o.decks, seed: o.seed, firstPlayer: o.firstPlayer, caps: o.caps, shouldStop: o.shouldStop,
     observer: o.observer, botRollbackFix: o.botRollbackFix, ...(pointsByTurn ? { pointsByTurn } : {}), ...(o.captureErrorState ? { captureErrorState: true } : {}) });
-  const positions = assignOutcome(net.positions, r, o.pointsShaping, o.caps.timeoutShaping);
+  // bestValueTargets: the opponent's value-only positions join the game's (z from their own seat in assignOutcome)
+  const recorded = opp instanceof SearchAgent && opp.positions.length ? [...net.positions, ...opp.positions].sort((a, b) => (a.ply ?? 0) - (b.ply ?? 0)) : net.positions;
+  const positions = assignOutcome(recorded, r, o.pointsShaping, o.caps.timeoutShaping);
   if (pointsByTurn) assignAux(positions, r, pointsByTurn, { gameId: o.gameId ?? 0, oppKind: OPP_KIND_TAG[o.kind], fixedOpponent: o.kind !== 'self' });
   return { kind: o.kind, netSeat: o.kind === 'self' ? null : o.netSeat, r, positions, sims: net.sims + (opp instanceof SearchAgent ? opp.sims : 0) };
 }

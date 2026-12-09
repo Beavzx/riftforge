@@ -18,7 +18,7 @@ DEFAULTS: dict = {
     "caps": {"maxTurns": 60, "maxTurnsAnneal": None, "timeoutShaping": 0.2, "maxActions": 1500, "maxMainPerTurn": 40},
     "selfplay": {"workers": "auto", "reserveThreads": 2, "concurrentGames": 4, "gamesPerShard": 4, "statsEverySec": 10,
                  # fixed opponents mixed into self-play; weights None = pure self-play (see opponent_weights)
-                 "opponents": {"weights": None, "searchAiOptions": {}, "bestFull": False},
+                 "opponents": {"weights": None, "searchAiOptions": {}, "bestFull": False, "bestValueTargets": False},
                  # recordAux: version-2 shards with a per-record trailer (gameId, ply, oppKind, flags, auxiliary value
                  # labels; src/ai/selfplay/shards.ts, epyc-3 spec 5.1). Off = version-1 shards, byte-identical to before
                  # recordHidden (needs recordAux): trailer version 2 also carries the opponent's hidden hand / facedown
@@ -87,7 +87,7 @@ DEFAULTS: dict = {
               # hidWeight > 0: per-copy BCE of the hidden-card head (model.hid) against the opponent's true hidden cards
               # (selfplay.recordHidden shards); a staged switch, 0 at the epyc-3 launch
               "valueLrMult": 1.0, "auxLrMult": 1.0, "valueSampleFrac": 1.0, "auxWeight": 0.0, "auxWeights": {},
-              "auxUseBackfilled": True, "bfSwapProb": 0.0, "perPositionCap": 0, "hidWeight": 0.0},
+              "auxUseBackfilled": True, "bfSwapProb": 0.0, "perPositionCap": 0, "hidWeight": 0.0, "policyLossValidRows": False},
     "eval": {"everyCheckpoints": 5, "gamesPerOpponent": 20, "opponents": ["best", "searchai", "bot"], "concurrentGames": 4, "dealSeed": None,
              "gating": {"enabled": False, "threshold": 0.55}, "searchAi": {},
              # rngPerGame: each eval game gets its own search rng (results independent of sharding); off = shared rng
@@ -240,6 +240,9 @@ def resolve(cfg: dict) -> dict:
             raise ValueError(f"{name}.hidDeal must be a number in [0, 1] (got {hd!r})")
         if "hidDeal" in sc:
             sc["hidDeal"] = float(hd)
+    if opp.get("bestValueTargets") and not (cfg.get("train") or {}).get("policyLossValidRows"):
+        # value-only rows have an all-zero policy target: averaged over the whole batch they would shrink the policy loss
+        raise ValueError("selfplay.opponents.bestValueTargets needs train.policyLossValidRows: true")
     return {
         "runName": cfg["run"]["name"], "runDir": str(rd), "repoRoot": str(REPO_ROOT), "seed": int(cfg["run"]["seed"]),
         "decks": {
@@ -267,7 +270,9 @@ def resolve(cfg: dict) -> dict:
         **({"encoder": {"schema": schema}} if schema != 1 else {}),
         "opponents": {"weights": opponent_weights(opp.get("weights")), "searchAiOptions": opp.get("searchAiOptions") or {},
                       # bestFull: the fixed `best` checkpoint plays at full strength (exploiter runs); only written when on
-                      **({"bestFull": True} if opp.get("bestFull") else {})},
+                      **({"bestFull": True} if opp.get("bestFull") else {}),
+                      # bestValueTargets: best's full searches also recorded, value-only (exploiter runs); only written when on
+                      **({"bestValueTargets": True} if opp.get("bestValueTargets") else {})},
     }
 
 

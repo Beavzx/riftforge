@@ -37,7 +37,12 @@ export class SearchAgent<S> implements Agent<S> {
     private o: { record: boolean; noise: boolean; slot?: number; rng: () => number; playoutCap?: boolean;
       /** selfplay.recordHidden: each recorded position also gets the opponent's hidden cards (hidden-labels.ts), a
        *  training target for the trailer only. Read from the real state after the search; draws no random number */
-      recordHidden?: boolean }) {
+      recordHidden?: boolean;
+      /** selfplay.opponents.bestValueTargets: a non-recording agent (the frozen `best` in an exploiter run) still
+       *  records a fraction fullProb of its full searches as value-only positions: an all-zero policy target (no policy
+       *  loss: the learner must not imitate it), z from this agent's own seat. Without them every value target comes
+       *  from the learner's seat, and a learner that loses most games learns "the side to move is losing" (exploit-1). */
+      valueOnly?: boolean }) {
     this.mcts = new Mcts(env, ev, cfg, caps);
   }
   private lastRecorded = false;
@@ -46,11 +51,11 @@ export class SearchAgent<S> implements Agent<S> {
     const noise = this.o.noise && (full || this.cfg.fastNoise !== false);
     const res = await this.mcts.search(s, actor, ch, { sims: full ? this.cfg.fullSims : this.cfg.fastSims, noise, rng: this.o.rng, slot: this.o.slot, moveNumber });
     this.sims += res.sims; this.searches++;
-    this.lastRecorded = this.o.record && full;
+    this.lastRecorded = (this.o.record && full) || (!this.o.record && !!this.o.valueOnly && full && this.o.rng() < this.cfg.fullProb);
     if (this.lastRecorded) {
       // turn, ply, points, v0 and logits feed the shard v2 trailer (selfplay.recordAux); a version-1 record ignores them
       const g = env.game(s);
-      this.positions.push({ obs: res.obs, acts: res.acts, actor, policy: res.policy, q: res.value,
+      this.positions.push({ obs: res.obs, acts: res.acts, actor, policy: this.o.record ? res.policy : new Float32Array(res.policy.length), q: res.value,
         turn: g.turn, ply: g.actionCount, pts: g.players.map(p => p.points), v0: res.rootValue, logits: res.logits,
         ...(this.o.recordHidden ? { hid: hiddenCardLabels(g, actor) } : {}) });
     }

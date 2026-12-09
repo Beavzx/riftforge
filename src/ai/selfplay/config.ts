@@ -95,6 +95,9 @@ export interface OpponentsConfig {
    *  instead of searching like the self-play net (playout-cap randomisation and noise). For exploiter runs, where the
    *  frozen net is the target and must be the one a player meets. Absent / false = as before. */
   bestFull?: boolean;
+  /** exploiter runs: record the `best` opponent's full searches as value-only positions (policy target all zero, z
+   *  from its seat), so the value targets come from both seats. Needs train.policyLossValidRows. */
+  bestValueTargets?: boolean;
 }
 
 export interface ResolvedConfig {

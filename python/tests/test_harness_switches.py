@@ -92,3 +92,19 @@ def test_exploit_1_config():
     assert cfg["decks"]["pool"] == c3["decks"]["pool"] and cfg["encoder"] == c3["encoder"]
     for k in ("bfSwapProb", "hidWeight", "valueTargetQ", "emaDecay", "batchSize"):
         assert cfg["train"][k] == c3["train"][k], k
+
+
+def test_exploit_2_config():
+    """exploit-2 = exploit-1 + value targets from both seats (bestValueTargets, policyLossValidRows); nothing else."""
+    c1, c2 = load_config(ROOT / "config" / "exploit-1.yaml"), load_config(ROOT / "config" / "exploit-2.yaml")
+    r2 = resolve(c2)
+    assert r2["opponents"]["bestValueTargets"] is True and r2["opponents"]["bestFull"] is True
+    assert c2["train"]["policyLossValidRows"] is True and c2["train"]["initFrom"] == "runs/exploit-2/init/frozen.pt"
+    for k in ("env", "search", "model", "decks", "encoder", "caps", "eval", "target", "inference"):
+        assert c1[k] == c2[k], k
+    t1 = {k: v for k, v in c1["train"].items() if k not in ("initFrom", "policyLossValidRows")}
+    t2 = {k: v for k, v in c2["train"].items() if k not in ("initFrom", "policyLossValidRows")}
+    assert t1 == t2
+    o1 = {k: v for k, v in c1["selfplay"]["opponents"].items() if k != "bestValueTargets"}
+    o2 = {k: v for k, v in c2["selfplay"]["opponents"].items() if k != "bestValueTargets"}
+    assert o1 == o2 and c2["run"]["name"] == "exploit-2"

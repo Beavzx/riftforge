@@ -73,6 +73,30 @@ def test_server_serves_page_and_data(tmp_path):
         srv.server_close()
 
 
+def test_server_follows_runs_root_and_picks_by_name(tmp_path):
+    import os
+    root = tmp_path / "runs"
+    old, live = fake_run(root / "epyc-3"), fake_run(root / "exploit-1")
+    (root / "notes").mkdir()                                   # no status.json: not a run
+    (old / "run.pid").unlink(missing_ok=True)
+    (live / "run.pid").write_text("1")
+    os.utime(old / "status.json", (2e9, 2e9))                  # the stopped run was updated last: still not the default
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(None, runs_root=root))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{srv.server_address[1]}/api/data"
+        get = lambda q="": json.loads(urllib.request.urlopen(base + q).read())
+        d = get()
+        assert d["run"] == "exploit-1"                         # the running run
+        assert [r["name"] for r in d["runs"]] == ["epyc-3", "exploit-1"] and [r["running"] for r in d["runs"]] == [False, True]
+        assert get("?run=epyc-3")["run"] == "epyc-3"
+        assert get("?run=../../etc")["run"] == "exploit-1"     # only names of run directories are accepted
+        assert get("?run=notes")["run"] == "exploit-1"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 def test_eval_schedule_running_eta_weighted_by_measured_opponent_cost(tmp_path):
     """Next-eval tile: a running eval's ETA uses each opponent's seconds per game from the previous eval's progress lines
     (best games cost twice the others here), and the next eval is the newest evaluated step + every."""

@@ -6,11 +6,12 @@ training games against fixed opponents (selfplay.opponents) now and over time, b
 matchup results, change markers and the machine's temperatures. The workers' opponent and behaviour files are read
 incrementally (only new bytes on each refresh) and aggregated here, so a page load stays fast on a long run.
 
-    python -m riftzero.dashboard [--run runs/<name> | --config config/train.yaml] [--port 8050] [--host 127.0.0.1]
+    python -m riftzero.dashboard [--run runs/<name> | --config <yaml> | --runs-root runs] [--port 8050] [--host 127.0.0.1]
                                  [--thermal-log ~/thermal-guard.log]
     scripts/dashboard.sh                  # then open http://localhost:8050 (from Windows too: WSL forwards localhost)
 
-It only reads files: the run's status.json, metrics.jsonl, elo.csv, eval/, workers/, servers/ and events.jsonl (one
+Without --run/--config it follows runs/: the page shows the newest running run and has a picker for the others
+(?run=<name>; only directories under the runs root are accepted). It only reads files: the run's status.json, metrics.jsonl, elo.csv, eval/, workers/, servers/ and events.jsonl (one
 JSON line per change or incident, drawn as markers on the step charts; format in TRAINING.md), plus the thermal
 guard's log (~/thermal-guard.sh writes a sensor line every minute; a missing log just means no readings). So it can
 run while the training runs, after it stopped, or on a copied run directory. The page (dashboard.html next to this
@@ -30,6 +31,7 @@ import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 from .config import load_config, run_dir, REPO_ROOT
 from .elo import read_elo, wilson
@@ -104,6 +106,7 @@ def read_evals(rd: Path) -> list[dict]:
             e["bestStep"] = int(r.get("best_step") or "")   # which checkpoint "best" was during this eval
         except ValueError:
             e["bestStep"] = None
+        e["promoted"] = str(r.get("promoted", "")).strip().lower() == "true"
     return out
 
 
@@ -756,14 +759,48 @@ def collect(rd: Path, thermal_log: Path | None = None) -> dict:
     }
 
 
-def make_handler(rd: Path, thermal_log: Path | None = None):
+def list_runs(root: Path) -> list[dict]:
+    """The run directories under root (any with a status.json), newest status first. running = launcher alive."""
+    out = []
+    for d in root.iterdir() if root.is_dir() else []:
+        st = d / "status.json"
+        if not (d.is_dir() and st.exists()):
+            continue
+        s = _json(st) or {}
+        out.append({"name": d.name, "running": (d / "run.pid").exists() and s.get("state") == "running",
+                    "updated": st.stat().st_mtime})
+    return sorted(out, key=lambda r: -r["updated"])
+
+
+def default_run(root: Path) -> str | None:
+    """The run to show when none is asked for: the newest running one, else the newest."""
+    runs = list_runs(root)
+    live = [r for r in runs if r["running"]]
+    return (live or runs or [{"name": None}])[0]["name"]
+
+
+def make_handler(rd: Path | None, thermal_log: Path | None = None, runs_root: Path | None = None):
+    """rd: a fixed run (--run / --config). Otherwise (rd None) the page follows runs_root: ?run=<name> picks one of
+    its run directories (only names list_runs returns are accepted), default the newest running run."""
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
-            path = self.path.split("?", 1)[0]
+            path, _, query = self.path.partition("?")
             if path in ("/", "/index.html"):
                 body, ctype = PAGE.read_bytes(), "text/html; charset=utf-8"
             elif path == "/api/data":
-                body, ctype = json.dumps(collect(rd, thermal_log)).encode("utf-8"), "application/json"
+                if rd is not None:
+                    target, runs = rd, [{"name": rd.name, "running": (rd / "run.pid").exists(), "updated": 0}]
+                else:
+                    runs = list_runs(runs_root)
+                    want = parse_qs(query).get("run", [None])[0]
+                    names = [r["name"] for r in runs]
+                    name = want if want in names else default_run(runs_root)
+                    if name is None:
+                        self.send_error(404, "no runs")
+                        return
+                    target = runs_root / name
+                body = json.dumps({**collect(target, thermal_log), "runs": runs, "fixed": rd is not None}).encode("utf-8")
+                ctype = "application/json"
             else:
                 self.send_error(404)
                 return
@@ -782,16 +819,25 @@ def make_handler(rd: Path, thermal_log: Path | None = None):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="live training dashboard")
     ap.add_argument("--run", default=None, help="run directory (default: the config's run)")
-    ap.add_argument("--config", default=str(REPO_ROOT / "config" / "train.yaml"))
+    ap.add_argument("--config", default=None, help="show this config's run only (default: follow --runs-root)")
+    ap.add_argument("--runs-root", default=str(REPO_ROOT / "runs"), help="without --run/--config: pick from these runs")
     ap.add_argument("--port", type=int, default=8050)
     ap.add_argument("--host", default="127.0.0.1", help="127.0.0.1 = this machine only (use ssh -L for remote)")
     ap.add_argument("--thermal-log", default=None, help="thermal guard log for the Health tile (default $HOME/thermal-guard.log)")
     a = ap.parse_args(argv)
-    rd = Path(a.run).resolve() if a.run else run_dir(load_config(a.config))
-    srv = ThreadingHTTPServer((a.host, a.port), make_handler(rd, Path(a.thermal_log).expanduser() if a.thermal_log else None))
+    a.config_given = a.config is not None
+    thermal = Path(a.thermal_log).expanduser() if a.thermal_log else None
+    if a.run or a.config_given:
+        rd, root = (Path(a.run).resolve() if a.run else run_dir(load_config(a.config))), None
+    else:
+        rd, root = None, Path(a.runs_root).resolve()
+    srv = ThreadingHTTPServer((a.host, a.port), make_handler(rd, thermal, root))
     # the first read of the workers' opponent and behaviour files is the slow one: do it now, not on the first page load
-    threading.Thread(target=lambda: collect(rd, Path(a.thermal_log).expanduser() if a.thermal_log else None), daemon=True).start()
-    print(f"[dashboard] {rd}\n[dashboard] open http://localhost:{a.port}   (Ctrl-C to stop; training is not affected)", flush=True)
+    first = rd if rd is not None else (root / default_run(root) if default_run(root) else None)
+    if first is not None:
+        threading.Thread(target=lambda: collect(first, thermal), daemon=True).start()
+    print(f"[dashboard] {rd if rd is not None else f'{root} (follows the newest running run; ?run=<name> picks one)'}"
+          f"\n[dashboard] open http://localhost:{a.port}   (Ctrl-C to stop; training is not affected)", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

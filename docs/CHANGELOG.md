@@ -10,6 +10,7 @@
   - Contract: added optional `GameObject.derived?: { might, keywords, tags? }` (types.ts) — getView may fill it with post-layer characteristics; the UI prefers it over re-deriving from modifiers.
   - Tests: tests/ui/decks.test.ts (deck codes incl. doc test vectors + exact V3 round trip, text formats, starter-deck legality, protocol validation, redaction over the wire); tests/smoke/ui.test.ts (playwright: full game vs bot played through UI clicks, bot-vs-bot at 390px, every Decision kind renders, online host+guest full game over a fake room with 15% message loss, reload/rejoin/resume). Fixtures: tests/fixtures/{serve.ts,fake-room.js,ui-driver.ts}; screenshots via tests/ui/shots.ts.
 
+
 ## 2026-11-25 — ENGINE agent
 - M1–M4 (in progress, functional): `src/engine/` rules engine — setup (battlefield pick, first player, opening hand, mulligan),
   turn structure, runes/pool/payment with auto-payer + manual plans, playing cards (timing, destinations, Hidden, Ambush, Accelerate,
@@ -2426,3 +2427,17 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
     246 at λ 1. Flat predictions gave 25, as uniform. A facedown Hidden card predicted at 0.95 was facedown in 117
     deals uniform and 273 at λ 1. With `knownCards`, over 200 seeds, a bounced card predicted at 0 stayed in the hand
     in 200; a single deck card predicted at 0.95 was in the hand in 199 (64 uniform). Engine untouched, so no fuzz run.
+
+## 2026-12-09: dashboard follows the live run; stale panels trimmed
+
+- `scripts/dashboard.sh` with no `--run`/`--config` now follows `runs/`: it shows the newest running run, and a picker
+  in the header switches to any other run (`?run=<name>`; only names of run directories with a status.json are
+  accepted). `--run` / `--config` still pin one run. Before this, the dashboard kept showing epyc-3 after it paused.
+- Removed: the "Win rate vs rules bot" hero tile (the bot has been at 95–100% since epyc-2), the 0.67 value "floor"
+  line and text (epyc-1's estimate; held-out value MSE is now about 0.53), the epyc-2 step range in the policy-loss note,
+  the "Next eval" tile on a stopped run.
+- Moved into the collapsed "More detail" section: behaviour telemetry, training games by opponent (6 h / 24 h), policy
+  entropy, latest eval by deck, eval history, self-play deck win rates and matchups.
+- Exploiter runs: "best" that never changes is named "Frozen net (step N)"; its eval card reads "Score vs the frozen
+  net" and shows only when there are evals against best; the over-time chart and the Trend line use whichever fixed
+  opponent the training games played most. Step charts with a single eval no longer label the axis -1…1.

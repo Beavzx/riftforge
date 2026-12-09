@@ -79,6 +79,9 @@ export interface GameResult {
   /** manualPay: present only when env.legendPayment gave a seat the payment step (GameSetup.manualPay) */
   repro?: { seed: number; decks: [string, string]; firstPlayer: PlayerId; manualPay?: boolean[] };
   ms: number;
+  /** captureErrorState: the engine state a stuck game ended in ('no legal options … (all rolled back)', 'no pending
+   *  decision'), for diagnosis. Net-played games can't be replayed from the seed (the moves came from the search). */
+  errorState?: GameState;
 }
 
 export class Aborted extends Error {}
@@ -124,6 +127,8 @@ export async function playGame<S>(o: {
   pointsByTurn?: Map<number, number[]>;
   /** record seen-card memory (state.ex.known); default KNOWN_TRACKING (on in schema-v2 processes) */
   trackKnown?: boolean;
+  /** attach the stuck engine state to the result (GameResult.errorState); reads only, the game is unchanged */
+  captureErrorState?: boolean;
 }): Promise<GameResult> {
   const t0 = performance.now();
   const names: [string, string] = [o.decks[0].name, o.decks[1].name];
@@ -146,9 +151,10 @@ export async function playGame<S>(o: {
   let s = o.env.root(g);
   const moves = [0, 0];
   let decisions = 0, mainThisTurn = 0, lastTurn = -1, rollbacks = 0;
-  const done = (status: GameResult['status'], error?: string): GameResult => {
+  const done = (status: GameResult['status'], error?: string, stuck = false): GameResult => {
     const gg = o.env.game(s);
-    return { ...base, winner: gg.winner, status, turns: gg.turn, actions: gg.actionCount, decisions, rollbacks, points: gg.players.map(p => p.points), victoryScore: gg.victoryScore, error, ms: performance.now() - t0 };
+    return { ...base, winner: gg.winner, status, turns: gg.turn, actions: gg.actionCount, decisions, rollbacks, points: gg.players.map(p => p.points), victoryScore: gg.victoryScore, error, ms: performance.now() - t0,
+      ...(stuck && o.captureErrorState ? { errorState: gg } : {}) };
   };
   try {
     for (;;) {
@@ -157,7 +163,7 @@ export async function playGame<S>(o: {
       if (gg.winner !== null) return done('ok');
       if (gg.turn > o.caps.maxTurns || gg.actionCount >= o.caps.maxActions) return done('timeout');
       const actor = o.env.actor(s);
-      if (actor === null) return done('error', 'no pending decision and no winner');
+      if (actor === null) return done('error', 'no pending decision and no winner', true);
       if (gg.turn !== lastTurn) {
         lastTurn = gg.turn; mainThisTurn = 0;
         if (o.pointsByTurn && !o.pointsByTurn.has(gg.turn)) o.pointsByTurn.set(gg.turn, gg.players.map(p => p.points));
@@ -171,7 +177,7 @@ export async function playGame<S>(o: {
       let undone: Set<string> | null = null, fallback = false;
       // an option the engine rolls back (e.g. a target whose payment then fails) is illegal: mask it and decide again
       for (let tries = 0; ; tries++) {
-        if (ch.n === 0) return done('error', `no legal options for ${pd.kind} (all rolled back)`);
+        if (ch.n === 0) return done('error', `no legal options for ${pd.kind} (all rolled back)`, true);
         let pick: Pick = 0;
         if (ch.n > 1) {
           if (fallback) pick = fallbackPick(ch);

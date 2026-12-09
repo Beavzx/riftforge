@@ -92,6 +92,8 @@ export async function playTrainingGame(o: {
   /** selfplay.recordHidden: the net's recorded positions also carry the opponent's hidden cards (hidden-labels.ts; a
    *  training target in the shard v2 trailer, never an input). Draws no random number. */
   recordHidden?: boolean;
+  /** playGame captureErrorState: a stuck game's engine state on the result (the worker writes it to errors/) */
+  captureErrorState?: boolean;
 }): Promise<TrainingGame> {
   const net = new SearchAgent('nn', o.env, o.ev, o.search, o.caps, { record: true, noise: true, rng: o.rng, ...(o.recordHidden ? { recordHidden: true } : {}) });
   let agents: [Agent<any>, Agent<any>] = [net, net];
@@ -103,7 +105,7 @@ export async function playTrainingGame(o: {
   }
   const pointsByTurn = o.recordAux ? new Map<number, number[]>() : undefined;
   const r = await playGame({ env: o.env, agents, decks: o.decks, seed: o.seed, firstPlayer: o.firstPlayer, caps: o.caps, shouldStop: o.shouldStop,
-    observer: o.observer, botRollbackFix: o.botRollbackFix, ...(pointsByTurn ? { pointsByTurn } : {}) });
+    observer: o.observer, botRollbackFix: o.botRollbackFix, ...(pointsByTurn ? { pointsByTurn } : {}), ...(o.captureErrorState ? { captureErrorState: true } : {}) });
   const positions = assignOutcome(net.positions, r, o.pointsShaping, o.caps.timeoutShaping);
   if (pointsByTurn) assignAux(positions, r, pointsByTurn, { gameId: o.gameId ?? 0, oppKind: OPP_KIND_TAG[o.kind], fixedOpponent: o.kind !== 'self' });
   return { kind: o.kind, netSeat: o.kind === 'self' ? null : o.netSeat, r, positions, sims: net.sims + (opp instanceof SearchAgent ? opp.sims : 0) };

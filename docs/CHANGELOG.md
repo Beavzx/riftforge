@@ -2330,6 +2330,14 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
 - **Engine error (1 in the run so far since 2026-12-04):** `no legal options for chooseTargets (all rolled back)`, Vex
   vs Rek'Sai, seed 532083962, first player 0, turn 6 (`runs/epyc-3/errors/w109.jsonl`, 2026-12-07 23:34). Same message
   as the earlier Mordekaiser / Rek'Sai cases; not investigated yet.
+  **2026-12-09: can't be replayed, so the workers now keep the stuck state.** A net-played game isn't replayable from
+  its seed (the moves came from the search) and the engine keeps no move history, which is why the home-1 / epyc-1
+  cases were never fixed. `playGame` gains `captureErrorState` (off by default; the self-play worker turns it on): on
+  'no legal options … (all rolled back)' and 'no pending decision', the result carries the engine state the game got
+  stuck in, and the worker writes it to `errors/wNNN-state-<t>.json` (named by `stateFile` in the jsonl line). Reads
+  only: the game and the result are otherwise identical (`tests/ai/selfplay/error-state.test.ts`, which also checks
+  that the state survives JSON and the engine continues identically from the copy). Takes effect at the next worker
+  start (exploit-1, then epyc-3's resume); the next occurrence gets diagnosed from its state.
 - **Box: NVIDIA userspace / kernel module mismatch.** unattended-upgrades installed userspace 595.112.07 on 2026-12-05
   06:15; the loaded kernel module is still 595.99.02, so `nvidia-smi` / NVML fail. torch CUDA in new processes still
   works (the run restarts fine); the thermal guard does not use nvidia-smi. A reboot fixes it

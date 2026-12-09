@@ -122,14 +122,19 @@ async function main() {
         const { r, positions, sims } = await playTrainingGame({ env, ev, search: cfg.search, caps, rng, decks, seed, firstPlayer, kind, netSeat,
           pointsShaping: cfg.target.pointsShaping, searchAiOptions: mix.searchAiOptions, shouldStop: () => stopping,
           ...(observer ? { observer } : {}), ...(botRollbackFix ? { botRollbackFix } : {}), ...(recordAux ? { recordAux, gameId } : {}),
-          ...(recordHidden ? { recordHidden } : {}), ...(mix.bestFull ? { bestFull: true } : {}) });
+          ...(recordHidden ? { recordHidden } : {}), ...(mix.bestFull ? { bestFull: true } : {}), captureErrorState: true });
         st.rollbacks += r.rollbacks ?? 0; st.maxTurns = caps.maxTurns;
         st.games++; st.decisions += r.decisions; st.sims += sims; st.turns += r.turns; st.lastGameMs = r.ms;
         if (netSeat !== null) { st.vsFixed++; logOpponent(kind, netSeat, netResult(r, netSeat), r.turns, r.ms); }
         if (r.status === 'error') {
           st.errors++;
           if (r.error?.includes('inference server error')) st.inferenceErrors++;
-          appendFileSync(join(errDir, `w${id}.jsonl`), JSON.stringify({ t: Date.now(), lane, ...(netSeat !== null ? { opp: kind, netSeat } : {}), ...r }) + '\n');
+          // a stuck game's engine state goes to its own file (diagnosis: the moves came from the search, so the seed alone
+          // can't replay it); the jsonl line names the file
+          const { errorState, ...line } = r, t = Date.now();
+          let stateFile: string | undefined;
+          if (errorState) { stateFile = `w${id}-state-${t}.json`; try { writeFileSync(join(errDir, stateFile), JSON.stringify(errorState)); } catch { stateFile = undefined; } }
+          appendFileSync(join(errDir, `w${id}.jsonl`), JSON.stringify({ t, lane, ...(netSeat !== null ? { opp: kind, netSeat } : {}), ...line, ...(stateFile ? { stateFile } : {}) }) + '\n');
           // lost the server (it exited / is being restarted): exit 3 so the launcher restarts this worker, which
           // reconnects once the server is back — don't spin through instantly failing games
           if (ev instanceof InferenceClient && ev.isClosed) { stopping = true; process.exitCode = 3; return; }

@@ -585,6 +585,34 @@ test('Sandswept Tomb: a spell choosing a friendly unit here costs [A] less', () 
   }
 });
 
+test('Sandswept Tomb: Star-Crossed only offers a friendly unit it can be paid for with (epyc-3 stuck game, 2026-12-11)', () => {
+  // [3][C] with no Chaos source: payable only with the [A] less, i.e. choosing the friendly unit at the Tomb
+  let g = game();
+  setBf(g, 1, 'ven-164-166');
+  const there = put(g, 0, 't-u2', 1), elsewhere = put(g, 0, 't-u2', 'base');
+  const foe = put(g, 1, 't-u2', 'base'), foe2 = put(g, 1, 't-u2', 'base');
+  exhaustRunes(g, 0);
+  runes(g, 0, 3, 'rad-r04');
+  const deal = (chaos: boolean) => {
+    const h = JSON.parse(JSON.stringify(g)) as GameState;
+    onlyRunes(h, 0, 3, chaos ? 'rad-r05' : 'rad-r04');
+    return play(h, 0, handCard(h, 0, 'unl-128-219'));
+  };
+  // a Chaos rune to recycle: both friendly units are payable, so both are offered
+  let a = deal(true);
+  expectPending(a, 'chooseTargets');
+  assert.deepEqual(optIds(a).sort(), [there, elsewhere].sort());
+  // none: the unit in the base would leave a play nobody can pay for
+  a = deal(false);
+  if (a.pending?.kind === 'chooseTargets' && optIds(a).includes(there)) { assert.deepEqual(optIds(a), [there]); a = choose(a, there); }
+  expectPending(a, 'chooseTargets');
+  assert.deepEqual(optIds(a).sort(), [foe, foe2].sort());
+  a = resolveAll(choose(a, foe));
+  assert.equal(zoneOf(a, there), 'hand');
+  assert.equal(zoneOf(a, foe), 'hand');
+  assert.equal(zoneOf(a, elsewhere), 'base');
+});
+
 test('Threshold of the Gray: when combat starts here, attacker and defender each add [1]', () => {
   let g = game();
   setBf(g, 1, 'ven-166-166');

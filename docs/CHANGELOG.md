@@ -2519,3 +2519,20 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   tests/ui/art.test.ts needs `sharp`); Python tests pass; the fuzz of all 18 decks is in the previous entry.
 - **Baseline for reading the change** (epyc-3's training games since 00:13 on 11 Dec, old four decks): vs SearchAI 1,279 of 1,407
   (90.9%; 89.7-92.6% by deck), vs the rules bot 1,328 of 1,351 (98.3%).
+
+## 2026-12-11: engine: a first target that makes a play unpayable is no longer offered
+
+- **epyc-3's first engine error with eight decks** (1 of 13,401 games; `no legal options for chooseTargets (all rolled
+  back)`, Azir vs Kha'Zix, turn 11) and the first diagnosed from its saved state (`runs/epyc-3/errors/w4-state-*.json`).
+  Star-Crossed costs [3][C]; with no Chaos power left it was payable only through Sandswept Tomb ("each spell that chooses a
+  friendly unit here costs [A] less"), i.e. by choosing the friendly unit there. The engine also offered Fizz at the other
+  battlefield: a play not yet payable keeps every choice that costs no more, in case a later choice brings a discount. No
+  later choice did, so every enemy target rolled back.
+- **Fix** (`src/engine/play.ts`, `chooseTargetsFor`, CR 355.16): in that case, keep only the choices from which the play can
+  still be paid for, looking through the remaining target groups. Unchanged when an optional additional cost with a discount
+  or a cost reduction that asks for a choice can come after the targets, for multi-target groups, and when no choice passes.
+  Test in `tests/cards/B8/battlefields-more.test.ts`; fails without the fix.
+- **Not explained by this:** the two earlier Vex / Rek'Sai errors (w109, w44; neither deck has Sandswept Tomb).
+- **Checks:** full suite 9,559 pass (known: RJ#906 todo, tests/ui/art.test.ts needs `sharp`); 12,008 fuzz games, all with Kha'Zix or
+  Diana (the pool decks with Sandswept Tomb): no hard failures (14 long games, 2 bot loops, both soft). The running workers
+  pick it up at epyc-3's next restart; no restart for it alone.

@@ -22,6 +22,10 @@ export interface Agent<S = any> {
   choose(env: SearchEnv<S>, s: S, actor: PlayerId, ch: Choices, moveNumber: number): Promise<Pick>;
   /** the pick from the last choose() rolled back: forget any position recorded for it */
   rolledBack?(): void;
+  /** how many positions are recorded so far, and: forget every position recorded since (playGame backing out of a
+   *  decision made of several choices that turned out to be a dead end) */
+  mark?(): number;
+  rewind?(mark: number): void;
   /** an engine-level bot: its seat always auto-pays, even when the env offers payment choices (SearchEnv.payChoice) */
   autoPay?: boolean;
 }
@@ -62,6 +66,8 @@ export class SearchAgent<S> implements Agent<S> {
     return res.choice;
   }
   rolledBack() { if (this.lastRecorded) { this.positions.pop(); this.lastRecorded = false; } }
+  mark() { return this.positions.length; }
+  rewind(mark: number) { if (this.positions.length > mark) this.positions.length = mark; this.lastRecorded = false; }
 }
 
 /** Wraps an engine-level bot (SearchAI, rules bot): it answers each engine decision with a whole engine action,
@@ -155,6 +161,10 @@ export async function playGame<S>(o: {
   }
   let s = o.env.root(g);
   const moves = [0, 0];
+  // the choices already made inside the current engine decision (the factored env makes one target / unit at a time), so
+  // a dead end can be backed out of: e.g. two Deflect units picked for one spell, and no set containing both is payable
+  let trail: { s: S; ch: Choices; pick: number; mark?: number }[] = [];
+  let backouts = 0;   // in the current engine decision: every 8th goes back to its first choice, so this stays short
   let decisions = 0, mainThisTurn = 0, lastTurn = -1, rollbacks = 0;
   const done = (status: GameResult['status'], error?: string, stuck = false): GameResult => {
     const gg = o.env.game(s);
@@ -182,8 +192,16 @@ export async function playGame<S>(o: {
       let undone: Set<string> | null = null, fallback = false;
       // an option the engine rolls back (e.g. a target whose payment then fails) is illegal: mask it and decide again
       for (let tries = 0; ; tries++) {
-        if (ch.n === 0) return done('error', `no legal options for ${pd.kind} (all rolled back)`, true);
+        if (ch.n === 0) {
+          const b = ++backouts % 8 === 0 ? trail.splice(0)[0] : trail.pop();
+          if (!b) return done('error', `no legal options for ${pd.kind} (all rolled back)`, true);
+          if (b.mark !== undefined) agent.rewind?.(b.mark);
+          rollbacks++;
+          s = b.s; ch = o.env.restrict(b.ch, [...Array(b.ch.n).keys()].filter(k => k !== b.pick));
+          continue;
+        }
         let pick: Pick = 0;
+        const mark = agent.mark?.();
         if (ch.n > 1) {
           if (fallback) pick = fallbackPick(ch);
           else { pick = await agent.choose(o.env, s, actor, ch, moves[actor]++); decisions++; }
@@ -191,6 +209,8 @@ export async function playGame<S>(o: {
         const before = s;
         try {
           s = typeof pick === 'number' ? o.env.step(s, pick, ch) : o.env.applyAction(s, pick.action);
+          if (typeof pick === 'number' && o.env.game(s) === o.env.game(before)) trail.push({ s: before, ch, pick, mark });
+          else { trail = []; backouts = 0; }
           if (o.observer) {
             const gb = o.env.game(before), ga = o.env.game(s);
             // telemetry never ends a game: an observer error is swallowed

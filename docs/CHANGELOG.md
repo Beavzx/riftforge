@@ -2536,3 +2536,19 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
 - **Checks:** full suite 9,559 pass (known: RJ#906 todo, tests/ui/art.test.ts needs `sharp`); 12,008 fuzz games, all with Kha'Zix or
   Diana (the pool decks with Sandswept Tomb): no hard failures (14 long games, 2 bot loops, both soft). The running workers
   pick it up at epyc-3's next restart; no restart for it alone.
+
+## 2026-12-11: self-play backs out of a dead end inside a decision (Vex's Deflect and multi-target spells)
+
+- **epyc-3's second engine error with eight decks** (2 of 21,724 games; Viktor vs Vex, turn 10,
+  `runs/epyc-3/errors/w96-state-*.json`): same message as the Star-Crossed case, different cause. Bellows Breath chooses up
+  to three units; the factored env picks them one at a time. With two Deflect units picked ([1][M][A][A], one rune ready),
+  both "done" and a third pick rolled back, and the env could not take a pick back. Probably also the cause of the two
+  earlier Vex / Rek'Sai errors (w109, w44), which have no saved state to confirm it.
+- **Fix** (`playGame`, `src/ai/selfplay/game.ts`): when nothing is left, take back the last pick of the current engine
+  decision, mask it there and choose again; positions recorded since are dropped (`Agent.mark` / `rewind`). Every 8th
+  back-out in one decision goes back to its first pick, so it stays short. The rules engine and the search are unchanged.
+- **Checks:** replayed from the saved state, the game now plays on (the spell takes one Vex). `tests/ai/selfplay/backtrack.test.ts`;
+  `tools/perf-golden.sh check` against 8595720: all 664 hashes match, so games without a dead end are the same; full suite
+  9,561 pass (known: RJ#906 todo, tests/ui/art.test.ts needs `sharp`). Live from epyc-3's next restart.
+- **Not fixed:** the search still spends simulations on such a pick. Every simulation through it is dropped, so it keeps
+  its prior and no visits, which is how it can be chosen at all.

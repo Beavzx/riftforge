@@ -2475,3 +2475,24 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   (± 1.5) after the step-250 and step-500 publishes; SearchAI at step 1,000 at least 36/40. Climbing above the baseline
   is the goal, not expected within 6 h. Not done (later, separately): using the frozen net's priors at the opponent's
   nodes (a best-response search); 80-game evals are ±11 points, so read the training games against the 37% baseline.
+
+## 2026-12-10: 18 new deck lists; attached gear follows its host at every level
+
+- **`decks/pool-*.json`:** Jonathon's 18 lists (Akali, Diana, Evelynn, Ezreal, Fiora, Irelia, Kai'Sa, Kennen, Kha'Zix, Lillia,
+  Master Yi, Nasus, Orianna, Ornn, Rengar, Riven, Sett, Viktor). All pass `validateDeck` (tournament size, 2026-11-23 ban
+  list); every card is in the encoder's card table. Not in any run's pool yet. Agreed order: Viktor, Ornn, Fiora and
+  Kha'Zix first, after the auxiliary-target test; then nearly all the rest if those go smoothly; Riven and Diana stay out
+  until the end as unseen test decks.
+- **Rune-sensitive warning (Diana, Nasus):** both are on `RUNE_SENSITIVE_CARDS`. Diana's Hwei readies runes only on
+  discarding a gear and the list has none. Nasus's legend still needs the check before it joins a pool.
+- **Stress tests before the fix:** 3,407 fuzz games (every game at least one new deck): one hard failure kind, 4 games, all
+  Orianna (below). 1,025 self-play games on all 22 decks with a mock network (16/8 sims): 0 errors, 0 timeouts.
+- **Engine fix (fuzz d09ae46bc6; docs/rulings-queue.md):** Equipment attached to a gear that Lady of Clockwork had made a
+  unit stays attached when that gear is a plain gear again (RJ#13193). When that gear was then attached to another unit,
+  the engine moved only the first level, leaving the rest behind. Now every level follows (CR 434.4). Not reachable in
+  the four decks trained so far. Tests: "CR 434.4 ..." (2) in tests/riftjudge/r11701.test.ts.
+  After the fix: 4,088 fuzz games on the new decks (2,267 with Orianna) and 1,446 general fuzz games, no hard failures;
+  full suite 9,556 of 9,558 pass (1 todo; tests/ui/art.test.ts fails on this box because `sharp` isn't installed).
+- **exploit-2:** steps 1,000-6,000 won 221/480 (46%) at equal strength against the frozen net, so no exploit was found.
+  Its own stop rule triggered at step 1,000 (33.1% < 33.3%) but the check had died with the session, so it ran on. Switch
+  back to epyc-3 armed for after the step-7,000 eval (`runs/exploit-2/switch-back.sh`).

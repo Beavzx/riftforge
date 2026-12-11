@@ -355,6 +355,15 @@ export function detach(g: GameState, gear: ObjId): void {
   g.ex.dirty = true;
 }
 
+/**
+ * CR 434.4: attached cards are at their host's location (not a move). Every level: a gear that was a unit (Lady of
+ * Clockwork) keeps the Equipment attached to it (RJ#13193) and can then be attached to another unit itself.
+ */
+function carryAttached(g: GameState, host: ObjId): void {
+  const loc = locOf(g, host)!;
+  for (const gid of attachedTo(g, host)) { setLocation(g, gid, loc); carryAttached(g, gid); }
+}
+
 export function attach(g: GameState, gear: ObjId, unit: ObjId): boolean {
   const go = g.objects[gear], uo = g.objects[unit];
   if (!go || !uo || !onBoard(g, gear) || !onBoard(g, unit)) return false;
@@ -366,6 +375,7 @@ export function attach(g: GameState, gear: ObjId, unit: ObjId): boolean {
   go.timestamp = ++g.timestamp;
   // CR 434.4: the attached card takes the top-most card's location (not a move)
   setLocation(g, gear, locOf(g, unit)!);
+  carryAttached(g, gear);
   emit(g, { type: 'attach', obj: gear, host: unit, player: go.controller });
   log(g, go.controller, `${cardName(g, gear)} is attached to ${cardName(g, unit)}`, [gear, unit]);
   g.ex.dirty = true;
@@ -625,7 +635,7 @@ export function moveUnits(g: GameState, ids: ObjId[], to: Loc, how: 'standard' |
     const ev = applyReplacements(g, { type: 'move', obj: id, from, to, how });
     if (!ev) continue;
     setLocation(g, id, to);
-    for (const gid of attachedTo(g, id)) setLocation(g, gid, to);
+    carryAttached(g, id);
     o.movedThisTurn = true;
     o.movesThisTurn = (o.movesThisTurn ?? 0) + 1;
     moved.push({ id, from });
@@ -658,7 +668,7 @@ export function recall(g: GameState, ids: ObjId[]): void {
     if (!o || !onBoard(g, id)) continue;
     if (locOf(g, id) === 'base' && g.players[o.controller].base.includes(id)) continue;
     setLocation(g, id, 'base');
-    for (const gid of attachedTo(g, id)) { const gg = g.objects[gid]; setLocation(g, gid, 'base'); if (gg.controller !== o.controller) reseat(g, gid); }
+    carryAttached(g, id);
     emit(g, { type: 'recall', obj: id });
   }
   g.ex.dirty = true;

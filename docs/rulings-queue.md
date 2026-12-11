@@ -129,6 +129,8 @@ official sources (card text > official FAQ/rulings > Core Rules 1.5 > tournament
   (fuzz d09ae46bc6 recurred, `tools/fuzz.ts --seed 7`, game 906: Soul Sword left at base attached to Doran's Shield,
   which had equipped itself to Experimental Hexplate at a battlefield). Not reachable in the training decks (none has
   a gear-to-unit effect). Needs a ruling before a fix.
+  **Done 2026-12-10:** stays attached (RJ#13193) and follows its host at every level (CR 434.4): `carryAttached` in
+  src/engine/actions.ts. It is now reachable: the Orianna list joins the self-play decks (decks/pool-orianna.json).
 - (card audit of the training decks, 2026-11-27) sfd-145 Switcheroo: "swap the Mights … this turn" is implemented as ±delta
   modifiers from the current Might (context.ts swapMight), not a set-Might effect: Might from Assault/Shield during combat
   is baked into the swap for the rest of the turn, and later changes stack on the delta. Needs a layer ruling.

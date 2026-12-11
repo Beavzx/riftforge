@@ -10741,6 +10741,41 @@ test('RJ#13193 Guardian Angel attached to Brutalizer while Lady of Clockwork mad
   assert.equal(zone(g, ga), 'trash', 'the Angel died instead');
 });
 
+// CR 434.4 (FUZZ d09ae46bc6): Equipment on a gear that stopped being a unit (RJ#13193) follows that gear, at every level
+function clockworkStack() {
+  let g = S0({ tp: P1 }); setLegend(g, P0, 'Lady of Clockwork');
+  const br = put(g, P0, 'Brutalizer', 'base');
+  const unit = put(g, P0, 'The Ball', 'base');
+  const ca = put(g, P0, 'Cloth Armor', 'base');
+  const toMain = (pick: string) => { for (let i = 0; i < 30 && g.pending && !(g.pending.kind === 'mainAction' && g.activePlayer === P0 && g.chain.length === 0); i++) { const d = g.pending; if (!d.inStep) { g = act(g, { type: 'pass', player: d.player }); continue; } const o = d.options!.map(x => x.id); g = ans(g, d.kind === 'optional' ? 'yes' : o.includes(pick) ? [pick] : o[0]); } };
+  g = endTurn(g, P1); toMain(br);
+  attachNow(g, ca, br);
+  g = endTurn(g, P0); g = endTurn(g, P1); toMain(unit);
+  assert.ok(!isUnit(g, br) && isUnit(g, unit));
+  assert.equal(g.objects[ca].attachedTo, br);
+  return { g, br, unit, ca };
+}
+
+test('CR 434.4 Cloth Armor on a reverted Brutalizer, Brutalizer equipped to the new unit gear: both move with the unit', () => {
+  const s = clockworkStack(); let g = s.g;
+  attachNow(g, s.br, s.unit);
+  g = move(g, P0, [s.unit], BF_A);
+  for (const id of [s.unit, s.br, s.ca]) assert.equal(locOf(g, id), BF_A, id);
+  assert.equal(g.objects[s.ca].attachedTo, s.br, 'still attached');
+});
+
+test('CR 434.4 a reverted Brutalizer holding Cloth Armor is attached to a unit at a battlefield: Cloth Armor goes there too, and both are recalled when the unit dies', () => {
+  const s = clockworkStack(); let g = s.g;
+  const u = put(g, P0, 'V(2)', BF_A); control(g, BF_A, P0);
+  attachNow(g, s.br, u);
+  for (const id of [s.br, s.ca]) assert.equal(locOf(g, id), BF_A, id);
+  g.objects[u].damage = 99;
+  g = act(g, { type: 'endTurn', player: P0 });
+  assert.equal(zone(g, u), 'trash');
+  for (const id of [s.br, s.ca]) assert.equal(locOf(g, id), 'base', id);
+  assert.equal(g.objects[s.ca].attachedTo, s.br, 'still attached');
+});
+
 test('RJ#13194 Gust on the friendly unit Shuriken Flip would move doesn\'t counter it: the move does nothing, the 2 damage to the enemy unit still happens', () => {
   let g = S0(); fundAll(g, P0); fundAll(g, P1);
   const u = put(g, P0, 'V(2)', BF_A); control(g, BF_A, P0);

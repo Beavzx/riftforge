@@ -243,14 +243,16 @@ def resolve(cfg: dict) -> dict:
     if opp.get("bestValueTargets") and not (cfg.get("train") or {}).get("policyLossValidRows"):
         # value-only rows have an all-zero policy target: averaged over the whole batch they would shrink the policy loss
         raise ValueError("selfplay.opponents.bestValueTargets needs train.policyLossValidRows: true")
+    def resolve_decks(d: dict) -> dict:
+        return {
+            "mode": d["mode"], "allowMirror": bool(d.get("allowMirror", True)),
+            "pool": [resolve_deck(p) for p in d.get("pool") or []],
+            "me": resolve_deck(d["me"]) if d.get("me") else None,
+            "opponents": [resolve_deck(p) for p in d.get("opponents") or []],
+        }
     return {
         "runName": cfg["run"]["name"], "runDir": str(rd), "repoRoot": str(REPO_ROOT), "seed": int(cfg["run"]["seed"]),
-        "decks": {
-            "mode": decks["mode"], "allowMirror": bool(decks.get("allowMirror", True)),
-            "pool": [resolve_deck(p) for p in decks.get("pool") or []],
-            "me": resolve_deck(decks["me"]) if decks.get("me") else None,
-            "opponents": [resolve_deck(p) for p in decks.get("opponents") or []],
-        },
+        "decks": resolve_decks(decks),
         "caps": cfg["caps"], "search": search, "evalSearch": eval_search,
         "workers": {"count": int(workers), "concurrentGames": int(sp["concurrentGames"]), "gamesPerShard": int(sp["gamesPerShard"]),
                     "statsEverySec": int(sp["statsEverySec"])},
@@ -259,6 +261,8 @@ def resolve(cfg: dict) -> dict:
         "eval": {"gamesPerOpponent": int(cfg["eval"]["gamesPerOpponent"]), "opponents": list(cfg["eval"]["opponents"]),
                  "gamesByOpponent": {str(k): int(v) for k, v in (cfg["eval"].get("gamesByOpponent") or {}).items()},
                  "concurrentGames": int(cfg["eval"]["concurrentGames"]), "searchAiOptions": cfg["eval"].get("searchAi") or {},
+                 # eval.decks: evals' own decks, with decks' other settings; only written when set
+                 **({"decks": resolve_decks({**decks, **cfg["eval"]["decks"]})} if cfg["eval"].get("decks") else {}),
                  **({"dealSeed": int(cfg["eval"]["dealSeed"])} if cfg["eval"].get("dealSeed") is not None else {}),
                  **({"rngPerGame": True} if cfg["eval"].get("rngPerGame") else {})},
         # off (the default) leaves resolved.json as it was; the Node side reads an absent key as off

@@ -111,7 +111,8 @@ async function main() {
   if (shard === null && procs > 1) return runSharded(runDir, cfg, step, games, opponents, conc, procs);
   // --backend inproc: uniform priors, no server (dry runs); inproc-hash: position-hashed answers, no server (tests)
   const ev: Evaluator = arg('backend') === 'inproc' ? new UniformEvaluator() : arg('backend') === 'inproc-hash' ? new HashEvaluator() : await InferenceClient.connect({ host: cfg.servers.host, port: Number(arg('port', String(cfg.servers.ports[0]))), clientId: 9999 });
-  const picker = new DeckPicker(cfg.decks);
+  // eval.decks set: evals keep their own decks (widening the training pool then leaves the eval series comparable)
+  const picker = new DeckPicker(cfg.eval.decks ?? cfg.decks);
   // eval.dealSeed set: the same deals at every step (paired comparison between checkpoints); otherwise seeded by step
   const dealKey = cfg.eval.dealSeed ?? step;
   const sharedRng = makeRng(cfg.seed * 31 + dealKey);

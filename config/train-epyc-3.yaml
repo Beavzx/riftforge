@@ -17,11 +17,16 @@ encoder:
 
 decks:
   mode: pool
-  pool:                 # same four lists as epyc-2
+  pool:                 # epyc-2's four lists, then Jonathon's first four new ones (from the 2026-12-11 restart, about step
+                        # 102,000; CHANGELOG). Rollback: remove the new four and restart
     - decks/home-azir.json
     - decks/home-vex.json
     - decks/home-rek-sai.json
     - decks/home-mordekaiser.json
+    - decks/pool-viktor.json
+    - decks/pool-ornn.json
+    - decks/pool-fiora.json
+    - decks/pool-kha-zix.json
   allowMirror: true
 
 caps:                   # as epyc-2. The anneal is keyed to the trainer step, which restarts at 0: maxTurns stays 60
@@ -138,6 +143,9 @@ eval:
   gamesPerOpponent: 40
   gamesByOpponent: { epyc2: 80, searchai: 40, "searchai:strong": 20, bot: 20 }   # ≈2 h per eval. The frozen epyc-2 is the main
                         # progress line (Fable review 2026-12-01: SearchAI is nearly saturated, 92% when not on Vex)
+  decks:                # evals stay on the original four lists (same order, so the same deals): the series stays comparable, and
+                        # the epyc2 anchor has never seen the others. Read the new decks from training games (behaviour telemetry)
+    pool: [decks/home-azir.json, decks/home-vex.json, decks/home-rek-sai.json, decks/home-mordekaiser.json]
   opponents: [epyc2, searchai, "searchai:strong", bot]   # no `best` (20 games carried ±22 points for 33 min)
   anchor: runs/epyc-3/init/epyc2-final-v2.pt   # copied once to ckpt/anchor.pt (slot 3); never rewritten in this run
   rngPerGame: true

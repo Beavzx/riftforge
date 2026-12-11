@@ -136,3 +136,17 @@ test('--mine-known-cards: sharding passes it on; a bad value is refused', { time
     assert.throws(() => evalRun(dir, 'bad.json', ['--opponents', 'bot', '--procs', '1', '--mine-known-cards', 'yes']));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('eval.decks: evals draw from their own decks; absent, from the training decks', { timeout: 900_000 }, () => {
+  const deck = (n: string) => join(ROOT, 'decks', n + '.json');
+  const dir = runDir({ rngPerGame: true, decks: { mode: 'pool', allowMirror: true, pool: [deck('pool-viktor')] } }, 10);
+  const plain = runDir({ rngPerGame: true }, 10);
+  const names = (d: string) => Object.keys((JSON.parse(readFileSync(join(d, 'e.json'), 'utf8')) as { results: { byMatchup: Record<string, unknown> }[] }).results[0].byMatchup)
+    .flatMap(k => k.split(' vs '));
+  try {
+    evalRun(dir, 'e.json', ['--opponents', 'bot', '--procs', '2']);
+    assert.deepEqual([...new Set(names(dir))], ['pool-viktor']);
+    evalRun(plain, 'e.json', ['--opponents', 'bot', '--procs', '2']);
+    assert.ok(names(plain).length && names(plain).every(n => n.startsWith('home-')));
+  } finally { rmSync(dir, { recursive: true, force: true }); rmSync(plain, { recursive: true, force: true }); }
+});

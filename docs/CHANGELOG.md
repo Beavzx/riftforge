@@ -2496,3 +2496,26 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
 - **exploit-2:** steps 1,000-6,000 won 221/480 (46%) at equal strength against the frozen net, so no exploit was found.
   Its own stop rule triggered at step 1,000 (33.1% < 33.3%) but the check had died with the session, so it ran on. Switch
   back to epyc-3 armed for after the step-7,000 eval (`runs/exploit-2/switch-back.sh`).
+
+## 2026-12-11: auxiliary value targets fail their test; Viktor, Ornn, Fiora and Kha'Zix join epyc-3's pool
+
+- **Auxiliary value targets stay off** (`config/ab-arms-aux.yaml` on feat/ab-scratch; rule written before the runs: value
+  corr up >= 0.01 on unseen games). 46,346 unseen positions from 1,581 games, paired by game, 95% bootstrap:
+  from scratch 0.6883 vs 0.6866 (+0.0018 [-0.0003, +0.0039]; policy CE +0.0011 [-0.0007, +0.0027]); continuing the live net
+  0.6462 vs 0.6466 (-0.0004 [-0.0046, +0.0038]; policy CE -0.0001 [-0.0005, +0.0004]). The head learns its targets (R² about
+  0.5-0.6) but that does not help the value. Not worth another try without a new reason.
+- **epyc-3's pool is now eight decks** (`config/train-epyc-3.yaml`), drawn evenly. Same run, weights and replay window.
+- **`eval.decks`** (python/riftzero/config.py, tools/train-eval.ts): evals can keep their own decks. epyc-3's stay on the
+  original four, same order, so the same deals: the series stays comparable, and the epyc2 anchor never saw the new decks.
+  Absent = the training decks, as before. Test: `tests/ai/selfplay/train-eval.test.ts`.
+- **How to read the new decks:** the net's training games against SearchAI and the rules bot, per deck (behaviour
+  telemetry: `opp`, `seats[].deck`). The frozen held-out set has only the old decks; `fresh_*` covers all eight.
+- **Engine fix, found while reading the new decks' scripts:** Ornn's legend (Fire Below the Mountain) could pay only for
+  playing gear; the card also says "or use gear abilities", so it now pays for Equip too (`gearOrGearAbility`).
+  Butcher of the Sands likewise ("units or activated abilities of units"). Both were left over from before the payer could
+  express those limits (B8-7). Test in `tests/cards/B8/legends-b.test.ts`; fails without the fix. No effect on the four
+  old decks. Still open: Scorn of the Moon's (Diana) leftover Energy stays spendable after the showdown.
+- **Checks:** 3,484 fuzz games on the four new decks (1,852 with Ornn), no hard failures; full suite 9,558 pass (known: RJ#906 todo,
+  tests/ui/art.test.ts needs `sharp`); Python tests pass; the fuzz of all 18 decks is in the previous entry.
+- **Baseline for reading the change** (epyc-3's training games since 00:13 on 11 Dec, old four decks): vs SearchAI 1,279 of 1,407
+  (90.9%; 89.7-92.6% by deck), vs the rules bot 1,328 of 1,351 (98.3%).

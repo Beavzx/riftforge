@@ -116,6 +116,9 @@ export interface ResolvedConfig {
     autoAcceptFree?: boolean; hideIdleAdds?: boolean; dedupOptions?: boolean; equipGuard?: boolean };
   target: { pointsShaping: number };
   eval: { gamesPerOpponent: number; opponents: ('best' | 'searchai' | 'bot')[]; searchAiOptions?: Record<string, unknown>;
+    /** eval.decks: evals draw from these decks instead of `decks` (a wider training pool then leaves the eval series
+     *  comparable). Absent = the training decks */
+    decks?: DeckConfig;
     /** set: every eval plays the same deals (seeded by this, not by the step), so checkpoints compare deal by deal */
     dealSeed?: number;
     /** true: each eval game k gets its own search rng from (seed, deal key, k), so a game's result does not depend on

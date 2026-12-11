@@ -79,7 +79,7 @@ export function mulliganChoice(g: GameState, d: Decision, plan: DeckPlan | null)
 
 // ---------------------------------------------------------------- payment
 
-const purposeOk = (only: string | undefined, purpose: Purpose) => !only || only.split('|').some(o => o === purpose || (o === 'unitOrGear' && (purpose === 'unit' || purpose === 'gear')) || (o === 'unitOrUnitAbility' && purpose === 'unit'));
+const purposeOk = (only: string | undefined, purpose: Purpose) => !only || only.split('|').some(o => o === purpose || (o === 'unitOrGear' && (purpose === 'unit' || purpose === 'gear')) || (o === 'unitOrUnitAbility' && purpose === 'unit') || (o === 'gearOrGearAbility' && purpose === 'gear'));
 
 /**
  * The engine's auto-payment recycles a rune for a power cost before it considers free exhaust-only Add abilities

@@ -89,7 +89,7 @@ def test_exploit_1_config():
     assert "best" in cfg["eval"]["opponents"] and cfg["train"]["initFrom"] == "runs/exploit-1/init/frozen.pt"
     c3 = load_config(ROOT / "config" / "train-epyc-3.yaml")
     assert cfg["env"] == c3["env"] and cfg["search"] == c3["search"] and cfg["model"] == c3["model"]
-    assert cfg["decks"]["pool"] == c3["decks"]["pool"] and cfg["encoder"] == c3["encoder"]
+    assert cfg["decks"]["pool"] == c3["decks"]["pool"][:4] and cfg["encoder"] == c3["encoder"]   # epyc-3's pool then
     for k in ("bfSwapProb", "hidWeight", "valueTargetQ", "emaDecay", "batchSize"):
         assert cfg["train"][k] == c3["train"][k], k
 

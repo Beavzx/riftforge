@@ -248,6 +248,23 @@ test('Fire Below the Mountain: [T]: Add [A] only for gear', () => {
   assert.equal(canPlay(g, 0, handCard(g, 0, 'b8-u-pow')), false);
 });
 
+test('Fire Below the Mountain: its [A] also pays for gear abilities (Equip)', () => {
+  let g = game();
+  const l = setLegend(g, 0, 'sfd-189-221');
+  onlyRunes(g, 0, 0);
+  const eq = put(g, 0, 'sfd-042-221', 'base');          // Brutalizer: [Equip] [C]
+  const u = put(g, 0, 't-u2', 'base');
+  assert.ok(canAct(g, 0, eq, 900), 'Equip is paid by the legend alone');
+  runes(g, 0, 1);
+  exhaustRunes(g, 0);
+  g = activate(g, 0, eq, 900);
+  if (g.pending?.kind === 'chooseTargets') g = choose(g, u);
+  g = resolveAll(g);
+  assert.equal(g.objects[eq].attachedTo, u);
+  assert.equal(g.objects[l].exhausted, true, 'the legend paid');
+  assert.equal(g.players[0].runesInPlay.length, 1, 'no rune was recycled');
+});
+
 test('Blade Dancer: when you choose a friendly unit, you may exhaust it and pay [A] to ready that unit', () => {
   let g = game();
   setLegend(g, 0, 'sfd-195-221');
@@ -471,7 +488,7 @@ test('Deceiver: when you conquer, may discard 1 and exhaust it to play a ready R
   assert.equal(g.players[0].hand.length, h - 1);
 });
 
-test('Butcher of the Sands: [A][A],[T]: Add [2] for units only', () => {
+test('Butcher of the Sands: [A][A],[T]: Add [2] for units (and their abilities) only', () => {
   let g = game();
   const l = setLegend(g, 0, 'ven-141-166');
   onlyRunes(g, 0, 2, 'rad-r01');

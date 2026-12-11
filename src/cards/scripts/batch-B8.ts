@@ -380,9 +380,9 @@ card('sfd-185-221', "When you win a combat, draw 1.", [
   when('combatResult', (ev, ctx) => ev.winner === ctx.controller, E.draw(1), { text: 'Draw 1' }),
 ]);
 
-// Fire Below the Mountain — gear abilities can't be told apart from other abilities by the payer (B8-7).
+// Fire Below the Mountain
 card('sfd-189-221', "[T]: [Reaction] — [Add] [A]. Use only to play gear or use gear abilities.", [
-  mana('[T]', { power: ['A'], only: 'gear' }, { text: 'Add [A] (gear only)' }),
+  mana('[T]', { power: ['A'], only: 'gearOrGearAbility' }, { text: 'Add [A] (gear and gear abilities only)' }),
 ]);
 
 // Blade Dancer
@@ -464,7 +464,8 @@ card('unl-195-219', "When you conquer or hold, you may exhaust me to replace tha
     { optional: 'Exhaust Green Father to replace that battlefield with Brush?', cost: cost('[T]'), text: 'Replace that battlefield with Brush' }),
 ]);
 
-// Scorn of the Moon — usable only during showdowns (B8-7: no "only during showdowns" spending restriction).
+// Scorn of the Moon — usable only during showdowns. Not modelled: its Energy left over after the showdown stays spendable this turn
+// (`only: 'showdown'` would do it; tests/riftjudge reads it as ordinary pool Energy).
 card('unl-197-219', "[Reaction][>] [T]: [Add] [1]. Spend this Energy only during showdowns.", [
   mana('[T]', { energy: 1 }, { if: ctx => ctx.inShowdown(), text: 'Add [1] (showdowns only)' }),
 ]);
@@ -497,9 +498,9 @@ card('unl-199-219', "When you conquer or hold, you may discard 1 and exhaust me 
   }, { optional: 'Discard 1 and exhaust Deceiver to play a Reflection there?', cost: cost('[T]', pay.discard(1)), text: 'Play a Reflection copy there' }),
 ]);
 
-// Butcher of the Sands — "activated abilities of units" can't be told apart (B8-7): units only.
+// Butcher of the Sands
 card('ven-141-166', "[Reaction][>] [A][A], [T]: [Add] [2]. Spend this Energy only to play units or activated abilities of units.", [
-  mana('[A][A], [T]', { energy: 2, only: 'unit' }, { text: 'Add [2] (units only)' }),
+  mana('[A][A], [T]', { energy: 2, only: 'unitOrUnitAbility' }, { text: 'Add [2] (units and unit abilities only)' }),
 ]);
 
 // Curator of the Sands

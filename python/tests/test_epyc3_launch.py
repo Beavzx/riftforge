@@ -130,8 +130,12 @@ def test_epyc3_configs():
     assert cfg["model"]["hid"] == 2 and tr["hidWeight"] == 0.2
     # everything else as epyc-2
     e2 = resolve(load_config(ROOT / "config" / "train-epyc-2.yaml"))
-    for k in ("decks", "caps", "workers", "servers", "env", "target", "telemetry", "harness", "opponents"):
+    for k in ("caps", "workers", "servers", "env", "target", "telemetry", "harness", "opponents"):
         assert r[k] == e2[k], k
+    # decks: epyc-2's four first, then the first four new ones (2026-12-11); evals keep epyc-2's four
+    assert r["decks"]["pool"][:4] == e2["decks"]["pool"] and r["eval"]["decks"] == e2["decks"]
+    assert [Path(p).stem for p in r["decks"]["pool"][4:]] == ["pool-viktor", "pool-ornn", "pool-fiora", "pool-kha-zix"]
+    assert "decks" not in e2["eval"]
     # search as epyc-2 apart from knownCards (switched on at step 16,275, CHANGELOG 2026-12-02)
     assert r["search"]["knownCards"] is True and {k: v for k, v in r["search"].items() if k != "knownCards"} == \
         {k: v for k, v in e2["search"].items() if k != "knownCards"}

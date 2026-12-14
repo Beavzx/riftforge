@@ -18,7 +18,8 @@ macro action offered only while such a card is relevant, rather than re-enabling
 
 1. **Float before a ready-runes effect larger than its cost** ("tap all ready runes" macro): Ekko ogn-110 (Deathknell:
    ready your runes), Acceleration Gate ven-150 (cost [3], ready up to 4), Aphelios sfd-049, Hwei unl-080,
-   Curator of the Sands ven-145. (Battle Preparations rad-032, in home-azir, costs [2] and readies 2: no gain.
+   Curator of the Sands ven-145 (checked 2026-12-14 for pool-nasus: a [7]+ payment there leaves at least 6 runes
+   exhausted, so floating first never gains; recheck for a list with more non-rune energy). (Battle Preparations rad-032, in home-azir, costs [2] and readies 2: no gain.
    Gentle Gemdragon unl-104 costs [8] and readies 2: no gain. End-of-turn readiers — Sona ogn-073, Dark Child ogs-017,
    Targon's Peak ogn-289 — gain nothing either, the pool empties at cleanup.)
 2. **Shrink your own rune count on purpose** ("recycle a rune of domain X" macro): Renekton ven-019, Eclipse Dragon

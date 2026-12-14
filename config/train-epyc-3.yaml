@@ -18,7 +18,8 @@ encoder:
 decks:
   mode: pool
   pool:                 # epyc-2's four lists, then Jonathon's first four new ones (from the 2026-12-11 restart, about step
-                        # 102,000; CHANGELOG). Rollback: remove the new four and restart
+                        # 102,000), then the other twelve (from the 2026-12-14 restart, about step 141,500; CHANGELOG).
+                        # Riven and Diana stay out: the unseen-deck test. Rollback: remove the last twelve (or eight) and restart
     - decks/home-azir.json
     - decks/home-vex.json
     - decks/home-rek-sai.json
@@ -27,6 +28,18 @@ decks:
     - decks/pool-ornn.json
     - decks/pool-fiora.json
     - decks/pool-kha-zix.json
+    - decks/pool-akali.json
+    - decks/pool-evelynn.json
+    - decks/pool-ezreal.json
+    - decks/pool-irelia.json
+    - decks/pool-kai-sa.json
+    - decks/pool-kennen.json
+    - decks/pool-lillia.json
+    - decks/pool-master-yi.json
+    - decks/pool-nasus.json
+    - decks/pool-orianna.json
+    - decks/pool-rengar.json
+    - decks/pool-sett.json
   allowMirror: true
 
 caps:                   # as epyc-2. The anneal is keyed to the trainer step, which restarts at 0: maxTurns stays 60

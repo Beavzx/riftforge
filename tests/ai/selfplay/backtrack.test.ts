@@ -80,3 +80,27 @@ test('without dead ends the game is untouched by the back-out (mark / rewind nev
   };
   assert.deepEqual(await run(true), await run(false));
 });
+
+/** Every choice made while a card is being played (the engine's inStep unit, the card pending on the chain) is undone. The dead end is then a whole play:
+ *  the step that began it already changed the engine state (epyc-3, 2026-12-13: Void Assault whose only enemy target had
+ *  Deflect, unpayable; both destinations for the friendly unit rolled back). Before: the game ended in an error. */
+class NoPlaysInProgress extends FactoredEnv {
+  undone = 0;
+  override step(s: FState, i: number, ch: Choices): FState {
+    if (s.g.pending?.inStep && s.g.ex.unit && s.g.chain.some(c => c.pending)) { this.undone++; throw new RollbackError(ch.keys[i]); }
+    return super.step(s, i, ch);
+  }
+}
+
+test('a dead end inside a play in progress is backed out of up to the choice that began the play', async () => {
+  let undone = 0, rewinds = 0;
+  for (let seed = 1; seed <= 2; seed++) {
+    const env = new NoPlaysInProgress({}, { hideRuneActions: true });
+    const a = recorder(seed, false), b = recorder(seed + 100, false);
+    const r = await playGame({ env, agents: [a.agent, b.agent], decks, seed, firstPlayer: 0, caps: { ...caps, maxTurns: 12 } });
+    assert.notEqual(r.status, 'error', r.error);
+    undone += env.undone; rewinds += a.rewinds() + b.rewinds();
+  }
+  assert.ok(undone > 0, 'some play in progress was undone');
+  assert.ok(rewinds > 0, 'some play was backed out of');
+});

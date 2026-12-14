@@ -2552,3 +2552,34 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   9,561 pass (known: RJ#906 todo, tests/ui/art.test.ts needs `sharp`). Live from epyc-3's next restart.
 - **Not fixed:** the search still spends simulations on such a pick. Every simulation through it is dropped, so it keeps
   its prior and no visits, which is how it can be chosen at all.
+
+## 2026-12-14: self-play backs out of a whole play in progress (Void Assault into Deflect)
+
+- **epyc-3's one engine error since the 2026-12-12 restart** (1 of about 130,000 games; Kha'Zix vs Vex, turn 4,
+  `runs/epyc-3/errors/w41-state-*.json`): Void Assault moves a friendly unit, then an enemy unit. The only enemy unit was a
+  Vex with Deflect, and one energy was left, so no enemy target could be paid for; both destinations for the friendly unit
+  rolled back. The 2026-12-11 back-out could not help: the step that began the play (the main-phase pick of Void Assault)
+  had already changed the engine state, so it was not part of the current decision's trail.
+- **Fix** (`playGame`, `src/ai/selfplay/game.ts`): a step that leaves a play in progress (the engine's `inStep` unit, which a
+  rollback undoes whole) stays on the back-out trail, so a dead end can be backed out of up to the choice that began the
+  play, which is then masked. Search and engine unchanged.
+- **Test:** `tests/ai/selfplay/backtrack.test.ts`, "a dead end inside a play in progress …" (every choice made while a card
+  is being played rolls back); fails without the fix with the same error, passes with it.
+- **Checks:** full suite 9,562 pass (known: RJ#906 todo, tests/ui/art.test.ts needs `sharp`); `tools/perf-golden.sh check`
+  against 8595720: all 664 hashes match.
+
+## 2026-12-14: epyc-3's pool goes to 20 decks
+
+- **Added** (`config/train-epyc-3.yaml`): Akali, Evelynn, Ezreal, Irelia, Kai'Sa, Kennen, Lillia, Master Yi, Nasus, Orianna,
+  Rengar, Sett. Riven and Diana stay out as the unseen-deck test (Diana's Scorn of the Moon energy issue is still open and
+  doesn't block). Evals stay on the original four (`eval.decks`). Brought forward from about 15 Dec: the first four new decks
+  reached 85–89% vs SearchAI within about 2.5 days (the original four: 89–90%, same windows).
+- **Fuzz** on main 7b81112: 37,105 games, every one with at least one of the twelve (random / chaos / bot policies): no crash,
+  no hard failure. Soft: 228 long games (all with a random or chaos policy, ~500 actions; 3.1% of Kai'Sa's and 2.6% of
+  Ezreal's games: spell-heavy lists, no loop), 53 listed-then-rolled-back plays.
+- **Filters** (docs/ai/selfplay-action-filters.md): Nasus's legend Curator of the Sands is on `RUNE_SENSITIVE_CARDS`. It readies
+  up to 2 runes after a unit, gear or ability with Energy cost [7]+. Tapping a rune for energy before that can only gain if
+  fewer than 2 runes are exhausted after the payment; in this list the only non-rune energy is Energy Conduit ([1]), so a
+  [7]+ payment always leaves at least 6 exhausted, and the hidden move is never better. The start-up warning for it is
+  expected. Only Mordekaiser uses `env.legendPayment`; `autoPassOwnChain` is off, so the Reactions in the new lists
+  (Defy, Hard Bargain) don't matter for it.

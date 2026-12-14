@@ -209,7 +209,10 @@ export async function playGame<S>(o: {
         const before = s;
         try {
           s = typeof pick === 'number' ? o.env.step(s, pick, ch) : o.env.applyAction(s, pick.action);
-          if (typeof pick === 'number' && o.env.game(s) === o.env.game(before)) trail.push({ s: before, ch, pick, mark });
+          // a step that leaves a play in progress (the engine's inStep unit: a rollback undoes the whole play) can still be
+          // backed out of, up to the choice that began the play (e.g. Void Assault whose only enemy target has Deflect)
+          const ga = o.env.game(s);
+          if (typeof pick === 'number' && (ga === o.env.game(before) || (ga.pending?.inStep && ga.ex.unit))) trail.push({ s: before, ch, pick, mark });
           else { trail = []; backouts = 0; }
           if (o.observer) {
             const gb = o.env.game(before), ga = o.env.game(s);

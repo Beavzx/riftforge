@@ -2643,5 +2643,56 @@
     ]
    }
   ]
+ },
+ {
+  "date": "2026-12-16T21:29:11.696Z",
+  "seed": 991491,
+  "games": 590,
+  "workers": 2,
+  "seconds": 483,
+  "steps": 85239,
+  "turns": 11685,
+  "ended": 580,
+  "newRepros": 0,
+  "stats": {
+   "probesIllegal": 298070,
+   "probesLegal": 12123,
+   "enumChecks": 6003,
+   "jsonChecks": 5208,
+   "viewChecks": 13521,
+   "rollbacks": 133
+  },
+  "signatures": [
+   {
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 10,
+    "cards": [
+     "Frozen Fortress"
+    ],
+    "seeds": [
+     991579,
+     991600,
+     991597,
+     991709,
+     991710
+    ]
+   },
+   {
+    "hash": "d2d4803d9e",
+    "sig": "legal-rollback|listed playCard rolled back: a required target is no longer available|",
+    "kind": "legal-rollback",
+    "soft": true,
+    "games": 1,
+    "cards": [
+     "Defiant Dance"
+    ],
+    "seeds": [
+     991936
+    ]
+   }
+  ]
  }
 ]

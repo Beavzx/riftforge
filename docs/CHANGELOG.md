@@ -2583,3 +2583,27 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   [7]+ payment always leaves at least 6 exhausted, and the hidden move is never better. The start-up warning for it is
   expected. Only Mordekaiser uses `env.legendPayment`; `autoPassOwnChain` is off, so the Reactions in the new lists
   (Defy, Hard Bargain) don't matter for it.
+
+## 2026-12-16: the rules bot (and so SearchAI) weighs "choose a player" instead of taking player 0
+
+- **Bug** (found while checking why Ezreal scores so low): `answerInStep` in `src/engine/bot.ts` had no case for the
+  `chooseOpponent` decision, so it returned `legal[0]`, always player 0. SearchAI's turn planner answers in-step decisions
+  with the rules bot (`quickInStep` → `fastPolicy`), and the line it then follows keeps that answer, so SearchAI did the
+  same. From seat 0, Bewitching Spirit ("choose a player. They discard 1") made the bot discard its own card: 9 of 9 times
+  in 24 logged SearchAI Ezreal games. SearchAI's Ezreal won 15.5% in seat 0 and 21.1% in seat 1 (2,280 games each,
+  SearchAI in both seats, Ezreal vs the other 19 pool decks, 2026-12-15/16).
+- **Fix:** `choosePlayerByLookahead` plays each answer to the end of the effect (in-step decisions answered by the bot)
+  and keeps the best public-material difference (cards in hand, units on board, points, runes in play, cards left in the
+  Main Deck); ties go to an opponent. Counts and visible objects only, so nothing hidden leaks into the choice. The cards
+  that reach this decision in 1v1 are Bewitching Spirit, Blade Twirler (Burn 1) and Glowstone; "choose an opponent" has a
+  single option in 1v1 and never asks.
+- **Test** (`tests/ai/bot-choose-player.test.ts`, validated first: seat 0 and the empty-hand case failed before the fix):
+  Bewitching Spirit from either seat makes the opponent discard, the lookahead leaves its input state unchanged, and with
+  the opponent's hand empty the bot still doesn't discard its own card.
+- **Checks:** suite 9,567 tests, 9,565 pass (known: `tests/ui/art.test.ts` needs `sharp`; RJ#906 todo); fuzz 590 games, 0 new
+  repros (soft: 10 long-game, 1 legal-rollback); SearchAI Ezreal from seat 0 in 8 games: the opponent discarded all 19 times.
+  This is a behaviour change of the rules bot, not a speed change: games that reach the decision differ from
+  perf-golden baselines recorded before it.
+- **Effect on epyc-3:** the `bot` and `searchai` opponents in training (after the next restart) and the `searchai`,
+  `searchai:strong` and `bot` evals (from the next eval) pick the player properly. Eval decks with these cards: none of the
+  four (eval.decks), so the eval series should not move.

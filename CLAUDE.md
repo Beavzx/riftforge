@@ -58,8 +58,10 @@ are in `docs/agents/*.md`; read the relevant one before changing an area.
      OOM / errors in 30 min, training-game results vs SearchAI and bot and games/h ≥ 90% of epyc-2 in 2 h, fresh
      losses vs epyc-2's last (policy 0.873, value 0.586). epyc-2's self-ladder: +65 ± 10 Elo per 10k steps at the end.
      Pre-launch review and runbook: CHANGELOG 2026-12-02, TRAINING.md §11.
-   - Website: a newer net (step 25,750), 96 sims by default and 200/400/800 options are on branches
-     `site-next-1130` / `site-build-next-1130`, not live; Jonathon decides when.
+   - Website (the Riftforge artifact): **live since 2026-12-17** with epyc-3 step 198,750 (schema v2) and all 20 pool
+     decks, from branch `site-next-1217` (site-port + main 085ba7a; CHANGELOG there). To refresh the net:
+     `RIFTFORGE_SCHEMA=2 scripts/export-web.sh --run ~/riftforge/runs/epyc-3 --which step_N`, `npm run bundle`, then
+     upload only the changed dist files. The page doesn't pass the bot's seen-card memory yet (kn:* inputs zero).
    - The box has **one RTX 3060 Ti 8 GB** (sm_86), not several 5070 Tis: `inference.gpus: [0]`, 2 servers, and the
      trainer shares the same card. ~3,700 games/h. More workers (192/240, using SMT) gave +1%; the GPU is not the
      limit either. Engine speed is now the throughput lever on this box.

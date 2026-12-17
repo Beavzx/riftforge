@@ -233,6 +233,10 @@ def resolve(cfg: dict) -> dict:
         # memory, src/engine/known.ts; recorded in schema-v2 games). Absent from resolved.json unless set
         if not isinstance(sc.get("knownCards", False), bool):
             raise ValueError(f"{name}.knownCards must be true or false (got {sc.get('knownCards')!r})")
+        # qRescale (default absent = off, 2026-12-17): min-max rescale the root's completed Q before sigma (mctx
+        # rescale_values); use with cScale 0.1. src/ai/selfplay/config.ts SearchConfig.qRescale
+        if not isinstance(sc.get("qRescale", False), bool):
+            raise ValueError(f"{name}.qRescale must be true or false (got {sc.get('qRescale')!r})")
         if not isinstance(sc.get("obsKeys", False), bool):
             raise ValueError(f"{name}.obsKeys must be true or false (got {sc.get('obsKeys')!r})")
         hd = sc.get("hidDeal", 0.0)

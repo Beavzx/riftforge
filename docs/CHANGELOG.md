@@ -2625,3 +2625,21 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   on the chain and the spell is played on resolution, and a reaction in between can create a target, so offering it is
   rules-correct.
 - epyc-3 workers pick it up at the next restart; only pool-orianna plays Lady of Clockwork.
+
+## 2026-12-17: `search.qRescale` (off): min-max rescaled Gumbel Q, tried for Ezreal and not adopted
+
+- **Why it was tried:** in 48,107 recent epyc-3 training positions (the last 200 shards), how far the search moves the
+  policy target (trailer priorKL) falls with the root value: 0.56 at |v0| 0-0.1, 0.36 at 0.7-0.8, 0.24 at 0.8-0.9, 0.07
+  at 0.9-1.0 (28% of positions). Our sigma uses the fixed (q + 1) / 2, so small Q gaps near +-1 barely move the target.
+  pool-ezreal sits there all game: in 16 net-vs-net games (step 179,000, 96 sims) its mean root value was -0.73 at turns
+  1-4 and -0.76 to -0.89 later (it lost all 16; pool-kai-sa, same opponents: +0.05 to +0.28, won 9).
+- **What it does:** `search.qRescale` / `evalSearch.qRescale` (default absent = off) rescales the root's completed Q to
+  [0, 1] by its min and max before sigma, as mctx's `qtransform_completed_by_mix_value(rescale_values=True)`; use with
+  `cScale: 0.1` (mctx value_scale). Off is bit-identical to before. Test: tests/ai/selfplay/mcts.test.ts (with value gaps
+  shrunk 18x, KL to the prior drops 6.42 -> 0.49 without it, stays 3.79 -> 4.30 with it).
+- **Paired play test (failed its prediction):** Ezreal's agent with qRescale + cScale 0.1 vs the net, against 8 pool
+  decks, both seats, 2 seeds each, same seeds without it: 7/32 with, 11/32 without (discordant pairs 3 vs 7). The
+  prediction was >= +10 points. Not adopted for play; whether it helps as a training target is untested (that needs a
+  training run), so it stays off.
+- python/tests/test_epyc3_launch.py fails on main before this change too (it still expects epyc-3's earlier eval
+  settings); unrelated.

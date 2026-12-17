@@ -495,7 +495,22 @@ export class Mcts<S> {
         let maxN = 0; for (let i = 0; i < n; i++) maxN = Math.max(maxN, visitsOf(i));
         return (this.cfg.cVisit + maxN) * this.cfg.cScale * q01;
       };
-      const score = (i: number) => { const q = qOf(i); return g[i] + logits[i] + (Number.isNaN(q) ? 0 : sigma((q + 1) / 2)); };
+      // qRescale: completed Q of every option (unvisited: v_mix), min-max scaled over the root (mctx rescale_values)
+      const mixValue = () => {
+        let sumN = 0, pv = 0, pq = 0;
+        for (let i = 0; i < n; i++) { const N = visitsOf(i); sumN += N; if (N > 0) { pv += priors[i]; pq += priors[i] * qOf(i); } }
+        return sumN > 0 && pv > 0 ? (rootEval.value + (sumN / pv) * pq) / (1 + sumN) : rootEval.value;
+      };
+      const q01Of = (): ((q: number) => number) => {
+        if (!this.cfg.qRescale) return q => (q + 1) / 2;
+        const vm = mixValue();
+        let lo = Infinity, hi = -Infinity;
+        for (let i = 0; i < n; i++) { const q = qOf(i), c = Number.isNaN(q) ? vm : q; if (c < lo) lo = c; if (c > hi) hi = c; }
+        const span = Math.max(hi - lo, 1e-8);
+        return q => (q - lo) / span;
+      };
+      let to01 = q01Of();
+      const score = (i: number) => { const q = qOf(i); return g[i] + logits[i] + (Number.isNaN(q) ? 0 : sigma(to01(q))); };
       const phases = Math.max(1, Math.ceil(Math.log2(m)));
       let budget = o.sims;
       for (let ph = 0; ph < phases && budget > 0 && cand.length > 0; ph++) {
@@ -503,8 +518,9 @@ export class Mcts<S> {
         for (const i of cand) for (let k = 0; k < per && budget > 0; k++, budget--) {
           if (await this.simulate(root, real, actor, ch.keys[i], o.rng, slot, keyer, det)) sims++;
         }
-        if (cand.length > 1) cand = cand.sort((a, b) => score(b) - score(a)).slice(0, Math.ceil(cand.length / 2));
+        if (cand.length > 1) { to01 = q01Of(); cand = cand.sort((a, b) => score(b) - score(a)).slice(0, Math.ceil(cand.length / 2)); }
       }
+      to01 = q01Of();
       const alive = cand.filter(okRoot);
       choice = (alive.length ? alive : cand).sort((a, b) => score(b) - score(a))[0];
       // completed Q (unvisited options get v_mix) → improved policy target
@@ -512,7 +528,7 @@ export class Mcts<S> {
       for (let i = 0; i < n; i++) { const N = visitsOf(i); sumN += N; if (N > 0) { pv += priors[i]; pq += priors[i] * qOf(i); } }
       const vmix = sumN > 0 && pv > 0 ? (rootEval.value + (sumN / pv) * pq) / (1 + sumN) : rootEval.value;
       const completed = new Float32Array(n);
-      for (let i = 0; i < n; i++) { const q = qOf(i); completed[i] = logits[i] + sigma(((Number.isNaN(q) ? vmix : q) + 1) / 2); }
+      for (let i = 0; i < n; i++) { const q = qOf(i); completed[i] = logits[i] + sigma(to01(Number.isNaN(q) ? vmix : q)); }
       policy = softmax(completed);
       value = vmix;
     } else {

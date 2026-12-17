@@ -20,6 +20,11 @@ export interface SearchConfig {
   /** Gumbel sigma(q) constants (Danihelka et al. 2022) */
   cVisit: number;
   cScale: number;
+  /** Gumbel: rescale the root's completed Q values to [0, 1] by their min and max before sigma (mctx
+   *  qtransform_completed_by_mix_value, rescale_values=True), instead of the fixed (q + 1) / 2. Use with cScale 0.1
+   *  (mctx value_scale): a balanced root with a Q spread of 0.2 then gets the same weight as before, a lopsided one
+   *  (all options near -0.8, spread 0.03) about 7x more. Absent = false (the search before 2026-12-17) */
+  qRescale?: boolean;
   /** PUCT exploration constant (both algorithms use PUCT below the root) */
   cPuct: number;
   /** PUCT root noise (self-play only) */

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EngineEnv, RollbackError, type Choices, type SearchEnv } from '../../../src/ai/selfplay/env.ts';
 import { FactoredEnv } from '../../../src/ai/selfplay/factored-env.ts';
-import { UniformEvaluator, type EvalRequest } from '../../../src/ai/selfplay/evaluator.ts';
+import { UniformEvaluator, HashEvaluator, type EvalRequest } from '../../../src/ai/selfplay/evaluator.ts';
 import { InferenceError } from '../../../src/ai/selfplay/client.ts';
 import { Mcts } from '../../../src/ai/selfplay/mcts.ts';
 import { DEFAULT_CAPS, DEFAULT_SEARCH, maxTurnsAt, timeoutValues } from '../../../src/ai/selfplay/config.ts';
@@ -91,4 +91,37 @@ test('an inference error inside a simulation propagates (not swallowed as a drop
   const g = positions[1]; const s = env.root(g); const actor = env.actor(s)!;
   const mcts = new Mcts(env, new Failing(), DEFAULT_SEARCH, DEFAULT_CAPS);
   await assert.rejects(mcts.search(s, actor, env.choices(s, actor), { sims: 32, noise: false, rng: makeRng(1) }), InferenceError);
+});
+
+// search.qRescale (2026-12-17): the root's completed Q is min-max rescaled before sigma (mctx rescale_values), so how far
+// the search moves the policy target does not collapse when every value sits near the same number. A lopsided position
+// (values scaled down: small gaps between options) then moves the target about as much as a balanced one. (Exact
+// invariance doesn't hold: PUCT below the root is not scale-invariant.)
+class ScaledEvaluator extends HashEvaluator {
+  constructor(private k: number) { super(); }
+  async evaluate(req: EvalRequest) { const r = await super.evaluate(req); return { ...r, value: this.k * r.value }; }
+}
+const klToPrior = (pi: Float32Array, logits: Float32Array) => {
+  const m = Math.max(...logits); const z = Array.from(logits).reduce((a, l) => a + Math.exp(l - m), 0);
+  return Array.from(pi).reduce((a, p, i) => p > 0 ? a + p * (Math.log(p) - (logits[i] - m - Math.log(z))) : a, 0);
+};
+test('qRescale: small value gaps still move the Gumbel policy target; without it they barely do', async () => {
+  const env = new FactoredEnv();
+  const kl = { on: [0, 0], off: [0, 0] };
+  let checked = 0;
+  for (const g of positions) {
+    const s = env.root(g); const actor = env.actor(s)!; const ch = env.choices(s, actor);
+    if (ch.n < 3) continue;
+    for (const mode of ['on', 'off'] as const) for (const [j, k] of [0.9, 0.05].entries()) {
+      const r = await new Mcts(env, new ScaledEvaluator(k), { ...DEFAULT_SEARCH, qRescale: mode === 'on', cScale: mode === 'on' ? 0.1 : 1 }, DEFAULT_CAPS)
+        .search(s, actor, ch, { sims: 24, noise: false, rng: makeRng(5) });
+      const sum = r.policy.reduce((a, b) => a + b, 0);
+      assert.ok(Math.abs(sum - 1) < 1e-4 && r.policy.every(p => p >= 0 && Number.isFinite(p)));
+      kl[mode][j] += klToPrior(r.policy, r.logits);
+    }
+    checked++;
+  }
+  assert.ok(checked >= 2, `positions checked: ${checked}`);
+  assert.ok(kl.off[1] < 0.2 * kl.off[0], `off: small gaps flatten the target (${kl.off[1].toFixed(3)} vs ${kl.off[0].toFixed(3)})`);
+  assert.ok(kl.on[1] > 0.5 * kl.on[0], `on: small gaps still move it (${kl.on[1].toFixed(3)} vs ${kl.on[0].toFixed(3)})`);
 });

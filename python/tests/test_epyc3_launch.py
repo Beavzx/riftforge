@@ -241,3 +241,15 @@ def test_dashboard_fills_unmeasured_opponent_costs():
     assert w["searchai:strong"] == pytest.approx(40.0 * REL_COST["searchai:strong"])
     # unknown opponent with no prior: the measured unit
     assert _fill_costs({"x": 5.0}, ["x", "y"]) == {"x": 5.0, "y": 5.0}
+
+
+def test_deck_weights():
+    """decks.weights (2026-12-17): self-play practice weights reach resolved.json for self-play only, never eval decks."""
+    cfg = load_config(ROOT / "config" / "train-epyc-3.yaml", {"decks": {"weights": {"pool-ezreal": 6}}})
+    r = resolve(cfg)
+    assert r["decks"]["weights"] == {"pool-ezreal": 6.0}
+    assert "weights" not in r["eval"].get("decks", {})
+    assert "weights" not in resolve(load_config(ROOT / "config" / "train-epyc-3.yaml"))["decks"]
+    for bad, msg in (({"pool-nope": 2}, "not in decks.pool"), ({"pool-ezreal": 0}, "positive"), ({"pool-ezreal": True}, "positive")):
+        with pytest.raises(ValueError, match=msg):
+            resolve(load_config(ROOT / "config" / "train-epyc-3.yaml", {"decks": {"weights": bad}}))

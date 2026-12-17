@@ -41,8 +41,18 @@ export class DeckPicker {
   private pool: NamedDeck[];
   private me?: NamedDeck;
   private opps: NamedDeck[];
+  private cum?: number[];
   constructor(private cfg: DeckConfig) {
     this.pool = cfg.pool.map(loadDeckFile);
+    const w = cfg.weights ?? {};
+    if (cfg.mode === 'pool' && Object.keys(w).length) {
+      const names = new Set(this.pool.map(d => d.name));
+      for (const [k, v] of Object.entries(w)) {
+        if (!names.has(k)) throw new Error(`decks.weights: ${k} is not in decks.pool`);
+        if (!(typeof v === 'number' && Number.isFinite(v) && v > 0)) throw new Error(`decks.weights.${k} must be a positive number`);
+      }
+      let t = 0; this.cum = this.pool.map(d => (t += w[d.name] ?? 1));
+    }
     this.me = cfg.me ? loadDeckFile(cfg.me) : undefined;
     this.opps = (cfg.opponents ?? []).map(loadDeckFile);
     if (cfg.mode === 'matchup' && (!this.me || !this.opps.length)) throw new Error('decks.mode=matchup needs decks.me and decks.opponents');
@@ -54,7 +64,8 @@ export class DeckPicker {
     let a: NamedDeck, b: NamedDeck;
     if (this.cfg.mode === 'matchup') { a = this.me!; b = this.opps[Math.floor(r() * this.opps.length)]; }
     else {
-      a = this.pool[Math.floor(r() * this.pool.length)];
+      if (this.cum) { const x = r() * this.cum[this.cum.length - 1]; a = this.pool[Math.max(0, this.cum.findIndex(c => x < c))]; }
+      else a = this.pool[Math.floor(r() * this.pool.length)];
       do { b = this.pool[Math.floor(r() * this.pool.length)]; } while (!this.cfg.allowMirror && b === a);
     }
     return r() < 0.5 ? [a, b] : [b, a];

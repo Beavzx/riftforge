@@ -2643,3 +2643,21 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   training run), so it stays off.
 - python/tests/test_epyc3_launch.py fails on main before this change too (it still expects epyc-3's earlier eval
   settings); unrelated.
+
+## 2026-12-17: self-play practice weights (`decks.weights`); epyc-3's four weakest decks get about twice the games
+
+- **Why:** over 48 h of epyc-3 self-play, pool-ezreal won 21% (n 15,112) and the net knows its positions are lost from
+  turn 1 (root value about -0.73 at turns 1-4 in 16 traced games). Card audits, 4x search, the missing legend count and
+  min-max rescaled search scoring were ruled out (entries above). What is missing is learned play (opponents conquer 5.1
+  points a game against it, the most of any deck), so the lever left is practice. Orianna 30%, Lillia 35%, Kennen 37%
+  are next. Jonathon approved the trial ("sure try it").
+- **What:** `decks.weights: {<deck name>: w}` (pool mode, self-play only; absent decks weigh 1). DeckPicker draws the
+  first deck by weight and its opponent uniformly, so the extra games are spread over the whole pool. A deck of weight w
+  in a pool of total weight W appears in about w/W + 1/n of games. Evals ignore weights (tools/train-eval.ts; resolve()
+  never writes them into eval decks), so eval deals are unchanged. Absent or empty = the previous draw, same rng use.
+- **epyc-3:** pool-ezreal, pool-orianna, pool-lillia, pool-kennen at 6 (total weight 40): each in about 19% of games
+  instead of 9.75%; each of the other sixteen in about 7.4%. Rollback: delete the `weights` block and restart.
+- **Tests:** tests/ai/selfplay/decks.test.ts (uniform draw unchanged; shares match w/W + 1/n; bad names / weights
+  refused); python/tests/test_epyc3_launch.py::test_deck_weights (resolve writes them for self-play only).
+- **What to watch:** the four decks' self-play win rates (behaviour telemetry, per deck) against their 48 h baselines
+  above, over the next 2-3 days; the other sixteen and the evals (four original decks) should not drop.

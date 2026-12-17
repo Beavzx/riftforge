@@ -82,6 +82,11 @@ export interface DeckConfig {
   me?: string;
   opponents?: string[];
   allowMirror: boolean;
+  /** 'pool' self-play only (2026-12-17): practice weights by deck name (file name without .json); absent decks weigh 1.
+   *  They tilt the first draw only, so the extra games are spread over the whole pool as opponents: a deck with weight w
+   *  in a pool of total weight W appears in a share w/W + 1/n of games (uniform: 2/n). Evals never use them
+   *  (tools/train-eval.ts). Absent or empty = the uniform draw, rng use identical to before */
+  weights?: Record<string, number>;
 }
 
 /** Who the net plays in a self-play game: itself (both seats), the best checkpoint (slot 1), the engine's rules bot, or

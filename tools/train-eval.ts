@@ -112,7 +112,8 @@ async function main() {
   // --backend inproc: uniform priors, no server (dry runs); inproc-hash: position-hashed answers, no server (tests)
   const ev: Evaluator = arg('backend') === 'inproc' ? new UniformEvaluator() : arg('backend') === 'inproc-hash' ? new HashEvaluator() : await InferenceClient.connect({ host: cfg.servers.host, port: Number(arg('port', String(cfg.servers.ports[0]))), clientId: 9999 });
   // eval.decks set: evals keep their own decks (widening the training pool then leaves the eval series comparable)
-  const picker = new DeckPicker(cfg.eval.decks ?? cfg.decks);
+  // evals draw uniformly: practice weights (decks.weights) are for self-play only
+  const picker = new DeckPicker({ ...(cfg.eval.decks ?? cfg.decks), weights: undefined });
   // eval.dealSeed set: the same deals at every step (paired comparison between checkpoints); otherwise seeded by step
   const dealKey = cfg.eval.dealSeed ?? step;
   const sharedRng = makeRng(cfg.seed * 31 + dealKey);

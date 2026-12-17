@@ -247,16 +247,28 @@ def resolve(cfg: dict) -> dict:
     if opp.get("bestValueTargets") and not (cfg.get("train") or {}).get("policyLossValidRows"):
         # value-only rows have an all-zero policy target: averaged over the whole batch they would shrink the policy loss
         raise ValueError("selfplay.opponents.bestValueTargets needs train.policyLossValidRows: true")
-    def resolve_decks(d: dict) -> dict:
-        return {
+    def resolve_decks(d: dict, weights: bool = False) -> dict:
+        out = {
             "mode": d["mode"], "allowMirror": bool(d.get("allowMirror", True)),
             "pool": [resolve_deck(p) for p in d.get("pool") or []],
             "me": resolve_deck(d["me"]) if d.get("me") else None,
             "opponents": [resolve_deck(p) for p in d.get("opponents") or []],
         }
+        # decks.weights (2026-12-17): self-play practice weights by deck name (file name without .json), first draw
+        # only (src/ai/selfplay/decks.ts DeckPicker). Never passed to eval decks; written only when set
+        w = d.get("weights") or {}
+        if weights and w:
+            names = {Path(p).stem for p in out["pool"]}
+            for k, v in w.items():
+                if k not in names:
+                    raise ValueError(f"decks.weights: {k!r} is not in decks.pool")
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0:
+                    raise ValueError(f"decks.weights.{k} must be a positive number (got {v!r})")
+            out["weights"] = {str(k): float(v) for k, v in w.items()}
+        return out
     return {
         "runName": cfg["run"]["name"], "runDir": str(rd), "repoRoot": str(REPO_ROOT), "seed": int(cfg["run"]["seed"]),
-        "decks": resolve_decks(decks),
+        "decks": resolve_decks(decks, weights=True),
         "caps": cfg["caps"], "search": search, "evalSearch": eval_search,
         "workers": {"count": int(workers), "concurrentGames": int(sp["concurrentGames"]), "gamesPerShard": int(sp["gamesPerShard"]),
                     "statsEverySec": int(sp["statsEverySec"])},
@@ -266,7 +278,7 @@ def resolve(cfg: dict) -> dict:
                  "gamesByOpponent": {str(k): int(v) for k, v in (cfg["eval"].get("gamesByOpponent") or {}).items()},
                  "concurrentGames": int(cfg["eval"]["concurrentGames"]), "searchAiOptions": cfg["eval"].get("searchAi") or {},
                  # eval.decks: evals' own decks, with decks' other settings; only written when set
-                 **({"decks": resolve_decks({**decks, **cfg["eval"]["decks"]})} if cfg["eval"].get("decks") else {}),
+                 **({"decks": resolve_decks({**{k: v for k, v in decks.items() if k != "weights"}, **cfg["eval"]["decks"]})} if cfg["eval"].get("decks") else {}),
                  **({"dealSeed": int(cfg["eval"]["dealSeed"])} if cfg["eval"].get("dealSeed") is not None else {}),
                  **({"rngPerGame": True} if cfg["eval"].get("rngPerGame") else {})},
         # off (the default) leaves resolved.json as it was; the Node side reads an absent key as off

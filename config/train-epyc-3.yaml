@@ -41,6 +41,13 @@ decks:
     - decks/pool-rengar.json
     - decks/pool-sett.json
   allowMirror: true
+  weights:              # practice weights (2026-12-17, Jonathon: "sure try it"): the four weakest decks in self-play get about
+                        # twice their games (each ~19% of games instead of ~9.75%; the other sixteen ~7.4%). First draw only,
+                        # so their opponents stay uniform over the pool; evals ignore weights. Rollback: delete this block
+    pool-ezreal: 6
+    pool-orianna: 6
+    pool-lillia: 6
+    pool-kennen: 6
 
 caps:                   # as epyc-2. The anneal is keyed to the trainer step, which restarts at 0: maxTurns stays 60
   maxTurns: 60          # until step 20,000 (epyc-2 was at ~57 at the switch; trained play ends by about turn 26, so

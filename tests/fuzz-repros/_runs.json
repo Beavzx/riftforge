@@ -2694,5 +2694,44 @@
     ]
    }
   ]
+ },
+ {
+  "date": "2026-12-17T00:30:10.530Z",
+  "seed": 260987,
+  "games": 568,
+  "workers": 2,
+  "seconds": 483,
+  "steps": 81529,
+  "turns": 10982,
+  "ended": 561,
+  "newRepros": 0,
+  "stats": {
+   "probesIllegal": 281483,
+   "probesLegal": 11502,
+   "enumChecks": 5873,
+   "jsonChecks": 4879,
+   "viewChecks": 12878,
+   "rollbacks": 117
+  },
+  "signatures": [
+   {
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 7,
+    "cards": [
+     "Frozen Fortress",
+     "Blossoming Dreamroot"
+    ],
+    "seeds": [
+     261020,
+     261076,
+     261112,
+     261294,
+     261455
+    ]
+   }
+  ]
  }
 ]

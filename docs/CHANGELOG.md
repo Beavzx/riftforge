@@ -2607,3 +2607,21 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
 - **Effect on epyc-3:** the `bot` and `searchai` opponents in training (after the next restart) and the `searchai`,
   `searchai:strong` and `bot` evals (from the next eval) pick the player properly. Eval decks with these cards: none of the
   four (eval.decks), so the eval series should not move.
+
+## 2026-12-17: a gear that becomes a unit at a battlefield contests it (Lady of Clockwork + The Ball)
+
+- **Bug:** Lady of Clockwork (rad-145-167) makes a friendly gear a unit. When that gear was a Deploy gear (The Ball,
+  rad-146-167) at a battlefield its controller didn't hold, the engine never marked the battlefield contested, so no
+  showdown started and Orianna couldn't conquer it: the Ball sat there as a 5-Might unit until it moved. docs/keywords.md
+  (Deploy) records the Radiance patch ruling that it contests. With enemy units already there, combat did happen, so the
+  bug only hid the open / undefended case.
+- **Fix:** `Ctx.becomeUnit` (src/engine/context.ts) calls `maybeContest` when the new unit is at a battlefield, as play,
+  move, token creation and control change already do.
+- **Test:** tests/cards/B8/legends-b.test.ts, "a gear that becomes a unit at a battlefield its controller does not hold
+  contests it": The Ball at an open battlefield, Lady of Clockwork makes it a unit, Alice conquers. Fails before, passes
+  after.
+- Found by a card-by-card audit of the weakest pool decks (Ezreal, Orianna, Lillia, Kennen): every other card behaved as
+  printed. Fizz offering a trash spell that has no target right now was left alone: the pick is made when the trigger goes
+  on the chain and the spell is played on resolution, and a reaction in between can create a target, so offering it is
+  rules-correct.
+- epyc-3 workers pick it up at the next restart; only pool-orianna plays Lady of Clockwork.

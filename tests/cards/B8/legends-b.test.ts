@@ -87,6 +87,21 @@ test('Lady of Clockwork: at the start of your Main Phase, pay [1] to make a frie
   assert.equal(might(g, g2), 7);
 });
 
+test('Lady of Clockwork: a gear that becomes a unit at a battlefield its controller does not hold contests it (Radiance ruling, docs/keywords.md Deploy)', () => {
+  let g = game();
+  setLegend(g, 0, 'rad-145-167');
+  const gear = put(g, 0, 'rad-146-167', 1);      // The Ball: a Deploy gear stays at the battlefield through cleanup
+  assert.equal(g.battlefields[1].controller, null);
+  g = endTurn(g); g = endTurn(g);
+  g = resolveAll(g);
+  g = yes(g);
+  g = resolveAll(g);
+  assert.equal(chars(g, gear).type, 'Unit');
+  assert.equal(g.objects[gear].battlefieldIndex, 1);
+  assert.equal(g.battlefields[1].controller, 0, 'the showdown at the open battlefield ends with Alice conquering it');
+  assert.ok(g.log.some(e => /conquer/i.test(e.text)), 'a conquer happened');
+});
+
 test('Lady of Clockwork: declining does nothing; no gear, no question', () => {
   let g = game();
   setLegend(g, 0, 'rad-145-167');

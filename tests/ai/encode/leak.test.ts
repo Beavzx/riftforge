@@ -13,6 +13,8 @@ import { makeRng } from '../../../src/engine/rng.ts';
 import { getView } from '../../../src/engine/index.ts';
 import { hiddenIdsFor } from '../../../src/engine/hidden-ids.ts';
 import type { GameState, PlayerId } from '../../../src/engine/types.ts';
+import { V2 } from '../../../src/ai/encode/index.ts';
+import { runFileUnderV2 } from './_v2.ts';
 
 const SEEDS = Number(process.env.ENCODE_LEAK_SEEDS ?? 4);
 
@@ -85,3 +87,6 @@ test('encoded objects agree with getView redaction', () => {
   }
   assert.ok(checked > 100);
 });
+
+// epyc-3 spec §4.2: the leak test and the getView cross-check also run under schema v2 (child process)
+if (!V2) runFileUnderV2('leak test + getView cross-check', import.meta.url);

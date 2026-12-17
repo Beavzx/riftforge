@@ -78,9 +78,13 @@ export interface FactorOptions {
   includeCancel?: boolean;
   /** units per destination above which standard moves are factored (default 5, the engine's full-enumeration limit) */
   maxFlatMoveUnits?: number;
+  /** payment decisions (GameSetup.manualPay): 'all' (default) = auto + every non-dominated plan; 'addSaving' = auto +
+   *  only the plans that use an Add source (Mordekaiser's legend, Gold, ...) and recycle fewer runes than auto-pay
+   *  (addSavingPlans) — a forced "auto" whenever there is none (self-play env.legendPayment) */
+  payment?: 'all' | 'addSaving';
 }
 
-const DEF: Required<FactorOptions> = { maxFlat: 64, includeCancel: false, maxFlatMoveUnits: 5 };
+const DEF: Required<FactorOptions> = { maxFlat: 64, includeCancel: false, maxFlatMoveUnits: 5, payment: 'all' };
 
 export function isAction(x: FNode | Action): x is Action { return typeof (x as Action).type === 'string'; }
 
@@ -510,6 +514,34 @@ export function enumeratePayments(g: GameState, d: Decision, maxPlans = 256): Pl
   return keep.slice(0, maxPlans).map(x => x.plan);
 }
 
+const planAdds = (pl: Plan): string[] => (pl.other?.abilities as string[] | undefined) ?? [];
+
+/**
+ * The plans that pay this payment decision with an Add source the auto-payer skips while a rune can pay (Mordekaiser's
+ * legend Iron Revenant, Gold tokens: payment.ts autoPayPlain uses an Add with an extra cost only when nothing else pays)
+ * and recycle fewer runes than the auto-pay plan (`data.suggested`). One plan per set of Add sources: the fewest
+ * recycles, then (tie) recycled domains the auto plan also recycles, then enumeration order. Every plan comes from
+ * enumeratePayments, i.e. is accepted by the engine's validator (validatePlan). [] when auto recycles nothing or no Add
+ * source is usable (no enumeration then).
+ */
+export function addSavingPlans(g: GameState, d: Decision): Plan[] {
+  const sugg = d.data?.suggested as Plan | undefined;
+  const adds = (d.data?.adds as { key: string }[] | undefined) ?? [];
+  if (!sugg || !sugg.recycle.length || !adds.length || d.data?.validator !== 'payment') return [];
+  const autoAdds = planAdds(sugg);
+  const autoDoms = sugg.recycle.map(r => runeDomain(g, r));
+  const inAuto = (pl: Plan) => { const m = [...autoDoms]; return pl.recycle.every(r => { const i = m.indexOf(runeDomain(g, r)); if (i < 0) return false; m.splice(i, 1); return true; }); };
+  const best = new Map<string, Plan>();
+  for (const pl of enumeratePayments(g, d)) {
+    const ks = planAdds(pl);
+    if (!ks.some(k => !autoAdds.includes(k)) || pl.recycle.length >= sugg.recycle.length) continue;
+    const key = [...ks].sort().join(',');
+    const cur = best.get(key);
+    if (!cur || pl.recycle.length < cur.recycle.length || (pl.recycle.length === cur.recycle.length && inAuto(pl) && !inAuto(cur))) best.set(key, pl);
+  }
+  return [...best.values()];
+}
+
 function paymentNode(g: GameState, d: Decision, o: Required<FactorOptions>): FNode {
   const p = d.player;
   const opts: SubOption[] = [];
@@ -518,7 +550,7 @@ function paymentNode(g: GameState, d: Decision, o: Required<FactorOptions>): FNo
   const sig = (pl: Plan) => JSON.stringify([[...pl.recycle].map(r => runeDomain(g, r)).sort(), [...((pl.other?.abilities as string[] | undefined) ?? [])].sort(), pl.recycle.map(r => g.objects[r].exhausted).sort()]);
   const seen = new Set<string>();
   if (d.data!.suggested) seen.add(sig(d.data!.suggested as Plan));
-  for (const plan of enumeratePayments(g, d, o.maxFlat)) {
+  for (const plan of o.payment === 'addSaving' ? addSavingPlans(g, d) : enumeratePayments(g, d, o.maxFlat)) {
     const k = sig(plan);
     if (seen.has(k)) continue;
     seen.add(k);

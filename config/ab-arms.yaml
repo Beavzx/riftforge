@@ -1,0 +1,33 @@
+# Offline A/B arms for epyc-3's trainer switches (docs/ai/epyc-3-spec.md §5.4, docs/runs/home-e3-ab-2026-11-30.md).
+# Run by scripts/ab-train.sh on an epyc-2 bundle (tools/make-ab-bundle.sh). Each arm trains from the bundle's init.pt
+# with the bundle's own train/model config plus the overrides below, then is scored on the unseen test set.
+#
+# Arm keys: train / model (config overrides), base (an arm, or "@bestA": the best arm of rule A, decided by
+# `python -m riftzero.score summary` after stage A), rule (A-E: which adoption rule compares it with its reference, the
+# base arm or else baseline), stage (A runs first, then B-E on the best A arm), start (resume | initFrom),
+# sampling (stream | uniform), static (v1 | v2 | v2-notext), heldOutCards (k), trainSample.
+#
+# epyc-2's own settings (the bundle's config) are maxSampleReuse 1.5, valueWeight 1, lr 3e-4, emaDecay 0.999,
+# valueTargetQ 0.25: the baseline arm changes nothing, so it must land on live.pt (the validity check).
+defaults:
+  start: resume        # continue as the live trainer did after init.pt (raw weights, Adam state, schedule, EMA)
+  sampling: stream     # the live loop: pre-window + training shards in arrival order, reuse pacing
+arms:
+  # --- stage A: decoupled heads (rule A) ---
+  baseline: {stage: A}
+  A_r4_control: {stage: A, rule: A, train: {maxSampleReuse: 4}}                       # shows the value damage of reuse alone
+  A_r3_vw05: {stage: A, rule: A, train: {maxSampleReuse: 3, valueWeight: 0.5, valueLrMult: 0.5}}
+  A_r4_vw0375: {stage: A, rule: A, train: {maxSampleReuse: 4, valueWeight: 0.375, valueLrMult: 0.375}}
+  A_r4_vsf0375: {stage: A, rule: A, train: {maxSampleReuse: 4, valueSampleFrac: 0.375}}   # = valueWeight 0.375 to first order?
+  A_lr1e4: {stage: A, rule: A, train: {lr: 1.0e-4}}
+  # --- stage B: aux targets on the best A arm (rule B; needs a bundle made with --backfill-aux and the epyc-3 model) ---
+  B_aux_all: {stage: B, base: "@bestA", rule: B, model: {aux: 6}, train: {auxWeight: 0.5, auxWeights: {fdiff: 1, pts2: 0.5, pts4: 0.5}}}
+  B_aux_fdiff: {stage: B, base: "@bestA", rule: B, model: {aux: 6}, train: {auxWeight: 0.5, auxWeights: {fdiff: 1}}}
+  B_aux_pts: {stage: B, base: "@bestA", rule: B, model: {aux: 6}, train: {auxWeight: 0.5, auxWeights: {pts2: 0.5, pts4: 0.5}}}
+  # --- stage C: battlefield-slot swap (rule C) ---
+  C_bfswap: {stage: C, base: "@bestA", rule: C, train: {bfSwapProb: 0.5}}
+  # --- stage D: card-ID dropout (rule D: insurance, "no loss" is the bar) ---
+  D_cardIdDropout: {stage: D, base: "@bestA", rule: D, model: {cardIdDropout: 0.1}}
+  # --- stage E: text embeddings, held-out cards (§4.4 check 4; needs schema-v2.json + card_static-v2.f32 in the bundle) ---
+  E_text_off: {stage: E, base: "@bestA", model: {cardIdDropout: 0.1}, static: v2-notext, heldOutCards: 8}
+  E_text_on: {stage: E, base: E_text_off, rule: E, static: v2, heldOutCards: 8}

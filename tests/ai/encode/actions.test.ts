@@ -6,7 +6,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomGameStates } from './_games.ts';
 import { encodeObservation, encodeActions, encodeSubChoices, packObs, unpackObs, packResult, unpackResult, ACTION, MAX_PTRS,
-  ENTITY, GLOBAL, schema, schemaHash } from '../../../src/ai/encode/index.ts';
+  ENTITY, GLOBAL, schema, schemaHash, V2 } from '../../../src/ai/encode/index.ts';
 import { hiddenIdsFor } from '../../../src/engine/hidden-ids.ts';
 import { ROOT } from '../../../src/ai/encode/cards.ts';
 import type { Action, ObjId } from '../../../src/engine/types.ts';
@@ -69,9 +69,11 @@ test('result frame round trip', () => {
   assert.equal(r.tag, 42); assert.equal(r.value, 0.25); assert.deepEqual(Array.from(r.logits), [1, -2, 3.5]); assert.deepEqual(Array.from(r.extra), [9]);
 });
 
-test('schema dims are consistent and python/riftnet/schema.json is current', () => {
+test('schema dims are consistent and python/riftnet/schema.json is current', (t) => {
   const s = schema();
   assert.equal(s.global.dim, GLOBAL.dim); assert.equal(s.entity.dim, ENTITY.dim); assert.equal(s.action.dim, ACTION.dim);
+  // schema v2 (RIFTFORGE_SCHEMA=2): python/riftnet/schema-v2.json, checked by schema-v2.test.ts (needs WP2's data files)
+  if (V2) { t.skip('schema v2: see schema-v2.test.ts'); return; }
   const f = join(ROOT, 'python/riftnet/schema.json');
   assert.ok(existsSync(f), 'run: tsx tools/encode-schema.ts');
   assert.equal(JSON.parse(readFileSync(f, 'utf8')).schemaHash, schemaHash(), 'python/riftnet/schema.json is stale: run tsx tools/encode-schema.ts');

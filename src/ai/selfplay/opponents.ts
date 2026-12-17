@@ -17,18 +17,23 @@
 import type { GameState, PlayerId } from '../../engine/types.ts';
 import { chooseAction } from '../../engine/index.ts';
 import { SearchAI, type SearchOptions } from '../index.ts';
+import { SEARCH_DEFAULTS } from '../search.ts';
 import { SLOT_BEST } from './client.ts';
 import { OPPONENT_KINDS, opponentWeights, type CapsConfig, type OpponentKind, type OpponentsConfig, type SearchConfig } from './config.ts';
 import type { SearchEnv } from './env.ts';
 import type { Evaluator } from './evaluator.ts';
 import type { NamedDeck } from './decks.ts';
 import type { Position } from './shards.ts';
-import { assignOutcome, EngineBotAgent, playGame, SearchAgent, type Agent, type GameResult } from './game.ts';
+import { assignAux, assignOutcome, EngineBotAgent, playGame, SearchAgent, type Agent, type GameObserver, type GameResult } from './game.ts';
 
 export type { OpponentKind } from './config.ts';
 
+/** Shard v2 `oppKind` tag (shards.ts trailer; python/riftzero/dataset.py OPP_KINDS): the net's opponent in the game.
+ *  Fixed values: append new kinds, never renumber. */
+export const OPP_KIND_TAG: Readonly<Record<OpponentKind, number>> = { self: 0, best: 1, bot: 2, searchai: 3 };
+
 /** The kinds with weight > 0 (OPPONENT_KINDS order) and their cumulative probabilities. */
-export interface OpponentMix { kinds: OpponentKind[]; cum: number[]; searchAiOptions: SearchOptions }
+export interface OpponentMix { kinds: OpponentKind[]; cum: number[]; searchAiOptions: SearchOptions; bestFull: boolean; bestValueTargets: boolean }
 
 export function opponentMix(c?: OpponentsConfig | null): OpponentMix {
   const w = opponentWeights(c);
@@ -36,7 +41,7 @@ export function opponentMix(c?: OpponentsConfig | null): OpponentMix {
   let acc = 0;
   const cum = kinds.map(k => (acc += w[k]));
   cum[cum.length - 1] = 1;   // no rounding gap at the top
-  return { kinds, cum, searchAiOptions: (c?.searchAiOptions ?? {}) as SearchOptions };
+  return { kinds, cum, searchAiOptions: (c?.searchAiOptions ?? {}) as SearchOptions, bestFull: !!c?.bestFull, bestValueTargets: !!c?.bestValueTargets };
 }
 
 /** This game's opponent and, for a fixed opponent, the net's seat. Draws nothing when only one kind is weighted, and
@@ -48,8 +53,10 @@ export function drawOpponent(m: OpponentMix, rng: () => number): { kind: Opponen
 }
 
 /** The opponent agent for a non-self game. `seed` seeds SearchAI (unless searchAiOptions sets one). */
-export function makeOpponent(kind: Exclude<OpponentKind, 'self'>, o: { env: SearchEnv<any>; ev: Evaluator; search: SearchConfig; caps: CapsConfig; rng: () => number; seed: number; searchAiOptions?: SearchOptions }): Agent<any> {
-  if (kind === 'best') return new SearchAgent('best', o.env, o.ev, o.search, o.caps, { record: false, noise: true, slot: SLOT_BEST, rng: o.rng, playoutCap: true });
+export function makeOpponent(kind: Exclude<OpponentKind, 'self'>, o: { env: SearchEnv<any>; ev: Evaluator; search: SearchConfig; caps: CapsConfig; rng: () => number; seed: number; searchAiOptions?: SearchOptions; bestFull?: boolean; bestValueTargets?: boolean; recordHidden?: boolean }): Agent<any> {
+  // bestFull (selfplay.opponents.bestFull): every move a full search without noise, as in eval
+  if (kind === 'best') return new SearchAgent('best', o.env, o.ev, o.search, o.caps, { record: false, noise: !o.bestFull, slot: SLOT_BEST, rng: o.rng, playoutCap: !o.bestFull,
+    ...(o.bestValueTargets ? { valueOnly: true, ...(o.recordHidden ? { recordHidden: true } : {}) } : {}) });
   if (kind === 'bot') return new EngineBotAgent('bot', (g: GameState, p) => chooseAction(g, p));
   if (kind === 'searchai') {
     const ai = new SearchAI({ seed: o.seed, ...(o.searchAiOptions ?? {}) });
@@ -76,8 +83,22 @@ export async function playTrainingGame(o: {
   decks: [NamedDeck, NamedDeck]; seed: number; firstPlayer: PlayerId;
   kind: OpponentKind; netSeat: PlayerId | null; pointsShaping: number;
   searchAiOptions?: SearchOptions; shouldStop?: () => boolean;
+  /** selfplay.opponents.bestFull: a `best` opponent plays at full strength (see makeOpponent) */
+  bestFull?: boolean;
+  /** selfplay.opponents.bestValueTargets: a `best` opponent's full searches are also recorded, value-only (SearchAgent valueOnly) */
+  bestValueTargets?: boolean;
+  /** telemetry.behaviour (observes only) and harness.botRollbackFix: passed to playGame */
+  observer?: GameObserver; botRollbackFix?: boolean;
+  /** selfplay.recordAux: fill each position's shard v2 trailer (game.ts assignAux) with this `gameId` (shards.ts
+   *  gameIdOf). Draws no random number: the game is the same with or without it. */
+  recordAux?: boolean; gameId?: number;
+  /** selfplay.recordHidden: the net's recorded positions also carry the opponent's hidden cards (hidden-labels.ts; a
+   *  training target in the shard v2 trailer, never an input). Draws no random number. */
+  recordHidden?: boolean;
+  /** playGame captureErrorState: a stuck game's engine state on the result (the worker writes it to errors/) */
+  captureErrorState?: boolean;
 }): Promise<TrainingGame> {
-  const net = new SearchAgent('nn', o.env, o.ev, o.search, o.caps, { record: true, noise: true, rng: o.rng });
+  const net = new SearchAgent('nn', o.env, o.ev, o.search, o.caps, { record: true, noise: true, rng: o.rng, ...(o.recordHidden ? { recordHidden: true } : {}) });
   let agents: [Agent<any>, Agent<any>] = [net, net];
   let opp: Agent<any> | null = null;
   if (o.kind !== 'self') {
@@ -85,9 +106,44 @@ export async function playTrainingGame(o: {
     opp = makeOpponent(o.kind, o);
     agents = o.netSeat === 0 ? [net, opp] : [opp, net];
   }
-  const r = await playGame({ env: o.env, agents, decks: o.decks, seed: o.seed, firstPlayer: o.firstPlayer, caps: o.caps, shouldStop: o.shouldStop });
-  const positions = assignOutcome(net.positions, r, o.pointsShaping, o.caps.timeoutShaping);
+  const pointsByTurn = o.recordAux ? new Map<number, number[]>() : undefined;
+  const r = await playGame({ env: o.env, agents, decks: o.decks, seed: o.seed, firstPlayer: o.firstPlayer, caps: o.caps, shouldStop: o.shouldStop,
+    observer: o.observer, botRollbackFix: o.botRollbackFix, ...(pointsByTurn ? { pointsByTurn } : {}), ...(o.captureErrorState ? { captureErrorState: true } : {}) });
+  // bestValueTargets: the opponent's value-only positions join the game's (z from their own seat in assignOutcome)
+  const recorded = opp instanceof SearchAgent && opp.positions.length ? [...net.positions, ...opp.positions].sort((a, b) => (a.ply ?? 0) - (b.ply ?? 0)) : net.positions;
+  const positions = assignOutcome(recorded, r, o.pointsShaping, o.caps.timeoutShaping);
+  if (pointsByTurn) assignAux(positions, r, pointsByTurn, { gameId: o.gameId ?? 0, oppKind: OPP_KIND_TAG[o.kind], fixedOpponent: o.kind !== 'self' });
   return { kind: o.kind, netSeat: o.kind === 'self' ? null : o.netSeat, r, positions, sims: net.sims + (opp instanceof SearchAgent ? opp.sims : 0) };
+}
+
+/** Eval-only stronger SearchAI, tools/train-eval.ts opponent `searchai:<m>x` (pipeline audit 2026-11-30; never a
+ *  self-play opponent): searchai:<m>x → m (e.g. searchai:4x, searchai:2.5x); null for any other name. */
+export function searchAiMult(opp: string): number | null {
+  const m = /^searchai:(\d+(?:\.\d+)?)x$/.exec(opp);
+  return m && Number(m[1]) > 0 ? Number(m[1]) : null;
+}
+
+/** SearchAI options with the engine-step budgets multiplied by `mult` (wall-clock maxMs untouched). */
+export function scaledSearchAiOptions(base: SearchOptions, mult: number): SearchOptions {
+  const o: SearchOptions = { ...base };
+  for (const k of ['turnNodes', 'replanNodes', 'turnBudget', 'maxNodes'] as const) o[k] = Math.max(1, Math.round((base[k] ?? SEARCH_DEFAULTS[k]) * mult));
+  return o;
+}
+
+/** Eval-only `searchai:strong` (2026-11-30): SearchAI with a wider turn planner that also simulates the opponent's reply
+ *  for its 3 best lines. Measured with tools/ai-bench.ts (--turn 520 --replan 240 --budget 1360 --beam 8 --k0 10 --k 7
+ *  --reply 3, 200 games vs default SearchAI on the meta decks): 60.5% (95% CI 53.6-67.0, about +74 Elo) at about 3.6x
+ *  the time per decision. `searchai:4x` (budgets only) is NOT stronger: the planner is width-limited (CHANGELOG). */
+export const STRONG_SEARCHAI: SearchOptions = {
+  turnNodes: 520, replanNodes: 240, turnBudget: 1360,
+  planner: { beam: 8, k0: 10, k: 7, replyTop: 3 },
+};
+
+/** SearchAI options for an eval opponent name: `searchai:strong`, `searchai:<m>x`, else null. On top of `base` (eval.searchAi). */
+export function evalSearchAiOptions(opp: string, base: SearchOptions): SearchOptions | null {
+  if (opp === 'searchai:strong') return { ...base, ...STRONG_SEARCHAI, planner: { ...(base.planner ?? {}), ...STRONG_SEARCHAI.planner } };
+  const m = searchAiMult(opp);
+  return m === null ? null : scaledSearchAiOptions(base, m);
 }
 
 export type OpponentResult = 'win' | 'loss' | 'draw' | 'timeout' | 'error';

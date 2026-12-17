@@ -320,6 +320,8 @@ export interface EngineExtra {
   looks?: LookRec[];
   /** LOOK-FIX: counter for LookRec.n / LookSummary.n */
   lookSeq?: number;
+  /** KNOWN-CARDS (engine/known.ts): per observer, what they know of cards hidden from them. Absent = off. Never in a view. */
+  known?: Record<string, Record<ObjId, [string | null, string, number]>>;
 }
 
 // ---- Decisions (what the game is waiting on) ----

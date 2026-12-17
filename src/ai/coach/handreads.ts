@@ -3,7 +3,7 @@
 // probabilities. This is a PRIOR read: it uses the decklist and what has been seen, not the opponent's behaviour
 // (passing with mana up, not blocking, ...). That inference would need a learned model.
 import type { CardDef, GameState, PlayerId } from '../../engine/types.ts';
-import { determinize } from '../determinize.ts';
+import { determinize, type DeterminizeOptions } from '../determinize.ts';
 import { makeRng } from '../../engine/rng.ts';
 import analysisJson from '../../../data/card-analysis.json' with { type: 'json' };
 
@@ -69,7 +69,7 @@ export interface HandReads {
 }
 
 /** Sample `samples` determinizations from p's point of view and aggregate the opponent's hand. Never mutates g. */
-export function handReads(g: GameState, p: PlayerId, samples = 200, seed = 7): HandReads {
+export function handReads(g: GameState, p: PlayerId, samples = 200, seed = 7, detOpts: DeterminizeOptions = {}): HandReads {
   const q = (g.players.find(x => x.id !== p)?.id ?? (1 - p)) as PlayerId;
   const rng = makeRng(seed);
   const n = g.players[q].hand.length;
@@ -79,7 +79,7 @@ export function handReads(g: GameState, p: PlayerId, samples = 200, seed = 7): H
   let ok = 0;
   for (let i = 0; i < samples; i++) {
     let det: GameState;
-    try { det = determinize(g, p, rng); } catch { continue; }
+    try { det = determinize(g, p, rng, detOpts); } catch { continue; }
     ok++;
     const seen = new Set<string>(), cats = new Set<Category>();
     for (const id of det.players[q].hand) {

@@ -85,7 +85,9 @@ test('search.fastNoise false: fast (unrecorded) searches run without noise, full
     const env = new FactoredEnv();
     const agent = new SearchAgent('nn', env, new UniformEvaluator(), { ...fast, fullSims: 9, fastSims: 3, fullProb: 0.5, fastNoise }, DEFAULT_CAPS, { record: true, noise: true, rng: makeRng(3) });
     (agent.mcts as any).search = async (_s: unknown, _a: unknown, _c: unknown, o: { sims: number; noise: boolean }) => { seen.push({ sims: o.sims, noise: o.noise }); return { choice: 0, policy: new Float32Array(1), value: 0, sims: 0, obs: null, acts: null }; };
-    for (let i = 0; i < 40; i++) await agent.choose(env, null as any, 0, { n: 2, keys: ['a', 'b'], encode: () => null as any }, i);
+    // a minimal state: recorded positions read turn / actionCount / points from it (shard v2 trailer, epyc-3 WP4)
+    const st = { g: { turn: 1, actionCount: 0, players: [{ points: 0 }, { points: 0 }] }, node: null, path: [] } as any;
+    for (let i = 0; i < 40; i++) await agent.choose(env, st, 0, { n: 2, keys: ['a', 'b'], encode: () => null as any }, i);
   }
   const before = seen.slice(0, 40), after = seen.slice(40);
   assert.ok(before.every(x => x.noise), 'default: noise on every move');

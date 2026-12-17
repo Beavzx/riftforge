@@ -9,7 +9,7 @@ import { assignOutcome, playGame, SearchAgent } from '../../../src/ai/selfplay/g
 import { DEFAULT_CAPS, DEFAULT_SEARCH, opponentWeights } from '../../../src/ai/selfplay/config.ts';
 import { loadDeckFile, type NamedDeck } from '../../../src/ai/selfplay/decks.ts';
 import { encodeRecord, type Position } from '../../../src/ai/selfplay/shards.ts';
-import { drawOpponent, netResult, opponentMix, playTrainingGame, type OpponentKind } from '../../../src/ai/selfplay/opponents.ts';
+import { drawOpponent, makeOpponent, netResult, opponentMix, playTrainingGame, type OpponentKind } from '../../../src/ai/selfplay/opponents.ts';
 import { makeRng } from '../../../src/engine/rng.ts';
 import type { PlayerId } from '../../../src/engine/types.ts';
 
@@ -112,4 +112,50 @@ test('netResult reads the result from the net\'s seat', () => {
   assert.equal(netResult({ ...base, winner: null, status: 'timeout' }, 0), 'timeout');
   assert.equal(netResult({ ...base, winner: null, status: 'ok' }, 0), 'draw');
   assert.equal(netResult({ ...base, winner: null, status: 'error' }, 0), 'error');
+});
+
+test('bestValueTargets: the frozen best also records value-only positions from its own seat; off = none', async () => {
+  assert.equal(opponentMix(MIX).bestValueTargets, false);
+  assert.equal(opponentMix({ ...MIX, bestValueTargets: true }).bestValueTargets, true);
+  const env = new FactoredEnv(), ev = new UniformEvaluator();
+  const s5 = { ...fast, fullSims: 5, fastSims: 2, fullProb: 0.5 };
+  const run = (bestValueTargets: boolean, netSeat: 0 | 1, seed: number) => playTrainingGame({ env, ev, search: s5, caps, rng: makeRng(seed), decks, seed, firstPlayer: 0,
+    kind: 'best', netSeat, pointsShaping: 0, bestFull: true, bestValueTargets });
+  let decisive = 0;
+  for (const [seat, seed] of [[0, 41], [1, 42], [0, 43]] as const) {
+    const g = await run(true, seat, seed);
+    assert.notEqual(g.r.status, 'error', g.r.error ?? '');
+    const mine = g.positions.filter(p => p.actor === seat), theirs = g.positions.filter(p => p.actor !== seat);
+    assert.ok(mine.length > 0 && theirs.length > 0, 'both seats recorded');
+    for (const p of mine) assert.ok(p.policy.some(x => x > 0), "the learner's positions keep their policy target");
+    for (const p of theirs) assert.ok(p.policy.every(x => x === 0), "the frozen net's positions are value-only");
+    for (let i = 1; i < g.positions.length; i++) assert.ok((g.positions[i - 1].ply ?? 0) <= (g.positions[i].ply ?? 0), 'in game order');
+    if (g.r.winner !== null) {   // z from each position's own seat
+      decisive++;
+      for (const p of g.positions) assert.equal(p.z, p.actor === g.r.winner ? 1 : -1);
+    }
+    // about fullProb of the frozen net's moves are recorded (every one of its searches is full: bestFull)
+    const off = await run(false, seat, seed);
+    assert.ok(off.positions.every(p => p.actor === seat), 'off: only the learner is recorded');
+  }
+  assert.ok(decisive > 0, 'at least one decisive game');
+});
+
+test('bestFull: a `best` opponent searches every move at fullSims without noise (exploiter runs); off = as before', async () => {
+  assert.equal(opponentMix(MIX).bestFull, false);
+  assert.equal(opponentMix({ ...MIX, bestFull: true }).bestFull, true);
+  const env = new FactoredEnv(), ev = new UniformEvaluator();
+  const mk = (bestFull?: boolean) => makeOpponent('best', { env, ev, search: fast, caps, rng: makeRng(5), seed: 5, ...(bestFull !== undefined ? { bestFull } : {}) }) as SearchAgent<any>;
+  const o = (a: SearchAgent<any>) => (a as unknown as { o: { noise: boolean; playoutCap?: boolean; record: boolean } }).o;
+  for (const a of [mk(), mk(false)]) assert.deepEqual([o(a).noise, o(a).playoutCap, o(a).record], [true, true, false]);
+  assert.deepEqual([o(mk(true)).noise, o(mk(true)).playoutCap, o(mk(true)).record], [false, false, false]);
+  // in a game: the full-strength opponent's searches all use fullSims (fullSims 5 / fastSims 2 tell them apart)
+  const s5 = { ...fast, fullSims: 5, fastSims: 2, fullProb: 0.25 };
+  const run = (bestFull: boolean) => playTrainingGame({ env, ev, search: s5, caps, rng: makeRng(41), decks, seed: 41, firstPlayer: 0,
+    kind: 'best', netSeat: 0, pointsShaping: 0, bestFull });
+  const full = await run(true), capped = await run(false);
+  for (const g of [full, capped]) assert.notEqual(g.r.status, 'error', g.r.error ?? '');
+  const again = await run(true);
+  assert.equal(again.sims, full.sims); assert.equal(hashPositions(again.positions), hashPositions(full.positions));
+  assert.ok(full.sims !== capped.sims, 'the opponent searched differently');
 });

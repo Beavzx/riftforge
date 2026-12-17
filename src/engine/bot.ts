@@ -1,7 +1,7 @@
 // Heuristic bot: picks sensible legal actions. Used as the vs-bot opponent and for fuzzing.
 // chooseAction(state, player) returns a legal Action for the player's pending decision (or null).
 import type { Action, Decision, GameState, ObjId, PlayerId } from './types.ts';
-import { getLegalActions } from './game.ts';
+import { getLegalActions, applyAction } from './game.ts';
 import { validate } from './legal.ts';
 import { chars, mightOr0, hasKw, kwVal, isUnit } from './chars.ts';
 import { allUnits, unitsAtLoc } from './actions.ts';
@@ -107,9 +107,43 @@ function answerInStep(g: GameState, p: PlayerId, d: Decision, legal: Action[], o
       const base = opts.find(x => x.id === 'base');
       return ch([base ? base.id : opts[0].id]);
     }
+    case 'chooseOpponent': return choosePlayerByLookahead(g, p, legal);
     default:
       return legal[0] ?? ch(opts.slice(0, Math.max(1, min)).map(x => x.id));
   }
+}
+
+/** Public material from p's side: cards in hand, units on board, points, runes in play, cards left in the Main Deck.
+ *  Counts and visible objects only, so a lookahead scored with it learns nothing hidden (e.g. which card was discarded). */
+function material(g: GameState, p: PlayerId): number {
+  const pl = g.players[p];
+  let s = 2 * pl.hand.length + 6 * pl.points + pl.runesInPlay.length + 0.1 * pl.mainDeck.length;
+  for (const u of allUnits(g)) if (g.objects[u].controller === p) s += unitValue(g, u);
+  return s;
+}
+
+/** "Choose a player" (decision kind chooseOpponent): play each answer out to the end of the effect (in-step decisions
+ *  answered by this bot) and keep the best public-material difference; ties go to an opponent. It used to take the first
+ *  player listed, so from seat 0 Bewitching Spirit ("choose a player. They discard 1") discarded the bot's own card. */
+function choosePlayerByLookahead(g: GameState, p: PlayerId, legal: Action[]): Action {
+  let best = legal[0], bestS = -Infinity;
+  for (const a of legal) {
+    if (a.type !== 'choose') continue;
+    let s = -1e9;
+    try {
+      let st = applyAction(g, a).state;
+      for (let i = 0; i < 40 && st.pending?.inStep && st.winner === null; i++) {
+        const d = st.pending, l = getLegalActions(st, d.player).filter(x => x.type !== 'cancel');
+        if (!l.length) break;
+        const ans = d.kind === 'chooseOpponent' ? l[0] : answerInStep(st, d.player, d, l, {});
+        st = applyAction(st, validate(st, ans) === null ? ans : l[0]).state;
+      }
+      s = st.winner === p ? 1e6 : st.winner !== null ? -1e6 : opponents(st, p).reduce<number>((t, o) => t + material(st, p) - material(st, o), 0);
+      if (a.optionIds.some(id => isOpponent(g, p, Number(id) as PlayerId))) s += 1e-6;
+    } catch { /* an answer the engine refuses is never preferred */ }
+    if (s > bestS) { bestS = s; best = a; }
+  }
+  return best;
 }
 
 // ---------------- main / showdown / chain ----------------

@@ -486,7 +486,7 @@ export function newItemId(g: GameState): string {
   return `c${g.timestamp + 1}_${n}`;
 }
 
-function chooseTargetsFor(g: GameState, ctx: Ctx, p: PlayerId, specs: TargetSpec[] | undefined, costFn: ((targets: ObjId[][], add?: ResolvedCost) => ResolvedCost) | null, purpose: Purpose, prefix = '', opts: { rollbackIfEmpty?: boolean } = {}): { targets: ObjId[][]; splits: Record<string, Record<ObjId, number>> } {
+function chooseTargetsFor(g: GameState, ctx: Ctx, p: PlayerId, specs: TargetSpec[] | undefined, costFn: ((targets: ObjId[][], add?: ResolvedCost) => ResolvedCost) | null, purpose: Purpose, prefix = '', opts: { rollbackIfEmpty?: boolean; noLaterDiscount?: () => boolean } = {}): { targets: ObjId[][]; splits: Record<string, Record<ObjId, number>> } {
   const targets: ObjId[][] = [];
   const splits: Record<string, Record<ObjId, number>> = {};
   const prevTargets = ctx.targets;
@@ -508,6 +508,24 @@ function chooseTargetsFor(g: GameState, ctx: Ctx, p: PlayerId, specs: TargetSpec
         if (canAfford(g, p, tc, purpose)) return true;
         return !baseOk && tc.energy <= base.energy && tc.power.length <= base.power.length;
       });
+      // ... and when only the targets can still make it payable, drop the choices no later target can rescue (Star-Crossed with
+      // Sandswept Tomb's [A] less: only the friendly unit there is payable, the enemy unit chosen next gives no discount)
+      if (!baseOk && cands.length > 1 && opts.noLaterDiscount?.()) {
+        const all = specs ?? [];
+        const payable = (t: ObjId[][], k: number): boolean => {
+          if (canAfford(g, p, costFn(t, { energy: 0, power: new Array(deflectCost(g, p, t.flat())).fill('any') }), purpose)) return true;
+          if (k >= all.length) return false;
+          const sk = all[k];
+          if (sk.pick || sk.kind === 'destination' || (sk.max ?? 1) > 1) return true;   // not worked out here: keep the choice
+          ctx.targets = t;
+          const next: ObjId[][] = candidatesFor(g, ctx, sk).map(id => [id]);
+          if ((sk.min ?? 1) === 0 || next.length === 0) next.push([]);
+          return next.some(n => payable([...t, n], k + 1));
+        };
+        const ok = (spec.max ?? 1) > 1 ? [] : cands.filter(id => payable([...already, [id]], i + 1));
+        ctx.targets = targets;
+        if (ok.length) cands = ok;
+      }
     }
     // CR 355.16: don't offer a pick after which the later required groups can't be filled (F-3a)
     if (i + 1 < (specs ?? []).length && cands.length > 1) {
@@ -738,7 +756,13 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
         item.targets.push(...r.targets);
       }
     } else {
-      const r = chooseTargetsFor(g, ctx, p, sp.targets, costFn, purpose, '', { rollbackIfEmpty: true });
+      const r = chooseTargetsFor(g, ctx, p, sp.targets, costFn, purpose, '', { rollbackIfEmpty: true, noLaterDiscount: () => {
+        // no optional additional cost with a discount, and no cost reduction that asks for a choice, comes after the targets
+        if (additional.some(ac => ac.optional && ac.discount) || ruleAdditionalCosts(g, p, id).some(r => r.dest === null && r.discount)) return false;
+        const hs: ModHit[] = [];
+        playCost(g, p, opt, item, hs, { dest });
+        return !hs.some(h => h.either || h.optional);
+      } });
       item.targets = r.targets;
       (sp.targets ?? []).forEach(s2 => specs.push(s2));
     }

@@ -14,7 +14,7 @@
 import type { Action, Decision, GameState, PlayerId } from '../engine/types.ts';
 import { applyAction, getLegalActions, validateAction } from '../engine/index.ts';
 import { makeRng } from '../engine/rng.ts';
-import { determinize } from './determinize.ts';
+import { determinize, type DeterminizeOptions } from './determinize.ts';
 import { evaluate, DEFAULT_WEIGHTS, WIN, setEvalOverride, type EvalWeights } from './eval.ts';
 import { evaluate as legacyEvaluate } from './legacy/eval.ts';
 import { planFor } from './plans/index.ts';
@@ -57,6 +57,9 @@ export interface SearchOptions {
   replay?: boolean;
   /** experiments: use the legacy evaluation (src/ai/legacy/eval.ts) instead of the new one */
   legacyEval?: boolean;
+  /** determinisations keep the cards this player knows (seen-card memory, state.ex.known; src/ai/determinize.ts).
+   *  Default false (the eval yardstick plays as before) */
+  knownCards?: boolean;
 }
 
 export interface SearchStats {
@@ -68,8 +71,10 @@ export interface SearchStats {
 type Opts = Required<Omit<SearchOptions, 'maxMs' | 'weights' | 'seed' | 'planner'>> & SearchOptions;
 const DEF: Omit<Opts, 'planner'> = {
   maxCandidates: 6, maxNodes: 30, settleCap: 12, samples: 1, inStepCandidates: 3, responseCandidates: 3, respondInSettle: true,
-  turnNodes: 130, replanNodes: 60, turnBudget: 340, usePlans: true, replay: true, legacyEval: false,
+  turnNodes: 130, replanNodes: 60, turnBudget: 340, usePlans: true, replay: true, legacyEval: false, knownCards: false,
 };
+/** SearchAI's default options (read-only), e.g. for scaling its budgets (tools/train-eval.ts searchai:<m>x) */
+export const SEARCH_DEFAULTS: Readonly<typeof DEF> = DEF;
 
 interface Line { steps: PlanStep[]; idx: number; turn: number }
 
@@ -84,11 +89,13 @@ export class SearchAI {
   private turnSpent = { turn: -1, nodes: 0 };
   /** debugging hook: called with every turn plan / searched decision */
   trace?: (t: { turn: number; kind: string; best: Action | null; line?: string; score?: number; cands?: { a: Action; v: number }[]; end?: number | null }) => void;
+  private readonly det: DeterminizeOptions;
   constructor(opts: SearchOptions = {}) {
     this.o = { ...DEF, ...opts } as Opts;
     this.w = { ...DEFAULT_WEIGHTS, ...(opts.weights ?? {}) };
     this.po = { ...PLANNER_DEFAULTS, oppResponds: this.o.respondInSettle, ...(opts.planner ?? {}) };
     this.rng = makeRng(opts.seed ?? 1);
+    this.det = opts.knownCards ? { known: true } : {};
   }
 
   choose(state: GameState, p: PlayerId): Action | null {
@@ -205,9 +212,9 @@ export class SearchAI {
     if (nodes < 20) { nodes = 20; po = { ...po, depth: 2, beam: 1, k0: 4, k: 3, replyTop: 0 }; }   // budget spent: cheap re-plan
     const t0 = performance.now();
     let det: GameState;
-    try { det = determinize(g, p, this.rng); } catch { this.stats.errors++; return fastPolicy(g, p); }
+    try { det = determinize(g, p, this.rng, this.det); } catch { this.stats.errors++; return fastPolicy(g, p); }
     const budget: Budget = { nodes, deadline: this.deadline };
-    const tp = yield* planTurnSteps(det, p, plan, this.w, budget, po, () => determinize(g, p, this.rng));
+    const tp = yield* planTurnSteps(det, p, plan, this.w, budget, po, () => determinize(g, p, this.rng, this.det));
     const used = nodes - budget.nodes;
     this.turnSpent.nodes += used;
     this.stats.nodes += used; this.stats.searched++; this.stats.plans!++;
@@ -228,7 +235,7 @@ export class SearchAI {
     const t0 = performance.now();
     const budget: Budget = { nodes: this.o.maxNodes };
     let det: GameState;
-    try { det = determinize(g, p, this.rng); } catch { this.stats.errors++; return fastPolicy(g, p); }
+    try { det = determinize(g, p, this.rng, this.det); } catch { this.stats.errors++; return fastPolicy(g, p); }
     const scores: { a: Action; v: number }[] = [];
     for (const a of cands) {
       if (budget.nodes <= 0 || (this.o.maxMs && performance.now() - t0 > this.o.maxMs) || (this.deadline !== undefined && scores.length && performance.now() > this.deadline)) { scores.push({ a, v: -1e9 }); continue; }

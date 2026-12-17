@@ -87,6 +87,21 @@ test('Lady of Clockwork: at the start of your Main Phase, pay [1] to make a frie
   assert.equal(might(g, g2), 7);
 });
 
+test('Lady of Clockwork: a gear that becomes a unit at a battlefield its controller does not hold contests it (Radiance ruling, docs/keywords.md Deploy)', () => {
+  let g = game();
+  setLegend(g, 0, 'rad-145-167');
+  const gear = put(g, 0, 'rad-146-167', 1);      // The Ball: a Deploy gear stays at the battlefield through cleanup
+  assert.equal(g.battlefields[1].controller, null);
+  g = endTurn(g); g = endTurn(g);
+  g = resolveAll(g);
+  g = yes(g);
+  g = resolveAll(g);
+  assert.equal(chars(g, gear).type, 'Unit');
+  assert.equal(g.objects[gear].battlefieldIndex, 1);
+  assert.equal(g.battlefields[1].controller, 0, 'the showdown at the open battlefield ends with Alice conquering it');
+  assert.ok(g.log.some(e => /conquer/i.test(e.text)), 'a conquer happened');
+});
+
 test('Lady of Clockwork: declining does nothing; no gear, no question', () => {
   let g = game();
   setLegend(g, 0, 'rad-145-167');
@@ -246,6 +261,23 @@ test('Fire Below the Mountain: [T]: Add [A] only for gear', () => {
   onlyRunes(g, 0, 0);
   assert.ok(canPlay(g, 0, handCard(g, 0, 'b8-g-pow')));
   assert.equal(canPlay(g, 0, handCard(g, 0, 'b8-u-pow')), false);
+});
+
+test('Fire Below the Mountain: its [A] also pays for gear abilities (Equip)', () => {
+  let g = game();
+  const l = setLegend(g, 0, 'sfd-189-221');
+  onlyRunes(g, 0, 0);
+  const eq = put(g, 0, 'sfd-042-221', 'base');          // Brutalizer: [Equip] [C]
+  const u = put(g, 0, 't-u2', 'base');
+  assert.ok(canAct(g, 0, eq, 900), 'Equip is paid by the legend alone');
+  runes(g, 0, 1);
+  exhaustRunes(g, 0);
+  g = activate(g, 0, eq, 900);
+  if (g.pending?.kind === 'chooseTargets') g = choose(g, u);
+  g = resolveAll(g);
+  assert.equal(g.objects[eq].attachedTo, u);
+  assert.equal(g.objects[l].exhausted, true, 'the legend paid');
+  assert.equal(g.players[0].runesInPlay.length, 1, 'no rune was recycled');
 });
 
 test('Blade Dancer: when you choose a friendly unit, you may exhaust it and pay [A] to ready that unit', () => {
@@ -471,7 +503,7 @@ test('Deceiver: when you conquer, may discard 1 and exhaust it to play a ready R
   assert.equal(g.players[0].hand.length, h - 1);
 });
 
-test('Butcher of the Sands: [A][A],[T]: Add [2] for units only', () => {
+test('Butcher of the Sands: [A][A],[T]: Add [2] for units (and their abilities) only', () => {
   let g = game();
   const l = setLegend(g, 0, 'ven-141-166');
   onlyRunes(g, 0, 2, 'rad-r01');

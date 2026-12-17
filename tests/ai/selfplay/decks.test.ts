@@ -30,3 +30,19 @@ test('an odd number of eval games leaves only the last deal unpaired', () => {
   assert.equal(deals[2], deals[3]);
   assert.notEqual(deals[4].seed, deals[3].seed);
 });
+
+// decks.weights (2026-12-17): practice weights tilt the first draw; the opponent stays uniform; evals ignore them
+test('decks.weights: absent or empty gives the uniform draw with the same rng use; set, the first draw follows the weights', () => {
+  const draws = (p: DeckPicker, seed: number, n: number) => { const r = makeRng(seed); return Array.from({ length: n }, () => p.pick(r).map(d => d.name).join('|')); };
+  const plain = draws(new DeckPicker({ mode: 'pool', pool, allowMirror: true }), 3, 200);
+  assert.deepEqual(draws(new DeckPicker({ mode: 'pool', pool, allowMirror: true, weights: {} }), 3, 200), plain);
+  // weight 7 on one deck of four (total 10): it appears in 7/10 + 1/4 of games, each other deck in 1/10 + 1/4
+  const p = new DeckPicker({ mode: 'pool', pool, allowMirror: true, weights: { '02-vex': 7 } });
+  const r = makeRng(11), N = 40000, seen: Record<string, number> = {};
+  for (let i = 0; i < N; i++) for (const name of new Set(p.pick(r).map(d => d.name))) seen[name] = (seen[name] ?? 0) + 1;
+  const mirror = 0.7 * 0.25;
+  assert.ok(Math.abs(seen['02-vex'] / N - (0.7 + 0.25 - mirror)) < 0.01, `vex share ${seen['02-vex'] / N}`);
+  assert.ok(Math.abs(seen['01-azir'] / N - (0.1 + 0.25 - 0.1 * 0.25)) < 0.01, `azir share ${seen['01-azir'] / N}`);
+  assert.throws(() => new DeckPicker({ mode: 'pool', pool, allowMirror: true, weights: { 'no-such-deck': 2 } }), /not in decks.pool/);
+  assert.throws(() => new DeckPicker({ mode: 'pool', pool, allowMirror: true, weights: { '02-vex': 0 } }), /positive/);
+});

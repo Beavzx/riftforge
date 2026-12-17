@@ -588,7 +588,15 @@ export class Ctx {
     else if (this.g.objects[id]?.isToken) this.g.objects[id].counters.tokenMight = this.g.cards[cardId].might ?? 0;
   }
   /** gear becomes a unit with the given Might (Lady of Clockwork) */
-  becomeUnit(id: ObjId, mightValue: number) { const o = this.g.objects[id]; if (o) { o.counters.unitGearMight = mightValue; this.g.ex.typeStatics = true; this.g.ex.dirty = true; } }
+  becomeUnit(id: ObjId, mightValue: number) {
+    const o = this.g.objects[id];
+    if (!o) return;
+    o.counters.unitGearMight = mightValue; this.g.ex.typeStatics = true; this.g.ex.dirty = true;
+    // Radiance patch ruling (docs/keywords.md, Deploy): a gear that becomes a unit at a battlefield its controller
+    // doesn't hold contests it, as if it had moved there (CR 190.3.a)
+    const l = locOf(this.g, id);
+    if (typeof l === 'number' && o.zone === 'battlefield') A.maybeContest(this.g, l, o.controller);
+  }
   stopBeingUnit(id: ObjId) { const o = this.g.objects[id]; if (o) { delete o.counters.unitGearMight; this.g.ex.dirty = true; } }
   /** replace a battlefield with a battlefield token (CR 438); the original goes to banishment */
   replaceBattlefield(bf: number, token: string): ObjId | null {

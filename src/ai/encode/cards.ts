@@ -5,13 +5,22 @@
 // when cards.json gains new cards. Unlisted cards are appended in memory (sorted by id) and written back by
 // tools/encode-schema.ts.
 //
-// Optional text embeddings: if data/card-text-embeddings.json exists ({ dim, vectors: { [cardId]: number[] } }),
-// its vectors are appended to each static row (zeros for cards without one). No such file ships; it is a hook for
-// precomputed sentence embeddings of card text.
+// Schema v1 (default): the 154 columns below; no file other than cards.json and the card index is read. (Before
+// epyc-3 a data/card-text-embeddings.json was appended whenever it existed; that hook is now v2 only, so committing the
+// file cannot change the v1 table or hash.)
+// Schema v2 (RIFTFORGE_SCHEMA=2, epyc-3 spec §3.2 / §4.3-4.4): the v1 columns, then the `fx:*` block of
+// data/card-effect-features.json (tools/card-effects.ts: { names, rows: { [cardId]: number[] } }), then
+// textEmb:0..dim-1 + textEmb:none from data/card-text-embeddings.json ({ dim, vectors: { [cardId]: number[] }, none:
+// cardId[] }: textEmb:none = 1 for the cards in `none` (empty rules text, no vector); a card in neither list, e.g. a new
+// card not embedded yet, gets zeros and textEmb:none = 0; without a `none` array, cards without a vector get 1). Both
+// files are required under v2. Their paths can be
+// overridden with RIFTFORGE_CARD_EFFECTS / RIFTFORGE_CARD_TEXT_EMB (tests use stub files until WP2's files exist).
 import { readFileSync, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CardDef, CardId } from '../../engine/types.ts';
+import { V2 } from './version.ts';
 
 /** Repo root holding data/cards.json: $RIFTFORGE_ROOT, else relative to this file (source tree), else the cwd (bundles). */
 export const ROOT = (() => {
@@ -43,7 +52,11 @@ export const TEXT_FLAGS: [string, RegExp][] = [
 const MIN_TAG_COUNT = 5;   // tags on >= this many cards get their own multi-hot slot; the rest count in "otherTags"
 
 export interface CardIndex { ids: CardId[]; idx: Map<CardId, number> }
-export interface StaticTable { featureNames: string[]; dim: number; rows: Float32Array; nRows: number; textDim: number }
+export interface StaticTable {
+  featureNames: string[]; dim: number; rows: Float32Array; nRows: number; textDim: number;
+  /** v2: the files the fx / text blocks came from (path relative to ROOT when inside it, sha256 of the bytes) */
+  sources?: { effects: { file: string; sha256: string; nNames: number }; text: { file: string; sha256: string; dim: number } };
+}
 
 let DB: Record<CardId, CardDef> | null = null;
 export function encodeCardDb(): Record<CardId, CardDef> {
@@ -120,24 +133,58 @@ export function staticRow(d: CardDef | undefined, out: Float32Array, off: number
   out[i++] = d.attachedText ? 1 : 0;
 }
 
+export const CARD_EFFECTS_FILE = process.env.RIFTFORGE_CARD_EFFECTS || join(ROOT, 'data/card-effect-features.json');
+export const CARD_TEXT_EMB_FILE = process.env.RIFTFORGE_CARD_TEXT_EMB || join(ROOT, 'data/card-text-embeddings.json');
+
+interface EffectsFile { names: string[]; rows: Record<CardId, number[]> }
+interface TextEmbFile { dim: number; vectors: Record<CardId, number[]>; none?: CardId[] }
+
+function readV2File<T>(file: string, what: string): { j: T; sha256: string; file: string } {
+  if (!existsSync(file)) throw new Error(`schema v2 needs ${file} (${what}; epyc-3 spec §4.3-4.4, WP2)`);
+  const buf = readFileSync(file);
+  const sha256 = createHash('sha256').update(buf).digest('hex');
+  return { j: JSON.parse(buf.toString('utf8')) as T, sha256, file: file.startsWith(ROOT + '/') ? file.slice(ROOT.length + 1) : file };
+}
+
 let TABLE: StaticTable | null = null;
 /** Static feature table indexed by card index (row 0 = pad, row 1 = unknown: all zeros). */
 export function staticTable(): StaticTable {
   if (TABLE) return TABLE;
-  const embFile = join(ROOT, 'data/card-text-embeddings.json');
-  const emb: { dim: number; vectors: Record<CardId, number[]> } | null = existsSync(embFile) ? JSON.parse(readFileSync(embFile, 'utf8')) : null;
-  const textDim = emb?.dim ?? 0;
-  const featureNames = staticFeatureNames(textDim);
-  const dim = featureNames.length;
   const { ids } = cardIndex();
   const nRows = ids.length + FIRST_CARD_IDX;
-  const rows = new Float32Array(nRows * dim);
   const db = encodeCardDb();
+  if (!V2) {
+    const featureNames = staticFeatureNames(0);
+    const dim = featureNames.length;
+    const rows = new Float32Array(nRows * dim);
+    ids.forEach((id, k) => staticRow(db[id], rows, (k + FIRST_CARD_IDX) * dim));
+    return TABLE = { featureNames, dim, rows, nRows, textDim: 0 };
+  }
+  const fx = readV2File<EffectsFile>(CARD_EFFECTS_FILE, 'card effect features');
+  const te = readV2File<TextEmbFile>(CARD_TEXT_EMB_FILE, 'card text embeddings');
+  const fxNames = fx.j.names, textDim = te.j.dim;
+  if (!Array.isArray(fxNames) || fxNames.some(n => typeof n !== 'string' || !n.startsWith('fx:'))) throw new Error(`${fx.file}: names must be fx:* strings`);
+  if (!Number.isInteger(textDim) || textDim < 1) throw new Error(`${te.file}: bad dim ${textDim}`);
+  const base = staticFeatureNames(0);
+  const featureNames = [...base, ...fxNames, ...Array.from({ length: textDim }, (_, i) => `textEmb:${i}`), 'textEmb:none'];
+  const dim = featureNames.length, B = base.length, X = fxNames.length;
+  const noneSet = Array.isArray(te.j.none) ? new Set(te.j.none) : null;
+  const rows = new Float32Array(nRows * dim);
   ids.forEach((id, k) => {
     const off = (k + FIRST_CARD_IDX) * dim;
     staticRow(db[id], rows, off);
-    const v = emb?.vectors[id];
-    if (v) for (let j = 0; j < textDim; j++) rows[off + dim - textDim + j] = v[j] ?? 0;
+    const f = fx.j.rows[id];
+    if (f) {
+      if (f.length !== X) throw new Error(`${fx.file}: card ${id} has ${f.length} values, expected ${X}`);
+      for (let j = 0; j < X; j++) rows[off + B + j] = f[j];
+    }
+    const v = te.j.vectors[id];
+    if (v) {
+      if (v.length !== textDim) throw new Error(`${te.file}: card ${id} has ${v.length} values, expected ${textDim}`);
+      for (let j = 0; j < textDim; j++) rows[off + B + X + j] = v[j];
+    }
+    rows[off + dim - 1] = (noneSet ? noneSet.has(id) : !v) ? 1 : 0;
   });
-  return TABLE = { featureNames, dim, rows, nRows, textDim };
+  return TABLE = { featureNames, dim, rows, nRows, textDim,
+    sources: { effects: { file: fx.file, sha256: fx.sha256, nNames: X }, text: { file: te.file, sha256: te.sha256, dim: textDim } } };
 }

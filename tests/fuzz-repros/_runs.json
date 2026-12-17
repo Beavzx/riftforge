@@ -2540,69 +2540,178 @@
   ]
  },
  {
-  "date": "2026-11-29T20:18:06.397Z",
-  "seed": 515,
-  "games": 50,
+  "date": "2026-11-30T17:37:16.338Z",
+  "seed": 1,
+  "games": 200,
   "workers": 4,
-  "seconds": 59,
-  "steps": 8005,
-  "turns": 1084,
-  "ended": 48,
-  "newRepros": 1,
+  "seconds": 85,
+  "steps": 27959,
+  "turns": 3748,
+  "ended": 198,
+  "newRepros": 0,
   "stats": {
-   "probesIllegal": 27508,
-   "probesLegal": 1110,
-   "enumChecks": 558,
-   "jsonChecks": 523,
-   "viewChecks": 1274,
-   "rollbacks": 4
+   "probesIllegal": 95567,
+   "probesLegal": 3983,
+   "enumChecks": 1967,
+   "jsonChecks": 1682,
+   "viewChecks": 4380,
+   "rollbacks": 43
   },
   "signatures": [
    {
-    "hash": "31498c61de",
-    "sig": "view-leak|view p1: mainDeck object oN shows cardId ven-N-N|",
-    "kind": "view-leak",
-    "soft": false,
-    "games": 1,
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 2,
     "cards": [
-     "Trifarian Captain"
+     "Frozen Fortress"
     ],
     "seeds": [
-     529
+     37,
+     61
+    ]
+   }
+  ]
+ },
+ {
+  "date": "2026-11-30T21:13:13.478Z",
+  "seed": 2,
+  "games": 200,
+  "workers": 4,
+  "seconds": 98,
+  "steps": 27917,
+  "turns": 3735,
+  "ended": 198,
+  "newRepros": 0,
+  "stats": {
+   "probesIllegal": 95429,
+   "probesLegal": 3985,
+   "enumChecks": 1961,
+   "jsonChecks": 1685,
+   "viewChecks": 4378,
+   "rollbacks": 43
+  },
+  "signatures": [
+   {
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 2,
+    "cards": [
+     "Frozen Fortress"
+    ],
+    "seeds": [
+     37,
+     61
+    ]
+   }
+  ]
+ },
+ {
+  "date": "2026-11-30T21:53:33.145Z",
+  "seed": 3,
+  "games": 200,
+  "workers": 4,
+  "seconds": 85,
+  "steps": 28104,
+  "turns": 3755,
+  "ended": 198,
+  "newRepros": 0,
+  "stats": {
+   "probesIllegal": 95957,
+   "probesLegal": 4001,
+   "enumChecks": 1978,
+   "jsonChecks": 1706,
+   "viewChecks": 4411,
+   "rollbacks": 43
+  },
+  "signatures": [
+   {
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 2,
+    "cards": [
+     "Frozen Fortress"
+    ],
+    "seeds": [
+     37,
+     61
+    ]
+   }
+  ]
+ },
+ {
+  "date": "2026-12-16T21:29:11.696Z",
+  "seed": 991491,
+  "games": 590,
+  "workers": 2,
+  "seconds": 483,
+  "steps": 85239,
+  "turns": 11685,
+  "ended": 580,
+  "newRepros": 0,
+  "stats": {
+   "probesIllegal": 298070,
+   "probesLegal": 12123,
+   "enumChecks": 6003,
+   "jsonChecks": 5208,
+   "viewChecks": 13521,
+   "rollbacks": 133
+  },
+  "signatures": [
+   {
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 10,
+    "cards": [
+     "Frozen Fortress"
+    ],
+    "seeds": [
+     991579,
+     991600,
+     991597,
+     991709,
+     991710
     ]
    },
    {
-    "hash": "79376ab89a",
-    "sig": "long-game|game exceeded N turns|",
-    "kind": "long-game",
+    "hash": "d2d4803d9e",
+    "sig": "legal-rollback|listed playCard rolled back: a required target is no longer available|",
+    "kind": "legal-rollback",
     "soft": true,
     "games": 1,
     "cards": [
-     "Frozen Fortress"
+     "Defiant Dance"
     ],
     "seeds": [
-     528
+     991936
     ]
    }
   ]
  },
  {
-  "date": "2026-11-29T20:20:23.126Z",
-  "seed": 515,
-  "games": 50,
-  "workers": 4,
-  "seconds": 28,
-  "steps": 8011,
-  "turns": 1085,
-  "ended": 49,
+  "date": "2026-12-17T00:30:10.530Z",
+  "seed": 260987,
+  "games": 568,
+  "workers": 2,
+  "seconds": 483,
+  "steps": 81529,
+  "turns": 10982,
+  "ended": 561,
   "newRepros": 0,
   "stats": {
-   "probesIllegal": 27546,
-   "probesLegal": 1112,
-   "enumChecks": 558,
-   "jsonChecks": 524,
-   "viewChecks": 1276,
-   "rollbacks": 4
+   "probesIllegal": 281483,
+   "probesLegal": 11502,
+   "enumChecks": 5873,
+   "jsonChecks": 4879,
+   "viewChecks": 12878,
+   "rollbacks": 117
   },
   "signatures": [
    {
@@ -2610,34 +2719,19 @@
     "sig": "long-game|game exceeded N turns|",
     "kind": "long-game",
     "soft": true,
-    "games": 1,
+    "games": 7,
     "cards": [
-     "Frozen Fortress"
+     "Frozen Fortress",
+     "Blossoming Dreamroot"
     ],
     "seeds": [
-     528
+     261020,
+     261076,
+     261112,
+     261294,
+     261455
     ]
    }
   ]
- },
- {
-  "date": "2026-11-29T20:20:52.495Z",
-  "seed": 616,
-  "games": 50,
-  "workers": 4,
-  "seconds": 29,
-  "steps": 8031,
-  "turns": 1014,
-  "ended": 50,
-  "newRepros": 0,
-  "stats": {
-   "probesIllegal": 28042,
-   "probesLegal": 1103,
-   "enumChecks": 573,
-   "jsonChecks": 504,
-   "viewChecks": 1219,
-   "rollbacks": 11
-  },
-  "signatures": []
  }
 ]

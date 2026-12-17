@@ -12,7 +12,7 @@ import { join, extname, normalize } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { serveDist } from '../fixtures/serve';
 import { driveSeat } from '../fixtures/ui-driver';
-import { SHIPPED_STEP } from '../fixtures/shipped-net.ts';
+import { SHIPPED_STEP, SHIPPED_POOL_SIZE } from '../fixtures/shipped-net.ts';
 
 let browser: Browser; let srv: Awaited<ReturnType<typeof serveDist>>;
 const servers: Server[] = [];
@@ -82,7 +82,7 @@ test('Hard — trained net: the worker loads the model and the bot answers; win%
   assert.equal(await page.locator('[data-testid="bot-level"]').count(), 0, 'no difficulty select');
   assert.equal(await page.locator('[data-testid="bot-sims"]').isVisible(), true);
   await page.selectOption('[data-testid="bot-sims"]', '16');
-  assert.match(await page.locator('[data-testid="bot-deck-note"]').textContent() ?? '', /4 decks the trained net learned with/);
+  assert.match(await page.locator('[data-testid="bot-deck-note"]').textContent() ?? '', new RegExp(`${SHIPPED_POOL_SIZE} decks the trained net learned with`));
   await page.reload(); await page.waitForSelector('[data-testid="play-bot"]');
   assert.equal(await page.locator('[data-testid="bot-sims"]').inputValue(), '16', 'the sims setting persists');
   await page.click('[data-testid="play-bot"]');

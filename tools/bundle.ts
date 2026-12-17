@@ -50,12 +50,23 @@ mkdirSync(join(root, 'dist'), { recursive: true });
 // shims: node:fs serves data/encode-card-index.json (bundled) and data/cards.json (the page's own cards.json, fetched by
 // src/ai/neural/web-loader.ts before the encoder first runs) and nothing else; node:net / node:path / node:url are stubs.
 const cardIndexJson = existsSync(join(root, 'data/encode-card-index.json')) ? readFileSync(join(root, 'data/encode-card-index.json'), 'utf8') : '{"ids":[]}';
+// ENCODE v2 (epyc-3 nets): the encoder schema follows the bundled network (assets/ai/riftnet.json `encoderSchema`, written
+// by scripts/export-web.sh; absent = 1). Schema v2's card table also reads data/card-effect-features.json and
+// data/card-text-embeddings.json, so those two are bundled into the node:fs shim as well (about 0.5 MB).
+const netMetaFile = join(root, 'assets/ai/riftnet.json');
+const encoderSchema = String((existsSync(netMetaFile) ? (JSON.parse(readFileSync(netMetaFile, 'utf8')) as { encoderSchema?: number }).encoderSchema : undefined) ?? 1);
+if (encoderSchema !== '1' && encoderSchema !== '2') throw new Error(`assets/ai/riftnet.json encoderSchema ${encoderSchema}: expected 1 or 2`);
+const v2Files: Record<string, string> = {};
+if (encoderSchema === '2') for (const f of ['data/card-effect-features.json', 'data/card-text-embeddings.json']) v2Files[f] = readFileSync(join(root, f), 'utf8');
 const NODE_SHIMS: Record<string, string> = {
   'node:fs': `const INDEX = ${JSON.stringify(cardIndexJson)};
     const cards = () => globalThis.__riftforgeCardsJson;
-    export function existsSync(p) { p = String(p); return p.endsWith('data/encode-card-index.json') || (p.endsWith('data/cards.json') && typeof cards() === 'string'); }
-    export function readFileSync(p) { p = String(p);
+    const V2FILES = ${JSON.stringify(v2Files)};
+    const v2 = p => Object.keys(V2FILES).find(f => p.endsWith(f));
+    export function existsSync(p) { p = String(p); return p.endsWith('data/encode-card-index.json') || !!v2(p) || (p.endsWith('data/cards.json') && typeof cards() === 'string'); }
+    export function readFileSync(p, enc) { p = String(p);
       if (p.endsWith('data/encode-card-index.json')) return INDEX;
+      if (v2(p)) { const t = V2FILES[v2(p)]; return enc ? t : { toString: () => t, length: t.length }; }
       if (p.endsWith('data/cards.json') && typeof cards() === 'string') return cards();
       throw new Error('no file ' + p + ' in the browser'); }
     const no = () => { throw new Error('no file system in the browser'); };
@@ -69,6 +80,9 @@ const NODE_SHIMS: Record<string, string> = {
   'node:url': `export function fileURLToPath(u) { return typeof u === 'string' ? u.replace(/^file:\\/\\//, '') : '/riftforge/src/ai/encode/cards.ts'; }
     export function pathToFileURL(p) { return 'file://' + p; }
     export default { fileURLToPath, pathToFileURL };`,
+  // schema v2's card table records a sha256 of the files it read (metadata only; never part of an input or the hash)
+  'node:crypto': `export function createHash() { return { update() { return this; }, digest() { return ''; } }; }
+    export default { createHash };`,
   'node:net': `const no = () => { throw new Error('no sockets in the browser'); };
     export const createConnection = no, connect = no;
     export default { createConnection, connect };`,
@@ -76,12 +90,12 @@ const NODE_SHIMS: Record<string, string> = {
 const nodeShims = {
   name: 'node-shims',
   setup(b: { onResolve: Function; onLoad: Function }) {
-    b.onResolve({ filter: /^node:(fs|path|url|net)$/ }, (a: { path: string }) => ({ path: a.path, namespace: 'node-shim' }));
+    b.onResolve({ filter: /^node:(fs|path|url|net|crypto)$/ }, (a: { path: string }) => ({ path: a.path, namespace: 'node-shim' }));
     b.onLoad({ filter: /.*/, namespace: 'node-shim' }, (a: { path: string }) => ({ contents: NODE_SHIMS[a.path], loader: 'js' }));
   },
 };
 // (browser bundles: no `process`; the encoder reads process.env.RIFTFORGE_ROOT / process.cwd() when it loads)
-const browserDefine = { 'process.env.AI_DEBUG': 'undefined', 'process.env.RIFTFORGE_ROOT': 'undefined', 'process.cwd': '__rfCwd' };
+const browserDefine = { 'process.env.AI_DEBUG': 'undefined', 'process.env.RIFTFORGE_ROOT': 'undefined', 'process.env.RIFTFORGE_CARD_EFFECTS': 'undefined', 'process.env.RIFTFORGE_CARD_TEXT_EMB': 'undefined', 'process.cwd': '__rfCwd', __RIFTFORGE_SCHEMA__: JSON.stringify(encoderSchema) };
 const browserBanner = { js: 'var __rfCwd = () => "/";' };
 // VENDOR-ORT: onnxruntime-web is vendored in vendor/onnxruntime-web (package.json + dist/*.mjs + the .wasm) so the site
 // builds without npm access to it (the claude.ai chat); its imports resolve there through that package.json's `exports`.

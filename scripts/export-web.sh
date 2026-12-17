@@ -69,7 +69,9 @@ for p in r["decks"]["pool"]:
         if not src.exists(): sys.exit(f"deck {src} of the run's pool is missing")
         shutil.copyfile(src, dst); print(f"[export-web] copied {src} -> {dst}")
     pool.append(f"decks/{src.name}")
-m.update({"run": pathlib.Path(run).name, "checkpoint": f"{pathlib.Path(run).name}/ckpt/{which}.pt", "pool": pool})
+import os
+m.update({"run": pathlib.Path(run).name, "checkpoint": f"{pathlib.Path(run).name}/ckpt/{which}.pt", "pool": pool,
+          "encoderSchema": int(os.environ.get("RIFTFORGE_SCHEMA") or 1)})   # tools/bundle.ts builds the encoder at this schema
 pathlib.Path(out).write_text(json.dumps(m, indent=1))
 PY
 cp "$TMP/riftnet.onnx" assets/ai/riftnet.onnx

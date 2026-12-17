@@ -25,8 +25,10 @@ import type { EvalRequest, EvalResult, Evaluator } from '../selfplay/evaluator.t
 import type { PublicInfo } from '../view.ts';
 import { ViewRebuilder, isListedAction, type ViewDecision } from '../view-rebuild.ts';
 
-/** The eval search of the training run (config/train-epyc-2.yaml evalSearch: Gumbel, 16 considered, no noise). */
-export const NEURAL_SEARCH: SearchConfig = { ...DEFAULT_SEARCH, algorithm: 'gumbel', fullSims: 96, fastSims: 96, fullProb: 1, maxConsidered: 16, cVisit: 50, cScale: 1, cPuct: 1.5, forcedStepCap: 64 };
+/** The eval search of the training run (runs/epyc-3/resolved.json evalSearch: Gumbel, 16 considered, no noise since every
+ *  search is a full one, object-keyed edges with prior fill, determinisations keep the cards the player knows). */
+export const NEURAL_SEARCH: SearchConfig = { ...DEFAULT_SEARCH, algorithm: 'gumbel', fullSims: 96, fastSims: 96, fullProb: 1, maxConsidered: 16, cVisit: 50, cScale: 1, cPuct: 1.5, forcedStepCap: 64,
+  edgeKeys: 'object', edgePriorFill: true, obsKeys: false, hidDeal: 0, knownCards: true };
 
 export interface NeuralOptions {
   /** simulations per sub-choice (0 = the network's policy alone) */

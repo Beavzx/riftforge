@@ -3176,3 +3176,25 @@ neural bot), `site-build` (site-port + the built `dist/`). From now on this repo
 - **Select all** on a battlefield is now a small chip in the box's bottom-left corner. It no longer reserves 50px under your units, which had shrunk them to tiny cards.
 - Popover buttons carry the full action description as a tooltip (the UI test driver matches on it).
 - Tests: tests/ui/hidden-cards.test.ts (views in tests/fixtures/views/hide-*.json).
+
+## 2026-12-17 Website: epyc-3 net (step 198,750), all 20 pool decks, merged with main
+
+- Branch `site-next-1217` (from `site-port` 7cadda9): main 085ba7a merged in (165 commits: engine fixes, schema v2 encoder,
+  seen-card memory, the 20-deck pool). Conflicts kept both sides (see the merge commit).
+- Hard bot: epyc-3 step 198,750 (EMA weights), exported with `RIFTFORGE_SCHEMA=2 scripts/export-web.sh --run runs/epyc-3
+  --which step_198750`: ONNX vs PyTorch on 200 positions, max |value diff| 3.2e-6, same argmax 200/200. Its pool (all 20
+  epyc-3 decks) is the site's trained-net deck list.
+- Encoder schema in the browser: `src/ai/encode/version.ts` also reads a build-time `__RIFTFORGE_SCHEMA__`; tools/bundle.ts
+  sets it from `assets/ai/riftnet.json` `encoderSchema` (written by export-web.sh; absent = 1) and, for schema 2, bundles
+  data/card-effect-features.json and data/card-text-embeddings.json into the node:fs shim (plus a node:crypto stub: the
+  card table only records a sha256 of those files as metadata).
+- `NEURAL_SEARCH` = epyc-3's evalSearch (adds edgeKeys object, edgePriorFill, knownCards on, hidDeal 0).
+  Known limitation: the page doesn't pass the bot's seen-card memory (state.ex.known) to the worker yet, so the bot's
+  rebuilt state has no record: the kn:* inputs are zeros and the determiniser re-deals everything, as in a game where it
+  has seen nothing go back into a hidden zone (most positions).
+- known.ts visibility mirrors the site's hiddenIdsFor (the cards a player is looking at are visible to them): fixes
+  tests/ai/known.test.ts on this branch.
+- Tests: tests/ui/neural-bot.test.ts and bot-decks.test.ts read the deck count from the shipped net
+  (tests/fixtures/shipped-net.ts SHIPPED_POOL_SIZE). Neural AI tests pass with RIFTFORGE_SCHEMA=2 (the shipped net's schema).
+  Expected failures on this branch: the encoder fixture and search golden tests (recorded on main's engine; the site
+  engine's auto-ready runes / auto-pay change the games), RJ#906 (todo), Dark Child (todo), "Might breakdown" (flaky).

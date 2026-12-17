@@ -36,6 +36,7 @@
 import type { GameEvent, GameState, ObjId, PlayerId } from './types.ts';
 import { zoneInstance } from './hidden-ids.ts';
 import { ruleApplies } from './rules.ts';
+import { lookedAtBy } from './looks.ts';
 
 /** [card id (null: an unidentified member of a recycle group), zone instance when recorded, group (0 = exact)] */
 export type KnownEntry = [string | null, string, number];
@@ -60,6 +61,8 @@ function visOf(s: GameState, v: PlayerId): Vis {
     for (const o of s.pending.options ?? []) for (const id of o.objIds ?? []) rev.add(id);
     if (s.pending.source) rev.add(s.pending.source);
   }
+  // LOOK-FIX (website): the deck cards v is looking at are visible to v, as in hiddenIdsFor
+  for (const id of lookedAtBy(s, v)) rev.add(id);
   return { rev, over: s.winner !== null || s.phase === 'gameOver' };
 }
 /** Is `id` hidden from `v` in `s`? Exactly hiddenIdsFor(s, v).has(id) (tests/engine/known.test.ts checks it). */

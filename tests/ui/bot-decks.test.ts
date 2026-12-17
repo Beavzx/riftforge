@@ -8,6 +8,7 @@ import { execSync } from 'node:child_process';
 import { chromium, type Browser } from 'playwright';
 import { serveDist } from '../fixtures/serve';
 import { driveSeat } from '../fixtures/ui-driver';
+import { SHIPPED_POOL_SIZE } from '../fixtures/shipped-net.ts';
 
 let browser: Browser; let srv: Awaited<ReturnType<typeof serveDist>>;
 before(async () => { execSync('npx tsx tools/bundle.ts', { stdio: 'inherit' }); srv = await serveDist('dist'); browser = await chromium.launch(); });
@@ -25,7 +26,7 @@ test("Bot's deck picker: trained-net decks only, random default, persists, game 
   assert.equal(await pick.inputValue(), 'random-tournament', 'default: Random trained-net deck');
   assert.deepEqual(await pick.locator('optgroup').evaluateAll(gs => gs.map(g => (g as HTMLOptGroupElement).label)), [NG]);
   const net = await pick.locator(`optgroup[label="${NG}"] option`).allTextContents();
-  assert.equal(net.length, 4);
+  assert.equal(net.length, SHIPPED_POOL_SIZE);
   assert.ok(net.every(t => /^Trained-net deck — /.test(t)), JSON.stringify(net));
   assert.match((await pick.locator('option').first().textContent())!, /Random trained-net deck/);
   // no Bologna deck anywhere

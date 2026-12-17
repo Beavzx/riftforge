@@ -2,7 +2,10 @@
 // extension columns appended after the v1 columns of every layout); unset / 1 = v1, byte-identical to the encoder before
 // v2 existed. Read once at module load: every layout, the frame header version and schemaHash() follow it. The
 // launcher sets it for every child process from the run config's `encoder.schema`.
-const raw = typeof process !== 'undefined' ? process.env.RIFTFORGE_SCHEMA : undefined;
+// Browser bundles (tools/bundle.ts) have no `process`: they fix the schema at build time with the __RIFTFORGE_SCHEMA__ define
+// (the bundled network's encoder schema, assets/ai/riftnet.json `encoderSchema`).
+declare const __RIFTFORGE_SCHEMA__: string | undefined;
+const raw = typeof __RIFTFORGE_SCHEMA__ !== 'undefined' ? __RIFTFORGE_SCHEMA__ : typeof process !== 'undefined' ? process.env.RIFTFORGE_SCHEMA : undefined;
 if (raw !== undefined && raw !== '' && raw !== '1' && raw !== '2') throw new Error(`RIFTFORGE_SCHEMA=${raw}: expected 1 or 2`);
 
 export const SCHEMA_VERSION: 1 | 2 = raw === '2' ? 2 : 1;

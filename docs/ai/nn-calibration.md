@@ -4,8 +4,11 @@ The net's value is not a win chance until it is calibrated: a raw 75% from the v
 `tools/calibrate-nn.py` measures that on games the checkpoint was not trained on and writes
 `data/nn-calibration.json`; `src/ai/coach/nn-calibration.ts` loads it and turns a value into the win% the coach shows.
 
-Current file: **epyc-2 step 19,250**, schema 2349895024, fitted 2026-11-30. Full report with every table:
-`docs/ai/nn-calibration-report-2026-11-30.txt`.
+Current files: `data/nn-calibration.json` is **epyc-2 step 19,250**, schema 2349895024 (v1), fitted 2026-11-30; full
+report `docs/ai/nn-calibration-report-2026-11-30.txt`. `data/nn-calibration-v2.json` (read under `RIFTFORGE_SCHEMA=2`) is
+**epyc-3 step 258,000**, schema 3747784266, fitted 2026-12-21 on 20-deck games; report
+`docs/ai/nn-calibration-report-2026-12-21.txt`, summary in "epyc-3 step 258,000" at the end of this file. The sections
+in between describe the epyc-2 fit.
 
 ## What was measured
 
@@ -254,3 +257,41 @@ Rules for callers:
   (slope of result on prediction 0.96 against 0.89).
 - **The early game is the matchup.** See the table above; lower-variance value targets for turns 0–4 are the planned
   fix (epyc-3).
+
+## epyc-3 step 258,000, 20 decks (2026-12-21)
+
+Refit for `review-last` (plan step S6): the file before it was step 64,500 on four decks.
+
+- **Data.** 658 shard files of epyc-3 that step 258,000's trainer had not loaded when it saved the checkpoint (21
+  December, 20:00 UTC): 4,860 games, 160,860 positions, played in the two hours after it by the weights of the time.
+  581 games against a fixed opponent are left out, which leaves **4,279 self-play games / 150,627 positions**, all 20
+  decks. Split by game: 2,139 to fit, 2,140 to test. Every figure below is on the test games.
+- **Search value (self-play's 96 simulations): still shown as it is.** Brier 0.1410, log loss 0.4245, mean predicted
+  53.9% against 52.9% actual. The fitted slope (0.94 over all turns) changes the test log loss by 0.0006, so it is not
+  applied (`identity: true`). It is less exact than epyc-2's was: by 10% band, predicted to actual, 3.4 → 3.0, 14.9 →
+  18.3, 24.9 → 29.3, 34.9 → 37.0, 45.0 → 44.6, 55.1 → 50.3, 65.1 → 60.8, 75.1 → 68.6, 85.3 → 81.2, 96.7 → 96.4. The
+  worst band is off by 6.4 points (epyc-2 step 19,250: 2.9): too low when behind, too high when ahead.
+- **Value head: slope only**, 0.945 (turns 0-3), 0.785 (4-7), 0.783 (8-11), 0.831 (12+); an intercept gains 0.0006 log
+  loss, under the tool's 0.001 bar. Brier 0.1511 → 0.1480, log loss 0.4525 → 0.4440, mean predicted 54.7% → 54.4%
+  against 52.9%.
+- **How much the refit changes.** Little. The step-64,500 file applied to the same test games gives Brier 0.1483 and log
+  loss 0.4450 for the value head (new: 0.1480 / 0.4440), and its search value was already uncorrected. What changes is
+  what the file says about the net: the checkpoint it names is the one in use, all 20 legends are known (the old file
+  called 16 pool decks "not in the training pool"), and the accuracy quoted for the search value is today's.
+- **Per deck** (all 4,279 games; the search value is not fitted, so none of them was used for it): mean search value
+  against actual result over a deck's own positions differs by 5.1 points at most (Evelynn 61.1% against 56.0%; next
+  Ornn 54.7% against 59.1%). Ezreal: 32.0% against 30.8% over 13,171 positions, and band by band 3.1 → 2.3,
+  14.5 → 14.0, 24.8 → 28.0, 34.8 → 39.9, 45.0 → 46.7, 55.1 → 54.0, 65.0 → 60.0, 75.0 → 67.5, 85.1 → 73.2, 96.3 → 94.4.
+  So the net's low numbers for Ezreal are honest about its own games. They are a statement about how this net plays
+  Ezreal, which is what the review's trust line says (`tools/coach-trust.ts`).
+- **The matchup table is thin.** 400 ordered pairings share 4,279 games: about 11 games each. `matchupPrior` still
+  answers, but `review-last` takes the deck and matchup records from the run's telemetry instead (about 1,700 games a
+  pairing in 72 hours). No stage reaches the "mostly the matchup" mark now: the two decklists carry 31% of the net's
+  skill in turns 0-3 (49% with who goes first), 24% in turns 4-7. The player going first wins 61.3%.
+- **Not checked.** The 800-simulation search value against results (`tools/record-search-values.ts` is still unused),
+  and the frozen held-out set (`runs/epyc-3/holdout`: a trainer restart put those files into training, CHANGELOG
+  2026-12-21, so it is no longer an independent set).
+- **Commands.** `tools/calibrate-nn.py extract --run runs/epyc-3 --ckpt <copy of step_258000.pt> --shards
+  runs/epyc-3/shards --unseen --threads 8` (156 positions a second on 8 CPU threads with the run live: 17 minutes),
+  then `fit --rows fresh.npz --search-rows fresh.npz --run runs/epyc-3 --out data/nn-calibration-v2.json`.
+

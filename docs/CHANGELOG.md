@@ -2864,3 +2864,14 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
     12.4 / 11.5, 9.8 / 9.6 points); two of the legend-draw decisions on turn 9 were not (7.7 / 1.8 and 6.5 / 1.1).
   - Tests: `review-last.test.ts` (8), `review-last-cli.test.ts` (4: the hook on a marked copy of the engine, the command
     end to end with the mock backend on that copy and with servers already running, the refusals).
+- **Win-percentage calibration refitted on 20-deck games** (`data/nn-calibration-v2.json`, epyc-3 step 258,000;
+  `docs/ai/nn-calibration.md`, last section; `docs/ai/nn-calibration-report-2026-12-21.txt`). The existing tool did it
+  unchanged. Data: the 658 shard files step 258,000's trainer had not loaded, 4,279 self-play games (150,627 positions),
+  2,139 to fit and 2,140 to test. On the test games: the 96-simulation search value is still used as it is (Brier
+  0.1410, log loss 0.4245; fitting changes the log loss by 0.0006), and its worst 10% band is off by 6.4 points (75.1%
+  predicted, 68.6% actual), against 2.9 for epyc-2. The value head gets slopes 0.945 / 0.785 / 0.783 / 0.831 (log loss
+  0.4525 → 0.4440). The refit changes little: the step-64,500 file gives log loss 0.4450 on the same test games. What it
+  fixes is the description: the file names the checkpoint in use and knows all 20 legends. The per-pairing matchup
+  rates in it rest on about 11 games each, which is why `review-last` reads telemetry for those. Three `nn-review` test
+  expectations that encoded the four-deck file were adjusted (games behind a matchup, the deck used as "outside the
+  pool", how far a 75% is pulled in). Not checked: 800-simulation search values against results.

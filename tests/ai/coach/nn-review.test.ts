@@ -101,7 +101,9 @@ test('net review: a complete review of a recorded game, with calibrated win chan
   assert.ok(r.mistakes.some(m => m.expectedLine.length > 0), 'no net line for any mistake');
   assert.equal(r.stats.top1, r.decisions.filter(d => d.rank === 1).length);
   // both decks are in the pool and the calibration is for the checkpoint named: the matchup is quoted, nothing to warn about
-  assert.ok(r.settings.net!.matchup && r.settings.net!.matchup.games > 100);
+  // (how many games stand behind it depends on the file: hundreds with epyc-2's four decks, about ten per pairing in
+  // the 20-deck fit of 2026-12-21, which is why review-last takes the matchup from the run's telemetry instead)
+  assert.ok(r.settings.net!.matchup && r.settings.net!.matchup.games > 0);
   assert.deepEqual(r.settings.net!.warnings, []);
   const md = toMarkdown(r);
   for (const re of [/^# Game review:/, /## Overview/, /## Biggest mistakes/, /## All analysed decisions/, /## Talking it through/, /Net preferred: \*\*/, /You played: \*\*/,
@@ -121,7 +123,8 @@ test('net review: a complete review of a recorded game, with calibrated win chan
 });
 
 test('net review: warns about decks outside the training pool and about another checkpoint', async () => {
-  const rec = recorded(5, ['03-evelynn.json', '02-vex.json'], 50);
+  // Riven is in neither pool (epyc-2's four decks, epyc-3's twenty); the meta Vex list is not the pool's Vex list
+  const rec = recorded(5, ['decks/pool-riven.json', '02-vex.json'], 50);
   const r = await reviewNet(rec, 0, { nn: coachOf(new HashEvaluator()), sims: 8, lineSims: 0, top: 2, handSamples: 0, served: { step: cal.checkpoint.step + 500, run: 'epyc-9' } });
   const w = r.settings.net!.warnings.join('\n');
   assert.match(w, /was not in the net's training pool/);
@@ -146,7 +149,8 @@ test('analyseNet: the search value is calibrated per stage; a forced move uses t
       assert.ok(an.evalNow > -1 && an.evalNow < 0.5, `search value ${an.evalNow}`);
       assert.ok(Math.abs(an.winProbNow - calibrate(cal, an.evalNow, g.turn, 'search').winProb) < 1e-12);
       assert.ok(Math.abs(an.staticWinProb - calibrate(cal, 0.5, g.turn, 'value').winProb) < 1e-9);
-      assert.ok(an.staticWinProb < 0.72, 'the value head\'s 75% must come out lower (it is over-confident)');
+      // pulled towards 50% (how far is the stage's slope: 0.67 to 0.83 in the first epyc-3 fit, 0.78 to 0.95 at step 258,000)
+      assert.ok(an.staticWinProb < 0.75, 'the value head\'s 75% must come out lower (it is over-confident)');
       assert.ok(an.best && an.candidates[0].choice);
     } else if (an.candidates.length === 1) {
       forced++;

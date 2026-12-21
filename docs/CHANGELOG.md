@@ -2810,3 +2810,29 @@ a move, a filter, a reward or the encoder (schema hash 3747784266 as before).
 - **Checked by eye** in a headless browser (light and dark, 1400 and 900 px) on a copy of epyc-3's eval records, and
   on the same copy with simulated panel evals appended; no script errors.
 - **Tests:** `python/tests/test_dashboard_panel.py`.
+
+### Trainer: `train.valueSelfPlayOnly` (off) and the reading it is judged by, `train.freshBias` (off)
+
+- **The switch (review step R2):** rows of games against a fixed opponent (shard v2 trailer flag `FLAG_FIXED_OPP`,
+  in every record since `selfplay.recordAux` and unused by the trainer until now) are left out of the value loss and
+  stay in the policy loss. Those games are recorded from the net's seat only and mostly won. The rows' squared errors
+  are multiplied by 0 and the sum is still divided by the full batch size: every other row's weight in the loss and in
+  the gradient is exactly what it was. With `valueSampleFrac` below 1 the same random rows are drawn as before and
+  the two masks multiply. The auxiliary and hidden-card terms are untouched. Batches carry the trailer flags only
+  with the switch on. Refused without `selfplay.recordAux`.
+- **Off is unchanged:** with the key absent or false the loss, the gradients, the batches and the metrics rows are
+  the same, tested at the level of `compute_losses` (bitwise, with and without flags in the batch, four configs) and of
+  whole trainer runs (a config without the key against one with it written out as false: same weights, same metrics).
+- **What it means for the logged numbers:** `loss_value` steps down by about the share of rows left out; `value_rows`
+  (logged only with the switch on) is the share that counted. That step is not an improvement.
+- **How much there is to gain now:** the review measured the value's early tilt (+0.055 in turns 0-4, three quarters
+  of it from these rows) while 15% of games were against fixed opponents, 5% of them against the rules bot, which the
+  net beats 97% of the time. Since the opponent-mix change of 2026-12-21 only the 5% SearchAI games are left. Counted
+  in the run's shards, 1,200 games on each side of that restart: 7.5% of rows were fixed-opponent rows before it
+  (`best` 3.1%, rules bot 1.9%, SearchAI 2.5%) and 2.2% after. The tilt this switch can remove is smaller than the
+  review's figure; how much smaller is not measured.
+- **`train.freshBias`** (needs `freshCheck`): the fresh check also logs the value's mean signed error on self-play
+  rows, overall and by game stage (`fresh_v_bias`, `fresh_v_bias_t0_4` for turns 0-3, ..., `fresh_sp_n`). It is the
+  reading R2's prediction is written in, and nothing in the run measured it. A reading only: the same training and
+  the same other numbers with it on (tested). Stage `t0_4` is turns 0-3; the review's figure is for turns 0-4.
+- **Tests:** `python/tests/test_value_selfplay_only.py`.

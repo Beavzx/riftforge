@@ -327,10 +327,11 @@ class Prefetcher:
     """
 
     def __init__(self, window: ReplayWindow, batch_size: int, max_entities: int | None, min_len: int = 1, depth: int = 4,
-                 hide_cols: list[int] | None = None, hid_cols: tuple[int, int, int] | None = None):
+                 hide_cols: list[int] | None = None, hid_cols: tuple[int, int, int] | None = None, flags: bool = False):
         self.window, self.bs, self.me, self.min_len = window, batch_size, max_entities, max(1, min_len)
         self.hide_cols = list(hide_cols or [])
         self.hid_cols = hid_cols   # train.hidWeight > 0: batches carry the hidden-card targets
+        self.flags = bool(flags)   # train.valueSelfPlayOnly: batches carry the records' trailer flags
         self.q: queue.Queue = queue.Queue(maxsize=depth)
         self.lock = threading.Lock()
         self.stop = False
@@ -346,7 +347,8 @@ class Prefetcher:
                 if recs is None:
                     time.sleep(0.2)
                     continue
-                b = make_batch(recs, self.me, self.hide_cols, self.hid_cols)
+                b = make_batch(recs, self.me, self.hide_cols, self.hid_cols, flags=True) if self.flags else \
+                    make_batch(recs, self.me, self.hide_cols, self.hid_cols)
                 while not self.stop:
                     try:
                         self.q.put(b, timeout=0.5)
@@ -452,9 +454,10 @@ def hide_option_rows(b: dict[str, np.ndarray], pi: np.ndarray, cols: list[int]) 
 
 
 def make_batch(records: list[Record], max_entities: int | None = None, hide_cols: list[int] | None = None,
-               hid_cols: tuple[int, int, int] | None = None) -> dict[str, np.ndarray]:
+               hid_cols: tuple[int, int, int] | None = None, flags: bool = False) -> dict[str, np.ndarray]:
     """Padded numpy batch. `hid_cols` (the entity columns HID_COL_NAMES, train.hidWeight > 0 or a hidden-card readout)
-    adds the hidden-card targets (hid_targets); without it the batch is exactly as before."""
+    adds the hidden-card targets (hid_targets); `flags` (train.valueSelfPlayOnly) adds the records' shard v2 trailer
+    flags (B,) int64, 0 for a version-1 record. Without them the batch is exactly as before."""
     b = collate([r.frame for r in records], max_entities)
     nA = b["actions"].shape[1]
     pi = np.zeros((len(records), nA), np.float32)
@@ -469,6 +472,8 @@ def make_batch(records: list[Record], max_entities: int | None = None, hide_cols
     b["aux_mask"] = aux_mask
     if hid_cols is not None:
         b.update(hid_targets(records, b, hid_cols))
+    if flags:
+        b["flags"] = np.array([int(r.flags or 0) for r in records], np.int64)
     return b
 
 

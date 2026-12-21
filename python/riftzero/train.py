@@ -10,10 +10,13 @@ SIGINT/SIGTERM or when runs/<name>/STOP appears, and on errors (try/finally).
 Safety: refuses to run without CUDA unless train.allowCpu; a non-finite loss or gradient skips the step, and
 train.maxBadSteps (10) in a row stop the trainer without publishing a checkpoint; fp16 uses a GradScaler.
 Options (off by default): train.emaDecay > 0 publishes a moving average of the weights (WeightEMA) instead of the raw
-ones; train.freshCheck scores new positions before they are trained on (FreshScores, fresh_* in metrics.jsonl).
+ones; train.freshCheck scores new positions before they are trained on (FreshScores, fresh_* in metrics.jsonl);
+train.freshBias adds the value's mean signed error on self-play rows to that check (fresh_v_bias*).
 epyc-3 options (docs/ai/epyc-3-spec.md §5.2-5.3; each off at its default, which reproduces the trainer above exactly):
 train.valueLrMult / auxLrMult (own AdamW groups for the value / aux heads), valueSampleFrac (value loss on a seeded
-random part of each batch), auxWeight x auxWeights (aux targets of shard v2, masked rows ignored; auxUseBackfilled),
+random part of each batch), valueSelfPlayOnly (rows of games against a fixed opponent, shard v2 flag FLAG_FIXED_OPP,
+are left out of the value loss and stay in the policy loss), auxWeight x auxWeights (aux targets of shard v2, masked
+rows ignored; auxUseBackfilled),
 bfSwapProb (battlefield-slot swap augmentation, BfSwap), perPositionCap (cold-start reuse cap in the replay window),
 model.cardIdDropout (set on an epyc-3 model), hidWeight (hidden-card head: per-copy BCE against the opponent's true
 hidden cards from shard trailer v2, a training target only, never an input or a search signal; hid_loss, held_hid).
@@ -100,8 +103,11 @@ def _corr(v, z) -> float:
     return float(torch.corrcoef(torch.stack([v, z]))[0, 1]) if len(v) > 2 and v.std() > 0 and z.std() > 0 else 0.0
 
 
-def summarize_scores(V, Z, CE, T, prefix: str = "held_", stages: bool = True) -> dict:
-    """{prefix}v_mse / v_corr / pi_ce / n, and with `stages` the value corr and mse by game stage (STAGES)."""
+def summarize_scores(V, Z, CE, T, prefix: str = "held_", stages: bool = True, sp=None) -> dict:
+    """{prefix}v_mse / v_corr / pi_ce / n, and with `stages` the value corr and mse by game stage (STAGES).
+    `sp` (train.freshBias; a bool tensor, True = a self-play row): also the value's mean signed error v - z on those
+    rows, {prefix}v_bias overall and {prefix}v_bias_<stage> by game stage, and {prefix}sp_n. Both are from the side to
+    act, so a positive number means the value reads the side to act as better off than the results say."""
     out = {f"{prefix}v_mse": float(((V - Z) ** 2).mean()), f"{prefix}v_corr": _corr(V, Z), f"{prefix}pi_ce": float(CE.float().nanmean()),
            f"{prefix}n": len(V)}
     if stages and T is not None:   # by game stage (review 2026-11-29: the overall number hides an early game with almost no signal)
@@ -111,6 +117,16 @@ def summarize_scores(V, Z, CE, T, prefix: str = "held_", stages: bool = True) ->
                 tag = f"t{lo}_{hi}" if hi < 999 else f"t{lo}p"
                 out[f"{prefix}v_corr_{tag}"] = _corr(V[m], Z[m])
                 out[f"{prefix}v_mse_{tag}"] = float(((V[m] - Z[m]) ** 2).mean())
+    if sp is not None:
+        sp = sp.bool()
+        out[f"{prefix}sp_n"] = int(sp.sum())
+        if int(sp.sum()) >= 100:
+            out[f"{prefix}v_bias"] = float((V[sp] - Z[sp]).mean())
+        if T is not None:
+            for lo, hi in STAGES:
+                m = sp & (T >= lo) & (T < hi)
+                if int(m.sum()) >= 100:
+                    out[f"{prefix}v_bias_" + (f"t{lo}_{hi}" if hi < 999 else f"t{lo}p")] = float((V[m] - Z[m]).mean())
     return out
 
 
@@ -135,13 +151,16 @@ class FreshScores:
         self.min_n = min_n
         self.parts: list = []      # (V, Z, CE, T) of the published net
         self.raw: list = []        # (V, CE) of the raw weights (weight averaging only)
+        self.sp: list = []         # train.freshBias: per part, which rows are self-play rows (bool tensor)
 
-    def add(self, pub, raw=None) -> None:
+    def add(self, pub, raw=None, sp=None) -> None:
         if pub is None:
             return
         self.parts.append(pub)
         if raw is not None:
             self.raw.append((raw[0], raw[2]))
+        if sp is not None:
+            self.sp.append(sp)
 
     def n(self) -> int:
         return sum(len(p[0]) for p in self.parts)
@@ -151,13 +170,20 @@ class FreshScores:
             return None
         V, Z, CE = (torch.cat([p[i] for p in self.parts]) for i in range(3))
         T = torch.cat([p[3] for p in self.parts]) if all(p[3] is not None for p in self.parts) else None
-        out = summarize_scores(V, Z, CE, T, prefix="fresh_")
+        sp = torch.cat(self.sp) if self.sp and sum(len(x) for x in self.sp) == len(V) else None
+        out = summarize_scores(V, Z, CE, T, prefix="fresh_") if sp is None else summarize_scores(V, Z, CE, T, prefix="fresh_", sp=sp)
         if self.raw and sum(len(r[0]) for r in self.raw) == len(V):
             RV, RCE = torch.cat([r[0] for r in self.raw]), torch.cat([r[1] for r in self.raw])
             out.update({"fresh_raw_v_mse": float(((RV - Z) ** 2).mean()), "fresh_raw_v_corr": _corr(RV, Z),
                         "fresh_raw_pi_ce": float(RCE.float().nanmean())})
-        self.parts, self.raw = [], []
+        self.parts, self.raw, self.sp = [], [], []
         return out
+
+
+def selfplay_rows(recs) -> "torch.Tensor":
+    """Which records are self-play rows: the shard v2 trailer flag FLAG_FIXED_OPP is clear (a version-1 record has no
+    flags and counts as self-play)."""
+    return torch.tensor([(int(r.flags or 0) & FLAG_FIXED_OPP) == 0 for r in recs], dtype=torch.bool)
 
 
 class WeightEMA:
@@ -191,7 +217,7 @@ class WeightEMA:
 
 AUX_NAMES = ("fdiff", "pts2_me", "pts2_opp", "pts4_me", "pts4_opp", "turnsLeft")   # model aux head / shard v2 aux[6]
 AUX_GROUPS = {"pts2": ("pts2_me", "pts2_opp"), "pts4": ("pts4_me", "pts4_opp")}
-FLAG_AUX_VALID, FLAG_BACKFILLED = 1, 4                                               # shard v2 trailer flags
+FLAG_AUX_VALID, FLAG_BACKFILLED, FLAG_FIXED_OPP = 1, 4, 8                            # shard v2 trailer flags (dataset.py)
 
 
 class LossOpts:
@@ -199,7 +225,14 @@ class LossOpts:
 
     loss = policy CE + valueWeight x value MSE [on a seeded random valueSampleFrac of the batch, divided by the full batch
     size] + auxWeight x sum_k auxWeights[k] x MSE_k (aux targets, rows whose aux-valid flag is set; `pts2` / `pts4`
-    name both sides). The aux term is off unless auxWeight > 0."""
+    name both sides). The aux term is off unless auxWeight > 0.
+
+    valueSelfPlayOnly (default off; review 2026-12-21, step R2): rows of games against a fixed opponent (the rules bot,
+    SearchAI, `best`: trailer flag FLAG_FIXED_OPP) are left out of the value term. Those games are recorded from the
+    net's seat only and the net wins most of them, so their outcomes teach the value "the side to act is winning".
+    Their squared errors are multiplied by 0 and the sum is still divided by the full batch size, so every other row
+    weighs exactly what it did; the policy term, the aux term and the hidden-card term are untouched. `loss_value` in
+    metrics.jsonl is then that smaller sum (`value_rows` = the share of rows that counted)."""
 
     def __init__(self, tc: dict):
         self.value_weight = float(tc["valueWeight"])
@@ -210,6 +243,10 @@ class LossOpts:
         self.value_sample_frac = float(tc.get("valueSampleFrac", 1.0))
         if not 0.0 < self.value_sample_frac <= 1.0:
             raise SystemExit(f"[train] train.valueSampleFrac must be in (0, 1] (got {self.value_sample_frac})")
+        vso = tc.get("valueSelfPlayOnly", False)
+        if not isinstance(vso, bool):
+            raise SystemExit(f"[train] train.valueSelfPlayOnly must be true or false (got {vso!r})")
+        self.value_selfplay_only = vso
         self.aux_weight = float(tc.get("auxWeight", 0.0) or 0.0)
         if self.aux_weight < 0 or not math.isfinite(self.aux_weight):
             raise SystemExit(f"[train] train.auxWeight must be >= 0 (got {self.aux_weight})")
@@ -294,14 +331,25 @@ def compute_losses(value, logits, aux, b: dict, lo: LossOpts, gen: torch.Generat
     # lower-variance than z alone). Held-out scoring always uses z: the real outcome is what we predict.
     zt = b["z"] if lo.qmix == 0 else (1 - lo.qmix) * b["z"] + lo.qmix * b["q"]
     vmask = None
-    if lo.value_sample_frac >= 1.0:
+    keep = None   # valueSelfPlayOnly: 1 for rows that count in the value term, 0 for fixed-opponent rows
+    if lo.value_selfplay_only:
+        if "flags" not in b:
+            raise SystemExit("[train] train.valueSelfPlayOnly needs the trailer flags in the batch (make_batch(flags=True); "
+                             "shard v2 records, selfplay.recordAux)")
+        keep = ((b["flags"].long() & FLAG_FIXED_OPP) == 0).to(value.device, torch.float32)
+    if lo.value_sample_frac >= 1.0 and keep is None:
         loss_v = Fn.mse_loss(value.float(), zt)
     else:   # value (and aux) loss on a random part of the batch, divided by the full batch size
         n = value.shape[0]
-        vmask = (torch.rand(n, generator=gen) < lo.value_sample_frac).to(value.device, torch.float32)
-        loss_v = (((value.float() - zt) ** 2) * vmask).sum() / n
+        w = keep
+        if lo.value_sample_frac < 1.0:
+            vmask = (torch.rand(n, generator=gen) < lo.value_sample_frac).to(value.device, torch.float32)
+            w = vmask if keep is None else vmask * keep
+        loss_v = (((value.float() - zt) ** 2) * w).sum() / n
     loss = loss_pi + lo.value_weight * loss_v
     out = {"loss": loss, "pi": loss_pi, "v": loss_v, "logp": logp, "aux": None, "hid": None}
+    if keep is not None:
+        out["v_rows"] = float(keep.mean())
     if lo.aux_on:
         if "aux" not in b or "aux_mask" not in b:
             raise SystemExit("[train] train.auxWeight > 0 but the batches carry no aux labels (needs shard v2 and the "
@@ -889,10 +937,21 @@ def main(argv=None):
     if hide_cols:
         print(f"[train] hiding bare rune options in training batches (action columns {hide_cols})", flush=True)
     hid_cols = hid_cols_of(schema) if lo.hid_on else None   # train.hidWeight > 0: batches carry the hidden-card targets
+    if lo.value_selfplay_only and not (cfg.get("selfplay") or {}).get("recordAux"):
+        raise SystemExit("[train] train.valueSelfPlayOnly needs selfplay.recordAux: a version-1 shard has no flag that says "
+                         "which rows come from games against a fixed opponent")
+    # batches carry the trailer flags only with valueSelfPlayOnly on (off: the Prefetcher is constructed as before)
     pre = Prefetcher(window, int(tc["batchSize"]), schema.max_entities, min_len=int(tc["minPositions"]), hide_cols=hide_cols,
-                     hid_cols=hid_cols)
+                     hid_cols=hid_cols, **({"flags": True} if lo.value_selfplay_only else {}))
     guard = BadStepGuard(int(tc.get("maxBadSteps", 10)))
     fresh_acc = FreshScores() if tc.get("freshCheck") else None
+    # train.freshBias (off): the fresh check also logs the value's mean signed error on self-play rows (fresh_v_bias*),
+    # the reading valueSelfPlayOnly is judged by. Needs freshCheck; changes nothing in training
+    fresh_bias = tc.get("freshBias", False)
+    if not isinstance(fresh_bias, bool):
+        raise SystemExit(f"[train] train.freshBias must be true or false (got {fresh_bias!r})")
+    if fresh_bias and fresh_acc is None:
+        raise SystemExit("[train] train.freshBias needs train.freshCheck: true (it is a reading on the fresh check's positions)")
     pub_model = ema.model if ema is not None else model   # the weights self-play gets
 
     tb = None
@@ -931,6 +990,9 @@ def main(argv=None):
     vs_gen = torch.Generator().manual_seed(seed * 1_000_003 + 0x5653) if lo.value_sample_frac < 1.0 else None
     if lo.value_sample_frac < 1.0:
         print(f"[train] value loss on a random {lo.value_sample_frac:g} of each batch", flush=True)
+    if lo.value_selfplay_only:
+        print("[train] value loss on self-play rows only: rows of games against a fixed opponent (FLAG_FIXED_OPP) are left "
+              "out of it and stay in the policy loss", flush=True)
     if lo.aux_on:
         print(f"[train] aux loss: weight {lo.aux_weight:g} x " + ", ".join(f"{n} {w:g}" for n, w in zip(AUX_NAMES, lo.aux_w.tolist()) if w)
               + ("" if lo.aux_use_backfilled else " (back-filled labels ignored)"), flush=True)
@@ -947,7 +1009,7 @@ def main(argv=None):
         print(f"[train] a position is sampled at most {per_position_cap(tc)} times while the window fills", flush=True)
     last_refresh, last_log_t, last_log_samples = 0.0, time.time(), state["samples"]
     first_refresh = True
-    acc = {"loss": 0.0, "pi": 0.0, "v": 0.0, "ent": 0.0, "n": 0, "aux": 0.0, "n_aux": 0, "hid": 0.0, "n_hid": 0}
+    acc = {"loss": 0.0, "pi": 0.0, "v": 0.0, "ent": 0.0, "n": 0, "aux": 0.0, "n_aux": 0, "hid": 0.0, "n_hid": 0, "v_rows": 0.0}
     max_steps = args.max_steps
     steps_this_run = 0
     oom_in_row = 0
@@ -976,7 +1038,9 @@ def main(argv=None):
                         recs, window.fresh = window.fresh, []
                     sc = score_records_multi([pub_model] + ([model] if ema is not None else []), recs, schema.max_entities,
                                              dev, amp, hide_cols, turn_col) if recs else None
-                    if sc:
+                    if sc and fresh_bias:
+                        fresh_acc.add(sc[0], sc[1] if ema is not None else None, sp=selfplay_rows(recs))
+                    elif sc:
                         fresh_acc.add(sc[0], sc[1] if ema is not None else None)
             if len(window) < int(tc["minPositions"]) or state["samples"] - state["reuse_s0"] + bs > reuse * max(1, window.total_positions):
                 time.sleep(1.0)
@@ -989,7 +1053,7 @@ def main(argv=None):
             oom = None
             try:
                 b = batch_to_torch(nb, dev)
-                if lo.aux_on or lo.hid_on:
+                if lo.aux_on or lo.hid_on or lo.value_selfplay_only:
                     batch_extras_to_torch(nb, b, dev)
                 model.train()
                 hid = None
@@ -1056,6 +1120,8 @@ def main(argv=None):
                 acc["aux"] += loss_aux.item(); acc["n_aux"] += 1
             if loss_hid is not None:
                 acc["hid"] += loss_hid.item(); acc["n_hid"] += 1
+            if lo.value_selfplay_only:
+                acc["v_rows"] += L["v_rows"]
             step = state["step"]
             if step % int(tc["logEverySteps"]) == 0:
                 dt = time.time() - last_log_t
@@ -1069,6 +1135,8 @@ def main(argv=None):
                     row["loss_aux"] = acc["aux"] / acc["n_aux"] if acc["n_aux"] else None
                 if lo.hid_on:
                     row["loss_hid"] = acc["hid"] / acc["n_hid"] if acc["n_hid"] else None
+                if lo.value_selfplay_only:   # the share of rows in the value loss (the rest: fixed-opponent games)
+                    row["value_rows"] = acc["v_rows"] / acc["n"]
                 metrics.write(json.dumps(row) + "\n"); metrics.flush()
                 if tb:
                     for k, v in row.items():
@@ -1076,7 +1144,7 @@ def main(argv=None):
                             tb.add_scalar(f"train/{k}", v, step)
                 print(f"[train] step {step} loss {row['loss']:.4f} (pi {row['loss_policy']:.4f} v {row['loss_value']:.4f}) "
                       f"buffer {len(window)} reuse {row['reuse']:.2f}", flush=True)
-                acc = {"loss": 0.0, "pi": 0.0, "v": 0.0, "ent": 0.0, "n": 0, "aux": 0.0, "n_aux": 0, "hid": 0.0, "n_hid": 0}
+                acc = {"loss": 0.0, "pi": 0.0, "v": 0.0, "ent": 0.0, "n": 0, "aux": 0.0, "n_aux": 0, "hid": 0.0, "n_hid": 0, "v_rows": 0.0}
                 last_log_t, last_log_samples = time.time(), state["samples"]
             if step % int(tc["ckptEverySteps"]) == 0:
                 with pre.lock:
@@ -1101,7 +1169,10 @@ def main(argv=None):
                         print(f"[train] new positions before training ({fresh['fresh_n']}): value mse {fresh['fresh_v_mse']:.3f} "
                               f"(corr {fresh['fresh_v_corr']:.2f}), policy CE {fresh['fresh_pi_ce']:.3f}"
                               + (f"; raw weights: value mse {fresh['fresh_raw_v_mse']:.3f}, policy CE {fresh['fresh_raw_pi_ce']:.3f}"
-                                 if "fresh_raw_v_mse" in fresh else ""), flush=True)
+                                 if "fresh_raw_v_mse" in fresh else "")
+                              + (f"; value minus result on self-play rows {fresh['fresh_v_bias']:+.3f}"
+                                 + (f" (turns 0-3: {fresh['fresh_v_bias_t0_4']:+.3f})" if "fresh_v_bias_t0_4" in fresh else "")
+                                 if "fresh_v_bias" in fresh else ""), flush=True)
                 if held:
                     print(f"[train] held-out games ({held['held_n']} positions): value mse {held['held_v_mse']:.3f} "
                           f"(corr {held['held_v_corr']:.2f}), policy CE {held['held_pi_ce']:.3f}"

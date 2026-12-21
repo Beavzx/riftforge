@@ -206,6 +206,19 @@ What to look at:
   positions). The policy targets are current, so `fresh_pi_ce` shows policy progress the frozen set can't. The check
   changes nothing in training (own random generator, no gradient). The positions are the newest games, not a fixed
   set, so read the trend, not single readings.
+- **Value tilt** (`fresh_v_bias*`, only with `train.freshBias: true` on top of `freshCheck`): on the same new
+  positions, the value minus the game result, averaged over self-play rows only (rows of games against a fixed
+  opponent are left out), overall (`fresh_v_bias`) and by game stage (`fresh_v_bias_t0_4` is turns 0-3, then `t4_8`,
+  `t8_12`, `t12p`); `fresh_sp_n` is the number of rows. Value and result are both from the side to act, so a positive
+  number means the value reads the side to act as better off than the results say. A reading only.
+- **`train.valueSelfPlayOnly`** (off). Games against a fixed opponent (SearchAI, the rules bot, `best`) are recorded
+  from the net's seat only, and the net wins most of them, so their results teach the value that the side to act is
+  winning. With the switch on, those rows (shard v2 flag `FLAG_FIXED_OPP`, so it needs `selfplay.recordAux`) are left
+  out of the value loss and stay in the policy loss. Their squared errors count as 0 and the sum is still divided by
+  the full batch size, so every other row weighs exactly what it did. The training `loss_value` therefore steps down
+  by about the share of rows left out (`value_rows` in metrics.jsonl is the share that counted): that step is not an
+  improvement. Judge it by `fresh_v_bias_t0_4` and the unseen-game value correlation. The auxiliary and hidden-card
+  losses are not affected.
 - **Weight averaging** (`train.emaDecay`, 0 = off; 0.999 suggested): the published net (`latest.pt` and every other
   checkpoint file self-play, evals, export and `initFrom` read) is an exponential moving average of the weights, not
   the last optimiser step; the optimiser keeps training the raw weights. Checkpoint keys: `model` = the average,

@@ -322,6 +322,12 @@ checkpoint, reviews the game and stops the server again.
 node --import tsx tools/review.ts game.json --net runs/<run or bundle>          # GPU, 800 simulations per decision
 node --import tsx tools/review.ts game.json --net path/to/step_N.pt --device cpu --sims 96
 ```
+For a game played on the website use `tools/review-last.ts` instead (same options, `docs/agents/coach.md`, "review-last"):
+it replays the record on the website's engine (`~/riftforge-site`) and stops if the replay diverges, opens with the net's
+own self-play record with the deck (`--run runs/<run>`), and adds ten play-outs of the same deal.
+```
+node --import tsx tools/review-last.ts game.json --net ~/ckpt-archive/epyc-3/step_N.pt --run runs/epyc-3
+```
 Without `--net` (or `--server [host:]port` for a server that is already up) the review uses the hand-tuned
 evaluation as before. Win chances are calibrated with `data/nn-calibration.json` (refit per checkpoint:
 `docs/ai/nn-calibration.md`); `tools/coach-noise.ts` measures how much a cost moves between two searches.

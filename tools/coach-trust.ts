@@ -226,7 +226,7 @@ export function trustText(t: Trust, judge: string): string {
     const pairPart = m ? (m.rate !== null ? `, and ${pct(m.rate)} of ${n(m.games)} with ${d.name} against ${m.opponent}` : `, and it has no games with ${d.name} against ${m.opponent}`) : '';
     L.push(`**How far to trust the judge.** This review is the opinion of the net (${judge}). In its own games (${span}) ${deckPart}${pairPart}.`);
     L.push(t.mode === 'ranks'
-      ? `That matters here: ${t.reason}. So this review shows no win percentages. For each decision it says where your move came in the net's ranking of the options, and what share of the net's own winning chances it gave up by the net's count.`
+      ? `That matters here: ${t.reason}. So this review shows no win percentages. For each decision it says where your move came in the net's ranking of the options, and how large the difference was next to the largest one of this game.`
       : `So ${t.reason}, and the win percentages below can be read as this net's estimate of the game between two players who play the way it does.`);
   }
   return L.join(' ');

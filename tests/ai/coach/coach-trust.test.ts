@@ -131,7 +131,7 @@ test('trust line: it gives the record with sample sizes and the window, and neve
   const ranks = trustText(trustFor(rec, POOL, 'ez', 'vex', NAMES), judge);
   assert.match(ranks, /^\*\*How far to trust the judge\.\*\*/);
   for (const re of [/epyc-3 step 258,000/, /50,000 self-play games of test-run/, /the last 72 hours/, /won 23% of its 10,000 games with Ezreal/, /3rd of the 3 decks/, /from 53% to 66%/,
-    /14% of 1,700 with Ezreal against Vex/, /shows no win percentages/, /share of the net's own winning chances/]) assert.match(ranks, re);
+    /14% of 1,700 with Ezreal against Vex/, /shows no win percentages/, /where your move came in the net's ranking/, /next to the largest one of this game/]) assert.match(ranks, re);
   const percent = trustText(trustFor(rec, POOL, 'vex', 'ez', NAMES), judge);
   assert.match(percent, /won 66% of its 10,000 games with Vex/);
   assert.match(percent, /win percentages below can be read as this net's estimate/);

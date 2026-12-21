@@ -242,3 +242,76 @@ server started, two worker processes, review written, server process and serve d
 - **The expected line** is the net playing one sampled world at a small budget: an illustration.
 - The bare rune abilities are not in the net's option list (self-play filter): a decision where one was played is
   skipped, as in the heuristic review.
+
+## review-last: one command for a finished game (2026-12-21, plan step S6)
+
+```bash
+# a checkpoint file or a run directory: the tool starts its own inference server(s) and stops them by PID
+node --import tsx tools/review-last.ts game.json --net ~/ckpt-archive/epyc-3/step_258000.pt --run runs/epyc-3
+
+# servers that are already running (a training run's own only when that has been agreed: plan decision D9)
+node --import tsx tools/review-last.ts game.json --server 47100,47101 --step 258000 --run runs/epyc-3
+
+# a box without a free GPU (what was measured on the EPYC with the run live: see "Measured")
+node --import tsx tools/review-last.ts game.json --net step_258000.pt --run runs/epyc-3 --device cpu --threads 4 --servers 2 --procs 7 --concurrent 8
+```
+
+`game.json` is a record as the website exports it (`riftforge-game/1`). The tool writes `<record>.review.md` for the
+player and `<record>.review.json` with every number, next to the record, or to `--out <base>`. It refuses to write
+inside the repository: records and reviews are never committed.
+
+### What it does, in order
+
+1. **Picks the engine.** A record replays exactly only on the engine build it was played on. Website games are played
+   on the website's engine (worktree `~/riftforge-site`, branch `site-next-1217`), which differs from `main`'s in what a
+   replay depends on (which runes auto-pay exhausts, runes readied without asking, looks). `tools/review-last.ts` is a
+   small launcher: it starts the real tool (`tools/coach-review-last.ts`) with `tools/engine-root.mjs`, a Node resolve
+   hook that loads `src/engine` and `src/cards` from that checkout. Everything else (the coach, the search, the encoder
+   that must match the net) stays this checkout's. `--engine <dir>` names another checkout, `--engine here` this one;
+   default `$RIFTFORGE_ENGINE_ROOT`, else `~/riftforge-site` when it exists. The game is created with the engine
+   checkout's own `data/cards.json`. The launcher also sets the encoder schema (`--schema`, default 2) and runs
+   everything at nice 19 (`--no-nice`).
+2. **Replays and checks** (`replayRecord`). Every action must be by the seat the engine is waiting for and legal there,
+   the game must not end early or late, and the final winner, turn and points must be the recorded ones. Otherwise the
+   tool stops with exit code 3 and the reason ("action 57 of 188 …"), before a server is started, and writes nothing.
+   A record carries no engine version, so the check cannot prove the engine is the right one when the two engines
+   happen to agree on a game: the 18 December Ezreal game also replays to its recorded result on `main`'s engine. That
+   is why the engine is chosen by construction and the review names the checkout, branch and commit it used, and warns
+   when that checkout has uncommitted engine changes or engine commits newer than the game.
+3. **Searches every decision of the human's seat** (`netDecisions`, as `tools/review.ts --net`): default 800
+   simulations, `--procs` worker processes that share the server(s). Not searched: forced moves, payment choices, and
+   plays the engine undid (rollback) or the player took back (cancel); the website records those too.
+4. **Plays the deal out** (`--playouts`, default 10, `tools/coach-playout.ts`): the net plays the human's seat, and the
+   other seat, from the state after the recorded battlefield picks and first-player choice (the net never makes those
+   two choices in training), at `--playout-sims` (default 96).
+5. **Reads the judge's own record** (`tools/coach-trust.ts`) from `--run <dir>` (default `runs/<run of the net>`).
+6. **Writes the review** (`reviewLastMarkdown`): the trust line, the replay line, the short version, the biggest
+   differences first with the position as the player saw it, the other differences as a table, the play-outs, and what
+   the review can and cannot tell. `--render review.json --numbers percent|ranks` writes the markdown again from a saved
+   review without searching.
+
+### The numbers a review shows
+
+- **A difference** is a decision where the player's move was not the net's choice and the cost is at least the search's
+  own noise (`data/coach-net-noise.json`, the 90th percentile at the nearest budget; never under half a point).
+  Smaller ones are counted, not listed.
+- **Win percentages** (`--numbers percent`, and `auto` when the net's own record with the deck is in the pool's range):
+  the win chance after the net's move and after the player's, and the gap in points. Ordered by the gap.
+- **Ranks and relative costs** (`--numbers ranks`, and `auto` when the net does badly with the deck or has no record
+  with it): where the move came in the net's ranking, and the size of the cost next to the largest cost of the same
+  game, in coarse words ("about half the size of the largest"), with one anchor: how many times the search noise the
+  largest was. No win percentage appears in that part of the review. Same order as with percentages: the net's own
+  count of the cost, biggest first. (A first version ordered by the share of the net's own winning chances a move gave
+  up, `cost / win chance after the net's move`. On the 18 December game that put a turn-15 choice at 1-7 down first,
+  2.4% against 0.9%: a ratio of two numbers near the noise. The JSON still carries it as `relative`.)
+- **A pattern** is the same choice of the net at two or more decisions, with the turns, and whether the player made
+  that move later in the same turn (a difference of order) or never in that turn (a move left out). This is read off
+  the record; it is not a rule about any card.
+
+### Tests (generated games only)
+
+`tests/ai/coach/review-last.test.ts` (8: the replay check and each way it must stop, voided plays, the differences,
+both number modes, twice-reviewed agreement), `review-last-cli.test.ts` (3: the resolve hook on a marked copy of the
+engine, the command end to end with the mock backend on that copy, the refusals), `coach-trust.test.ts` (5),
+`coach-playout.test.ts` (4), `battlefield-pick-leak.test.ts` (5), `known-review.test.ts` (4, schema 2),
+`open-looks.test.ts` (2).

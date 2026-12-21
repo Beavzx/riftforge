@@ -2830,3 +2830,37 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   as before). `openingOf()` reads a seat's mulligan and first three turns off a list of actions by card name, leaving out
   plays the engine undid or the player cancelled. The play-outs run on the true deal (the real order of both decks);
   the net is never shown a hidden card (it searches worlds it deals itself). Test: `tests/ai/coach/coach-playout.test.ts` (4).
+- **`review-last`: one command for a finished website game** (`tools/review-last.ts`, `tools/coach-review-last.ts`;
+  `docs/agents/coach.md`, "review-last").
+  `node --import tsx tools/review-last.ts game.json --net <checkpoint> --run runs/epyc-3` replays the record, searches
+  every decision of the human's seat at 800 simulations over several processes, plays the deal out ten times, and writes
+  `<record>.review.md` (for the player) and `.json` (every number). It refuses to write inside the repository.
+  - *The engine the game was played on.* A record replays exactly only on its own engine build, and website games are
+    played on `site-next-1217` (`~/riftforge-site`), not on `main`. The launcher starts the tool with
+    `tools/engine-root.mjs`, a Node resolve hook that loads `src/engine` and `src/cards` from that checkout (read only);
+    the coach, the search and the encoder stay this checkout's. `--engine <dir> | here` overrides. This is a stand-in for
+    the plan's "merge main into site-next-1217", which this branch may not do; after that merge the hook loads the same
+    files it would load anyway.
+  - *Divergence.* `replayRecord` stops the review (exit 3, nothing written, no server started) on a move by the wrong
+    seat, a move the engine refuses, a game that ends early or late, or a final winner, turn or points other than the
+    recorded ones. A record carries no engine version: the 18 December game replays to its recorded result on `main`'s
+    engine too, so the result check alone cannot tell the two engines apart. The review therefore names the checkout,
+    branch and commit it used and warns on uncommitted engine changes or engine commits newer than the game.
+  - *What is not reviewed:* forced moves, payment choices, and plays the engine undid or the player cancelled (the
+    website records those as actions; `tools/review.ts` still reviews them).
+  - *Numbers.* With win percentages: the win chance after each of the two moves and the gap. Without (the trust line
+    decides): the move's rank among the net's options and the size of the cost next to the largest cost of the game,
+    in words. The same order in both: biggest cost first. Costs below the search noise are counted, not listed.
+  - *Measured on the EPYC, CPU only, nice 19, epyc-3 live* (2 servers of 4 torch threads, 7 worker processes, step
+    258,000, the 188-action game of 18 December, 67 decisions): 338 s and 332 s for the decisions at 800 simulations
+    (56,452 simulations), 929 s for ten play-outs at 96, 1,281 s in all. With one server and 8 workers the same decisions
+    took 1.6 times as long at 200 simulations (132 s against 84 s): CPU inference is the limit. Not measured: a GPU, or
+    the live inference servers (plan decision D9; this branch was told not to use them).
+  - *The same game reviewed twice* (`--seed 1`, `--compare`): the net's move was the same at 58 of 67 decisions (87%;
+    S6's acceptance bar is 90%), and all nine that changed cost 2.3 points or less in either review. The cost of the
+    move played changed by 0.0 points in the median and 2.7 at the 90th percentile. `data/coach-net-noise.json` now
+    carries that as its 800-simulation entry (it was 0.7 points from 14 decisions of epyc-2 step 19,250), so a review
+    lists a difference from 2.7 points up. The three largest costs were the same decisions in both reviews (17.8 / 14.9,
+    12.4 / 11.5, 9.8 / 9.6 points); two of the legend-draw decisions on turn 9 were not (7.7 / 1.8 and 6.5 / 1.1).
+  - Tests: `review-last.test.ts` (8), `review-last-cli.test.ts` (4: the hook on a marked copy of the engine, the command
+    end to end with the mock backend on that copy and with servers already running, the refusals).

@@ -150,11 +150,24 @@ export interface CalibrationFacts {
   /** the stage where the two decklists carry most of the net's skill */
   early: { lo: number; hi: number | null; brierDecksFirst: number; brierNet: number; share: number } | null;
   /** how much a cost moves when the same decision is searched again with another seed (points) */
-  noise: { sims: number; decisions: number; costMedian: number; costP90: number; winMedian: number; winP90: number; run?: string; step?: number } | null;
+  noise: { sims: number; decisions: number; costMedian: number; costP90: number; winMedian: number; winP90: number; run?: string; step?: number;
+    /** share of those decisions where both searches made the same move the net's choice */
+    sameChoice?: number } | null;
 }
 
-interface NoiseFile { entries: { sims: number; decisions: number; cost: { median: number; p90: number }; winProb: { median: number; p90: number }; checkpoint?: { run?: string; step?: number } }[] }
+interface NoiseFile { entries: { sims: number; decisions: number; cost: { median: number; p90: number }; winProb: { median: number; p90: number }; sameChoice?: number; checkpoint?: { run?: string; step?: number } }[] }
 const NOISE_PATH = join(ROOT, 'data/coach-net-noise.json');
+
+/** The search-noise measurement nearest to `sims` (on a log scale) in data/coach-net-noise.json; null: not measured. */
+export function noiseFacts(sims: number, file = NOISE_PATH): CalibrationFacts['noise'] {
+  try {
+    const es = (JSON.parse(readFileSync(file, 'utf8')) as NoiseFile).entries;
+    const e = es.slice().sort((x, y) => Math.abs(Math.log(x.sims / sims)) - Math.abs(Math.log(y.sims / sims)))[0];
+    if (e) return { sims: e.sims, decisions: e.decisions, costMedian: 100 * e.cost.median, costP90: 100 * e.cost.p90, winMedian: 100 * e.winProb.median, winP90: 100 * e.winProb.p90, run: e.checkpoint?.run, step: e.checkpoint?.step,
+      ...(typeof e.sameChoice === 'number' ? { sameChoice: e.sameChoice } : {}) };
+  } catch { /* not measured */ }
+  return null;
+}
 
 export function calibrationFacts(cal: NNCalibration, sims: number): CalibrationFacts {
   const src = cal.sources.search;
@@ -162,13 +175,8 @@ export function calibrationFacts(cal: NNCalibration, sims: number): CalibrationF
   const bins = (src?.identity ? t?.reliabilityRaw : t?.reliabilityCalibrated) ?? [];
   const worst = bins.filter(b => b.n >= 100).reduce((m, b) => Math.max(m, Math.abs(b.predicted - b.actual)), 0);
   const st = cal.matchup?.byStage.find(x => x.tag !== 'all' && x.skillShare !== null && x.skillShare >= 0.5) ?? null;
-  let noise: CalibrationFacts['noise'] = null;
-  try {
-    const es = (JSON.parse(readFileSync(NOISE_PATH, 'utf8')) as NoiseFile).entries;
-    // the measurement at the nearest budget (on a log scale); the header says which budget it is
-    const e = es.slice().sort((x, y) => Math.abs(Math.log(x.sims / sims)) - Math.abs(Math.log(y.sims / sims)))[0];
-    if (e) noise = { sims: e.sims, decisions: e.decisions, costMedian: 100 * e.cost.median, costP90: 100 * e.cost.p90, winMedian: 100 * e.winProb.median, winP90: 100 * e.winProb.p90, run: e.checkpoint?.run, step: e.checkpoint?.step };
-  } catch { /* not measured */ }
+  // the measurement at the nearest budget; the header says which budget it is
+  const noise = noiseFacts(sims);
   return {
     searchWorstBin: bins.length ? 100 * worst : null, searchTestGames: t?.games ?? null,
     early: st ? { lo: st.lo, hi: st.hi, brierDecksFirst: st.brierMatchupFirst, brierNet: st.brierNet, share: st.skillShare! } : null,
@@ -262,6 +270,9 @@ export interface NetReviewOptions {
   served?: NetSettings['served'];
   /** replay from this state instead of createGame(rec.setup) (tests: the same game with other hidden cards) */
   start?: GameState;
+  /** another series of search seeds (default 0): the same review again with other random numbers, to see how much
+   *  of it is search noise (tools/review-last.ts --seed, --compare) */
+  seed?: number;
 }
 
 /** A state with the seen-card memory started (src/engine/known.ts), where this process's encoder reads it
@@ -332,7 +343,7 @@ export async function netDecisions(rec: GameRecord, player: PlayerId, o: NetRevi
       if (k >= mine.length) return;
       const { index, g, a } = mine[k];
       let an: NetAnalysis;
-      try { an = await analyseNet(g, player, { nn: o.nn, sims, calibration: cal, lineSims: 0 }, { include: [a], seed: 1000 + index, handSamples: 0 }); }
+      try { an = await analyseNet(g, player, { nn: o.nn, sims, calibration: cal, lineSims: 0 }, { include: [a], seed: 1000 + index + 15485863 * (o.seed ?? 0), handSamples: 0 }); }
       catch (e) {
         // the server going away ends the review; one decision the search cannot handle is skipped and said so
         if (/inference/i.test((e as Error).message)) throw e;

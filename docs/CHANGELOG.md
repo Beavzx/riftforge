@@ -2905,3 +2905,22 @@ a move, a filter, a reward or the encoder (schema hash 3747784266 as before).
   starts is on the CPU. The arms file's commands say the same, and say to start the second of two parallel runs only
   after the first has scored `live.pt` (both would otherwise score it).
 - **Test:** `python/tests/test_ab_s8.py` (the script's text; an arm is not started for it).
+
+### epyc-3's config for the next restart (its own commit; not live)
+
+- **`config/train-epyc-3.yaml`, eval block:** `opponents: [panel, epyc2, "searchai:strong"]` with 120 / 40 / 40 games
+  (was `epyc2` 80, `searchai` 40, `searchai:strong` 20, `bot` 20), `eval.panel` with the frozen net of step 199,500
+  (`~/ckpt-archive/epyc-3/step_199500.pt`) and `opponents: [panel, "searchai:strong"]`, `concurrentGames` 16 (was 8).
+  `eval.decks` (the four original lists) and `dealSeed` 1 stay: they are now the deals of `epyc2` alone.
+- **Train block:** `freshBias: true` (a reading only: the value's tilt on new self-play positions, the "before" figure
+  for `valueSelfPlayOnly`); `valueSelfPlayOnly: false` listed as a staged switch. Nothing else changes: opponent mix,
+  practice (even over the 20 decks), search, filters, learning rate and model are as they run now.
+- **Not in it:** `inference.loadBest` stays on (the coach's default slot is `best`); no reboot is needed for anything.
+- **Checked on the real config** (through the loader and the eval tool's plan, no games played): `epyc2`'s 40 games
+  have the matchup counts of games 0-39 of the live series; the panel's first seven evals are 420 deals, every one of
+  the 210 pairings is played once by the end of the fourth eval and twice by the seventh, and by then the net has
+  played each deck 21 times going first and 21 times going second.
+- **Estimated eval time:** 2.0 h on 16 processes, from the cost per game of the old line-up's eval at step 255,500
+  (626 process-seconds for a net-against-net game, 402 against `searchai:strong`); the old line-up took 2.8 h on 8,
+  longer than the 2.4 h between evals. Not measured for 20-deck games.
+- The runbook (what to check after the start, the predictions and the rollback) is in the commit message.

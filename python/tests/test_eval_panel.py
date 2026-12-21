@@ -33,6 +33,9 @@ E3 = ROOT / "config" / "train-epyc-3.yaml"
 PANEL = {"net": "~/ckpt-archive/epyc-3/step_199500.pt", "opponents": ["panel", "searchai:strong"]}
 LINEUP = {"eval": {"opponents": ["panel", "epyc2", "searchai:strong"], "gamesByOpponent": {"panel": 120, "epyc2": 40, "searchai:strong": 40},
                    "panel": PANEL}}
+# epyc-3's evals as they were until the panel (its YAML has the panel line-up since the restart config of 2026-12-21)
+PLAIN = {"eval": {"opponents": ["epyc2", "searchai", "searchai:strong", "bot"], "panel": None, "concurrentGames": 8,
+                  "gamesByOpponent": {"epyc2": 80, "searchai": 40, "searchai:strong": 20, "bot": 20}}}
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -66,9 +69,9 @@ def test_panel_opponents():
 
 
 def test_resolve_writes_the_panel_only_when_set():
-    plain = resolve(load_config(E3))
+    plain = resolve(load_config(E3, PLAIN))
     assert "panel" not in plain["eval"]
-    r = resolve(load_config(E3, LINEUP))
+    r = resolve(load_config(E3, {"eval": {**PLAIN["eval"], **LINEUP["eval"]}}))
     pn = r["eval"]["panel"]
     assert pn["opponents"] == ["panel", "searchai:strong"]
     assert pn["decks"]["pool"] == plain["decks"]["pool"] and len(pn["decks"]["pool"]) == 20     # default: the training pool
@@ -76,6 +79,8 @@ def test_resolve_writes_the_panel_only_when_set():
     # the fixed line keeps eval.decks; everything outside eval is untouched
     assert r["eval"]["decks"] == plain["eval"]["decks"] and r["eval"]["dealSeed"] == 1
     assert {k: v for k, v in r.items() if k != "eval"} == {k: v for k, v in plain.items() if k != "eval"}
+    assert {k: v for k, v in r["eval"].items() if k not in ("panel", "opponents", "gamesByOpponent")} == \
+        {k: v for k, v in plain["eval"].items() if k not in ("opponents", "gamesByOpponent")}
     # its own decks, and practice weights never reach it
     own = resolve(load_config(E3, {"decks": {"weights": {"pool-ezreal": 6}},
                                    "eval": {**LINEUP["eval"], "panel": {**PANEL, "decks": {"pool": ["decks/home-azir.json", "decks/pool-sett.json"]}}}}))
@@ -102,7 +107,7 @@ def test_load_best_false_is_refused_while_best_plays():
     with pytest.raises(ValueError, match="gives `best` training games"):
         resolve(load_config(E3, {**off, "selfplay": {"opponents": {"weights": {"self": 0.9, "best": 0.1}}}}))
     with pytest.raises(ValueError, match="eval.opponents has `best`"):
-        resolve(load_config(E3, {**off, "eval": {"opponents": ["best", "epyc2"]}}))
+        resolve(load_config(E3, {**off, "eval": {"opponents": ["best", "epyc2"], "panel": None}}))
     with pytest.raises(ValueError, match="true or false"):
         resolve(load_config(E3, {"inference": {"loadBest": "no"}}))
     # on (the default) nothing is checked or changed
@@ -171,8 +176,8 @@ def test_eval_waits_for_the_panel_slot(tmp_path):
     assert L.servers_serving_eval(1500)
     _server_stats(L.rd, ports[0], {0: 1500, 2: 1500, 3: 0})
     assert not L.servers_serving_eval(1500)
-    # today's line-up (no panel): slot 4 is not waited for
-    L0 = _launcher(tmp_path / "plain")
+    # the line-up before the panel: slot 4 is not waited for
+    L0 = _launcher(tmp_path / "plain", PLAIN)
     assert not L0.panel_eval
     for p in L0.r["servers"]["ports"]:
         _server_stats(L0.rd, p, {0: 9, 2: 9, 3: 0})

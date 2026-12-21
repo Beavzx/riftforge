@@ -106,7 +106,11 @@ inference:
   batchTimeoutMs: 2.0
   dtype: bf16
   reloadEverySec: 20
-  memoryFraction: 0.15  # each server now also holds the anchor (one more medium model, ~19 MB fp32)
+  memoryFraction: 0.15  # each server now also holds the anchor (one more medium model, ~19 MB fp32) and, with eval.panel,
+                        # the panel net (the same again: about 21 MB a server with its card table, 86 MB over the four).
+                        # Read the real figures after a start from scripts/status.sh (each server's gpuMem). If the card
+                        # runs short: `loadBest: false` gives one model per server back (best.pt is not played in
+                        # training or evals), but the coach asks for slot 1 by default and would then get an error
 
 model:
   size: medium          # as epyc-2 (+~38k side-projection parameters from the surgery, +67k aux head)
@@ -141,6 +145,11 @@ train:
   emaDecay: 0.999
   freshCheck: true      # fresh_pi_ce / fresh_v_mse vs epyc-2's last, read at the stop (0.873 / 0.586 over steps 42,000-46,850; the old
                         # 1.012 / 0.579 predates the stage-2 filters): mean of the first 8 checkpoints not worse by > 0.02
+  freshBias: true       # a reading only (review 2026-12-21): the value minus the result on new self-play positions, by
+                        # game stage (fresh_v_bias, fresh_v_bias_t0_4, ... in metrics.jsonl). The "before" figure for
+                        # valueSelfPlayOnly below. Rollback: false
+  valueSelfPlayOnly: false   # staged switch (review step R2), off: leave rows of games against a fixed opponent (now
+                        # only SearchAI, 2.2% of rows) out of the value loss. Its own restart, 48 h after this one
   # staged switches (spec §5.3, §7.4), off at launch; each one a trainer restart after its A/B rule passes:
   valueWeight: 1.0      # L+1 d, rule A (with valueLrMult, valueSampleFrac, maxSampleReuse and ckptEverySteps)
   valueLrMult: 1.0
@@ -154,19 +163,35 @@ train:
                         # policy not clearly worse. Rollback: 0.0 and restart.
 
 eval:
-  everyCheckpoints: 6   # every 1,500 steps (~2.7 h); if the first two evals take > 2.6 h, set 8 (spec §6.3)
+  everyCheckpoints: 6   # every 1,500 steps (~2.4 h at 620 steps/h)
   atStart: true         # evaluate step 0 (= epyc-2's weights) once: vs epyc2 a mirror, 32-48 of 80 expected, anything else
                         # is a failed surgery (spec §3.4 level 5); vs searchai/searchai:strong the "before" reading
   gamesPerOpponent: 40
-  gamesByOpponent: { epyc2: 80, searchai: 40, "searchai:strong": 20, bot: 20 }   # ≈2 h per eval. The frozen epyc-2 is the main
-                        # progress line (Fable review 2026-12-01: SearchAI is nearly saturated, 92% when not on Vex)
-  decks:                # evals stay on the original four lists (same order, so the same deals): the series stays comparable, and
-                        # the epyc2 anchor has never seen the others. Read the new decks from training games (behaviour telemetry)
+  # The line-up from the restart after 2026-12-21 (review step R1; CHANGELOG 2026-12-21). Was: epyc2 80, searchai 40,
+  # searchai:strong 20, bot 20, all on the four original decks, 8 processes.
+  #   panel            120 games against the frozen net of step 199,500 on the rotating 20-deck schedule (eval.panel):
+  #                    the first measure of the pool the run trains on. About 1,200 games a day
+  #   epyc2             40 games: games 0-39 of the series it has played since step 0 (same deals, same rng), so the
+  #                    four-deck line against frozen epyc-2 continues. Over the last 17 evals those 40 games scored
+  #                    62.1% and all 80 scored 63.9%: compare like with like (the dashboard's drift chart does)
+  #   searchai:strong   40 games on the first 20 deals of each panel slice: a check against something that is not a net
+  #                    and is never a training opponent, now on all 20 decks
+  # Dropped: the rules bot (3,404 wins in 3,440 eval games) and default SearchAI (a training opponent).
+  # Estimated 2.0 h per eval on 16 processes, from the measured cost per game of the old line-up (626 process-seconds
+  # for a net-against-net game, 402 against searchai:strong); the old line-up took 2.8 h on 8.
+  gamesByOpponent: { panel: 120, epyc2: 40, "searchai:strong": 40 }
+  decks:                # the four original lists (same order, so the same deals): the deals of the fixed line, now epyc2
+                        # alone. The epyc2 anchor has never seen the other sixteen
     pool: [decks/home-azir.json, decks/home-vex.json, decks/home-rek-sai.json, decks/home-mordekaiser.json]
-  opponents: [epyc2, searchai, "searchai:strong", bot]   # no `best` (20 games carried ±22 points for 33 min)
+  opponents: [panel, epyc2, "searchai:strong"]   # no `best` (20 games carried ±22 points for 33 min)
   anchor: runs/epyc-3/init/epyc2-final-v2.pt   # copied once to ckpt/anchor.pt (slot 3); never rewritten in this run
+  panel:
+    net: ~/ckpt-archive/epyc-3/step_199500.pt   # copied once to ckpt/panel.pt (slot 4); never rewritten in this run.
+                        # An eval opponent only: self-play never asks for slot 4 and has no name for it
+    opponents: [panel, "searchai:strong"]       # these play the panel's deals; epyc2 keeps eval.decks and dealSeed
+                        # decks: not set = the training pool above (20 decks, drawn evenly by the schedule)
   rngPerGame: true
-  concurrentGames: 8
+  concurrentGames: 16   # was 8. One process per concurrent game
   dealSeed: 1           # the same deals as epyc-2's series (its first 40 SearchAI deals are these 40)
   gating: { enabled: false, threshold: 0.55 }
 

@@ -110,11 +110,23 @@ def test_epyc3_configs():
     r = resolve(load_config(ROOT / "config" / "train-epyc-3.yaml"))
     cfg = load_config(ROOT / "config" / "train-epyc-3.yaml")
     assert r["runName"] == "epyc-3" and r["encoder"] == {"schema": 2}
-    assert r["eval"]["opponents"] == ["epyc2", "searchai", "searchai:strong", "bot"]
-    assert r["eval"]["gamesByOpponent"] == {"epyc2": 80, "searchai": 40, "searchai:strong": 20, "bot": 20}
-    assert r["eval"]["rngPerGame"] is True and r["eval"]["dealSeed"] == 1 and r["eval"]["concurrentGames"] == 8
+    # the eval line-up of 2026-12-21 (review step R1): the 20-deck panel against frozen step 199,500, the four-deck line
+    # against frozen epyc-2 on the first 40 games of its series, searchai:strong on the panel's deals; no rules bot, no
+    # default SearchAI
+    assert r["eval"]["opponents"] == ["panel", "epyc2", "searchai:strong"]
+    assert r["eval"]["gamesByOpponent"] == {"panel": 120, "epyc2": 40, "searchai:strong": 40}
+    assert r["eval"]["rngPerGame"] is True and r["eval"]["dealSeed"] == 1 and r["eval"]["concurrentGames"] == 16
     assert cfg["eval"]["everyCheckpoints"] == 6 and cfg["eval"]["atStart"] is True
     assert cfg["eval"]["anchor"] == cfg["train"]["initFrom"] == "runs/epyc-3/init/epyc2-final-v2.pt"
+    assert cfg["eval"]["panel"]["net"] == "~/ckpt-archive/epyc-3/step_199500.pt"
+    assert r["eval"]["panel"]["opponents"] == ["panel", "searchai:strong"]
+    assert r["eval"]["panel"]["decks"]["pool"] == r["decks"]["pool"] and len(r["decks"]["pool"]) == 20   # the training pool, evenly
+    assert "weights" not in r["eval"]["panel"]["decks"]
+    # the frozen panel net is not a training opponent, and best.pt stays loaded (the coach's default slot)
+    assert set(k for k, v in r["opponents"]["weights"].items() if v > 0) == {"self", "searchai"}
+    assert cfg["inference"]["loadBest"] is True and cfg["inference"]["memoryFraction"] == 0.15
+    # measurement only at this restart: the value's tilt is logged; the switch it is the "before" reading for stays off
+    assert cfg["train"]["freshBias"] is True and cfg["train"]["valueSelfPlayOnly"] is False
     # slim launch (Fable review 2026-12-01): opponent mix, fastNoise and the move filters exactly as epyc-2
     assert r["search"]["fastNoise"] is True and r["search"]["fullSims"] == 96 and r["evalSearch"]["fullSims"] == 96
     assert r["env"]["legendPayment"] and r["env"]["dedupOptions"] and not r["env"]["equipGuard"]
@@ -197,7 +209,8 @@ def _server_stats(rd: Path, port: int, slots: dict):
 
 
 def test_eval_waits_for_the_anchor_slot(tmp_path):
-    L = _launcher(tmp_path, "train-epyc-3.yaml")
+    # epyc-3 as it ran until 2026-12-21: the anchor and no panel net (the panel's own slot: test_eval_panel.py)
+    L = _launcher(tmp_path, "train-epyc-3.yaml", {"eval": {"opponents": ["epyc2", "searchai:strong"], "panel": None}})
     ports = L.r["servers"]["ports"]
     for p in ports:
         _server_stats(L.rd, p, {0: 1500, 1: 1500, 2: 1500})
@@ -208,6 +221,14 @@ def test_eval_waits_for_the_anchor_slot(tmp_path):
     assert L.servers_serving_eval(1500)
     _server_stats(L.rd, ports[-1], {0: 1500, 2: 1500})                  # one server without the anchor
     assert not L.servers_serving_eval(1500)
+    # the config as it is now also waits for the panel net (slot 4)
+    L3 = _launcher(tmp_path / "now", "train-epyc-3.yaml")
+    for p in L3.r["servers"]["ports"]:
+        _server_stats(L3.rd, p, {0: 1500, 1: 1500, 2: 1500, 3: 0})
+    assert L3.panel_eval and not L3.servers_serving_eval(1500)
+    for p in L3.r["servers"]["ports"]:
+        _server_stats(L3.rd, p, {0: 1500, 1: 1500, 2: 1500, 3: 0, 4: 199500})
+    assert L3.servers_serving_eval(1500)
     # without the anchor in the line-up (epyc-2), slot 3 is not required
     L2 = _launcher(tmp_path, "train-epyc-2.yaml")
     for p in L2.r["servers"]["ports"]:

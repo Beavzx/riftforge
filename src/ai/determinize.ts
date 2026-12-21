@@ -168,11 +168,7 @@ function withoutPrivatePicks(real: GameState, p: PlayerId, actions: Action[], r:
  *  `p` can see), never from a determinisation, so it is safe to use when keying a search tree (mcts.ts edgeKeys 'card').
  *  Mirrors the id selection of determinize() exactly; tests/ai/selfplay/edge-keys.test.ts checks it against it. */
 export function resampledIds(real: GameState, p: PlayerId, opts: DeterminizeOptions = {}): Set<ObjId> {
-  const revealed = new Set(real.ex.revealed);
-  if (real.pending && real.pending.player === p) {
-    for (const o of real.pending.options ?? []) for (const id of o.objIds ?? []) revealed.add(id);
-    if (real.pending.source) revealed.add(real.pending.source);
-  }
+  const revealed = shownTo(real, p);
   const out = new Set<ObjId>();
   for (const pl of real.players) {
     if (pl.id === p) { for (const id of pl.mainDeck) if (!revealed.has(id)) out.add(id); }
@@ -198,7 +194,24 @@ function shownTo(s: GameState, p: PlayerId): Set<ObjId> {
     for (const o of s.pending.options ?? []) for (const id of o.objIds ?? []) revealed.add(id);
     if (s.pending.source) revealed.add(s.pending.source);
   }
+  for (const id of lookedAtBy(s, p)) revealed.add(id);
   return revealed;
+}
+
+/** The deck cards `p` is looking at right now, on an engine that keeps a look open until its effect ends (the
+ *  website's engine: its src/engine/looks.ts records them in ex.looks, and its own determinize keeps them in place the
+ *  same way). There p sees every card of the look, also those a decision does not offer. This checkout's engine has no
+ *  such record, so here the list is always empty; the coach runs on the website's engine for website games
+ *  (tools/engine-root.mjs), and a search must not re-deal what the player is looking at. */
+function lookedAtBy(s: GameState, p: PlayerId): ObjId[] {
+  const looks = (s.ex as { looks?: { player: PlayerId; owner: PlayerId; objs: ObjId[]; epochs: number[] }[] }).looks;
+  if (!looks?.length) return [];
+  const out: ObjId[] = [];
+  for (const L of looks) {
+    if (L.player !== p) continue;
+    L.objs.forEach((id, i) => { const o = s.objects[id]; if (o && o.zone === 'mainDeck' && o.owner === L.owner && (o.epoch ?? 0) === L.epochs[i]) out.push(id); });
+  }
+  return out;
 }
 
 const isHideable = (real: GameState, cid: string) => !!real.cards[cid]?.keywords?.some(k => k.startsWith('Hidden'));

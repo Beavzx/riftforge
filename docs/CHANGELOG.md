@@ -2806,3 +2806,10 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   discarded to Ezreal). `towards()` / `pathTo()` in `src/ai/coach/analyse.ts` now also match by card. Test: a new case in
   `nn-review.test.ts` (an opening hand with two Soul Swords: either copy, alone or with another card, gets the same
   rank and cost; fails without the fix).
+- **`determinize` keeps the cards a player is looking at, on an engine that records open looks.** The website's engine
+  (branch `site-next-1217`, `src/engine/looks.ts`) keeps a look open until its effect ends and lists it in `ex.looks`; its
+  own `determinize` keeps those cards in place. `review-last` runs this checkout's `determinize` on that engine, so
+  `shownTo()` now reads `ex.looks` too (same rule: the looker's own look, card still in that deck, same epoch).
+  `resampledIds()` uses the same function. This checkout's engine never writes `ex.looks`, so nothing changes here: the
+  determinise, edge-key and hid-deal goldens pass. Test: `tests/ai/coach/open-looks.test.ts` (2, with a made-up record
+  in the website engine's format).

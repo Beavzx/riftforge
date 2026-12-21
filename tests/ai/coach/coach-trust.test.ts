@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { poolDecks, readSelfPlayRecord, trustFor, trustText, wilson, TRUST_DEFAULTS, type SelfPlayRecord } from '../../../tools/coach-trust.ts';
+import { linesBackwards, poolDecks, readSelfPlayRecord, trustFor, trustText, wilson, TRUST_DEFAULTS, type SelfPlayRecord } from '../../../tools/coach-trust.ts';
 
 const ROOT = join(import.meta.dirname, '../../..');
 const T0 = 1_800_000_000;   // some unix time
@@ -76,6 +76,45 @@ test('telemetry: files larger than one read, and a line still being written, are
     assert.deepEqual(r.pairs['home-vex|pool-ezreal'], { wins: 6000 - wins, games: 6000 });
     // only the last 1,000 seconds (both ends of the window count: 1,001 games, one a second)
     assert.equal(readSelfPlayRecord(dir, { hours: 1000 / 3600 })!.games, 1001);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('telemetry: every line is read exactly once, wherever the read boundaries fall', () => {
+  // Regression (2026-12-21): a read boundary that fell right before a newline sent the reader back to the end of the
+  // chunk for ever (Buffer.lastIndexOf counts a negative offset from the end), and a review hung at the trust line.
+  // Small reads over lines of many lengths put a boundary at every place in a line, the newline included.
+  const dir = runDir({});
+  try {
+    const file = join(dir, 'workers', 'w000-behaviour.jsonl');
+    for (const chunk of [1, 2, 3, 7, 16, 64]) {
+      for (let pad = 0; pad < 2 * chunk && pad < 40; pad++) {
+        const lines = Array.from({ length: 23 }, (_, k) => `${'x'.repeat((k * 5 + pad) % 19)}|${k}`);
+        writeFileSync(file, lines.join('\n') + '\n' + 'unfinished'.slice(0, pad % 5));
+        const got: string[] = [];
+        let calls = 0;
+        linesBackwards(file, l => { if (++calls > 1000) throw new Error(`the reader does not end (chunk ${chunk}, pad ${pad})`); got.push(l); return true; }, chunk);
+        assert.deepEqual(got, lines.slice().reverse(), `chunk ${chunk}, pad ${pad}`);
+        // stopping early stops
+        const some: string[] = [];
+        linesBackwards(file, l => { some.push(l); return some.length < 4; }, chunk);
+        assert.deepEqual(some, lines.slice(-4).reverse());
+      }
+    }
+    // empty lines, a file without a final newline, an empty file
+    writeFileSync(file, 'a\n\nb\n');
+    const got: string[] = [];
+    linesBackwards(file, l => { got.push(l); return true; }, 2);
+    assert.deepEqual(got, ['b', '', 'a']);
+    writeFileSync(file, 'only an unfinished line');
+    linesBackwards(file, () => { throw new Error('an unfinished line was passed on'); }, 4);
+    writeFileSync(file, '');
+    linesBackwards(file, () => { throw new Error('a line in an empty file'); }, 4);
+    // the telemetry reader with small reads gives what it gives with large ones
+    const h = 3600;
+    writeFileSync(file, Array.from({ length: 300 }, (_, k) => line(T0 - 300 + k, k % 3 ? 'pool-ezreal' : 'home-azir', 'home-vex', k % 4 === 0 ? 0 : 1)).join('\n') + '\n');
+    const big = readSelfPlayRecord(dir, { hours: 200 / h })!;
+    for (const chunkBytes of [1, 5, 97, 1000, 4096]) assert.deepEqual(readSelfPlayRecord(dir, { hours: 200 / h, chunkBytes }), big, `chunk ${chunkBytes}`);
+    assert.equal(big.games, 201);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

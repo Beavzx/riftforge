@@ -35,30 +35,36 @@ interface Line { t?: number; opp?: string; status?: string; winner?: number | nu
 
 const CHUNK = 1 << 20;
 
-/** Call `each` with every complete line of `path` from the last one backwards, until it returns false. */
-function linesBackwards(path: string, each: (line: string) => boolean): void {
+/** Call `each` with every complete line of `path` from the last one backwards, until it returns false. Text after
+ *  the file's last newline is a line still being written and is never passed on. `chunk`: bytes per read (tests). */
+export function linesBackwards(path: string, each: (line: string) => boolean, chunk = CHUNK): void {
   const fd = openSync(path, 'r');
   try {
     let pos = fstatSync(fd).size;
-    let carry: Buffer = Buffer.alloc(0);   // the start of a line whose beginning is in an earlier chunk
-    let first = true;
+    // bytes already read that are not yet passed on: the tail of a line whose start lies in an earlier chunk. It
+    // always ends with that line's newline (or is empty)
+    let carry: Buffer = Buffer.alloc(0);
+    let sawNewline = false;   // false until the file's last newline is found: everything after it is unfinished
     while (pos > 0) {
-      const n = Math.min(CHUNK, pos);
+      const n = Math.min(chunk, pos);
       pos -= n;
-      const chunk = Buffer.alloc(n);
-      readSync(fd, chunk, 0, n, pos);
-      const buf = carry.length ? Buffer.concat([chunk, carry]) : chunk;
+      const part = Buffer.alloc(n);
+      readSync(fd, part, 0, n, pos);
+      const buf = carry.length ? Buffer.concat([part, carry]) : part;
       let end = buf.length;
-      // text after the file's last newline is a line still being written: never parsed
-      if (first) { end = buf.lastIndexOf(0x0a) + 1; first = false; if (end === 0) { carry = Buffer.alloc(0); continue; } }
-      let stop = false;
-      for (;;) {
+      if (!sawNewline) {
+        end = buf.lastIndexOf(0x0a) + 1;
+        if (end === 0) continue;   // no newline yet: still inside the unfinished last line
+        sawNewline = true;
+      }
+      // buf[end - 1] is a newline. Pass on every line that starts inside buf, last first
+      while (end > 1) {
+        // (never a negative offset: Buffer.lastIndexOf would count it from the end and find the same newline again)
         const nl = buf.lastIndexOf(0x0a, end - 2);
         if (nl < 0) break;
-        if (!each(buf.toString('utf8', nl + 1, end).trimEnd())) { stop = true; break; }
+        if (!each(buf.toString('utf8', nl + 1, end).trimEnd())) return;
         end = nl + 1;
       }
-      if (stop) return;
       carry = buf.subarray(0, end);
     }
     if (carry.length) each(carry.toString('utf8').trimEnd());
@@ -79,13 +85,13 @@ export function behaviourFiles(runDir: string): string[] {
  * The window ends at the newest game in the files (`until`, unix seconds, overrides), so a paused run still reports
  * its last games. Null when the run has no telemetry files or no game in them.
  */
-export function readSelfPlayRecord(runDir: string, o: { hours?: number; until?: number } = {}): SelfPlayRecord | null {
+export function readSelfPlayRecord(runDir: string, o: { hours?: number; until?: number; chunkBytes?: number } = {}): SelfPlayRecord | null {
   const files = behaviourFiles(runDir);
   if (!files.length) return null;
   const hours = o.hours ?? 72;
   let to = o.until ?? 0;
   if (o.until === undefined) {
-    for (const f of files) linesBackwards(f, s => { const j = parse(s); if (j && typeof j.t === 'number') { if (j.t > to) to = j.t; return false; } return true; });
+    for (const f of files) linesBackwards(f, s => { const j = parse(s); if (j && typeof j.t === 'number') { if (j.t > to) to = j.t; return false; } return true; }, o.chunkBytes);
   }
   if (!(to > 0)) return null;
   const from = to - hours * 3600;
@@ -105,7 +111,7 @@ export function readSelfPlayRecord(runDir: string, o: { hours?: number; until?: 
       add(rec.decks, a, j.winner === 0); add(rec.decks, b, j.winner === 1);
       add(rec.pairs, `${a}|${b}`, j.winner === 0); add(rec.pairs, `${b}|${a}`, j.winner === 1);
       return true;
-    });
+    }, o.chunkBytes);
   }
   return rec.games ? rec : null;
 }

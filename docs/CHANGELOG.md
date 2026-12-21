@@ -2802,8 +2802,8 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   `known-review.test.ts` (every world of a search keeps seat 0's known bottom card; fails without the fix).
 - **Fix: a move that names another copy of the same hand card is scored.** The net's option list keeps one copy of each
   identical hand card (`env.dedupOptions`); a record names the copy the player clicked. `analyseNet` matched "choose"
-  answers by object id, so such a move came out as "not in the net's option list" (in the 18 December game: the Fizz
-  discarded to Ezreal). `towards()` / `pathTo()` in `src/ai/coach/analyse.ts` now also match by card. Test: a new case in
+  answers by object id, so such a move came out as "not in the net's option list" (one decision of the first
+  website game reviewed). `towards()` / `pathTo()` in `src/ai/coach/analyse.ts` now also match by card. Test: a new case in
   `nn-review.test.ts` (an opening hand with two Soul Swords: either copy, alone or with another card, gets the same
   rank and cost; fails without the fix).
 - **`determinize` keeps the cards a player is looking at, on an engine that records open looks.** The website's engine
@@ -2843,8 +2843,8 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
     files it would load anyway.
   - *Divergence.* `replayRecord` stops the review (exit 3, nothing written, no server started) on a move by the wrong
     seat, a move the engine refuses, a game that ends early or late, or a final winner, turn or points other than the
-    recorded ones. A record carries no engine version: the 18 December game replays to its recorded result on `main`'s
-    engine too, so the result check alone cannot tell the two engines apart. The review therefore names the checkout,
+    recorded ones. A record carries no engine version: the first website game reviewed replays to its recorded result on
+    `main`'s engine too, so the result check alone cannot tell the two engines apart. The review therefore names the checkout,
     branch and commit it used and warns on uncommitted engine changes or engine commits newer than the game.
   - *What is not reviewed:* forced moves, payment choices, and plays the engine undid or the player cancelled (the
     website records those as actions; `tools/review.ts` still reviews them).
@@ -2852,7 +2852,7 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
     decides): the move's rank among the net's options and the size of the cost next to the largest cost of the game,
     in words. The same order in both: biggest cost first. Costs below the search noise are counted, not listed.
   - *Measured on the EPYC, CPU only, nice 19, epyc-3 live* (2 servers of 4 torch threads, 7 worker processes, step
-    258,000, the 188-action game of 18 December, 67 decisions): 338 s and 332 s for the decisions at 800 simulations
+    258,000, one 188-action website game, 67 decisions): 338 s and 332 s for the decisions at 800 simulations
     (56,452 simulations), 929 s for ten play-outs at 96, 1,281 s in all. With one server and 8 workers the same decisions
     took 1.6 times as long at 200 simulations (132 s against 84 s): CPU inference is the limit. Not measured: a GPU, or
     the live inference servers (plan decision D9; this branch was told not to use them).
@@ -2861,7 +2861,7 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
     move played changed by 0.0 points in the median and 2.7 at the 90th percentile. `data/coach-net-noise.json` now
     carries that as its 800-simulation entry (it was 0.7 points from 14 decisions of epyc-2 step 19,250), so a review
     lists a difference from 2.7 points up. The three largest costs were the same decisions in both reviews (17.8 / 14.9,
-    12.4 / 11.5, 9.8 / 9.6 points); two of the legend-draw decisions on turn 9 were not (7.7 / 1.8 and 6.5 / 1.1).
+    12.4 / 11.5, 9.8 / 9.6 points); two further down were not (7.7 / 1.8 and 6.5 / 1.1).
   - Tests: `review-last.test.ts` (8), `review-last-cli.test.ts` (4: the hook on a marked copy of the engine, the command
     end to end with the mock backend on that copy and with servers already running, the refusals).
 - **Win-percentage calibration refitted on 20-deck games** (`data/nn-calibration-v2.json`, epyc-3 step 258,000;
@@ -2875,3 +2875,12 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   rates in it rest on about 11 games each, which is why `review-last` reads telemetry for those. Three `nn-review` test
   expectations that encoded the four-deck file were adjusted (games behind a matchup, the deck used as "outside the
   pool", how far a 75% is pulled in). Not checked: 800-simulation search values against results.
+- **Fix (same day, found by reviewing more games): the telemetry reader could loop for ever.** `linesBackwards` in
+  `tools/coach-trust.ts` reads each behaviour file from its end in 1 MiB pieces. When a piece began exactly at a
+  newline it called `Buffer.lastIndexOf` with a negative offset, which counts from the end of the buffer, found the
+  same newline again and started the piece over: the review hung at the trust line with a full core, and because the
+  loop never returned to Node's event loop it did not react to SIGTERM either. With lines of about 1,050 bytes and
+  some 300 pieces read per review, that is roughly one review in four at the run's current file sizes. It hit the
+  thirteenth review made with the tool (twelve before it finished). No number was ever wrong: the reader either
+  finished correctly or did not finish. Fixed with a guard; test: every line is read exactly once for reads of 1 to 64
+  bytes at every alignment (fails without the fix).

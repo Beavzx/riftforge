@@ -2778,3 +2778,35 @@ a move, a filter, a reward or the encoder (schema hash 3747784266 as before).
 - **Smoke test (mock backend, CPU, scratch folder):** `python -m riftzero.smoke --backend mock` on a six-deck config
   with `panel`, `epyc2` and `searchai:strong`: all checks passed, 94 self-play games, the start line, the panel net
   installed in slot 4, and an eval file with the panel block, `code`, `byDeck` and per-game decks.
+
+### Dashboard: the deck panel's table, a rolling 17-eval average and a drift alarm
+
+- **Per-deck table, eval games only** (`panel_summary`): by the deck the net played against the frozen panel net: last
+  48 h, the 48 h before, the change, the last 7 days with a 95% range, the whole series; a pool row with the change's
+  standard error (deals as units); the net's score going first and going second; how many pairings the last cycle of
+  deals covered. Other opponents on the panel's deals (`searchai:strong`) get a 7-day column.
+- **Rolling average and drift alarm** (`drift_series`), one small chart per opponent of the newest eval: each eval
+  (faint), the average of the last 17 (bold), the level of the 17 evals before the newest change marker (grey). The
+  alarm is the review's CUSUM (allowance 0.5, limit 5, in standard deviations of one eval), made to run without
+  hindsight: the reference is the 17 evals before the newest change marker, the noise comes from differences between
+  successive evals before it, and each change marker starts it again. A series is cut where it stops being comparable
+  (an eval-series marker, or an opponent moving between fixed deals and the panel).
+- **Check against epyc-3's own evals** (the review: "would have fired around step 122,000"; fixture
+  `python/tests/fixtures/epyc3-evals.json`, 173 evals to step 257,000): against frozen epyc-2 the alarm comes on at
+  step 122,000 under the eight-deck marker (102,276; reference 66.8%) and at step 222,500 under the practice-weights
+  marker (190,910; reference 63.5%), and under no other marker. These were the first parameters tried; nothing was
+  tuned to hit the step. Other series: default SearchAI 132,500 and 213,500, `searchai:strong` 167,000, the rules bot
+  62,723 (a 99% series where one lost game in 20 is 1.5 standard deviations: read as a false alarm).
+- **How often it is wrong** (simulated, 2,000 runs, 120 independent games an eval at 60%): with no change it comes on
+  within 20 evals in 7.4% of runs and within 100 evals in 26.6%; a 5-point drop is caught within 20 evals in 93.3%
+  (median 8 evals), a 2.5-point drop in 47.3%. With the level and the noise known exactly the same alarm would come
+  on within 20 evals in 2.0% of runs (within 100 in 9.5%); estimating them from 17 and up to 68 evals costs the rest.
+- **The page:** a strength line built from these averages when the newest eval has no default SearchAI (the
+  deal-by-deal sign test needs the same deals at every eval, and now never pairs different panel deals); a pool tile;
+  a banner for a drift alarm and for an eval that ran other code than the run was started from; the code version in
+  the header. Runs without a panel look as before, plus the drift charts. Eval files are parsed once each.
+- **Not built** from the review's dashboard list: the "value skill beyond the matchup" line and unseen-game numbers by
+  deck group.
+- **Checked by eye** in a headless browser (light and dark, 1400 and 900 px) on a copy of epyc-3's eval records, and
+  on the same copy with simulated panel evals appended; no script errors.
+- **Tests:** `python/tests/test_dashboard_panel.py`.

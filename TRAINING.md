@@ -161,6 +161,24 @@ What to look at:
 - **Win rate vs the rules bot** (the big tile) is the near-term yardstick: the training games against the bot over
   the last 24 h (hundreds a day, with a 95% range) next to the latest 40-game eval. It should climb past 50%.
   **Elo vs SearchAI** is the longer-term one; the net starts far below it (a random network loses nearly every game).
+- **Eval scores: rolling average and drift alarm** (one small chart per opponent of the newest eval). The faint line
+  is each eval, the bold line the average of the last 17 evals (about 25,000 steps). The alarm asks one question: are
+  the evals since the newest change marker in `events.jsonl` running below the 17 evals before it? Each eval adds
+  (level before − its score) / (noise of one eval) − 0.5 to a running total that cannot go below 0; the alarm is on
+  while the total is above 5. The noise of one eval is estimated from the differences between successive evals before
+  the marker, scaled by the games per eval. A series needs 8 evals before a change marker to have a level, and every
+  new change marker starts the count again from the level reached by then, so log a marker for every change. On
+  epyc-3's own evals against frozen epyc-2 it comes on at step 122,000, after the pool grew to eight decks at step
+  102,276, and again at step 222,500 after the practice weights (190,910), and under no other marker. It is a prompt to
+  look: simulated at 120 games an eval, it comes on with no real change in about 7% of 20-eval stretches and 27% of
+  100-eval stretches; a real drop of 5 points turns it on within 20 evals 93% of the time, a drop of 2.5 points 47%.
+  The line under each chart gives the same comparison as one number (points and standard errors). In a run with a
+  deck panel the "How are we doing?" strength line uses these averages instead of the deal-by-deal sign test, which
+  needs the same deals at every eval.
+- **Pool panel by deck** (only with `eval.panel`): eval games only, by the deck the net played against the frozen
+  panel net, for the last 48 h, the 48 h before, their difference, the last 7 days with a 95% range, and the whole
+  series; the first row is the pool. Self-play win shares cannot show a deck's piloting improving (both seats are the
+  same net); this table can. A deck gets about 60 games a day, so read the week column for one deck.
 - **Beats previous checkpoint?** plots each eval's score against "best" (the checkpoint evaluated before it) as a win %
   with its 95% range. The opponent moves with every eval, so it is a sanity check, not a progress curve, and it is
   not drawn as Elo.

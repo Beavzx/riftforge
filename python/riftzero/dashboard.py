@@ -18,6 +18,11 @@ run while the training runs, after it stopped, or on a copied run directory. The
 file, no external assets) fetches /api/data every 30 s. It listens on 127.0.0.1 only by default; to watch a remote
 machine (e.g. the EPYC box), forward the port with `ssh -L 8050:localhost:8050 <host>` instead of opening it to the
 network.
+
+From the eval files (eval/step-N.json, each parsed once): the deck panel's table (panel_summary: eval games only, by
+the net's deck, last 48 h against the 48 h before and the week), a rolling 17-eval average with a drift alarm for
+every eval opponent (drift_series: a CUSUM against the evals before the newest change marker), and the code version of
+the newest eval next to the one the run was started from (code_summary).
 """
 from __future__ import annotations
 
@@ -534,10 +539,15 @@ def opponent_trend(rd: Path, events: list[dict] | None = None, now: float | None
 
 
 def _eval_per_game(rd: Path, step: int, opponent: str) -> dict | None:
+    """Game → result of one opponent in one eval, keyed so that two evals share a key only for the same deal and seat:
+    the game number k on the fixed deals (the same deals at every eval), and ("deal", number, seat) on the panel,
+    whose deals change from eval to eval (tools/train-eval.ts perGame.deal)."""
     res = _json(rd / "eval" / f"step-{step}.json") or {}
     for r in res.get("results", []):
         if r.get("opponent") == opponent and isinstance(r.get("perGame"), list):
-            return {g["k"]: g.get("result") for g in r["perGame"] if isinstance(g, dict) and "k" in g}
+            panel = r.get("schedule") == "panel"
+            return {(("deal", g.get("deal"), g["k"] % 2) if panel else g["k"]): g.get("result")
+                    for g in r["perGame"] if isinstance(g, dict) and "k" in g}
     return None
 
 
@@ -586,6 +596,259 @@ def strength_glance(rd: Path, evals: list[dict], events: list[dict]) -> dict:
              "vsBest": deal_flips(pg, _eval_per_game(rd, best["step"], key)) if best and best is not cur else None}
         out[key] = o
     return {"seriesFrom": series, "byOpponent": out}
+
+
+# ---------- the eval files themselves (the deck panel, the drift alarm, the code version), each read once
+
+DRIFT_WINDOW = 17        # evals in the rolling average: 25,000 steps at one eval per 1,500
+DRIFT_SLACK = 0.5        # the CUSUM's allowance per eval, in standard deviations of one eval
+DRIFT_LIMIT = 5.0        # alarm when the CUSUM passes this many standard deviations
+DRIFT_MIN_REF = 8        # evals a series needs before a change marker to give a reference level
+DRIFT_SD_EVALS = 4 * DRIFT_WINDOW   # evals before the marker that the noise estimate looks at
+PANEL_WINDOWS_H = (48, 168)         # the deck table's windows: the review's 48 h gate, and a week
+_EVAL_FILES: dict[str, tuple] = {}  # path -> (mtime_ns, size, summary)
+_EVAL_FILES_LOCK = threading.Lock()
+
+
+def _eval_file_summary(p: Path) -> dict | None:
+    """What the page needs of one eval/step-N.json (tools/train-eval.ts): step, time (s), code, the panel block, and per
+    opponent its schedule, wins / losses / draws and, for panel games, each game as (deck, vs, first, result, deal)."""
+    d = _json(p)
+    if not isinstance(d, dict) or "step" not in d:
+        return None
+    opps = {}
+    for r in d.get("results") or []:
+        if not isinstance(r, dict) or "opponent" not in r:
+            continue
+        sched = r.get("schedule") or "fixed"      # files from before eval.panel: fixed deals
+        games = []
+        if sched == "panel":
+            for g in r.get("perGame") or []:
+                if isinstance(g, dict) and g.get("result") in ("W", "L", "D") and g.get("deck"):
+                    games.append((str(g["deck"]), str(g.get("vs") or ""), g.get("first"), g["result"], g.get("deal")))
+        opps[str(r["opponent"])] = {"schedule": sched, "wins": int(r.get("wins") or 0), "losses": int(r.get("losses") or 0),
+                                    "draws": int(r.get("draws") or 0), "games": games}
+    try:
+        t = float(d.get("time") or 0) / 1000
+    except (TypeError, ValueError):
+        t = 0.0
+    return {"step": int(d["step"]), "t": t, "code": d.get("code") if isinstance(d.get("code"), dict) else None,
+            "panel": d.get("panel") if isinstance(d.get("panel"), dict) else None, "opponents": opps}
+
+
+def read_eval_files(rd: Path) -> list[dict]:
+    """Every eval/step-N.json of the run as _eval_file_summary, by step. A file is parsed again only when its size or
+    modification time changes, so a refresh of a long run reads the newest file only."""
+    d = rd / "eval"
+    out = []
+    with _EVAL_FILES_LOCK:
+        seen = set()
+        for p in d.glob("step-*.json") if d.exists() else []:
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            key = str(p)
+            seen.add(key)
+            ent = _EVAL_FILES.get(key)
+            if ent is None or ent[0] != st.st_mtime_ns or ent[1] != st.st_size:
+                ent = _EVAL_FILES[key] = (st.st_mtime_ns, st.st_size, _eval_file_summary(p))
+            if ent[2] is not None:
+                out.append(ent[2])
+        prefix = str(d) + os.sep
+        for k in [k for k in _EVAL_FILES if k.startswith(prefix) and k not in seen]:
+            del _EVAL_FILES[k]
+    return sorted(out, key=lambda e: e["step"])
+
+
+def _tally(games) -> dict:
+    """A score row from (deck, vs, first, result, deal) games: W-L-D, score and its 95% Wilson range (games counted as
+    independent), and `se`: the standard error of the score with each deal (a pair of games) as one unit."""
+    w = sum(1 for g in games if g[3] == "W")
+    l = sum(1 for g in games if g[3] == "L")
+    n = len(games)
+    rate = (w + 0.5 * (n - w - l)) / n if n else None
+    lo, hi = wilson(rate, n) if n else (None, None)
+    by_deal: dict = {}
+    for i, g in enumerate(games):
+        by_deal.setdefault(g[4] if g[4] is not None else ("g", i), []).append(1.0 if g[3] == "W" else 0.0 if g[3] == "L" else 0.5)
+    se = None
+    if len(by_deal) > 1 and rate is not None:
+        # a ratio estimate over deals of unequal size: sum of (deal total - rate x deal games)^2
+        dev = sum((sum(v) - rate * len(v)) ** 2 for v in by_deal.values())
+        m = len(by_deal)
+        se = math.sqrt(dev * m / (m - 1)) / n
+    return {"games": n, "wins": w, "losses": l, "draws": n - w - l, "rate": rate, "lo": lo, "hi": hi, "se": se}
+
+
+def panel_summary(files: list[dict], now: float | None = None) -> dict | None:
+    """The deck panel (eval.panel), from eval games only: per opponent that plays the panel's deals, the pooled score
+    and the score by the net's deck over the last 48 h, the 48 h before that, the last 7 days and the whole series, and
+    the pooled score by whether the net went first. None for a run without panel evals. Windows are by the eval files'
+    times. `series` starts at the newest eval whose panel decks or frozen net differ from the one before it."""
+    now = time.time() if now is None else now
+    pf = [f for f in files if f.get("panel")]
+    if not pf:
+        return None
+    ident = lambda f: (tuple(f["panel"].get("decks") or ()), (f["panel"].get("net") or {}).get("sha256"))   # noqa: E731
+    start = 0
+    for i in range(1, len(pf)):
+        if ident(pf[i]) != ident(pf[i - 1]):
+            start = i
+    pf = pf[start:]
+    last = pf[-1]["panel"]
+    decks = [str(x) for x in last.get("decks") or []]
+    h48, hweek = (h * 3600 for h in PANEL_WINDOWS_H)
+    spans = {"last48": (now - h48, now + 1), "prev48": (now - 2 * h48, now - h48), "week": (now - hweek, now + 1),
+             "all": (float("-inf"), float("inf"))}
+    by: dict[str, dict] = {}
+    opps = [o for o in (last.get("opponents") or [])] or sorted({o for f in pf for o, r in f["opponents"].items() if r["schedule"] == "panel"})
+    for opp in opps:
+        rows = [(f["t"], g) for f in pf for g in (f["opponents"].get(opp) or {}).get("games", [])
+                if (f["opponents"].get(opp) or {}).get("schedule") == "panel"]
+        if not rows:
+            continue
+        o = {k: _tally([g for t, g in rows if a <= t < b]) for k, (a, b) in spans.items()}
+        o["first"] = _tally([g for _, g in rows if g[2] == 1])
+        o["second"] = _tally([g for _, g in rows if g[2] == 0])
+        names = decks or sorted({g[0] for _, g in rows})
+        o["byDeck"] = {dk: {k: _tally([g for t, g in rows if g[0] == dk and a <= t < b]) for k, (a, b) in spans.items()}
+                       for dk in names}
+        # how much of one cycle the last `cycle` deals covered (every pairing once = complete)
+        cyc = int(last.get("cycle") or 0)
+        nxt = int(last.get("next") or 0)
+        recent = {tuple(sorted((g[0], g[1]))) for _, g in rows if g[4] is not None and g[4] >= nxt - cyc}
+        o["pairings"] = {"seen": len(recent), "of": cyc}
+        by[opp] = o
+    if not by:
+        return None
+    return {"net": last.get("net"), "decks": decks, "cycle": last.get("cycle"), "next": last.get("next"),
+            "evals": len(pf), "fromStep": pf[0]["step"], "lastStep": pf[-1]["step"], "windowsH": list(PANEL_WINDOWS_H),
+            "byOpponent": by}
+
+
+def drift_series(points: list[tuple], changes: list[dict], from_step: int = 0, window: int = DRIFT_WINDOW,
+                 slack: float = DRIFT_SLACK, limit: float = DRIFT_LIMIT) -> dict:
+    """The rolling average and the drift alarm of one eval series.
+
+    points: (step, score, games) per eval, by step; evals before `from_step` belong to an earlier series (other deals)
+    and are ignored. changes: the run's change markers ({step, label}).
+
+    Rolling average: the mean score of the last `window` evals (weighted by games), per eval.
+    Alarm (a one-sided CUSUM, the review's parameters): when a change marker has at least DRIFT_MIN_REF evals of the
+    series before it, the mean of the last `window` of them is the reference level, and the noise of one eval is
+    estimated from the differences between successive evals before the marker (so a trend does not count as noise).
+    From the first eval after the marker, c = max(0, c + (reference - score) / sd - slack); c above `limit` is the
+    alarm: the evals since that change are running below the evals before it. The next change marker starts again
+    from the level reached by then. A series with fewer than DRIFT_MIN_REF evals before its newest marker has no
+    alarm (nothing to compare with yet).
+
+    Returns {points: [{step, score, games, roll, rollN, cusum, alarm}], ref, cusum, alarm, alarmStep, since, past}:
+    `ref` = {marker, label, mean, evals, sd} of the marker in force at the newest eval; `since` = the evals after it
+    ({evals, games, mean, diff, se, z}: the same comparison as one number); `past` = the first alarm under each
+    earlier marker ({step, marker, label, ref})."""
+    pts = [(int(s), float(x), int(n)) for s, x, n in points if s >= from_step and n > 0]
+    marks = sorted((int(c["step"]), str(c.get("label") or "")) for c in changes if c.get("step") is not None)
+    out_pts, past = [], []
+    ref = None          # (marker step, label, mean, evals, unit sd per game^-1/2)
+    ref_key: object = ()
+    c = 0.0
+    alarm_step = None
+    for i, (s, x, n) in enumerate(pts):
+        lo = max(0, i - window + 1)
+        tail = pts[lo:i + 1]
+        roll = sum(xx * nn for _, xx, nn in tail) / sum(nn for _, _, nn in tail)
+        before_marks = [m for m in marks if from_step <= m[0] < s]
+        mk = before_marks[-1] if before_marks else None
+        if mk != ref_key:
+            ref_key = mk
+            if ref is not None and alarm_step is not None:
+                past.append({"step": alarm_step, "marker": ref[0], "label": ref[1], "ref": ref[2]})
+            c, alarm_step, ref = 0.0, None, None
+            if mk is not None:
+                before = [q for q in pts[:i] if q[0] <= mk[0]]
+                if len(before) >= DRIFT_MIN_REF:
+                    t = before[-window:]
+                    mu = sum(xx * nn for _, xx, nn in t) / sum(nn for _, _, nn in t)
+                    h = before[-DRIFT_SD_EVALS:]
+                    d = [(h[j][1] - h[j - 1][1]) ** 2 / (1 / h[j][2] + 1 / h[j - 1][2]) for j in range(1, len(h))]
+                    ref = (mk[0], mk[1], mu, len(t), math.sqrt(sum(d) / len(d)) if d else 0.0)
+        cus = None
+        if ref is not None:
+            sd = _eval_sd(ref[4], ref[2], n)
+            c = max(0.0, c + (ref[2] - x) / sd - slack)
+            cus = c
+            if c > limit and alarm_step is None:
+                alarm_step = s
+        out_pts.append({"step": s, "score": x, "games": n, "roll": roll, "rollN": len(tail), "cusum": cus,
+                        "alarm": bool(cus is not None and cus > limit)})
+    res: dict = {"points": out_pts, "ref": None, "cusum": None, "alarm": False, "alarmStep": None, "since": None, "past": past,
+                 "window": window, "slack": slack, "limit": limit}
+    if ref is not None and pts:
+        n_last = pts[-1][2]
+        after = [q for q in pts if q[0] > ref[0]]
+        res.update(ref={"marker": ref[0], "label": ref[1], "mean": ref[2], "evals": ref[3], "sd": _eval_sd(ref[4], ref[2], n_last)},
+                   cusum=c, alarm=c > limit, alarmStep=alarm_step)
+        if after:
+            ga = sum(nn for _, _, nn in after)
+            mean = sum(xx * nn for _, xx, nn in after) / ga
+            gb = sum(nn for _, _, nn in [q for q in pts if q[0] <= ref[0]][-window:])
+            se = _unit_sd(ref[4], ref[2]) * math.sqrt(1 / ga + 1 / gb)
+            res["since"] = {"evals": len(after), "games": ga, "mean": mean, "diff": mean - ref[2], "se": se,
+                            "z": (mean - ref[2]) / se if se > 0 else 0.0}
+    return res
+
+
+def _unit_sd(unit: float, mean: float) -> float:
+    """Noise of a score per game^-1/2: the estimate from successive evals, never below half the binomial value (paired
+    deals cut the noise, but not to nothing)."""
+    return max(unit, 0.5 * math.sqrt(max(0.0, mean * (1 - mean))))
+
+
+def _eval_sd(unit: float, mean: float, games: int) -> float:
+    """Standard deviation of one eval's score over `games` games (_unit_sd / sqrt(games)), never below half a game."""
+    n = max(1, games)
+    return max(_unit_sd(unit, mean) / math.sqrt(n), 0.5 / n)
+
+
+def drift_summary(evals: list[dict], events: list[dict], files: list[dict]) -> dict:
+    """drift_series for every eval opponent of the run (rows of elo.csv), with each series cut where it stops being
+    comparable: at the newest eval-series marker (eval_series_start), and where the opponent moved between the fixed
+    deals and the panel. `current` lists the opponents of the newest eval; `alarms` those of them in alarm."""
+    if not evals:
+        return {"byOpponent": {}, "current": [], "alarms": []}
+    changes = [e for e in events or [] if e.get("kind") == "change" and e.get("step") is not None]
+    series0 = eval_series_start(events, max(e["step"] for e in evals))
+    sched = {(f["step"], o): r["schedule"] for f in files for o, r in f["opponents"].items()}
+    by: dict[str, list] = {}
+    for e in evals:
+        n = e["wins"] + e["losses"] + e["draws"]
+        if n > 0:
+            by.setdefault(e["opponent"], []).append((e["step"], e["score"], n))
+    out = {}
+    for opp, pts in by.items():
+        pts.sort()
+        start = series0
+        for i in range(1, len(pts)):
+            a, b = sched.get((pts[i - 1][0], opp)), sched.get((pts[i][0], opp))
+            if a is not None and b is not None and a != b:
+                start = max(start, pts[i][0])
+        out[opp] = {**drift_series(pts, changes, start), "from": start}
+    last_step = max(e["step"] for e in evals)
+    current = [e["opponent"] for e in evals if e["step"] == last_step]
+    return {"byOpponent": out, "current": current, "alarms": [o for o in current if out.get(o, {}).get("alarm")]}
+
+
+def code_summary(rd: Path, files: list[dict]) -> dict:
+    """Which code the run is on: the launcher's newest start line and the newest eval file's `code` block, and whether
+    they differ (another commit, or uncommitted changes that are not the same)."""
+    starts = read_starts(rd)
+    start = starts[-1] if starts else None
+    ev = next((f for f in reversed(files) if f.get("code")), None)
+    a, b = (start or {}).get("code") or {}, (ev or {}).get("code") or {}
+    same = bool(a.get("commit")) and a.get("commit") == b.get("commit") and a.get("diff") == b.get("diff")
+    return {"start": start, "eval": {"step": ev["step"], "code": b} if ev else None,
+            "differs": bool(a.get("commit") and b.get("commit") and not same)}
 
 
 def health_glance(rd: Path, status: dict | None, health: dict, running: bool, now: float | None = None) -> dict:
@@ -741,7 +1004,8 @@ def collect(rd: Path, thermal_log: Path | None = None) -> dict:
         s = _json(p)
         if s:
             servers.append({"port": p.stem[1:], "avgBatch": s.get("avgBatch"), "requests": s.get("requests"),
-                            "step": s.get("step"), "clients": s.get("clients")})
+                            "step": s.get("step"), "clients": s.get("clients"), "gpuMem": s.get("gpuMem"),
+                            "slots": sorted(int(k) for k in (s.get("slotSteps") or {}) if str(k).isdigit())})
     errs = sorted((rd / "errors").glob("*.jsonl")) if (rd / "errors").exists() else []
     n_err = 0
     for p in errs:
@@ -751,6 +1015,7 @@ def collect(rd: Path, thermal_log: Path | None = None) -> dict:
     metrics = read_metrics(rd)
     opponents = {**opponent_stats(rd), "weights": (resolved.get("opponents") or {}).get("weights")}
     events = read_events(rd)
+    eval_files = read_eval_files(rd)
     status, health, running = _json(rd / "status.json"), read_health(thermal_log), (rd / "run.pid").exists()
     try:
         q = float(tr.get("valueTargetQ") or 0.0)
@@ -770,6 +1035,9 @@ def collect(rd: Path, thermal_log: Path | None = None) -> dict:
         "glance": {"strength": strength_glance(rd, evals, events), "trend": opponent_trend(rd, events),
                    "health": health_glance(rd, status, health, bool(running and (status or {}).get("state") == "running"))},
         "behaviour": behaviour_summary(rd),
+        # from the eval files: the deck panel (None without one), the rolling averages and drift alarms, the code version
+        "panel": panel_summary(eval_files), "drift": drift_summary(evals, events, eval_files),
+        "code": code_summary(rd, eval_files),
     }
 
 

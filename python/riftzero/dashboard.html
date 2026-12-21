@@ -107,6 +107,13 @@ details table { margin-top: 6px; color: var(--text-primary); }
 @media (max-width: 1000px) { .beh-grid { grid-template-columns: minmax(0, 1fr); } }
 .beh-grid h3 { font-size: 14px; font-weight: 600; margin: 0; }
 .beh-grid .sub { margin-bottom: 6px; }
+.drift-grid { display: grid; gap: 20px 28px; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); margin-top: 6px; }
+.drift-grid h3 { font-size: 14px; font-weight: 600; margin: 0 0 2px; }
+.drift-state { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 8px; align-items: baseline; font-size: 13px; margin-top: 6px; }
+.drift-state i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; transform: translateY(1px); }
+.drift-state .why { color: var(--text-secondary); }
+td.sub2, span.sub2 { color: var(--text-secondary); }
+tr.pool td { font-weight: 600; border-bottom: 1px solid var(--axis); }
 </style>
 </head>
 <body>
@@ -122,7 +129,7 @@ details table { margin-top: 6px; color: var(--text-primary); }
   <section class="card s12 glance">
     <h2>How are we doing?</h2>
     <div id="glanceRows"><div class="empty">Loading…</div></div>
-    <div class="howto"><b>How to read this:</b> green = going well, amber = worth a look, red = act now. <b>Strength</b> compares the latest eval with the previous one deal by deal (the same deals, seats swapped), so only deals whose result changed count; "noise" means a split a coin toss gives more than 1 time in 20. <b>Trend</b> fits a line through thousands of training games against the fixed opponent the run plays most (SearchAI in a main run, the frozen net in an exploiter run): z of 2 or more means confident, under 1 means no clear change.</div>
+    <div class="howto"><b>How to read this:</b> green = going well, amber = worth a look, red = act now. <b>Strength</b> compares the latest eval with the previous one deal by deal (the same deals, seats swapped), so only deals whose result changed count; "noise" means a split a coin toss gives more than 1 time in 20. In a run with a deck panel it gives the average of the last 17 evals per opponent and the drift alarm instead (the panel's deals change from eval to eval). <b>Trend</b> fits a line through thousands of training games against the fixed opponent the run plays most (SearchAI in a main run, the frozen net in an exploiter run): z of 2 or more means confident, under 1 means no clear change.</div>
   </section>
 
   <div class="tiles" id="tiles"></div>
@@ -133,6 +140,20 @@ details table { margin-top: 6px; color: var(--text-primary); }
     <div class="legend" id="eloLegend"></div>
     <div class="chart" id="eloChart"></div>
     <div class="howto"><b>How to read this:</b> higher is better. A line that climbs over several evals is progress; one jump that stays inside the shaded range is noise.</div>
+  </section>
+
+  <section class="card s12" id="driftCard" style="display:none">
+    <h2>Eval scores: rolling average and drift alarm</h2>
+    <div class="sub" id="driftSub">Each eval's score (faint) and the average of the last 17 evals (bold), per opponent of the current line-up, for the latest 120 evals. The grey line is the level of the 17 evals before the newest logged change.</div>
+    <div class="drift-grid" id="driftGrid"></div>
+    <div class="howto"><b>How to read this:</b> one eval is noisy (about ±9 points at 120 games), so read the bold line. The alarm compares the evals since the newest change marker with the 17 evals before it: every eval below that level adds to a running total, every eval at or above it takes away, and the alarm is on while the total is over 5 (in units of one eval's noise). It is a prompt to look, not a verdict. For 120 games an eval (simulated, 2,000 runs): with no real change it still comes on in roughly 1 of 14 two-day stretches, a real drop of 5 points turns it on within two days 9 times in 10, and a drop of 2.5 points about half the time. A 40-game line needs a drop about 1.7 times as large for the same odds. A series needs 8 evals before a change marker to have a level to compare with.</div>
+  </section>
+
+  <section class="card s12" id="panelCard" style="display:none">
+    <h2 id="panelTitle">Pool panel by deck</h2>
+    <div class="sub" id="panelSub"></div>
+    <div id="panelTable" style="overflow-x:auto"></div>
+    <div class="howto"><b>How to read this:</b> eval games only, the net with the deck in the first column against the frozen net with every deck in turn (the panel's rotating schedule), both sides searching as in an eval. 50% = no better than the frozen net with that deck. A deck gets about 60 games a day (at ten evals a day), so a 48-hour cell carries about ±9 points and a week about ±5: read the week column for one deck, and the pool row for the run. "Change" is the last 48 h minus the 48 h before; for the pool row it comes with its standard error (deals as units).</div>
   </section>
 
   <section class="card s12">
@@ -240,7 +261,15 @@ const OPP = [  // fixed slot per opponent: colour follows the entity
   { key: "epyc2", name: "epyc-2 (frozen)", color: "var(--series-4)" },     // the anchor net, slot 3 (eval.anchor)
   { key: "anchor", name: "Anchor (frozen)", color: "var(--series-4)" },
   { key: "searchai:strong", name: "SearchAI strong", color: "var(--series-5)" },
+  { key: "panel", name: "Pool panel (frozen net)", color: "var(--series-3)" },   // eval.panel.net, slot 4; `best`'s colour: a line-up has one or the other
 ];
+// names that depend on the run: the panel's frozen net is named by its step when the eval files give it
+const oppName = (d, key) => key === "panel" && d.panel && d.panel.net && d.panel.net.step != null ? `Pool panel (frozen step ${nf.format(d.panel.net.step)})`
+  : (OPP.find(o => o.key === key) || { name: key }).name;
+const oppColor = key => (OPP.find(o => o.key === key) || { color: "var(--series-1)" }).color;
+// the opponents of the newest eval, panel first (d.drift.current); [] before the first eval
+const LINEUP_ORDER = ["panel", "epyc2", "anchor", "searchai:strong", "searchai", "bot", "best"];
+const lineup = d => ((d.drift || {}).current || []).slice().sort((a, b) => (LINEUP_ORDER.indexOf(a) + 99) % 99 - (LINEUP_ORDER.indexOf(b) + 99) % 99);
 // "best" is a moving opponent in a normal run, but a fixed target when it never changes (exploiter runs)
 function frozenBest(d) {
   const ev = d.evals.filter(e => e.opponent === "best" && e.bestStep != null);
@@ -476,7 +505,9 @@ function renderHeader(d) {
   const parts = [];
   if (st.uptimeSec !== undefined) parts.push(`up ${dur(st.uptimeSec)}`);
   if (d.config.modelSize) parts.push(`model ${d.config.modelSize}`);
-  if (d.decks.length) parts.push(d.decks.map(short).join(" · "));
+  if (d.decks.length) parts.push(d.decks.length > 8 ? `${d.decks.length} decks` : d.decks.map(short).join(" · "));
+  const C = d.code || {}, c0 = (C.start || {}).code || {};
+  if (c0.commit) parts.push(`code ${c0.commit.slice(0, 7)}${c0.dirty ? " + uncommitted changes" : ""}`);
   parts.push(`updated ${new Date(d.now * 1000).toLocaleTimeString()}`);
   document.getElementById("meta").textContent = parts.join("   ·   ");
   const ban = document.getElementById("banner");
@@ -488,6 +519,13 @@ function renderHeader(d) {
   if (running && hl.exists && hl.guardT !== undefined && (!hl.running || hl.sensorsStale))
     msgs.push(`Thermal guard not running or sensors stale (newest guard line ${dur(hl.guardAge)} old, sensors ${hl.sensorsAge != null ? dur(hl.sensorsAge) : "?"} old). Never run at full load without ~/thermal-guard.sh.`);
   if (hl.alert) msgs.push(`Thermal guard: ${hl.alert}`);
+  const D = d.drift || {};
+  const byMarker = {};   // one sentence per change marker, naming every opponent in alarm since it
+  for (const k of D.alarms || []) { const r = (D.byOpponent[k] || {}).ref || {}; (byMarker[r.marker] = byMarker[r.marker] || []).push(oppName(d, k)); }
+  for (const [mk, names] of Object.entries(byMarker))
+    msgs.push(`Drift alarm (${names.join(", ")}): the evals since the change at step ${nf.format(Number(mk))} are running below the evals before it. See "Eval scores".`);
+  if (C.differs && C.eval) { const c1 = C.eval.code || {};
+    msgs.push(`The eval at step ${nf.format(C.eval.step)} ran code ${(c1.commit || "?").slice(0, 7)}${c1.dirty ? " + uncommitted changes" : ""}, but the run was started from ${(c0.commit || "?").slice(0, 7)}${c0.dirty ? " + uncommitted changes" : ""}: the checkout changed in between.`); }
   ban.textContent = msgs.join("  "); ban.classList.toggle("show", msgs.length > 0);
 }
 
@@ -533,7 +571,10 @@ function renderTiles(d) {
     ? (fr ? "new games · " : "") + `corr ${fix(hv.v_corr, 2)} · step ${compact(hv.step)}` + (hvPrev ? ` · previous ${fix(hvPrev.v_mse, 3)}` : "")
       + (fr && vs.held ? ` · frozen set ${fix(vs.held.v_mse, 3)}` : "") + ` · training loss ${fix(vs.trainSmoothed, 2)}` + qNote(vs)
     : `No held-out measurement yet: the trainer logs one at each checkpoint (train.holdoutEvery).` + (vs.trainSmoothed != null ? ` Training loss ${fix(vs.trainSmoothed, 2)} flatters: it includes memorised games.` + qNote(vs) : ""));
-  tile("Elo vs SearchAI", lastSa ? signed(lastSa.elo) : "—", lastSa
+  const cur = lineup(d), pp = ((d.panel || {}).byOpponent || {}).panel;
+  if (pp && pp.last48.games) tile("Pool panel, last 48 h", pct(pp.last48.rate), `${pp.last48.wins}-${pp.last48.losses}-${pp.last48.draws} vs the frozen net on all ${d.panel.decks.length} decks`
+    + (pp.last48.se != null ? ` · ±${fix(100 * pp.last48.se, 1)} (1 standard error)` : "") + (pp.prev48.games ? ` · 48 h before ${pct(pp.prev48.rate)}` : ""));
+  if (!cur.length || cur.includes("searchai")) tile("Elo vs SearchAI", lastSa ? signed(lastSa.elo) : "—", lastSa
     ? `95% range ${signed(lastSa.lo)} to ${signed(lastSa.hi)} · ${lastSa.wins}-${lastSa.losses}-${lastSa.draws} at step ${compact(lastSa.step)}${sa.length > 1 ? ` · previous ${signed(sa[sa.length - 2].elo)}` : ""}`
     : `First eval at about step ${compact(every)} (every ${d.config.evalEveryCheckpoints || 3} checkpoints)`);
   // the frozen anchor (epyc-3: epyc-2's final net): 50% = no better than where the run started
@@ -567,9 +608,9 @@ function renderElo(d) {
   const fixed = OPP.filter(o => o.key !== "best");          // "best" moves with every eval: see renderPrev
   const evals = d.evals.filter(e => fixed.some(o => o.key === e.opponent));
   const present = fixed.filter(o => evals.some(e => e.opponent === o.key));
-  document.getElementById("eloLegend").innerHTML = legendHtml(present.map(o => [o.name, o.color]))
+  document.getElementById("eloLegend").innerHTML = legendHtml(present.map(o => [oppName(d, o.key), o.color]))
     + (d.events && d.events.length ? `<span><b style="height:0;background:none;border-top:1.5px dashed var(--text-secondary)"></b>change</span><span><b style="height:0;background:none;border-top:1.5px dashed var(--critical)"></b>incident</span>` : "");
-  const series = present.map(o => ({ name: o.name, color: o.color, pts: evals.filter(e => e.opponent === o.key)
+  const series = present.map(o => ({ name: oppName(d, o.key), color: o.color, pts: evals.filter(e => e.opponent === o.key)
     .map(e => ({ x: e.step, y: e.elo, lo: e.lo, hi: e.hi, note: `(${e.wins}-${e.losses}-${e.draws}${e.timeouts ? `, ${e.timeouts} timeouts` : ""})` })) }));
   const rows = evals.slice().reverse().map(e => [compact(e.step), (OPP.find(o => o.key === e.opponent) || { name: e.opponent }).name, `${e.wins}-${e.losses}-${e.draws}`, signed(e.elo), `${signed(e.lo)} to ${signed(e.hi)}`]);
   lineChart(document.getElementById("eloChart"), {
@@ -579,6 +620,70 @@ function renderElo(d) {
     empty: "No evals yet. The first one runs after a few checkpoints; this chart fills in from there.",
     table: rows.length ? details("Table view", tableHtml(["Step", "Opponent", "W-L-D", "Elo", "95% range"], rows, [0, 3])) : "",
   });
+}
+
+// ---------- eval scores: rolling average and drift alarm (d.drift: python/riftzero/dashboard.py drift_series)
+const pts1 = v => (v >= 0 ? "+" : "−") + fix(Math.abs(100 * v), 1);
+function driftState(d, key, D) {
+  const row = (level, mark, text, why) => `<div class="drift-state"><i style="background:${LEVEL_COLOR[level]}"></i><span><b>${mark}</b> ${text}${why ? ` <span class="why">${why}</span>` : ""}</span></div>`;
+  const past = (D.past || []).length ? `Earlier alarms: ${D.past.map(a => `step ${nf.format(a.step)} (after the change at step ${nf.format(a.marker)})`).join(", ")}.` : "";
+  if (!D.ref) return row("unknown", "No alarm yet.", `${D.points.length} eval${D.points.length === 1 ? "" : "s"} in this series; it needs 8 before a change marker to have a level to compare with.`, past);
+  const r = D.ref, sn = D.since, m = `the change at step ${nf.format(r.marker)}`;
+  const cmp = sn ? `the ${sn.evals} eval${sn.evals === 1 ? "" : "s"} since ${m} average <b>${fix(100 * sn.mean, 1)}%</b> against ${fix(100 * r.mean, 1)}% in the ${r.evals} before it (${pts1(sn.diff)} points, ${fix(Math.abs(sn.z), 1)} standard errors)`
+    : `no eval since ${m} yet; the ${r.evals} before it average ${fix(100 * r.mean, 1)}%`;
+  const total = `Running total ${fix(D.cusum, 1)} (alarm above ${fix(D.limit, 0)}).`;
+  if (D.alarm) return row("crit", "▼ Drifting down:", cmp + `. Alarm since step ${nf.format(D.alarmStep)}.`, `${total} ${past}`);
+  if (D.alarmStep != null) return row("warn", "Recovered:", cmp + `. The alarm was on from step ${nf.format(D.alarmStep)} and has cleared.`, `${total} ${past}`);
+  return row("ok", "✓ No drift:", cmp + ".", `${total} ${past}`);
+}
+function renderDrift(d) {
+  const D = d.drift || {}, by = D.byOpponent || {}, keys = lineup(d).filter(k => by[k] && by[k].points.length);
+  document.getElementById("driftCard").style.display = keys.length ? "" : "none";
+  if (!keys.length) return;
+  const grid = document.getElementById("driftGrid"), ids = keys.join("|");
+  if (grid.dataset.keys !== ids) {
+    grid.innerHTML = keys.map((k, i) => `<div><h3 id="drift-h-${i}"></h3><div class="chart" id="drift-c-${i}"></div><div id="drift-s-${i}"></div></div>`).join("");
+    grid.dataset.keys = ids;
+  }
+  const marks = eventMarks(d), SHOW = 120;   // evals drawn per chart: the long view is the Elo chart above
+  keys.forEach((k, i) => {
+    const S = by[k], P = S.points.slice(-SHOW), W = S.window, last = P[P.length - 1];
+    document.getElementById(`drift-h-${i}`).textContent = `${oppName(d, k)}: ${pct(last.roll)} over the last ${last.rollN} eval${last.rollN === 1 ? "" : "s"}`;
+    const roll = P.filter(p => p.rollN >= Math.min(5, W)).map(p => ({ x: p.step, y: p.roll, note: `(this eval ${fix(100 * p.score, 1)}% of ${p.games}${p.alarm ? "; drift alarm on" : ""})` }));
+    const rows = P.slice(-25).reverse().map(p => [compact(p.step), fix(100 * p.score, 1) + "%", String(p.games), fix(100 * p.roll, 1) + "%", p.cusum == null ? "—" : fix(p.cusum, 1), p.alarm ? "on" : ""]);
+    lineChart(document.getElementById(`drift-c-${i}`), {
+      series: [{ name: `average of ${W} evals`, color: oppColor(k), pts: roll.length ? roll : P.map(p => ({ x: p.step, y: p.roll })), raw: P.map(p => ({ x: p.step, y: p.score })) }],
+      height: 210, clamp: [0, 1], yFmt: pct, yTipFmt: v => fix(100 * v, 1) + "%", xTitle: "trainer step", xSpan: 1000,
+      refs: S.ref ? [{ y: S.ref.mean, label: "" }] : [],   // the level before the newest change; its number is in the line below the chart
+      events: marks.filter(e => e.x != null && e.x >= Math.max(S.from, P[0].step)), label: `eval score against ${oppName(d, k)}: each eval and the average of the last ${W}`,
+      table: details("Table view (latest 25 evals)", tableHtml(["Step", "Score", "Games", `Average of ${W}`, "Running total", "Alarm"], rows, [0, 1, 2, 3, 4])),
+    });
+    document.getElementById(`drift-s-${i}`).innerHTML = driftState(d, k, S);
+  });
+}
+
+// ---------- the deck panel: eval games only, by the net's deck (d.panel: dashboard.py panel_summary)
+function renderPanel(d) {
+  const P = d.panel, card = document.getElementById("panelCard");
+  card.style.display = P ? "" : "none";
+  if (!P) return;
+  const by = P.byOpponent, main = by.panel ? "panel" : Object.keys(by)[0], M = by[main], others = Object.keys(by).filter(k => k !== main);
+  document.getElementById("panelTitle").textContent = `Pool panel by deck: the net against ${main === "panel" ? (P.net && P.net.step != null ? `the frozen net of step ${nf.format(P.net.step)}` : "the frozen net") : oppName(d, main)}`;
+  const cov = M.pairings && M.pairings.of ? ` The last ${M.pairings.of} deals of the schedule covered ${M.pairings.seen} of ${M.pairings.of} pairings.` : "";
+  document.getElementById("panelSub").textContent = `${P.evals} panel eval${P.evals === 1 ? "" : "s"} since step ${nf.format(P.fromStep)}, ${nf.format(M.all.games)} games.`
+    + ` Going first the net scores ${M.first.games ? pct(M.first.rate) : "—"} (n=${compact(M.first.games)}), going second ${M.second.games ? pct(M.second.rate) : "—"} (n=${compact(M.second.games)}).` + cov;
+  const cell = r => r && r.games ? `${pct(r.rate)} <span class="sub2">${r.wins}-${r.losses}-${r.draws}</span>` : `<span class="sub2">—</span>`;
+  const wk = r => r && r.games ? `${pct(r.rate)} <span class="sub2">${pct(r.lo)}–${pct(r.hi)}, n=${r.games}</span>` : `<span class="sub2">—</span>`;
+  const chg = (a, b, se) => a && b && a.games >= 10 && b.games >= 10 ? `${pts1(a.rate - b.rate)}${se ? ` <span class="sub2">±${fix(100 * se, 1)}</span>` : ""}` : `<span class="sub2">—</span>`;
+  const head = ["Net's deck", "Last 48 h", "48 h before", "Change (points)", "Last 7 days (95% range)", "Whole series", ...others.map(o => `vs ${oppName(d, o)}, 7 days`)];
+  const poolSe = M.last48.se != null && M.prev48.se != null ? Math.sqrt(M.last48.se ** 2 + M.prev48.se ** 2) : null;
+  const line = (name, R, cls, se, extra) => `<tr${cls ? ` class="${cls}"` : ""}><td>${esc(name)}</td><td class="num">${cell(R.last48)}</td><td class="num">${cell(R.prev48)}</td>`
+    + `<td class="num">${chg(R.last48, R.prev48, se)}</td><td class="num">${wk(R.week)}</td><td class="num">${cell(R.all)}</td>${extra.map(x => `<td class="num">${wk(x)}</td>`).join("")}</tr>`;
+  const decks = Object.keys(M.byDeck).sort((a, b) => { const x = M.byDeck[a].week, y = M.byDeck[b].week; return (x.games ? x.rate : 2) - (y.games ? y.rate : 2); });
+  const deckName = dk => String(dk).replace(/^(home|pool)-/, "");
+  document.getElementById("panelTable").innerHTML = `<table><thead><tr>${head.map((h, i) => `<th${i ? ' class="num"' : ""}>${esc(h)}</th>`).join("")}</tr></thead><tbody>`
+    + line(`All ${P.decks.length || decks.length} decks`, M, "pool", poolSe, others.map(o => by[o].week))
+    + decks.map(dk => line(deckName(dk), M.byDeck[dk], "", null, others.map(o => (by[o].byDeck[dk] || {}).week))).join("") + `</tbody></table>`;
 }
 
 function renderPrev(d) {
@@ -778,8 +883,27 @@ function flipText(f, what) {
   return `${!real ? "same as" : up ? "better than" : "worse than"} ${what} (won ${f.better} it lost, lost ${f.worse} it won: ${real ? `real, p = ${fix(f.p, 3)}` : "noise"})`;
 }
 
+// a run whose newest eval has no default SearchAI (epyc-3 with the deck panel): per opponent of the line-up, the
+// average of its last 17 evals and its drift alarm. Deal-by-deal sign tests need the same deals at every eval.
+function lineupStrength(d) {
+  const D = d.drift || {}, by = D.byOpponent || {}, keys = lineup(d).filter(k => by[k] && by[k].points.length);
+  if (!keys.length) return glanceRow("unknown", "Strength", "No evals yet.");
+  let level = "ok";
+  const parts = keys.map(k => {
+    const S = by[k], last = S.points[S.points.length - 1];
+    let t = `vs ${esc(oppName(d, k))} <b>${pct(last.roll)}</b> over ${last.rollN} eval${last.rollN === 1 ? "" : "s"} (latest ${pct(last.score)} at step ${nf.format(last.step)})`;
+    if (S.alarm) { t += `, <b>drifting down</b> since the change at step ${nf.format(S.ref.marker)}`; level = k === keys[0] ? "crit" : level === "crit" ? "crit" : "warn"; }
+    else if (S.since && S.ref) t += `, ${pts1(S.since.diff)} points against the ${S.ref.evals} evals before the change at step ${nf.format(S.ref.marker)}`;
+    return t;
+  });
+  if (!keys.some(k => by[k].ref)) level = "unknown";
+  return glanceRow(level, "Strength", parts.join(" · ") + ` <span class="why">(averages of the last ${D.byOpponent[keys[0]].window} evals; red = the drift alarm is on for the first opponent, amber = for another)</span>`);
+}
+
 function strengthLine(d) {
   const S = (d.glance || {}).strength || {}, by = S.byOpponent || {}, sa = by.searchai;
+  const cur = lineup(d);
+  if (cur.length && !cur.includes("searchai")) return lineupStrength(d);
   if (!sa) return glanceRow("unknown", "Strength", "No eval against SearchAI yet.");
   const L = sa.latest, parts = [`vs SearchAI <b>${pct(L.score)}</b> (${L.wins}–${L.losses}${L.draws ? `–${L.draws}` : ""}), Elo <b>${signed(L.elo)}</b> at step ${nf.format(L.step)}`];
   let level = "ok";
@@ -914,7 +1038,7 @@ function renderBehaviour(d) {
 
 function render() {
   if (!DATA) return;
-  renderHeader(DATA); renderGlance(DATA); renderTiles(DATA); renderElo(DATA); renderOppTime(DATA); renderBehaviour(DATA); renderOpponents(DATA); renderPrev(DATA); renderLosses(DATA);
+  renderHeader(DATA); renderGlance(DATA); renderTiles(DATA); renderElo(DATA); renderDrift(DATA); renderPanel(DATA); renderOppTime(DATA); renderBehaviour(DATA); renderOpponents(DATA); renderPrev(DATA); renderLosses(DATA);
   renderThroughput(DATA); renderEvalDeck(DATA); renderChanges(DATA); renderEvalTable(DATA); renderDecks(DATA);
 }
 // "More detail" is collapsed: its charts have no width until opened, so draw them again then

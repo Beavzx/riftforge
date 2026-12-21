@@ -33,7 +33,7 @@ from pathlib import Path
 import yaml
 
 from . import checkpoints as _ck
-from .checkpoints import atomic_copy, ckpt_dir, list_steps, pin_eval
+from .checkpoints import ckpt_dir, list_steps, pin_eval
 from .config import ANCHOR_OPPONENTS, PANEL_OPPONENT, REPO_ROOT, encoder_schema, load_config, write_resolved
 from .elo import record_eval
 from .version import code_label, code_version

@@ -2886,3 +2886,12 @@ a move, a filter, a reward or the encoder (schema hash 3747784266 as before).
   chart's title. The Elo chart and `elo.csv` are unchanged.
 - **Test:** `python/tests/test_dashboard_panel.py` (a line whose dropped deals were worth 25 points more: no step, no
   alarm; the same evals taken from `elo.csv` alone would alarm).
+
+### Eval tool: `--slot panel`, the frozen net against itself
+
+- The review's check for the panel is "the frozen net against itself on the new panel reads 50 ± 5% over 420 games".
+  `tools/train-eval.ts --slot panel` makes the evaluated side play the panel net (slot 4) too, so with
+  `--opponents panel --games 420 --panel-from 0 --scratch <dir>` it is that match over one whole cycle. The command is
+  in TRAINING.md. Not run: it needs the GPU servers with the panel net loaded, so it can only be run after the restart.
+- Also: the test of the eval file's `code` block no longer assumes the checkout is untouched between two evals (it
+  failed once in the full run, when two files were edited while it ran: the block did its job).

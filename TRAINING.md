@@ -325,6 +325,10 @@ eval:
   is `panel.next` of the run's newest earlier eval file (0 for the first). A failed eval uses up no slice, a rerun of a
   step replays that step's slice, and `--panel-from N` picks any slice by hand. An opponent with fewer games plays the
   first deals of the slice.
+- To check the panel itself, play the frozen net against itself over one whole cycle (it must read 50%, within
+  about 5 points at 420 games), into a scratch folder so the run's eval files are not touched:
+  `node --import tsx tools/train-eval.ts --run runs/epyc-3 --step 199500 --opponents panel --slot panel --games 420
+  --panel-from 0 --procs 8 --scratch <dir> --out <dir>/mirror.json`. It shares the live inference servers.
 - The eval file records the slice (`panel: {from, deals, next, cycle, decks, opponents, net}`; `net` is the frozen
   net's source, sha256 and step). Every result carries `schedule` (`fixed` or `panel`), `byDeck` (the net's deck →
   wins, losses, draws) and per game `deck`, `vs`, `first` (1 = the net went first) and, for panel games, `deal` (the

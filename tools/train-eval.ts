@@ -246,8 +246,9 @@ async function main() {
   const sharedRng = makeRng(cfg.seed * 31 + dealKey);
   const results: MatchResult[] = [];
   // --slot best: play the best-slot weights instead of the pinned eval.pt (a side experiment that must not depend on
-  // the launcher re-pinning eval.pt mid-run)
-  const mineSlot = arg('slot') === 'best' ? SLOT_BEST : evalSlot(ev);
+  // the launcher re-pinning eval.pt mid-run). --slot panel: play the frozen panel net itself (slot 4): against the
+  // opponent `panel` that is the net against itself, which must read 50% (the check that the panel is fair)
+  const mineSlot = arg('slot') === 'best' ? SLOT_BEST : arg('slot') === 'panel' ? panelSlot(ev) : evalSlot(ev);
   // the frozen anchor net (slot 3); checked once, so an old server fails the eval at once instead of every game
   const anchor = opponents.some(o => ANCHOR_OPPONENTS.includes(o)) ? anchorSlot(ev) : SLOT_ANCHOR;
   // the frozen panel net (slot 4), checked the same way

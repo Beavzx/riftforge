@@ -227,7 +227,10 @@ test('the tool plays the panel beside the fixed deals; per-deck results are in t
     // the next eval starts where this one stopped; its fixed line is the same deals again
     const b = evalRun(dir, 3000, ['--procs', '2']);
     assert.deepEqual([b.panel!.from, b.panel!.next], [4, 8]);
-    assert.deepEqual(b.code, a.code, 'a sharded eval records the same code version');
+    // a sharded eval records it too (read by the parent; not compared with the first eval's: the tree may be edited
+    // between two evals, which is the very thing this block is there to show)
+    assert.equal(b.code!.commit, head);
+    assert.equal(typeof b.code!.dirty, 'boolean');
     assert.deepEqual(of(b, 'panel').perGame.map(g => g.deal), [4, 4, 5, 5, 6, 6, 7, 7]);
     assert.deepEqual(of(b, 'epyc2').perGame.map(g => [g.k, g.deck, g.vs, g.first]), of(a, 'epyc2').perGame.map(g => [g.k, g.deck, g.vs, g.first]));
     assert.deepEqual(of(b, 'epyc2').perGame, of(a, 'epyc2').perGame, 'same deals, same rng, same (hash) net: the same games');
@@ -239,6 +242,10 @@ test('the tool plays the panel beside the fixed deals; per-deck results are in t
     assert.deepEqual(of(pick, 'panel').perGame.map(g => [g.deal, g.result, g.turns, g.deck, g.vs, g.first]), of(b, 'panel').perGame.map(g => [g.deal, g.result, g.turns, g.deck, g.vs, g.first]),
       'the same deals replay the same games in another eval');
     assert.throws(() => evalRun(dir, 9000, ['--procs', '1', '--panel-from', '-1'], 'bad.json'));
+    // --slot panel (the frozen net against itself, the fairness check of the panel) is accepted, sharded too; with the
+    // in-process evaluator every slot answers alike, so the games are the ones above
+    const self = evalRun(dir, 9000, ['--procs', '2', '--panel-from', '4', '--opponents', 'panel', '--slot', 'panel'], 'self.json');
+    assert.deepEqual(of(self, 'panel').perGame, of(pick, 'panel').perGame);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

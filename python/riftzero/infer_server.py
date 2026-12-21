@@ -6,9 +6,11 @@ Protocol: see wire.py. Requests from all connections are pooled and evaluated in
 inference.maxBatch, waiting at most inference.batchTimeoutMs for a batch to fill). A request with OBS_FLAG_HID (wire.py;
 search.hidDeal) also gets the hidden-card head's logits in the result's extra block when the slot's model has the head
 (backend.infer returns (value, logits, extra-or-None) for it). Model slots: 0 = latest checkpoint,
-1 = best checkpoint, 2 = the pinned eval checkpoint, 3 = the frozen anchor (ckpt/anchor.pt, only when the run has one).
+1 = best checkpoint, 2 = the pinned eval checkpoint, 3 = the frozen anchor (ckpt/anchor.pt, only when the run has one),
+4 = the frozen panel net (ckpt/panel.pt, likewise). Slots 3 and 4 are for evals: no self-play code asks for them.
 A request for a slot with no model is answered with an error frame (SlotNotLoaded); only best/eval fall back to latest
-while their file does not exist (torch_backend.py). The torch backend reloads
+while their file does not exist (torch_backend.py). The stats file (servers/s<port>.json) also carries the backend's
+GPU memory reading (`gpuMem`, torch backend on CUDA). The torch backend reloads
 newer checkpoints every inference.reloadEverySec, so workers never need restarting when the trainer publishes weights.
 
 Failures are contained per batch: a CUDA out-of-memory error is retried on halves of the batch (down to single
@@ -163,6 +165,16 @@ class Server:
             except Exception as e:  # keep serving the old weights
                 print(f"[infer] reload failed: {e}", flush=True)
 
+    async def gpu_mem(self) -> dict | None:
+        """The backend's GPU memory reading, taken on the GPU thread (between batches), or None."""
+        fn = getattr(self.backend, "gpu_mem", None)
+        if fn is None:
+            return None
+        try:
+            return await asyncio.get_running_loop().run_in_executor(self.gpu_pool, fn)
+        except Exception:  # noqa: BLE001  (a reading only)
+            return None
+
     async def stats_writer(self, every: float = 5.0):
         while True:
             await asyncio.sleep(every)
@@ -171,6 +183,9 @@ class Server:
                          backend=self.backend.name, step=getattr(self.backend, "step", 0),
                          device=str(getattr(self.backend, "device", "?")),
                          slotSteps={str(k): v for k, v in getattr(self.backend, "slot_steps", {}).items()})
+                mem = await self.gpu_mem()
+                if mem:
+                    s["gpuMem"] = mem
                 tmp = self.stats_path.with_suffix(".tmp")
                 tmp.write_text(json.dumps(s))
                 os.replace(tmp, self.stats_path)

@@ -133,7 +133,11 @@ export interface ResolvedConfig {
     dealSeed?: number;
     /** true: each eval game k gets its own search rng from (seed, deal key, k), so a game's result does not depend on
      *  sharding or concurrency (tools/train-eval.ts). Absent / false = one rng shared by all games of a process */
-    rngPerGame?: boolean };
+    rngPerGame?: boolean;
+    /** eval.panel (2026-12-21): the rotating deck panel. `decks` = its decks (the training pool unless eval.panel.decks
+     *  is set), `opponents` = the eval opponents that play its deals (tools/train-eval.ts evalPlan, decks.ts panelDeals);
+     *  the others keep `decks` / `dealSeed`. Absent = no panel: every opponent on the fixed deals, as before */
+    panel?: { decks: DeckConfig; opponents: string[] } };
   /** telemetry.behaviour: workers append per-game behaviour counts to workers/wNNN-behaviour.jsonl (telemetry.ts).
    *  Absent = off */
   telemetry?: { behaviour?: boolean };

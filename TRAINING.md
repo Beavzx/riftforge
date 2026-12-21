@@ -256,6 +256,7 @@ loaded and again by `tools/train-eval.ts` before the first game, so a typo fails
 | `bot` | the engine's rules bot |
 | `best` | the same net search with `best.pt` (slot 1): "beats the previous checkpoint?" |
 | `epyc2` (alias `anchor`) | a **frozen** network, `ckpt/anchor.pt` served from slot 3, with the same eval search as the net. Needs `eval.anchor` |
+| `panel` | a second **frozen** network, `ckpt/panel.pt` served from slot 4, same eval search, on the rotating deck panel. Needs `eval.panel.net` |
 | `raw`, `net:<sims>` | side experiments: the evaluated net itself with no search / N simulations |
 
 `eval.anchor: <path>` (epyc-3: the surgered epyc-2 final checkpoint) is copied by the launcher **once** to
@@ -266,6 +267,43 @@ loaded, and `tools/train-eval.ts` refuses a server without slot 3 (an older serv
 slot and turn the anchor match into a mirror). `eval.atStart: true` also evaluates step 0 (the `initFrom` weights)
 once at the start of a run: with the anchor it is a mirror match and the check that the start weights are what you
 think they are.
+
+**The deck panel (`eval.panel`, off unless set).** The fixed deals above are the same games at every eval, which is
+what a continuous line needs, but 40 deals cannot cover a pool of 20 decks. The panel is a rotating schedule:
+
+```yaml
+eval:
+  opponents: [panel, epyc2, "searchai:strong"]
+  gamesByOpponent: { panel: 120, epyc2: 40, "searchai:strong": 40 }
+  panel:
+    net: ~/ckpt-archive/epyc-3/step_199500.pt   # the frozen net `panel` plays: copied once to ckpt/panel.pt (slot 4)
+    opponents: [panel, "searchai:strong"]       # who plays the panel's deals; everyone else keeps eval.decks + dealSeed
+    # decks: { pool: [...] }                    # the panel's decks; default: the training pool (decks.pool)
+```
+- The panel's deals are an endless list. Each *cycle* holds every pairing of the decks once, mirrors included (20
+  decks: 210 deals), in an order reshuffled per cycle. A deal is two games with the seats swapped, so the net plays both
+  decks of the pairing and goes first in one of the two games. Which deck sits in seat 0 and who goes first are drawn
+  per pairing for two cycles at a time and the second cycle swaps the decks, so over two cycles the net has played each
+  deck of each pairing once going first and once going second.
+- Each eval plays the next slice: 120 games are 60 deals, so a cycle takes three and a half evals. Where an eval starts
+  is `panel.next` of the run's newest earlier eval file (0 for the first). A failed eval uses up no slice, a rerun of a
+  step replays that step's slice, and `--panel-from N` picks any slice by hand. An opponent with fewer games plays the
+  first deals of the slice.
+- The eval file records the slice (`panel: {from, deals, next, cycle, decks, opponents, net}`; `net` is the frozen
+  net's source, sha256 and step). Every result carries `schedule` (`fixed` or `panel`), `byDeck` (the net's deck →
+  wins, losses, draws) and per game `deck`, `vs`, `first` (1 = the net went first) and, for panel games, `deal` (the
+  deal's number in the list). Two evals played the same deal only when that number matches, so do not compare panel
+  games of different evals by `k`.
+- `eval.panel.net` follows the anchor's rules: copied once, never rewritten, refused if the file differs or has
+  another encoder schema, and an eval waits until every server reports slot 4 loaded. **It is an eval opponent only.**
+  Self-play asks the servers for slots 0 and 1 and has no name for the others (`selfplay.opponents.weights` accepts
+  self, best, bot and searchai), so neither frozen net can become a training opponent.
+- Each loaded slot costs a server one model on the GPU: about 21 MB for epyc-3's medium net (19.6 MB of weights and a
+  1.8 MB card table), so about 86 MB over four servers for the panel net. `inference.loadBest: false` leaves `best.pt`
+  unloaded and gives one slot back; it is refused while training or evals play `best`, and anything else that asks for
+  slot 1 (the coach defaults to it) then gets an error. Each server's stats file (`servers/s<port>.json`, key `gpuMem`,
+  printed by `scripts/status.sh`) reports its own and the card's memory through PyTorch, which works when
+  `nvidia-smi` does not.
 
 **Encoder schema (`encoder.schema`, 1 or 2).** The launcher sets `RIFTFORGE_SCHEMA` for every child process from it
 (default 1, the schema of epyc-1 and epyc-2). A run keeps its schema for life: checkpoints and shards of one schema

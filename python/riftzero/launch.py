@@ -11,7 +11,8 @@ Stop: Ctrl-C here, or `python -m riftzero.stop --run runs/<name>` from another t
 process finishes cleanly and the trainer saves a final checkpoint). Starting again with the same run name resumes.
 Logs: runs/<name>/logs/*.log.
 Every child gets RIFTFORGE_SCHEMA = encoder.schema (default 1). With eval.anchor set, the file is copied once to
-ckpt/anchor.pt (served as slot 3, eval opponent `epyc2`) and never rewritten while the run lives.
+ckpt/anchor.pt (served as slot 3, eval opponent `epyc2`) and never rewritten while the run lives; eval.panel.net
+likewise to ckpt/panel.pt (slot 4, eval opponent `panel`).
 """
 from __future__ import annotations
 
@@ -31,7 +32,7 @@ import yaml
 
 from . import checkpoints as _ck
 from .checkpoints import atomic_copy, ckpt_dir, list_steps, pin_eval
-from .config import ANCHOR_OPPONENTS, REPO_ROOT, encoder_schema, load_config, write_resolved
+from .config import ANCHOR_OPPONENTS, PANEL_OPPONENT, REPO_ROOT, encoder_schema, load_config, write_resolved
 from .elo import record_eval
 
 
@@ -153,54 +154,74 @@ def _sha256(p: Path) -> str:
 
 
 ANCHOR_SLOT = 3   # torch_backend.py / mock_backend.py SLOT_FILES (3, "anchor.pt"); src/ai/selfplay/client.ts SLOT_ANCHOR
+PANEL_SLOT = 4    # SLOT_FILES (4, "panel.pt"); client.ts SLOT_PANEL: the second frozen eval net (eval.panel.net)
+FROZEN = {"anchor": ("anchor.pt", "eval.anchor", ANCHOR_SLOT), "panel": ("panel.pt", "eval.panel.net", PANEL_SLOT)}
 
 
-def install_anchor(run_dir: Path, src: str) -> str:
-    """eval.anchor → ckpt/anchor.pt, once per run: the anchor is the run's fixed yardstick, so an installed one is never
-    replaced (the servers load it once; their mtime check would pick up a rewrite). Refuses (SystemExit) when the source
-    is missing on first install, or differs from the installed file. Writes ckpt/anchor.json {source, sha256, copied}.
-    Returns a line for the launch log."""
-    dst = ckpt_dir(run_dir) / "anchor.pt"
-    sp = Path(src)
+def install_frozen(run_dir: Path, src: str, which: str = "anchor") -> str:
+    """A frozen eval opponent → ckpt/<file>, once per run (`which`: anchor = eval.anchor → anchor.pt, slot 3; panel =
+    eval.panel.net → panel.pt, slot 4). It is the run's fixed yardstick, so an installed one is never replaced (the
+    servers load it once; their mtime check would pick up a rewrite). Refuses (SystemExit) when the source is missing
+    on first install, or differs from the installed file. Writes ckpt/<name>.json {source, sha256, copied}. Returns a
+    line for the launch log."""
+    fname, key, slot = FROZEN[which]
+    dst = ckpt_dir(run_dir) / fname
+    sp = Path(src).expanduser()
     if not sp.is_absolute():
         sp = REPO_ROOT / sp
     if dst.exists():
         h = _sha256(dst)
         if sp.is_file() and _sha256(sp) != h:
-            raise SystemExit(f"eval.anchor {sp} differs from the installed {dst} (sha256 {h[:12]}). The anchor is fixed for "
-                             f"the life of a run; to change it on purpose, delete {dst} (that starts a new anchor series: mark "
+            raise SystemExit(f"{key} {sp} differs from the installed {dst} (sha256 {h[:12]}). The {which} is fixed for "
+                             f"the life of a run; to change it on purpose, delete {dst} (that starts a new {which} series: mark "
                              f"it in events.jsonl)")
-        return f"anchor: keeping ckpt/anchor.pt (sha256 {h[:12]}), slot {ANCHOR_SLOT}"
+        return f"{which}: keeping ckpt/{fname} (sha256 {h[:12]}), slot {slot}"
     if not sp.is_file():
-        raise SystemExit(f"eval.anchor {sp} not found (epyc-3: run the surgery first, docs/ai/epyc-3-spec.md §7.2)")
+        raise SystemExit(f"{key} {sp} not found" + (" (epyc-3: run the surgery first, docs/ai/epyc-3-spec.md §7.2)" if which == "anchor" else ""))
     h = _sha256(sp)
-    # the copy itself: checkpoints.install_anchor (WP3, the servers' side of slot 3) when present; same rules
-    ck_install = getattr(_ck, "install_anchor", None)
-    if ck_install is not None:
-        try:
-            ck_install(run_dir, sp)
-        except (OSError, RuntimeError) as e:
-            raise SystemExit(f"eval.anchor: {e}") from e
-    else:
-        atomic_copy(sp, dst)
-    (dst.with_name("anchor.json")).write_text(json.dumps({"source": str(sp), "sha256": h, "copied": time.time()}, indent=1))
-    return f"anchor: copied {sp} -> ckpt/anchor.pt (sha256 {h[:12]}), slot {ANCHOR_SLOT}"
+    # the copy itself: checkpoints.install_frozen (the servers' side of the slot); same rules
+    try:
+        _ck.install_frozen(run_dir, sp, fname, key)
+    except (OSError, RuntimeError) as e:
+        raise SystemExit(f"{key}: {e}") from e
+    (dst.with_name(f"{which}.json")).write_text(json.dumps({"source": str(sp), "sha256": h, "copied": time.time()}, indent=1))
+    return f"{which}: copied {sp} -> ckpt/{fname} (sha256 {h[:12]}), slot {slot}"
 
 
-def check_anchor_schema(run_dir: Path) -> str | None:
-    """The servers refuse a checkpoint whose schema differs from the run's (torch_backend._load); check the anchor here so
-    a wrong file stops the launch with a clear message instead of a server crash loop. Needs torch (skipped without)."""
+def install_anchor(run_dir: Path, src: str) -> str:
+    """eval.anchor → ckpt/anchor.pt (install_frozen)."""
+    return install_frozen(run_dir, src, "anchor")
+
+
+def check_frozen_schema(run_dir: Path, which: str = "anchor") -> str | None:
+    """The servers refuse a checkpoint whose schema differs from the run's (torch_backend._load); check the frozen net
+    here so a wrong file stops the launch with a clear message instead of a server crash loop. Also notes the net's
+    step in ckpt/<name>.json (tools/train-eval.ts copies that file into every eval result). Needs torch (skipped
+    without)."""
+    fname, key, _slot = FROZEN[which]
     try:
         import torch  # noqa: PLC0415 (the mock backend runs without torch)
     except ImportError:
         return None
-    ck = torch.load(ckpt_dir(run_dir) / "anchor.pt", map_location="cpu", weights_only=False)
+    ck = torch.load(ckpt_dir(run_dir) / fname, map_location="cpu", weights_only=False)
     run_hash = int(json.loads((Path(run_dir) / "schema.json").read_text())["schemaHash"])
     if int(ck.get("schema_hash", -1)) != run_hash:
-        raise SystemExit(f"ckpt/anchor.pt has schema {ck.get('schema_hash')} but the run's schema is {run_hash}: the anchor "
-                         f"must be a checkpoint of this schema (epyc-3: the surgered file, not epyc-2's own step_N.pt)")
+        raise SystemExit(f"ckpt/{fname} has schema {ck.get('schema_hash')} but the run's schema is {run_hash}: {key} "
+                         f"must be a checkpoint of this schema"
+                         + (" (epyc-3: the surgered file, not epyc-2's own step_N.pt)" if which == "anchor" else ""))
+    meta_p = ckpt_dir(run_dir) / f"{which}.json"
+    try:
+        meta = json.loads(meta_p.read_text())
+        if meta.get("step") != ck.get("step"):
+            meta_p.write_text(json.dumps({**meta, "step": ck.get("step")}, indent=1))
+    except (OSError, ValueError):
+        pass
     sur = ck.get("surgery") or {}
-    return f"anchor: step {ck.get('step')}" + (f", surgered from {sur.get('from')} (step {sur.get('from_step')})" if sur else "")
+    return f"{which}: step {ck.get('step')}" + (f", surgered from {sur.get('from')} (step {sur.get('from_step')})" if sur else "")
+
+
+def check_anchor_schema(run_dir: Path) -> str | None:
+    return check_frozen_schema(run_dir, "anchor")
 
 
 def find_node() -> str:
@@ -226,6 +247,7 @@ class Launcher:
         self.schema_version = encoder_schema(cfg)
         self.env["RIFTFORGE_SCHEMA"] = str(self.schema_version)
         self.anchor_eval = any(o in ANCHOR_OPPONENTS for o in cfg["eval"]["opponents"] or [])
+        self.panel_eval = PANEL_OPPONENT in (cfg["eval"]["opponents"] or [])
         self.backend = cfg["inference"]["backend"]
         self.trainer: Child | None = None
         self.servers: list[Child] = []
@@ -279,6 +301,12 @@ class Launcher:
             self.say(install_anchor(self.rd, self.cfg["eval"]["anchor"]))
             if self.backend != "mock":
                 msg = check_anchor_schema(self.rd)
+                if msg:
+                    self.say(msg)
+        if (self.cfg["eval"].get("panel") or {}).get("net"):   # the second frozen net: evals only (slot 4)
+            self.say(install_frozen(self.rd, self.cfg["eval"]["panel"]["net"], "panel"))
+            if self.backend != "mock":
+                msg = check_frozen_schema(self.rd, "panel")
                 if msg:
                     self.say(msg)
         host = self.r["servers"]["host"]
@@ -390,7 +418,7 @@ class Launcher:
                 self.eval_pending = None
             elif time.time() - p["since"] > 3 * float(self.cfg["inference"]["reloadEverySec"]) + 30:
                 self.say(f"inference servers did not load eval.pt (step {p['step']})" + (" and anchor.pt (slot 3)" if self.anchor_eval else "")
-                         + " in time; skipping this eval")
+                         + (" and panel.pt (slot 4)" if self.panel_eval else "") + " in time; skipping this eval")
                 self.last_eval_step = p["step"]
                 self.eval_pending = None
             return
@@ -419,9 +447,12 @@ class Launcher:
         self.eval_pending = {"step": step, "since": time.time()}
 
     def servers_serving_eval(self, step: int) -> bool:
-        """eval.pt (slot 2) is step N on every server, and the anchor (slot 3) is loaded when it plays."""
+        """eval.pt (slot 2) is step N on every server, and the anchor (slot 3) and the panel net (slot 4) are loaded when
+        they play."""
         ports = self.r["servers"]["ports"]
-        return servers_serving(self.rd, ports, 2, step) and (not self.anchor_eval or servers_loaded(self.rd, ports, ANCHOR_SLOT))
+        return (servers_serving(self.rd, ports, 2, step)
+                and (not self.anchor_eval or servers_loaded(self.rd, ports, ANCHOR_SLOT))
+                and (not self.panel_eval or servers_loaded(self.rd, ports, PANEL_SLOT)))
 
     def start_eval(self, step: int):
         ev = self.cfg["eval"]

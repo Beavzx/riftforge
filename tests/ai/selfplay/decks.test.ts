@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { DeckPicker, pairedDeals } from '../../../src/ai/selfplay/decks.ts';
+import { DeckPicker, loadDeckFile, pairedDeals, panelCycle, panelDeals, type Deal } from '../../../src/ai/selfplay/decks.ts';
 import { makeRng } from '../../../src/engine/rng.ts';
 
 const META = join(import.meta.dirname, '../../../data/meta-decks');
@@ -45,4 +45,55 @@ test('decks.weights: absent or empty gives the uniform draw with the same rng us
   assert.ok(Math.abs(seen['01-azir'] / N - (0.1 + 0.25 - 0.1 * 0.25)) < 0.01, `azir share ${seen['01-azir'] / N}`);
   assert.throws(() => new DeckPicker({ mode: 'pool', pool, allowMirror: true, weights: { 'no-such-deck': 2 } }), /not in decks.pool/);
   assert.throws(() => new DeckPicker({ mode: 'pool', pool, allowMirror: true, weights: { '02-vex': 0 } }), /positive/);
+});
+
+// eval.panel (2026-12-21): the rotating schedule of the 20-deck eval panel
+test('panelDeals: every cycle holds every pairing once; two cycles cover each deck of each pairing going first and second', () => {
+  const POOL = join(import.meta.dirname, '../../../decks');
+  const names = ['home-azir', 'home-vex', 'home-rek-sai', 'home-mordekaiser', 'pool-viktor', 'pool-ornn'];
+  const decks = names.map(n => loadDeckFile(join(POOL, n + '.json')));
+  const n = decks.length, P = panelCycle(n);
+  assert.equal(P, 21);
+  assert.equal(panelCycle(20), 210);
+  const all = panelDeals(decks, 7, 0, 6 * P, 5000);
+  assert.equal(all.length, 6 * P);
+  assert.deepEqual(all.map(d => d.seed), [...Array(6 * P).keys()].map(j => 5000 + j));   // no two deals share shuffles
+  const key = (d: Deal) => [d.decks[0].name, d.decks[1].name].sort().join(' + ');
+  for (let c = 0; c < 6; c++) {
+    const cyc = all.slice(c * P, (c + 1) * P);
+    assert.equal(new Set(cyc.map(key)).size, P, `cycle ${c}: every pairing once`);
+    assert.equal(cyc.filter(d => d.decks[0] === d.decks[1]).length, n, 'mirrors included');
+  }
+  // the order changes from cycle to cycle (a slice of 60 is not the same pairings every time round)
+  assert.notDeepEqual(all.slice(0, P).map(key), all.slice(P, 2 * P).map(key));
+  // a pair of cycles (2m, 2m + 1): the caller plays each deal twice, net in seat 0 then seat 1. Count, per pairing,
+  // the games by (net's deck, net goes first)
+  for (const m of [0, 1, 2]) {
+    const seen = new Map<string, number>();
+    for (const d of all.slice(2 * m * P, (2 * m + 2) * P)) for (const seat of [0, 1] as const) {
+      const k = `${key(d)} | ${d.decks[seat].name} | ${d.firstPlayer === seat ? 'first' : 'second'}`;
+      seen.set(k, (seen.get(k) ?? 0) + 1);
+    }
+    for (let a = 0; a < n; a++) for (let b = a; b < n; b++) for (const deck of new Set([names[a], names[b]])) for (const f of ['first', 'second']) {
+      const k = `${[names[a], names[b]].sort().join(' + ')} | ${deck} | ${f}`;
+      assert.equal(seen.get(k), a === b ? 2 : 1, k);
+    }
+    assert.equal(seen.size, (P - n) * 4 + n * 2);
+  }
+  // within one cycle a deck is not always the one that goes first (seats and first player are drawn per pairing)
+  const first = all.slice(0, P).filter(d => d.decks[0] !== d.decks[1]).map(d => d.decks[d.firstPlayer === 0 ? 0 : 1].name === [d.decks[0].name, d.decks[1].name].sort()[0]);
+  assert.ok(first.some(x => x) && first.some(x => !x));
+});
+
+test('panelDeals: a deal depends on (decks, seed, number) only, so slices join up and shards agree', () => {
+  const POOL = join(import.meta.dirname, '../../../decks');
+  const decks = ['home-azir', 'home-vex', 'home-rek-sai', 'home-mordekaiser', 'pool-viktor'].map(n => loadDeckFile(join(POOL, n + '.json')));
+  const show = (ds: Deal[]) => ds.map(d => `${d.decks[0].name}|${d.decks[1].name}|${d.seed}|${d.firstPlayer}`);
+  const whole = show(panelDeals(decks, 3, 0, 100, 0));
+  assert.deepEqual([...show(panelDeals(decks, 3, 0, 37, 0)), ...show(panelDeals(decks, 3, 37, 40, 0)), ...show(panelDeals(decks, 3, 77, 23, 0))], whole);
+  assert.deepEqual(show(panelDeals(decks, 3, 1_000_000, 5, 0)), show(panelDeals(decks, 3, 1_000_000, 5, 0)));
+  assert.notDeepEqual(show(panelDeals(decks, 4, 0, 100, 0)), whole);   // another seed, another order
+  assert.deepEqual(panelDeals(decks, 3, 50, 0, 0), []);
+  assert.throws(() => panelDeals([], 3, 0, 1, 0), /at least one deck/);
+  assert.throws(() => panelDeals(decks, 3, -1, 1, 0), /bad range/);
 });

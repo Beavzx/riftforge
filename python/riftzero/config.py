@@ -54,7 +54,9 @@ DEFAULTS: dict = {
     "target": {"pointsShaping": 0.0},
     "inference": {"backend": "torch", "host": "127.0.0.1", "basePort": 47000, "gpus": [0], "serversPerGpu": 1, "maxBatch": 256, "batchTimeoutMs": 2.0,
                   "dtype": "bf16", "reloadEverySec": 20, "memoryFraction": 0.3,
-                  "allowCpu": False, "maxServerRestarts": 5},
+                  # loadBest: false = the servers never load best.pt (slot 1), which gives back one model's GPU memory
+                  # per server (python/riftzero/torch_backend.py). Refused while anything plays `best` (resolve())
+                  "allowCpu": False, "maxServerRestarts": 5, "loadBest": True},
     # epyc-3 (WP3, docs/ai/epyc-3-spec.md §5.1, §5.3): aux = auxiliary value outputs of a freshly built net (a surgered
     # or resumed net keeps its checkpoint's model_cfg); cardIdDropout = training-mode card-identity dropout (a model
     # attribute, not in model_cfg, so a restart can turn it on for a resumed run; the trainer sets it)
@@ -97,7 +99,16 @@ DEFAULTS: dict = {
              "anchor": None,
              # atStart (epyc-3): also evaluate the run's first checkpoint (step 0, the initFrom weights) once, as the
              # launch check (vs the anchor it is a mirror match) and the "before" reading; off = first eval after `every`
-             "atStart": False},
+             "atStart": False,
+             # panel (2026-12-21): a rotating schedule over a deck pool, and a second frozen net to play it against.
+             #   {net: <checkpoint>, decks: {pool: [...]}, opponents: [...]}
+             # net: copied once to ckpt/panel.pt, served as slot 4, played by the eval opponent `panel` (never a
+             #   training opponent: self-play only asks for slots 0 and 1). Required when `panel` is in eval.opponents
+             # decks: the panel's decks (default: the training decks, decks.pool)
+             # opponents: the eval opponents that play the panel's deals (default [panel]); the others keep eval.decks
+             #   and eval.dealSeed. Each eval plays the next slice of an endless list in which every cycle holds every
+             #   pairing of the decks once (src/ai/selfplay/decks.ts panelDeals). None = off: evals exactly as before
+             "panel": None},
     # encoder schema version (epyc-3 spec §3.1): the launcher sets RIFTFORGE_SCHEMA for every child from it. 1 = the
     # schema epyc-1/epyc-2 use; 2 = additive v2 (new columns appended). A run must keep its schema for its whole life
     "encoder": {"schema": 1},
@@ -165,27 +176,56 @@ def opponent_weights(w: dict | None) -> dict:
 
 
 ANCHOR_OPPONENTS = ("epyc2", "anchor")
+PANEL_OPPONENT = "panel"   # the second frozen net (eval.panel.net, ckpt/panel.pt, slot 4)
 
 
 def is_eval_opponent(name: str) -> bool:
     """Names tools/train-eval.ts plays (same list as its isEvalOpponent): best, searchai, bot, searchai:strong,
-    searchai:<m>x (m > 0), epyc2 / anchor (the frozen slot-3 net), and the side-experiment names raw and net:<sims>."""
-    if name in ("best", "searchai", "bot", "searchai:strong", "raw", *ANCHOR_OPPONENTS) or re.fullmatch(r"net:\d+", name):
+    searchai:<m>x (m > 0), epyc2 / anchor (the frozen slot-3 net), panel (the frozen slot-4 net), and the
+    side-experiment names raw and net:<sims>."""
+    if name in ("best", "searchai", "bot", "searchai:strong", "raw", PANEL_OPPONENT, *ANCHOR_OPPONENTS) or re.fullmatch(r"net:\d+", name):
         return True
     m = re.fullmatch(r"searchai:(\d+(?:\.\d+)?)x", name)
     return bool(m) and float(m.group(1)) > 0
 
 
+def panel_opponents(ev: dict) -> list[str]:
+    """The eval opponents that play the panel's rotating deals, in eval.opponents order: eval.panel.opponents (default
+    [panel]), and `panel` itself whenever it is an opponent. [] without eval.panel."""
+    pn = ev.get("panel")
+    if not pn:
+        return []
+    listed = [str(o) for o in (pn.get("opponents") if pn.get("opponents") is not None else [PANEL_OPPONENT])]
+    return [o for o in (str(x) for x in ev.get("opponents") or []) if o in listed or o == PANEL_OPPONENT]
+
+
 def check_eval_opponents(ev: dict) -> None:
-    """eval.opponents: every name known, and eval.anchor set when the anchor plays. Raises ValueError."""
+    """eval.opponents: every name known, eval.anchor set when the anchor plays, eval.panel.net when `panel` does, and
+    eval.panel well formed. Raises ValueError."""
     names = [str(o) for o in ev.get("opponents") or []]
     bad = [n for n in names if not is_eval_opponent(n)]
     if bad:
         raise ValueError(f"eval.opponents: unknown opponent(s) {', '.join(bad)} (use best, searchai, bot, searchai:strong, "
-                         f"searchai:<m>x, epyc2 / anchor, raw, net:<sims>)")
+                         f"searchai:<m>x, epyc2 / anchor, panel, raw, net:<sims>)")
     if any(n in ANCHOR_OPPONENTS for n in names) and not ev.get("anchor"):
         raise ValueError("eval.opponents has the anchor (epyc2 / anchor) but eval.anchor is not set: point it at the frozen "
                          "checkpoint (epyc-3: the surgered runs/epyc-3/init/epyc2-final-v2.pt)")
+    pn = ev.get("panel")
+    if pn is not None and not isinstance(pn, dict):
+        raise ValueError(f"eval.panel must be a mapping {{net, decks, opponents}} (got {pn!r})")
+    if PANEL_OPPONENT in names and not (pn or {}).get("net"):
+        raise ValueError("eval.opponents has `panel` but eval.panel.net is not set: point it at the frozen checkpoint the "
+                         "panel is played against")
+    if pn:
+        unknown = set(pn) - {"net", "decks", "opponents"}
+        if unknown:
+            raise ValueError(f"eval.panel: unknown key(s) {', '.join(sorted(unknown))} (use net, decks, opponents)")
+        listed = pn.get("opponents")
+        if listed is not None and (not isinstance(listed, list) or not all(isinstance(o, str) for o in listed)):
+            raise ValueError(f"eval.panel.opponents must be a list of eval opponent names (got {listed!r})")
+        missing = [o for o in (listed or []) if o not in names]
+        if missing:
+            raise ValueError(f"eval.panel.opponents: {', '.join(missing)} not in eval.opponents")
 
 
 def encoder_schema(cfg: dict) -> int:
@@ -247,6 +287,14 @@ def resolve(cfg: dict) -> dict:
     if opp.get("bestValueTargets") and not (cfg.get("train") or {}).get("policyLossValidRows"):
         # value-only rows have an all-zero policy target: averaged over the whole batch they would shrink the policy loss
         raise ValueError("selfplay.opponents.bestValueTargets needs train.policyLossValidRows: true")
+    lb = inf.get("loadBest", True)
+    if not isinstance(lb, bool):
+        raise ValueError(f"inference.loadBest must be true or false (got {lb!r})")
+    if lb is False:   # the servers will answer slot 1 with an error: nothing in the run may ask for it
+        if opponent_weights(opp.get("weights"))["best"] > 0:
+            raise ValueError("inference.loadBest: false, but selfplay.opponents.weights gives `best` training games")
+        if "best" in [str(o) for o in cfg["eval"]["opponents"] or []]:
+            raise ValueError("inference.loadBest: false, but eval.opponents has `best`")
     def resolve_decks(d: dict, weights: bool = False) -> dict:
         out = {
             "mode": d["mode"], "allowMirror": bool(d.get("allowMirror", True)),
@@ -280,7 +328,12 @@ def resolve(cfg: dict) -> dict:
                  # eval.decks: evals' own decks, with decks' other settings; only written when set
                  **({"decks": resolve_decks({**{k: v for k, v in decks.items() if k != "weights"}, **cfg["eval"]["decks"]})} if cfg["eval"].get("decks") else {}),
                  **({"dealSeed": int(cfg["eval"]["dealSeed"])} if cfg["eval"].get("dealSeed") is not None else {}),
-                 **({"rngPerGame": True} if cfg["eval"].get("rngPerGame") else {})},
+                 **({"rngPerGame": True} if cfg["eval"].get("rngPerGame") else {}),
+                 # eval.panel: the rotating deck panel (its decks default to the training pool, never with practice
+                 # weights) and the opponents that play it; only written when set
+                 **({"panel": {"decks": resolve_decks({**{k: v for k, v in decks.items() if k != "weights"},
+                                                        **(cfg["eval"]["panel"].get("decks") or {})}),
+                               "opponents": panel_opponents(cfg["eval"])}} if cfg["eval"].get("panel") else {})},
         # off (the default) leaves resolved.json as it was; the Node side reads an absent key as off
         **({"telemetry": {"behaviour": True}} if (cfg.get("telemetry") or {}).get("behaviour") else {}),
         **({"harness": {"botRollbackFix": True}} if (cfg.get("harness") or {}).get("botRollbackFix") else {}),

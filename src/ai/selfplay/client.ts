@@ -8,8 +8,10 @@
 // an RFE1 error frame (u32[4] 0x31454652 | tag | msgBytes | 0, then the utf-8 message) when that request's batch failed:
 // only that request is rejected (InferenceError), the connection stays up.
 // The RFO1 `tag` word carries the request: bits 0-23 = request id, bits 24-31 = model slot (0 = latest, 1 = best,
-// 2 = the pinned checkpoint under evaluation, 3 = the frozen anchor net, ckpt/anchor.pt, eval opponent `epyc2`).
-// The ACK's nSlots is how many slots the server offers (4 from epyc-3 on).
+// 2 = the pinned checkpoint under evaluation, 3 = the frozen anchor net, ckpt/anchor.pt, eval opponent `epyc2`,
+// 4 = the frozen panel net, ckpt/panel.pt, eval opponent `panel`). Slots 3 and 4 are for evals only: no self-play
+// code names them (opponents.ts plays slots 0 and 1), so a frozen eval net cannot become a training opponent.
+// The ACK's nSlots is how many slots the server offers (4 with an anchor, 5 with a panel net).
 // Request flags ride in the high 16 bits of the RFO1 version word (encode/wire.ts): OBS_FLAG_HID asks for the
 // hidden-card head's logits, answered as the RFR1 extra block (nE × 2 floats; nExtra 0 from a server or model without
 // the head, or a server from before the flag, which ignores it). Off unless a caller passes { hid: true }.
@@ -23,7 +25,7 @@ export function evalSlot(ev: Evaluator): number {
 }
 
 export const HELLO_MAGIC = 0x31484652, ACK_MAGIC = 0x31414652, ERR_MAGIC = 0x31454652, PROTO_VERSION = 1;
-export const SLOT_LATEST = 0, SLOT_BEST = 1, SLOT_EVAL = 2, SLOT_ANCHOR = 3;
+export const SLOT_LATEST = 0, SLOT_BEST = 1, SLOT_EVAL = 2, SLOT_ANCHOR = 3, SLOT_PANEL = 4;
 
 /** The slot the anchor eval opponent (`epyc2` / `anchor`, tools/train-eval.ts) plays from. A server that offers fewer
  *  than 4 slots has no anchor slot: refuse, rather than let an older server answer from another slot and turn the
@@ -32,6 +34,14 @@ export function anchorSlot(ev: Evaluator): number {
   if (ev instanceof InferenceClient && ev.nSlots <= SLOT_ANCHOR)
     throw new Error(`the inference server offers ${ev.nSlots} model slots, so it has no anchor slot (${SLOT_ANCHOR}): it needs the epyc-3 server (slot 3 = ckpt/anchor.pt, set by eval.anchor)`);
   return SLOT_ANCHOR;
+}
+
+/** The slot the panel eval opponent (`panel`, tools/train-eval.ts) plays from: the second frozen net, ckpt/panel.pt
+ *  (eval.panel.net). Refused on a server without it, for the same reason as anchorSlot. */
+export function panelSlot(ev: Evaluator): number {
+  if (ev instanceof InferenceClient && ev.nSlots <= SLOT_PANEL)
+    throw new Error(`the inference server offers ${ev.nSlots} model slots, so it has no panel slot (${SLOT_PANEL}): it serves ckpt/panel.pt only when the run has one (eval.panel.net) and the server is new enough`);
+  return SLOT_PANEL;
 }
 
 /** The server could not evaluate this request (its batch failed). The connection is still usable. */

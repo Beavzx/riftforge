@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { CardDef, CardId, DeckList, PlayerId } from '../../engine/types.ts';
+import { makeRng } from '../../engine/rng.ts';
 import { getScript } from '../../cards/registry.ts';
 import '../../cards/scripts/index.ts';
 import type { DeckConfig } from './config.ts';
@@ -84,6 +85,60 @@ export function pairedDeals(picker: DeckPicker, rng: () => number, games: number
     const d: Deal = { decks: picker.pick(rng), seed: baseSeed + j, firstPlayer: (j % 2) as PlayerId };
     out.push(d);
     if (out.length < games) out.push(d);
+  }
+  return out;
+}
+
+/** Deals in one cycle of the eval panel: every unordered pairing of n decks, mirrors included (20 decks: 210). */
+export function panelCycle(n: number): number { return n * (n + 1) / 2; }
+
+/**
+ * The eval panel's endless deal list (config `eval.panel`, tools/train-eval.ts). Deal number j is fixed by the deck
+ * list, `seed` and j alone, so an eval that plays deals [from, from + count) plays the same games however it is
+ * sharded, and successive evals take successive slices.
+ *   - Cycle c = floor(j / P), P = panelCycle(n), holds every unordered pairing of the n decks exactly once, mirrors
+ *     included, in an order shuffled by (seed, c). Any P consecutive deals that start on a cycle boundary are all the
+ *     pairings; any P consecutive deals at all miss a pairing only where the two cycles' orders overlap.
+ *   - Like every eval deal it is played twice with the agents' seats swapped (the caller's games k and k ^ 1). Within
+ *     one deal the net therefore plays both decks, and goes first in exactly one of the two games.
+ *   - Which deck sits in seat 0 and which seat goes first are drawn per pairing for each pair of cycles (2m, 2m + 1):
+ *     cycle 2m + 1 swaps the decks' seats and keeps the first player. Over the two cycles the net plays each deck of
+ *     each pairing once going first and once going second (a mirror: twice each).
+ * Engine seeds are baseSeed + j: no two deals share shuffles.
+ */
+export function panelDeals(decks: NamedDeck[], seed: number, from: number, count: number, baseSeed: number): Deal[] {
+  const n = decks.length, P = panelCycle(n);
+  if (n < 1) throw new Error('eval.panel needs at least one deck');
+  if (!(Number.isInteger(from) && from >= 0 && Number.isInteger(count) && count >= 0)) throw new Error(`panelDeals: bad range ${from} + ${count}`);
+  const pairs: [number, number][] = [];
+  for (let a = 0; a < n; a++) for (let b = a; b < n; b++) pairs.push([a, b]);
+  const orders = new Map<number, number[]>(), draws = new Map<number, { swap: boolean[]; first: PlayerId[] }>();
+  const orderOf = (c: number) => {
+    let o = orders.get(c);
+    if (!o) {
+      const r = makeRng((Math.imul(seed | 0, 0x9e3779b1) ^ Math.imul(c + 1, 0x85ebca6b) ^ 0x50414e) >>> 0);
+      o = [...Array(P).keys()];
+      for (let i = P - 1; i > 0; i--) { const k = Math.floor(r() * (i + 1)); [o[i], o[k]] = [o[k], o[i]]; }
+      orders.set(c, o);
+    }
+    return o;
+  };
+  const drawOf = (m: number) => {
+    let d = draws.get(m);
+    if (!d) {
+      const r = makeRng((Math.imul(seed | 0, 0xc2b2ae35) ^ Math.imul(m + 1, 0x27d4eb2f) ^ 0x4f5249) >>> 0);
+      d = { swap: [], first: [] };
+      for (let q = 0; q < P; q++) { d.swap.push(r() < 0.5); d.first.push(r() < 0.5 ? 0 : 1); }
+      draws.set(m, d);
+    }
+    return d;
+  };
+  const out: Deal[] = [];
+  for (let j = from; j < from + count; j++) {
+    const c = Math.floor(j / P), q = orderOf(c)[j % P], d = drawOf(Math.floor(c / 2));
+    const [a, b] = pairs[q];
+    const swap = d.swap[q] !== (c % 2 === 1);
+    out.push({ decks: swap ? [decks[b], decks[a]] : [decks[a], decks[b]], seed: baseSeed + j, firstPlayer: d.first[q] });
   }
   return out;
 }

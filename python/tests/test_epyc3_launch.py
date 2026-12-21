@@ -91,8 +91,9 @@ def test_eval_opponent_names():
 def test_ts_and_python_opponent_lists_agree():
     """tools/train-eval.ts isEvalOpponent lists the same fixed names as config.is_eval_opponent."""
     src = (ROOT / "tools" / "train-eval.ts").read_text()
-    assert "['best', 'searchai', 'bot', 'searchai:strong', 'raw', ...ANCHOR_OPPONENTS]" in src
+    assert "['best', 'searchai', 'bot', 'searchai:strong', 'raw', PANEL_OPPONENT, ...ANCHOR_OPPONENTS]" in src   # + panel (2026-12-21)
     assert "export const ANCHOR_OPPONENTS: readonly string[] = ['epyc2', 'anchor'];" in src
+    assert "export const PANEL_OPPONENT = 'panel';" in src and launch.PANEL_OPPONENT == "panel"
     assert launch.ANCHOR_OPPONENTS == ("epyc2", "anchor")
 
 

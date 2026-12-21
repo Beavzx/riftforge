@@ -238,7 +238,7 @@ def bot_summary(evals: list[dict], opponents: dict) -> dict:
 # Relative cost of one eval game per opponent (epyc-2, step 23,841, 8 processes: SearchAI 1.0; a net-vs-net game
 # ~2.15; the rules bot ~0.78; searchai:strong ~1.6 = the bot game + 3.6x SearchAI's own share). Used only for opponents
 # with no measured cost yet (a new line-up's first eval), scaled to the measured ones.
-REL_COST = {"searchai": 1.0, "best": 2.15, "epyc2": 2.15, "anchor": 2.15, "searchai:strong": 1.6, "bot": 0.78}
+REL_COST = {"searchai": 1.0, "best": 2.15, "epyc2": 2.15, "anchor": 2.15, "panel": 2.15, "searchai:strong": 1.6, "bot": 0.78}
 
 
 def _fill_costs(cost: dict, opps: list[str]) -> dict:

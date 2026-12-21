@@ -10,6 +10,9 @@
   step.txt      newest step number (workers read it for cap annealing)
   anchor.pt     a frozen eval opponent (inference slot 3, eval opponent `epyc2`/`anchor`): copied once from
                 eval.anchor at run start by install_anchor() and never rewritten
+  panel.pt      a second frozen eval opponent (inference slot 4, eval opponent `panel`): copied once from
+                eval.panel.net, same rules. Slots 3 and 4 are eval-only: self-play asks for slots 0 and 1, so neither
+                frozen net can be a training opponent
 All writes go to a temporary name first and are renamed into place, so readers never see half a file.
 """
 from __future__ import annotations
@@ -20,10 +23,13 @@ import re
 import shutil
 from pathlib import Path
 
-# inference slots: (slot, file in ckpt/). Slot 3 is the anchor (spec §3.5); client.ts mirrors the numbers.
-SLOT_LATEST, SLOT_BEST, SLOT_EVAL, SLOT_ANCHOR = 0, 1, 2, 3
-SLOT_FILES = ((SLOT_LATEST, "latest.pt"), (SLOT_BEST, "best.pt"), (SLOT_EVAL, "eval.pt"), (SLOT_ANCHOR, "anchor.pt"))
+# inference slots: (slot, file in ckpt/). Slot 3 is the anchor (spec §3.5), slot 4 the panel net (eval.panel);
+# client.ts mirrors the numbers.
+SLOT_LATEST, SLOT_BEST, SLOT_EVAL, SLOT_ANCHOR, SLOT_PANEL = 0, 1, 2, 3, 4
+SLOT_FILES = ((SLOT_LATEST, "latest.pt"), (SLOT_BEST, "best.pt"), (SLOT_EVAL, "eval.pt"), (SLOT_ANCHOR, "anchor.pt"),
+              (SLOT_PANEL, "panel.pt"))
 ANCHOR_FILE = "anchor.pt"
+PANEL_FILE = "panel.pt"
 
 
 class SlotNotLoaded(LookupError):
@@ -99,18 +105,23 @@ def _sha256(p: Path) -> str:
     return h.hexdigest()
 
 
-def install_anchor(run_dir: str | Path, src: str | Path) -> Path:
-    """Copy the frozen anchor checkpoint to ckpt/anchor.pt (inference slot 3) once. Never rewritten: an existing
-    anchor.pt with the same bytes is kept as it is (no mtime change, so servers do not reload it); one with other bytes
-    is an error (a run's anchor must not change; remove the file by hand to change it deliberately)."""
+def install_frozen(run_dir: str | Path, src: str | Path, fname: str = ANCHOR_FILE, key: str = "eval.anchor") -> Path:
+    """Copy a frozen eval checkpoint to ckpt/<fname> once (anchor.pt = slot 3, panel.pt = slot 4). Never rewritten: an
+    existing file with the same bytes is kept as it is (no mtime change, so servers do not reload it); one with other
+    bytes is an error (a run's frozen opponent must not change; remove the file by hand to change it deliberately)."""
     src = Path(src)
     if not src.is_file():
-        raise FileNotFoundError(f"eval.anchor: {src} does not exist")
-    dst = ckpt_dir(run_dir) / ANCHOR_FILE
+        raise FileNotFoundError(f"{key}: {src} does not exist")
+    dst = ckpt_dir(run_dir) / fname
     if dst.exists():
         if _sha256(dst) != _sha256(src):
-            raise RuntimeError(f"{dst} exists and differs from eval.anchor {src}; the anchor of a run never changes "
-                               "(delete ckpt/anchor.pt by hand to replace it deliberately)")
+            raise RuntimeError(f"{dst} exists and differs from {key} {src}; a run's frozen eval opponent never changes "
+                               f"(delete ckpt/{fname} by hand to replace it deliberately)")
         return dst
     atomic_copy(src, dst)
     return dst
+
+
+def install_anchor(run_dir: str | Path, src: str | Path) -> Path:
+    """install_frozen for the anchor: ckpt/anchor.pt, inference slot 3."""
+    return install_frozen(run_dir, src, ANCHOR_FILE, "eval.anchor")

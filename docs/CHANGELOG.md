@@ -2718,3 +2718,42 @@ a move, a filter, a reward or the encoder (schema hash 3747784266 as before).
 - **Not done:** files written before the first restart with this fix cannot be shown to be unseen afterwards, so the
   review's check "after the restart, files written before it are still scored as unseen" holds from the second
   restart on, not the first.
+
+### The 20-deck eval panel: a second frozen net on a rotating schedule (`eval.panel`, off unless set)
+
+- **Why:** the evals play four decks against frozen epyc-2, which has never seen the other sixteen, so nothing measures
+  the pool the run trains on. Games against `best`, the only all-deck signal, ended with the opponent-mix change.
+- **The opponent:** `panel` = a second frozen network. `eval.panel.net` is copied once to `ckpt/panel.pt` and served
+  from a new inference slot 4 (0 latest, 1 best, 2 eval.pt, 3 anchor.pt, 4 panel.pt). It follows the anchor's rules:
+  never rewritten, refused if the file differs or has another schema, and an eval waits until every server has it.
+  It is not put in slot 1 although `best` no longer plays: slot 1 is what a `best` training opponent asks for, so a
+  later change of the opponent mix would have made the frozen net a training opponent. Self-play code only names
+  slots 0 and 1, and `selfplay.opponents.weights` only accepts self, best, bot and searchai (both tested).
+- **The schedule (`src/ai/selfplay/decks.ts` `panelDeals`):** an endless list of deals. Each cycle of 210 holds every
+  pairing of the 20 decks once, mirrors included, in an order reshuffled per cycle; a deal is two games with the seats
+  swapped. Which deck sits in seat 0 and who goes first are drawn per pairing for two cycles at a time, and the second
+  cycle swaps the decks, so over two cycles the net plays each deck of each pairing once going first and once going
+  second. An eval plays the next 60 deals (120 games), starting where the run's newest earlier eval file stopped
+  (`panel.next`): a failed eval uses up nothing, a rerun replays its slice, `--panel-from N` picks one by hand.
+  `eval.panel.opponents` lists who plays the panel's deals (here `panel` and `searchai:strong`, which plays the first
+  20 deals of each slice); the other opponents keep `eval.decks` and `eval.dealSeed`.
+- **The old line stays continuous:** `epyc2` keeps the four original decks and deal seed 1. With 40 games it plays
+  games 0-39 of the series epyc-3 has played since its step 0: the same deals and the same per-game random streams.
+  Checked two ways: the plan function reproduces the matchup counts of `runs/epyc-3/eval/step-255500.json` for games
+  0-79, 0-39 and 0-19 (a test), and without `eval.panel` the changed tool played the same games as the unchanged one
+  from `main` (four runs: per-game rng on and off, 1 and 2 processes; in-process hash evaluator, 12 games each).
+- **Per-deck results in the eval file:** every result has `schedule` (`fixed` or `panel`), `byDeck` (the net's deck →
+  wins, losses, draws) and per game `deck`, `vs`, `first` (1 = the net went first) and for panel games `deal` (the
+  deal's number in the list); the file has a `panel` block (`from`, `deals`, `next`, `cycle`, `decks`, `opponents`
+  and the frozen net's source, sha256 and step). Panel games of two evals are the same deal only if `deal` matches.
+- **GPU memory:** one more model per server. epyc-3's medium net is 4,896,010 parameters = 19.6 MB in fp32, plus its
+  own 1.8 MB copy of the card table: about 21 MB a server, 86 MB over the four servers, inside each server's
+  `memoryFraction` cap (0.15 of 8 GB = 1.2 GB). The review gives about 0.8 GB free on the card; that figure could not
+  be read here (`nvidia-smi` fails with a driver/library mismatch, and this work was not allowed to touch the GPU).
+  Two things were added for it. `inference.loadBest: false` (default true) leaves `best.pt` unloaded, which gives the
+  86 MB back; it is refused while training or evals play `best`, and it takes slot 1 from the coach, which defaults to
+  it, so the restart config leaves it on. And each server now writes its own and the card's memory to its stats file
+  (`gpuMem`, read through PyTorch, no NVML needed; `scripts/status.sh` prints it), so the cost can be read after the
+  restart. The reading has only been tested with a fake backend.
+- **Tests:** `tests/ai/selfplay/eval-panel.test.ts`, `tests/ai/selfplay/decks.test.ts` (schedule coverage),
+  `python/tests/test_eval_panel.py`.

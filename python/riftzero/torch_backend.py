@@ -1,13 +1,22 @@
 """Torch inference backend for infer_server.py: slot 0 = latest.pt, slot 1 = best.pt, slot 2 = eval.pt (the pinned
-checkpoint an evaluation plays), slot 3 = anchor.pt (a frozen eval opponent, epyc-3), each reloaded when its file
-changes. Refuses to run on CPU unless inference.allowCpu.
+checkpoint an evaluation plays), slot 3 = anchor.pt (a frozen eval opponent, epyc-3), slot 4 = panel.pt (a second
+frozen eval opponent, eval.panel.net), each reloaded when its file changes. Refuses to run on CPU unless
+inference.allowCpu.
 
 Slots are strict: a request for a slot with no model is an error (SlotNotLoaded) answered to the client, never served
 by another slot's weights. Two legacy fallbacks are kept because existing paths rely on them: slot 1 (best.pt) and
 slot 2 (eval.pt) are served by slot 0 *while their file does not exist* (sims-match / A/B bundles ship latest.pt [+
 best.pt] but no eval.pt, and train-eval.ts asks for slot 2 whenever a server offers 3 slots). A slot whose file exists
 but is not loaded yet (written after the last reload, e.g. best.pt right after latest.pt at a run's start) is loaded
-on demand. The anchor slot has no fallback. Advertised slots: 4 when anchor.pt is loaded, else 3 (as before).
+on demand. The anchor and panel slots have no fallback. Advertised slots: 5 when panel.pt is loaded, else 4 when
+anchor.pt is, else 3 (as before).
+
+GPU memory. Each loaded slot is one model on the card: its weights in fp32 plus its own copy of the static card
+table (epyc-3's medium net: 4.9M parameters = 19.6 MB, table 1.8 MB, so about 21 MB a slot per server; all inside
+the server's inference.memoryFraction cap). inference.loadBest: false (default true) leaves best.pt unloaded for a
+run whose training and evals never play `best`, which gives a slot's memory back: a request for slot 1 is then an
+error, not latest's answer. `gpu_mem()` reports the process's and the card's memory for the stats file (it does not
+need NVML, so it works when nvidia-smi does not).
 
 Hidden-card head (search.hidDeal): when a request of the batch has OBS_FLAG_HID and the slot's model has the head, the
 forward pass also returns the head's logits, and each flagged request gets its rows as a third element (nE*2 floats);
@@ -22,7 +31,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .checkpoints import SLOT_ANCHOR, SLOT_FILES, SlotNotLoaded, ckpt_dir
+from .checkpoints import SLOT_ANCHOR, SLOT_BEST, SLOT_FILES, SLOT_PANEL, SlotNotLoaded, ckpt_dir
 from .dataset import collate_obs
 from .model import build_from_checkpoint, forward_batch
 
@@ -52,6 +61,8 @@ class TorchBackend:
             self.device = torch.device("cpu")
             print("[infer] WARNING: serving on CPU (inference.allowCpu is set)", flush=True)
         self.amp = DTYPES.get(inf.get("dtype", "bf16")) if self.device.type == "cuda" else None
+        # inference.loadBest: false = best.pt is never loaded (a run that never plays `best`; config.py checks that)
+        self.skip: set[int] = {SLOT_BEST} if inf.get("loadBest", True) is False else set()
         self.models: dict[int, torch.nn.Module] = {}
         self.mtimes: dict[str, float] = {}
         self.slot_steps: dict[int, int] = {}
@@ -69,7 +80,21 @@ class TorchBackend:
 
     @property
     def n_slots(self) -> int:
-        return 4 if SLOT_ANCHOR in self.models else 3
+        return 5 if SLOT_PANEL in self.models else 4 if SLOT_ANCHOR in self.models else 3
+
+    def gpu_mem(self) -> dict | None:
+        """MB of GPU memory: this process's tensors (allocated) and what its allocator holds (reserved), and the whole
+        card's free / total. None on CPU or if the driver call fails. Read through torch, so it needs no NVML."""
+        if self.device.type != "cuda":
+            return None
+        try:
+            free, total = torch.cuda.mem_get_info(self.device)
+            mb = 1 << 20
+            return {"allocatedMB": round(torch.cuda.memory_allocated(self.device) / mb, 1),
+                    "reservedMB": round(torch.cuda.memory_reserved(self.device) / mb, 1),
+                    "freeMB": round(free / mb, 1), "totalMB": round(total / mb, 1)}
+        except Exception:  # noqa: BLE001  (a reading, never a reason to stop serving)
+            return None
 
     def _load(self, path: Path):
         ck = torch.load(path, map_location="cpu", weights_only=False)
@@ -90,7 +115,7 @@ class TorchBackend:
     def _reload(self) -> None:
         for slot, fname in self.SLOT_FILES:
             p = self.dir / fname
-            if not p.exists():
+            if slot in self.skip or not p.exists():
                 continue
             mt = p.stat().st_mtime
             if self.mtimes.get(fname) == mt:
@@ -115,6 +140,8 @@ class TorchBackend:
         fname = dict(self.SLOT_FILES).get(slot)
         if fname is None:
             raise SlotNotLoaded(f"slot {slot} does not exist (slots: {', '.join(f'{s} {f}' for s, f in self.SLOT_FILES)})")
+        if slot in self.skip:   # no fallback: a `best` game must not silently be played by latest
+            raise SlotNotLoaded(f"slot {slot} ({fname}) is switched off on this server (inference.loadBest: false)")
         path = self.dir / fname
         if path.exists():
             now = time.time()
@@ -136,7 +163,8 @@ class TorchBackend:
                       flush=True)
             return self.models[fb]
         raise SlotNotLoaded(f"slot {slot} ({fname}) has no model loaded: ckpt/{fname} does not exist"
-                            + (" (set eval.anchor in the run config)" if slot == SLOT_ANCHOR else ""))
+                            + (" (set eval.anchor in the run config)" if slot == SLOT_ANCHOR else
+                               " (set eval.panel.net in the run config)" if slot == SLOT_PANEL else ""))
 
     @torch.inference_mode()
     def infer(self, batch):

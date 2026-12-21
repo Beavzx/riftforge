@@ -211,7 +211,10 @@ def show(rd: Path, detail: bool = False) -> None:
     for p in servers:
         try:
             s = json.loads(p.read_text())
-            print(f"  server {p.stem[1:]}: {s['requests']} requests, avg batch {s['avgBatch']:.1f}, model step {s.get('step', 0)}, clients {s['clients']}")
+            mem = s.get("gpuMem") or {}
+            print(f"  server {p.stem[1:]}: {s['requests']} requests, avg batch {s['avgBatch']:.1f}, model step {s.get('step', 0)}, clients {s['clients']}"
+                  + (f", GPU {mem['reservedMB']:.0f} MB held ({mem['allocatedMB']:.0f} in use), card {mem['freeMB']:.0f} of {mem['totalMB']:.0f} MB free"
+                     if all(k in mem for k in ("reservedMB", "allocatedMB", "freeMB", "totalMB")) else ""))
         except (OSError, ValueError, KeyError):
             pass
     rows = read_elo(rd)

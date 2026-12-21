@@ -2813,3 +2813,14 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   `resampledIds()` uses the same function. This checkout's engine never writes `ex.looks`, so nothing changes here: the
   determinise, edge-key and hid-deal goldens pass. Test: `tests/ai/coach/open-looks.test.ts` (2, with a made-up record
   in the website engine's format).
+- **The trust line (`tools/coach-trust.ts`).** Reads the run's self-play telemetry (`runs/<run>/workers/*-behaviour.jsonl`,
+  read only, backwards from the end of each file) and gives the net's own record with the reviewed deck against the
+  rest of the pool, its rank among the pool decks, and its record in the matchup, with the game counts and the window
+  (default: the 72 hours before the newest game). Mirrors and games against fixed opponents are left out. It then picks
+  how the review shows numbers: **ranks and relative costs instead of win percentages** when the upper end of the 95%
+  interval of the deck's win rate is below 35% (`ranksBelow`), or of the matchup's below 25% (`ranksBelowMatchup`), and
+  also when there is nothing to check a percentage against (no telemetry, a deck outside the pool, under 200 games).
+  These three numbers are my choice, not a measurement: `--numbers percent|ranks` overrides them. The text describes the
+  judge and never says what to play (a test greps for verdict words). On 2026-12-21 21:35 UTC, 72 h, 201,589 self-play
+  games: Ezreal 23% of 37,036 (20th of 20; the others 42% to 69%), Ezreal against Vex 14% of 1,703.
+  Test: `tests/ai/coach/coach-trust.test.ts` (5, generated telemetry).

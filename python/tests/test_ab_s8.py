@@ -321,3 +321,21 @@ def test_bundle_from_a_shard_archive(tmp_path):
     assert got <= {n for n, _ in names} and in_window <= got | {n for n, t in names if t <= now - 2.2 * 3600 and n in set(b["files"]["test"])}
     for part in ("train", "pre", "test"):
         assert all((tmp_path / "full" / "ab-fake-300" / "shards" / part / n).exists() for n in b["files"][part])
+
+
+def test_ab_cpu_hides_the_gpu():
+    """AB_CPU=1 must keep every arm off the GPU: --cpu alone only *allows* the CPU when torch sees no GPU, and beside a
+    live run the visible GPU is the live run's. The script is read, not run (running it would start an arm)."""
+    sh = (ROOT / "scripts" / "ab-train.sh").read_text()
+    line = next(x for x in sh.splitlines() if x.startswith('if [ -n "${AB_CPU:-}" ]'))
+    assert "CPU=--cpu" in line and 'export CUDA_VISIBLE_DEVICES=""' in line
+    # ... before anything is scored or trained
+    assert sh.index(line) < sh.index("riftzero.score --bundle") < sh.index("riftzero.abtrain --bundle")
+    # the reason it is needed: both entry points take cuda:0 whenever torch can see one
+    ab = (ROOT / "python" / "riftzero" / "abtrain.py").read_text()
+    sc = (ROOT / "python" / "riftzero" / "score.py").read_text()
+    assert 'if torch.cuda.is_available():\n        dev = torch.device("cuda:0")' in ab
+    assert 'if torch.cuda.is_available():\n        return torch.device("cuda:0")' in sc
+    # and the S8 instructions use it
+    runs = [x for x in S8.read_text().splitlines() if "scripts/ab-train.sh" in x and "FORCE=1" in x]
+    assert len(runs) == 2 and all("AB_CPU=1" in x for x in runs)

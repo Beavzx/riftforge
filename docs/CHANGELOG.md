@@ -2895,3 +2895,13 @@ a move, a filter, a reward or the encoder (schema hash 3747784266 as before).
   in TRAINING.md. Not run: it needs the GPU servers with the panel net loaded, so it can only be run after the restart.
 - Also: the test of the eval file's `code` block no longer assumes the checkout is untouched between two evals (it
   failed once in the full run, when two files were edited while it ran: the block did its job).
+
+### `scripts/ab-train.sh`: `AB_CPU=1` now hides the GPU
+
+- **The hazard:** S8's arms are meant to run on CPU threads beside the live run. `AB_CPU=1` only passed `--cpu`, and
+  `--cpu` in `riftzero.abtrain` and `riftzero.score` means "CPU is allowed if there is no GPU": on a box whose GPU
+  PyTorch can see, the arm trained on `cuda:0`. On the EPYC that is the live run's card, with about 0.8 GB free.
+- **The fix:** with `AB_CPU=1` the script exports `CUDA_VISIBLE_DEVICES=""`, so every arm and every scoring pass it
+  starts is on the CPU. The arms file's commands say the same, and say to start the second of two parallel runs only
+  after the first has scored `live.pt` (both would otherwise score it).
+- **Test:** `python/tests/test_ab_s8.py` (the script's text; an arm is not started for it).

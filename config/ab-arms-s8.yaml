@@ -13,6 +13,9 @@
 #   FORCE=1 AB_CPU=1 OMP_NUM_THREADS=12 nice -n 19 scripts/ab-train.sh <bundle> --arms config/ab-arms-s8.yaml --stages 1 --only baseline,A2_q05,B2_half_games
 #   FORCE=1 AB_CPU=1 OMP_NUM_THREADS=12 nice -n 19 scripts/ab-train.sh <bundle> --arms config/ab-arms-s8.yaml --stages 1 --only A1_vsf025,B1_half_positions
 #   then --stages 2 the same way; python -m riftzero.score summary --ab-dir <bundle>/ab prints the table.
+# AB_CPU=1 is what keeps the arms off the GPU (the script hides it): never run an arm here without it, the card is the
+# live run's. FORCE=1 because the script otherwise refuses while a training run is active. Start the second line once
+# the first has printed its "scoring live.pt" result, or both score live.pt.
 #
 # Every arm changes one setting of the bundle's own config (epyc-3 as it runs: maxSampleReuse 1.5, valueWeight 1,
 # valueSampleFrac 1, valueTargetQ 0.25, hidWeight 0.2, the cosine learning rate at about 1.0e-4 and falling).

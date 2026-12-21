@@ -265,7 +265,7 @@ const OPP = [  // fixed slot per opponent: colour follows the entity
 ];
 // names that depend on the run: the panel's frozen net is named by its step when the eval files give it
 const oppName = (d, key) => key === "panel" && d.panel && d.panel.net && d.panel.net.step != null ? `Pool panel (frozen step ${nf.format(d.panel.net.step)})`
-  : (OPP.find(o => o.key === key) || { name: key }).name;
+  : key === "best" ? bestName(d) : (OPP.find(o => o.key === key) || { name: key }).name;
 const oppColor = key => (OPP.find(o => o.key === key) || { color: "var(--series-1)" }).color;
 // the opponents of the newest eval, panel first (d.drift.current); [] before the first eval
 const LINEUP_ORDER = ["panel", "epyc2", "anchor", "searchai:strong", "searchai", "bot", "best"];

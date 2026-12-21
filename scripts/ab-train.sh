@@ -4,7 +4,9 @@
 #
 #   scripts/ab-train.sh <bundle-dir> [--arms config/ab-arms.yaml] [--stages "A B C D E"] [--only arm1,arm2]
 #   OVERNIGHT=1 scripts/ab-train.sh <bundle-dir>          # run in tmux session `ab` and return
-#   AB_CPU=1 scripts/ab-train.sh ...                      # CPU dry run (tests only; far too slow for the real bundle)
+#   AB_CPU=1 scripts/ab-train.sh ...                      # on the CPU: the GPU is hidden from every arm and scoring pass
+#                                                         # (CUDA_VISIBLE_DEVICES=""), so this is safe beside a live run
+#                                                         # on the same card. Slow: hours per arm on a day of games
 #
 # 1. scores live.pt (the reference) on the bundle's unseen test set; 2. trains and scores every stage-A arm from
 # init.pt; 3. `python -m riftzero.score summary` (validity check, rule A, writes ab/best_a.txt); 4. stages B-E on the
@@ -28,7 +30,9 @@ for f in init.pt live.pt config.json schema.json card_static.f32 shards/train sh
 if [ -z "${FORCE:-}" ] && pgrep -af 'riftzero.(train|launch|abtrain)|selfplay/worker' | grep -v pgrep >/dev/null; then
   echo "a training run or another A/B is active on this machine; stop it first (FORCE=1 to override)"; exit 1; fi
 CPU=""
-if [ -n "${AB_CPU:-}" ]; then CPU=--cpu
+# AB_CPU=1: --cpu alone only allows the CPU when torch sees no GPU (abtrain and score pick cuda:0 whenever one is
+# visible), so hide the GPU: an arm must never land on a card a live run is using
+if [ -n "${AB_CPU:-}" ]; then CPU=--cpu; export CUDA_VISIBLE_DEVICES=""
 else "$PY" -c 'import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)' || { echo "CUDA not available to torch (scripts/setup.sh)"; exit 1; }; fi
 B=$(cd "$B" && pwd)
 AB="$B/ab"; mkdir -p "$AB/logs"

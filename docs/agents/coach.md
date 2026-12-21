@@ -292,6 +292,12 @@ inside the repository: records and reviews are never committed.
    the review can and cannot tell. `--render review.json --numbers percent|ranks` writes the markdown again from a saved
    review without searching.
 
+Two more modes, for checking the tool rather than a game: `--seed N` reviews with another series of search seeds, and
+`--compare a.json b.json [--write-noise data/coach-net-noise.json]` says how far two reviews of the same game agree
+(same net move, how far a cost moved) and can store that as the search-noise entry for the budget. After a new
+measurement, `--render review.json --refresh-noise` applies it to a saved review. `tools/coach-noise.ts` measures the
+same thing in one process and on this checkout's engine; it was not run on this net.
+
 ### The numbers a review shows
 
 - **A difference** is a decision where the player's move was not the net's choice and the cost is at least the search's

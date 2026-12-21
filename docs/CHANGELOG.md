@@ -2794,3 +2794,9 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   `tests/ai/coach/battlefield-pick-leak.test.ts` (5): seat 1 sees the same game whatever seat 0 picked; sampled worlds
   hold each of seat 0's battlefields in 60 to 140 of 300; `publicState`, `analyseNet` and `tools/review` from seat 1 are
   identical for two different picks of seat 0. Three of the five fail without the fix.
+- **Fix: the coach's search keeps the cards the player knows.** epyc-3 trains and evaluates with `search.knownCards: true`
+  (read from `runs/epyc-3/resolved.json`, `search` and `evalSearch`); `NNCoach` searched with `DEFAULT_SEARCH`, which
+  leaves it off, so its sampled worlds re-dealt cards the `kn:*` inputs call known. `NNCoach` now sets `knownCards` to
+  `KNOWN_TRACKING` unless the caller gives a value (schema 1: off, as before). No other setting of the coach's search
+  differs from the run's `evalSearch` (compared field by field on 2026-12-21). Test: a fourth case in
+  `known-review.test.ts` (every world of a search keeps seat 0's known bottom card; fails without the fix).

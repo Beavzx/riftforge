@@ -17,7 +17,7 @@
 // Values from the network are in [-1, 1] for the player to act; winProb = (v + 1) / 2.
 import type { Action, GameState, PlayerId } from '../../engine/types.ts';
 import { makeRng } from '../../engine/rng.ts';
-import { encodeObservation } from '../encode/index.ts';
+import { encodeObservation, KNOWN_TRACKING } from '../encode/index.ts';
 import { isAction, type FactorOptions, type FNode, type SubKind, type SubOption, type SubPartial } from '../env/factored.ts';
 import { FactoredEnv, type EnvFilters, type FState } from './factored-env.ts';
 import type { Choices } from './env.ts';
@@ -66,8 +66,16 @@ export class NNCoach implements NNEvaluator {
   private env: FactoredEnv;
   constructor(private ev: Evaluator, private slot = SLOT_BEST, private search: SearchConfig = { ...DEFAULT_SEARCH, fullProb: 1 },
     private caps: CapsConfig = DEFAULT_CAPS, filters: EnvFilters = TRAINING_FILTERS, factor: FactorOptions = {}) {
+    // A schema-v2 process: the games it replays carry the seen-card memory (the net's kn:* inputs), and the run's
+    // search deals its worlds with the known cards in place (search.knownCards, on in epyc-3 since step 16,275;
+    // config/train-epyc-3.yaml). Unless the caller says otherwise the coach deals the same way: a world that moved a
+    // card the inputs call known would contradict what the net is told.
+    this.search = { ...search, knownCards: search.knownCards ?? KNOWN_TRACKING };
     this.env = new FactoredEnv(factor, filters);
   }
+
+  /** the search settings in use (read only) */
+  get searchConfig(): Readonly<SearchConfig> { return this.search; }
 
   static async connect(o: ClientOptions & { slot?: number; search?: Partial<SearchConfig>; filters?: EnvFilters }): Promise<NNCoach> {
     const c = await InferenceClient.connect({ retries: 5, ...o });

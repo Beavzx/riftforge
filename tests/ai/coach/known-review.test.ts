@@ -12,6 +12,7 @@ import type { GameSetup, GameState } from '../../../src/engine/types.ts';
 import { startKnownTracking } from '../../../src/engine/known.ts';
 import { encodeObservation, ENTITY, GLOBAL, V2, KNOWN_TRACKING, type Observation } from '../../../src/ai/encode/index.ts';
 import { NNCoach } from '../../../src/ai/selfplay/nn-evaluator.ts';
+import { FactoredEnv } from '../../../src/ai/selfplay/factored-env.ts';
 import type { EvalRequest, EvalResult, Evaluator } from '../../../src/ai/selfplay/evaluator.ts';
 import { DEFAULT_SEARCH } from '../../../src/ai/selfplay/config.ts';
 import { netDecisions, normalizeRecord, simulate, startGame } from '../../../tools/review.ts';
@@ -87,6 +88,36 @@ else {
     // the test has teeth: seat 0 knows cards at most of these decisions, and the net was asked with them
     assert.ok(known >= decisions.length - 2, `seat 0 knew cards at only ${known} of ${decisions.length} decisions`);
     assert.ok(ev.withKnown > 0, 'no observation with a seen-card input reached the net');
+  });
+
+  test('schema v2: the worlds the coach\'s search samples keep the cards the player knows (search.knownCards, as the run searches)', async () => {
+    // after its mulligan seat 0 knows which card is at the bottom of its deck: no sampled world may put another there
+    const before = asSelfPlay();
+    const i = rec.actions.findIndex((a, k) => k > 0 && a.player === 0 && before[k].pending?.kind === 'mainAction');
+    const g = before[i];
+    const mine = Object.entries(g.ex.known![0]).filter(([, e]) => e[0] !== null && e[2] === 0 && e[1] === 'mainDeck:0');
+    assert.ok(mine.length >= 1, 'seat 0 knows no deck position here');
+    const worlds: { known: boolean | undefined; g: GameState }[] = [];
+    const orig = FactoredEnv.prototype.determinize;
+    FactoredEnv.prototype.determinize = function (this: FactoredEnv, s, p, rng, opts) {
+      const w = orig.call(this, s, p, rng, opts);
+      worlds.push({ known: opts?.known, g: w.g });
+      return w;
+    };
+    try {
+      const nn = new NNCoach(new Recording(), 1);
+      assert.equal(nn.searchConfig.knownCards, true);
+      assert.equal(nn.searchConfig.fullProb, 1);
+      await nn.analyse(g, 0, { sims: 24, seed: 5 });
+    } finally { FactoredEnv.prototype.determinize = orig; }
+    assert.ok(worlds.length >= 8, `${worlds.length} worlds sampled`);
+    for (const w of worlds) {
+      assert.equal(w.known, true, 'a world was dealt without the seen-card memory');
+      for (const [id, e] of mine) assert.equal(w.g.objects[id].cardId, e[0], `the known card at deck object ${id} was re-dealt`);
+    }
+    // and the deck around it is still re-dealt: the worlds are not all the same
+    const top = new Set(worlds.map(w => w.g.players[0].mainDeck.slice(0, 6).map(id => w.g.objects[id].cardId).join(',')));
+    assert.ok(top.size > 1, 'every world has the same deck');
   });
 
   test('schema v2: coach-noise searches the same tracked positions', () => {

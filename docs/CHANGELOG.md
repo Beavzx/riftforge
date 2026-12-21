@@ -2661,3 +2661,17 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   refused); python/tests/test_epyc3_launch.py::test_deck_weights (resolve writes them for self-play only).
 - **What to watch:** the four decks' self-play win rates (behaviour telemetry, per deck) against their 48 h baselines
   above, over the next 2-3 days; the other sixteen and the evals (four original decks) should not drop.
+
+## 2026-12-21: even practice again (epyc-3's `decks.weights` removed)
+
+- **What:** the practice weights of 2026-12-17 (pool-ezreal, pool-orianna, pool-lillia, pool-kennen at 6) are deleted from
+  `config/train-epyc-3.yaml`; both decks of a self-play game are drawn uniformly from the 20 again.
+- **Why:** Jonathon: "i want even practice". The weights had also halved the practice of every pairing among the other
+  sixteen decks, and the four-deck eval against epyc-2 read 63.9% before them (steps 141,263-190,910, 2,640 games) and
+  60.4% after (190,910-225,000, 1,840 games), later 63.5% (225,000-257,000); the cause of that dip is not separated.
+- **Correction to the 2026-12-17 entry:** it says Ezreal's "missing legend count" and "4x search" were ruled out. No test of
+  either is recorded. The count behind the legend's draw (`g.ex.turnFacts`, `explorer:<player>`) is not in the net's inputs
+  (checked in `src/ai/encode`, which never reads `turnFacts`), so that explanation is open.
+- **Correction to 2026-12-07 ("the value head is not memorising"):** the net does memorise. On games of the same age, value
+  error 0.355 in the replay window against 0.616 on games never trained on (step 254,000, 472 games each; 0.379 against
+  0.586 at step 256,500, 320 games). The 7 December check used "held-out" files that a trainer restart had put into training.

@@ -133,13 +133,13 @@ def test_epyc3_configs():
     for k in ("caps", "workers", "servers", "env", "target", "telemetry", "harness", "opponents"):
         assert r[k] == e2[k], k
     # decks: epyc-2's four first, then four new ones (2026-12-11), then twelve more (2026-12-15, 6ca7336); evals keep
-    # epyc-2's four and ignore the practice weights (2026-12-17, 796f7b0)
+    # epyc-2's four
     assert r["decks"]["pool"][:4] == e2["decks"]["pool"] and r["eval"]["decks"] == e2["decks"]
     assert [Path(p).stem for p in r["decks"]["pool"][4:]] == [
         "pool-viktor", "pool-ornn", "pool-fiora", "pool-kha-zix", "pool-akali", "pool-evelynn", "pool-ezreal",
         "pool-irelia", "pool-kai-sa", "pool-kennen", "pool-lillia", "pool-master-yi", "pool-nasus", "pool-orianna",
         "pool-rengar", "pool-sett"]
-    assert r["decks"]["weights"] == {"pool-ezreal": 6.0, "pool-orianna": 6.0, "pool-lillia": 6.0, "pool-kennen": 6.0}
+    assert "weights" not in r["decks"]   # even practice (Jonathon, 2026-12-21)
     assert "decks" not in e2["eval"]
     # search as epyc-2 apart from knownCards (switched on at step 16,275, CHANGELOG 2026-12-02)
     assert r["search"]["knownCards"] is True and {k: v for k, v in r["search"].items() if k != "knownCards"} == \

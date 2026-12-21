@@ -33,6 +33,13 @@ export interface DeterminizeOptions {
   known?: boolean;
   /** weighted deal of the other players' hidden hand / facedown cards (search.hidDeal; absent or lambda 0 = off) */
   hid?: HidDeal | null;
+  /** The coach (src/ai/coach/analyse.ts publicState): instead of resampling, put every group of cards `p` cannot tell
+   *  apart into a FIXED order (sorted) and give the state a fixed RNG (seed 1). With `known`, the cards p knows stay
+   *  where p knows them first, as in the random deal. The result is the same for every real state `p` could be in with
+   *  what they have seen, so anything computed from it cannot depend on hidden cards. `r` is not called and `hid` is
+   *  ignored. It is not a world to play out as it is (the opponent "holds" the first cards of the alphabet): searches
+   *  resample from it as usual. */
+  canonical?: boolean;
 }
 
 /** Hidden-card predictions for the weighted deal: per card id, the probability that one unseen copy of that card is in
@@ -55,13 +62,22 @@ function applyPerm(g: GameState, perm: Map<ObjId, string>): void {
   for (const [id, cid] of perm) { const o = g.objects[id]; if (o) o.cardId = cid; }
 }
 
+/** Set only while `determinize(..., { canonical: true })` runs (synchronous): every shuffle becomes a sort. */
+let CANON = false;
+
 function shuffled<T>(xs: T[], r: () => number): T[] {
+  if (CANON) return xs.slice().sort();
   const a = xs.slice();
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a;
 }
 
 export function determinize(real: GameState, p: PlayerId, r: () => number, opts: DeterminizeOptions = {}): GameState {
+  if (opts.canonical) { CANON = true; try { return deal(real, p, () => 0, { known: opts.known }); } finally { CANON = false; } }
+  return deal(real, p, r, opts);
+}
+
+function deal(real: GameState, p: PlayerId, r: () => number, opts: DeterminizeOptions): GameState {
   // shallow-share immutable parts the same way the engine's own clone does
   const { cards, log, ex, ...rest } = real;
   const { unit, lastEvents, ...exRest } = ex;
@@ -116,7 +132,7 @@ export function determinize(real: GameState, p: PlayerId, r: () => number, opts:
   applyPerm(g, perm);
   if (base) applyPerm(base, perm);
   if (real.ex.known) { syncKnown(g, p, K); if (base?.ex.known) syncKnown(base, p, Kb); }
-  const seed = Math.floor(r() * 2 ** 31);
+  const seed = CANON ? 1 : Math.floor(r() * 2 ** 31);
   // The replay base keeps its RNG: in-step answers are applied by replaying the unit from the base, and a
   // different RNG there would rewrite what already happened. Only quiescent states get a fresh RNG.
   if (!base) g.rng = seedToState(seed);

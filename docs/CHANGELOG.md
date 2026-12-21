@@ -2768,3 +2768,17 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   games record one seat only. About 12% more self-play games for the same compute.
 - **What is lost:** games against `best` were the only all-deck progress signal (51.4 ± 0.4% of 13,494 in the three days
   before the practice weights, 50.2 ± 0.4% of 17,543 since). The 20-deck eval panel has to replace it.
+
+## 2026-12-21: the net coach on one branch; `review-last` (branch `feat/review-last`, plan step S6)
+
+- **`nn-coach-review` merged** (10 commits; it was 19 behind `main`). One conflict, this file. Coach tests 28 of 28 under
+  schema 1 and under schema 2 on the merged tree.
+- **Fix: a reviewed game now carries the seen-card memory.** `tools/review.ts` and `tools/coach-noise.ts` replayed a record
+  with `createGame` alone and never called `startKnownTracking()`, so under schema 2 the net was asked with every `kn:*`
+  input at 0. A mulligan alone makes those inputs non-zero for the rest of the game (the cards put back are known to be at
+  the bottom of the deck): in 16 generated azir-vex games a seat that took one had them set at 58 to 98 of its 59 to 99
+  decisions. Both tools now start the game through `startGame()` (`tools/review.ts`: `createGame`, then the record where
+  `KNOWN_TRACKING` is on, as `src/ai/selfplay/game.ts` does). Schema 1 and the heuristic review are unchanged (its hash
+  test still passes). Test: `tests/ai/coach/known-review.test.ts` (3, schema 2; from a schema-1 run it re-runs itself in a
+  child process): the first state has the record, every reviewed decision reaches the net with exactly the observation
+  self-play encodes there, and coach-noise's positions carry the same record. Without the fix all three fail.

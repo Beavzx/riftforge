@@ -13,16 +13,17 @@
 // Takes two searches per decision (plus the played move's own search each time): about 2.5x a review of the same games.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createGame, applyAction, getLegalActions } from '../src/engine/index.ts';
-import type { Action, GameSetup, GameState, PlayerId } from '../src/engine/types.ts';
+import { applyAction, getLegalActions } from '../src/engine/index.ts';
+import type { Action, GameState, PlayerId } from '../src/engine/types.ts';
 import { isMana } from '../src/ai/core/policy.ts';
 import { analyseNet, NET_DEFAULT_SIMS } from '../src/ai/coach/index.ts';
 import { loadNNCalibration } from '../src/ai/coach/nn-calibration.ts';
 import { NNCoach } from '../src/ai/selfplay/nn-evaluator.ts';
 import { SLOT_BEST, SLOT_EVAL, SLOT_LATEST } from '../src/ai/selfplay/client.ts';
-import { normalizeRecord } from './review.ts';
+import type { GameRecord } from '../src/net/record.ts';
+import { normalizeRecord, startGame } from './review.ts';
 import { startServer, type Device, type Served } from './coach-server.ts';
-import { cardDb, ROOT } from './sim-lib.ts';
+import { ROOT } from './sim-lib.ts';
 
 export interface NoiseEntry {
   sims: number; decisions: number; games: number;
@@ -37,6 +38,23 @@ export interface NoiseEntry {
 
 const q = (xs: number[], p: number) => { const s = xs.slice().sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : 0; };
 const dist = (xs: number[]) => ({ median: q(xs, 0.5), p90: q(xs, 0.9), mean: xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length) });
+
+export interface NoiseJob { g: GameState; a: Action; p: PlayerId; index: number }
+
+/** The decisions of `seats` in the records that get searched twice: the positions a review of the same games analyses. */
+export function noiseJobs(recs: GameRecord[], seats: PlayerId[]): NoiseJob[] {
+  const jobs: NoiseJob[] = [];
+  for (const rec of recs) {
+    let g = startGame(rec);
+    rec.actions.forEach((a, i) => {
+      const d = g.pending;
+      if (d && seats.includes(d.player) && a.player === d.player && g.winner === null && a.type !== 'concede' && a.type !== 'cancel' && !isMana(a) && d.kind !== 'payment'
+        && getLegalActions(g, d.player).filter(x => x.type !== 'cancel' && x.type !== 'concede' && !isMana(x)).length > 1) jobs.push({ g, a, p: d.player, index: i });
+      g = applyAction(g, a).state;
+    });
+  }
+  return jobs;
+}
 
 async function main() {
   const args = process.argv.slice(2);
@@ -62,17 +80,7 @@ async function main() {
   }
   try {
     const nn = await NNCoach.connect({ host, port, slot, retries: 5 });
-    const jobs: { g: GameState; a: Action; p: PlayerId; index: number }[] = [];
-    for (const f of files) {
-      const rec = normalizeRecord(JSON.parse(readFileSync(f, 'utf8')));
-      let g = createGame({ ...rec.setup, cardDb: cardDb() } as GameSetup);
-      rec.actions.forEach((a, i) => {
-        const d = g.pending;
-        if (d && seats.includes(d.player) && a.player === d.player && g.winner === null && a.type !== 'concede' && a.type !== 'cancel' && !isMana(a) && d.kind !== 'payment'
-          && getLegalActions(g, d.player).filter(x => x.type !== 'cancel' && x.type !== 'concede' && !isMana(x)).length > 1) jobs.push({ g, a, p: d.player, index: i });
-        g = applyAction(g, a).state;
-      });
-    }
+    const jobs = noiseJobs(files.map(f => normalizeRecord(JSON.parse(readFileSync(f, 'utf8')))), seats);
     // an even spread over the games when there are more decisions than --max
     const pick = jobs.length <= max ? jobs : Array.from({ length: max }, (_, k) => jobs[Math.floor(k * jobs.length / max)]);
     const dc: number[] = [], dw: number[] = [];

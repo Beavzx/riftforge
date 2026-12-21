@@ -30,14 +30,15 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { join } from 'node:path';
 import { createGame, applyAction, getLegalActions } from '../src/engine/index.ts';
-import type { Action, DeckList, GameSetup, GameState, PlayerId } from '../src/engine/types.ts';
+import type { Action, CardDef, DeckList, GameSetup, GameState, PlayerId } from '../src/engine/types.ts';
 import { SearchAI, fastPolicy } from '../src/ai/index.ts';
 import { analyse, handReads, calibration, type Analysis, type AnalyseOptions, type HandReads } from '../src/ai/coach/index.ts';
 import { analyseNet, netLine, publicState, NET_DEFAULT_SIMS, type NetAnalysis, type NetStep } from '../src/ai/coach/index.ts';
 import { loadNNCalibration, calibrate, matchupPrior, type NNCalibration } from '../src/ai/coach/nn-calibration.ts';
 import { NNCoach } from '../src/ai/selfplay/nn-evaluator.ts';
 import { SLOT_BEST, SLOT_EVAL, SLOT_LATEST } from '../src/ai/selfplay/client.ts';
-import { schemaHash } from '../src/ai/encode/index.ts';
+import { schemaHash, KNOWN_TRACKING } from '../src/ai/encode/index.ts';
+import { startKnownTracking } from '../src/engine/known.ts';
 import { startServer, type Device, type Served } from './coach-server.ts';
 import { isMana } from '../src/ai/core/policy.ts';
 import { RECORD_FORMAT, newRecord, finishRecord, type GameRecord } from '../src/net/record.ts';
@@ -263,9 +264,25 @@ export interface NetReviewOptions {
   start?: GameState;
 }
 
+/** A state with the seen-card memory started (src/engine/known.ts), where this process's encoder reads it
+ *  (KNOWN_TRACKING: schema v2) and the state has none. The state given is not changed. */
+export function withKnownTracking(g: GameState): GameState {
+  if (!KNOWN_TRACKING || g.ex.known) return g;
+  const t = { ...g, ex: { ...g.ex } };
+  startKnownTracking(t);
+  return t;
+}
+
+/** The first state of a recorded game for a NET review: the game as the net's own games start it. A schema-v2 net
+ *  reads the seen-card memory (its kn:* inputs), which exists only if it is started here and then kept up to date by
+ *  every applyAction of the replay; without it the net would be asked with those inputs at 0 all game. */
+export function startGame(rec: GameRecord, db: Record<string, CardDef> = cardDb()): GameState {
+  return withKnownTracking(createGame({ ...rec.setup, cardDb: db } as GameSetup));
+}
+
 /** The decisions of `player` in the record that get analysed (same rule as the heuristic review). */
 function reviewable(rec: GameRecord, player: PlayerId, start?: GameState): { jobs: { index: number; g: GameState; a: Action }[]; final: GameState; first: GameState } {
-  const first = start ?? createGame({ ...rec.setup, cardDb: cardDb() } as GameSetup);
+  const first = start ? withKnownTracking(start) : startGame(rec);
   let g = first;
   const jobs: { index: number; g: GameState; a: Action }[] = [];
   for (let i = 0; i < rec.actions.length; i++) {

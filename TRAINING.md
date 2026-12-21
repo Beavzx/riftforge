@@ -171,6 +171,16 @@ What to look at:
   (1 − q) z + q · search value, so it drops at that change and can't be compared across it. The held-out loss is
   always scored against z. With a frozen set (`train.holdoutFreeze`) its policy targets come from old nets, so
   `held_pi_ce` shows no policy progress; use `fresh_pi_ce` for that.
+- **Which files are unseen (the hold-out ledger).** One shard file in `train.holdoutEvery` is picked by a hash of its
+  name and held out of training, once `train.holdoutAfterPositions` new positions have arrived after a trainer start
+  (files before that train, whatever their hash). A picked file stays out for good: after a restart the trainer does
+  not load it again. The files it held out when they were new and has kept out since are listed in every checkpoint
+  (`state["held_shards"]`, stamped with the sample count in `held_shards_at`); a checkpoint written by a trainer from
+  before the ledger makes the stamp stale, and the list is then dropped. These are the only shard files to call
+  unseen. The trainer log says at each start how many hash-picked files it left out and how many the ledger holds.
+  Until this fix (2026-12-21) every restart pushed the held-out files on disk back into training, so for older
+  stretches only files written after the last trainer start (plus about 2.5 h) were never trained on;
+  `tools/make-ab-bundle.sh` applies exactly that rule and prints how many of its test files the ledger vouches for.
 - **New positions before training** (`fresh_*` in metrics.jsonl, only with `train.freshCheck: true`; the "new games"
   lines on the loss charts, and the value-loss tile's number when present): a random `train.freshCheckFrac` of each batch of new positions (at most
   `train.freshCheckMaxPerRefresh` per 10 s refresh) is scored by the published net before it trains on them, and the

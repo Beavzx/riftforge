@@ -191,10 +191,11 @@ def test_replay_window_holds_out_whole_files_never_trained_on(tmp_path):
     n = w.refresh()
     assert n == 5 * (len(names) - len(held_names)) == len(w)       # held-out positions never enter the window...
     assert len(w.held) == 5 * len(held_names) and w.held_files == len(held_names)
-    # ...and files from before a resume (possibly trained on) are never used as held-out games
+    # ...and files from before a resume (possibly trained on) are never used as held-out games. The hash-picked ones stay
+    # out of training too: before the 2026-12-21 fix this restart put all 40 files in the window (python/tests/test_holdout_ledger.py)
     w2 = ReplayWindow(d, 10_000, 7, holdout_every=4, preseen=set(names))
     w2.refresh()
-    assert len(w2) == 5 * len(names) and len(w2.held) == 0
+    assert len(w2) == 5 * (len(names) - len(held_names)) and len(w2.held) == 0 and not w2.held_names
 
 
 def test_frozen_holdout_fills_once_then_never_changes_and_reloads(tmp_path):
@@ -219,10 +220,12 @@ def test_frozen_holdout_fills_once_then_never_changes_and_reloads(tmp_path):
     assert len(w) - n_before == 5 * sum(1 for nm in names[40:] if nm not in held_names)
     w2 = ReplayWindow(d, 10_000, 7, holdout_every=4, holdout_keep=15, frozen_dir=fz, preseen=set(names))   # restart
     assert w2.frozen and [r.z for r in w2.held] == first
-    # regression (review 2026-11-29): after the restart the frozen files must not re-enter the training window
+    # regression (review 2026-11-29): after the restart the frozen files must not re-enter the training window; nor may
+    # the other hash-picked files (before the 2026-12-21 fix this window held every file but the three frozen ones)
     w2.refresh()
     frozen_orig = {p.name.split("-", 1)[1] for p in fz.glob("*.rfs")}
-    assert frozen_orig and len(w2) == 5 * sum(1 for nm in names if nm not in frozen_orig)
+    assert frozen_orig and frozen_orig < set(held_names)
+    assert len(w2) == 5 * sum(1 for nm in names if nm not in held_names)
 
 
 def test_frozen_holdout_restart_before_freeze_keeps_held_files_out(tmp_path):

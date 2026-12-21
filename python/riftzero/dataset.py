@@ -118,12 +118,21 @@ class ReplayWindow:
     def __init__(self, shard_dir: str | Path, capacity: int, schema_hash: int | None = None, seed: int = 0,
                  preseen: set[str] | None = None, holdout_every: int = 0, holdout_keep: int = 4096,
                  frozen_dir: str | Path | None = None, holdout_after: int = 0, fresh_frac: float = 0.0, fresh_cap: int = 512,
-                 per_position_cap: int = 0):
+                 per_position_cap: int = 0, held_names: set[str] | None = None):
         """`preseen`: shard names already counted before a resume — loaded into the window but not counted again.
         `holdout_every` N > 0: one new shard file in N (by a hash of its name) never enters the window; its newest
         `holdout_keep` positions are kept in `held` to measure loss on games the net was not trained on. Whole files are
         held out, not single positions: positions of one game share z, so a held-out position whose game is in the
         window would let a memorising value head look good.
+
+        A file the hash rule picks stays out of training for good (fix of 2026-12-21). Before, `is_holdout` exempted every
+        `preseen` name, so each trainer restart pushed the files held out so far into the window (found 2026-11-29,
+        fixed then for the frozen set only). Now a hash-picked file enters training in one case only: it is new to the
+        run and arrives before `holdout_after` positions of this process (below). `held_names` is the ledger of the
+        files this run held out when they were new and has kept out ever since (train.py keeps it in the checkpoint
+        state as `held_shards`): the only files that may be called unseen. A hash-picked `preseen` file that is not in
+        the ledger is kept out too, but its past is unknown (a restart before the fix trained on it, or it arrived
+        before `holdout_after`), so it is never added to the ledger or to `held`.
 
         `frozen_dir`: freeze the held-out set so every reading is on the same games. Held-out files are copied there
         until `holdout_keep` positions are collected; then a FROZEN marker is written and `held` never changes again
@@ -144,6 +153,9 @@ class ReplayWindow:
         shards). Once the window is full the cap no longer applies. 0 (default) = off: sample() is exactly as before
         (same rng stream)."""
         self.preseen = set(preseen or ())
+        # the ledger (see above): hash-picked files held out when new and never in the window since
+        self.held_names: set[str] = set(held_names or ())
+        self.kept_out = 0        # hash-picked files from before this process that were left out of the window
         self.holdout_after = int(holdout_after)
         self.new_positions = 0   # positions from files new to this process (not preseen)
         self.holdout_every = int(holdout_every)
@@ -196,12 +208,19 @@ class ReplayWindow:
             self.seen.add(p.name)
             if p.name in self.frozen_names:   # already in the (reloaded) frozen held-out set: never trained on
                 continue
+            hashed = self.is_holdout(p.name)
+            if p.name in self.held_names or (hashed and p.name in self.preseen):
+                # held out by an earlier trainer process (in the ledger: kept out whatever holdout_every is now), or
+                # hash-picked with an unknown past: stays out of the window for good, and is not read again
+                self.kept_out += 1
+                continue
             try:
                 recs = read_shard(p, self.schema_hash)
             except ValueError as e:
                 print(f"[dataset] skipping {p.name}: {e}", flush=True)
                 continue
-            if self.is_holdout(p.name) and self.new_positions >= self.holdout_after:
+            if hashed and self.new_positions >= self.holdout_after:
+                self.held_names.add(p.name)
                 if not self.frozen:
                     self._add_held(p, recs)
                 continue
@@ -234,8 +253,8 @@ class ReplayWindow:
             print(f"[dataset] held-out set frozen: {len(self.held)} positions from {self.held_files} files", flush=True)
 
     def is_holdout(self, name: str) -> bool:
-        """Held-out file? Only files new to this trainer process (not `preseen`): older ones may have been trained on."""
-        return self.holdout_every > 0 and name not in self.preseen and zlib.crc32(name.encode()) % self.holdout_every == 0
+        """Does the hash rule pick this file? The same answer in every trainer process: crc32(name) % holdout_every."""
+        return self.holdout_every > 0 and zlib.crc32(name.encode()) % self.holdout_every == 0
 
     def _push(self, recs: list[Record]) -> None:
         cap = self.capacity

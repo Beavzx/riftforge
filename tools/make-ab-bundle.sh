@@ -11,9 +11,16 @@
 #   shards/train/    shard files written between init.pt and live.pt (what the live trainer learnt from in between)
 #   shards/pre/      --pre-hours of shard files before init.pt (positions the live window held at init.pt)
 #   shards/test/     hash-held-out shard files (crc32(name) % train.holdoutEvery == 0) that no checkpoint trained on, and
-#                    the frozen held-out set (holdout/): whole unseen games. A held-out file that arrived within
-#                    --start-margin-hours after a trainer start (logs/trainer.log "===== start") was trained on (the
-#                    trainer holds files out only after holdoutAfterPositions): it stays training data
+#                    the frozen held-out set (holdout/): whole unseen games. Which hash-picked files count as unseen:
+#                    1. the ones in the live checkpoint's hold-out ledger (state "held_shards", python/riftzero/train.py
+#                       held_ledger): the trainer held them out when they were new and has kept them out since;
+#                    2. of the rest, only files written at least --start-margin-hours after the LAST trainer start
+#                       (logs/trainer.log "===== start"). A file that was on disk at a trainer start is not used: a
+#                       trainer from before the ledger (fix of 2026-12-21) pushed the held-out files on disk into the
+#                       replay window at every start (the leak in dataset.py is_holdout) and left no record of which.
+#                       A file that arrived within the margin after a start was trained on as well (the trainer holds
+#                       files out only after holdoutAfterPositions).
+#                    Hash-picked files that fail both stay training data (train / pre, by their time)
 #   config.json resolved.json schema.json card_index.json card_static.f32, manifest.json (file lists in arrival order,
 #   sha256 of the checkpoints, counts), and schema-v2.json + card_static-v2.f32 from this checkout's python/riftnet/
 #   when they exist (the v2 static card table for the text-embedding arms)
@@ -62,10 +69,27 @@ if log.exists():
         m = re.match(r"===== start (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", line)
         if m:
             starts.append(time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S")))
+def ledger_of(path):
+    """The checkpoint's hold-out ledger (train.py held_ledger: state["held_shards"], valid only while its stamp
+    "held_shards_at" equals the state's sample count), or None."""
+    try:
+        import torch
+        st = torch.load(path, map_location="cpu", weights_only=False).get("state") or {}
+    except Exception as e:   # no torch here, or not a checkpoint: fall back to the time rule alone
+        print(f"note: no hold-out ledger read from {path.name} ({type(e).__name__}: {e})", file=sys.stderr)
+        return None
+    if "held_shards" not in st or st.get("held_shards_at") != st.get("samples"):
+        return None
+    return set(st["held_shards"])
+ledger = ledger_of(ck[live])
 def held(name, t):
     if not every or zlib.crc32(name.encode()) % every:
         return False
-    return not any(s <= t < s + margin * 3600 for s in starts)   # trained on: the trainer holds out only after a while
+    if ledger is not None and name in ledger:
+        return True    # the trainer's own record: held out when new, never in the window since
+    # no record: unseen only if no trainer start could have trained on it (it was not on disk at any start, and did not
+    # arrive in the margin after one, while the trainer was not holding files out yet)
+    return not any(t < s + margin * 3600 for s in starts)
 files = sorted(((p.stat().st_mtime, p.name) for p in (run / "shards").glob("*.rfs")))
 plan = {"train": [], "pre": [], "test": [], "frozen": []}
 for t, n in files:
@@ -83,11 +107,15 @@ if fz.exists():
         orig = p.name.split("-", 1)[1] if "-" in p.name else p.name
         if orig not in seen:
             plan["frozen"].append(p.name)
-print(json.dumps({"live": live, "init": init, "t_live": t_live, "t_init": t_init, "starts": starts, **plan}))
+print(json.dumps({"live": live, "init": init, "t_live": t_live, "t_init": t_init, "starts": starts,
+                  "ledger": None if ledger is None else len(ledger),
+                  "test_from_ledger": sum(1 for n in plan["test"] if ledger is not None and n in ledger), **plan}))
 EOF
 read -r LIVE_STEP INIT_STEP NTR NPRE NTEST NFZ < <("$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["live"], d["init"], len(d["train"]), len(d["pre"]), len(d["test"]), len(d["frozen"]))' "$PLAN")
 BYTES=$("$PY" -c 'import json,os,sys; d=json.load(open(sys.argv[1])); r=sys.argv[2]; print(sum(os.path.getsize(f"{r}/shards/{n}") for k in ("train","pre","test") for n in d[k]) + sum(os.path.getsize(f"{r}/holdout/{n}") for n in d["frozen"]))' "$PLAN" "$RUN")
+LEDGER=$("$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print("no hold-out ledger in the live checkpoint: unseen files by the time rule only" if d["ledger"] is None else "%d of the test files are in the hold-out ledger (%d names)" % (d["test_from_ledger"], d["ledger"]))' "$PLAN")
 echo "run $NAME: init step $INIT_STEP -> live step $LIVE_STEP; shard files: train $NTR, pre $NPRE, test $NTEST (+ frozen $NFZ); $(( BYTES / 1000000 )) MB"
+echo "  $LEDGER"
 [ -n "$DRY" ] && exit 0
 [ "$NTR" -gt 0 ] || { echo "no training shards between init and live"; exit 1; }
 [ "$NTEST" -gt 0 ] || [ "$NFZ" -gt 0 ] || { echo "no held-out test files"; exit 1; }
@@ -124,6 +152,7 @@ except OSError:
     commit = ""
 man = {"run": run.name, "made": time.strftime("%Y-%m-%d %H:%M:%S"), "commit": commit, "live_step": plan["live"],
        "init_step": plan["init"], "t_live": plan["t_live"], "t_init": plan["t_init"], "trainer_starts": plan["starts"],
+       "holdout_ledger": plan["ledger"], "test_from_ledger": plan["test_from_ledger"],
        "backfill_aux": backfill, "files": names, "sha256": {"init.pt": sha(b / "init.pt"), "live.pt": sha(b / "live.pt")}}
 (b / "manifest.json").write_text(json.dumps(man, indent=1))
 EOF

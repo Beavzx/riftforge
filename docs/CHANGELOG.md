@@ -2684,3 +2684,37 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   games record one seat only. About 12% more self-play games for the same compute.
 - **What is lost:** games against `best` were the only all-deck progress signal (51.4 ± 0.4% of 13,494 in the three days
   before the practice weights, 50.2 ± 0.4% of 17,543 since). The 20-deck eval panel has to replace it.
+
+## 2026-12-21: measurement and trainer fixes for epyc-3 (branch `feat/measure-1222`, not merged, nothing restarted)
+
+Built from `reports/Riftforge review and strategy 2026-12-21.md` (steps R1, R2 and S8), with Jonathon's two changes:
+practice stays even over the 20 decks, and there is no reboot. Each part below is its own commit. Nothing here changes
+a move, a filter, a reward or the encoder (schema hash 3747784266 as before).
+
+### Hold-out leak: files held out of training stay out after a restart
+
+- **The fault:** one shard file in 50 is picked by a hash of its name and held out, so the net can be scored on games
+  it has not trained on. `ReplayWindow.is_holdout` exempted every file a previous trainer process had seen, so each
+  restart pushed the held-out files still on disk into the replay window. Reported 2026-11-29 and fixed then for the
+  frozen set only. Two tests pinned the leaking behaviour as correct (`test_riftzero.py`, both changed).
+- **The fix (`python/riftzero/dataset.py`, `train.py`):** a hash-picked file enters training in one case only: it is
+  new to the run and arrives before `train.holdoutAfterPositions` positions of the current process. A hash-picked file
+  from before a restart is not loaded again. The trainer keeps a ledger of the files it held out when they were new
+  and has kept out since, in the checkpoint state (`held_shards`). It is stamped with the sample count it was saved at
+  (`held_shards_at`): a trainer from before the ledger carries both keys along unchanged while it trains, so after a
+  code rollback the stamp is stale and the list is dropped instead of trusted.
+- **A run that resumes without a ledger** (epyc-3 at its next restart): the frozen set in `holdout/` is reloaded as
+  before and never rewritten. The hash-picked files on disk are kept out of training from then on, but they are not
+  put in the ledger, because the old trainer left no record of which of them a restart had already trained on. The
+  ledger starts with the first file held out after that restart (about 1.4 h in, at `holdoutAfterPositions` 150,000).
+  The window then holds 2% fewer of the files from before the restart; nothing else changes.
+- **`tools/make-ab-bundle.sh`:** a hash-picked file is test data if the live checkpoint's ledger lists it; otherwise
+  only if it was written after the last trainer start plus the margin. Before, only the margin after each start was
+  excluded, so files that a later restart had trained on were packed as unseen. The manifest records the ledger size
+  and how many test files it vouches for.
+- **Tests:** `python/tests/test_holdout_ledger.py` (the window over three simulated restarts; a resume with a frozen
+  set and no ledger; the real trainer over three starts; the stale-stamp rollback; the bundle tool with and without a
+  ledger).
+- **Not done:** files written before the first restart with this fix cannot be shown to be unseen afterwards, so the
+  review's check "after the restart, files written before it are still scored as unseen" holds from the second
+  restart on, not the first.

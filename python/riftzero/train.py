@@ -707,13 +707,31 @@ def make_window(shard_dir, tc: dict, schema_hash, **kw) -> ReplayWindow:
         raise
 
 
+def held_ledger(state: dict) -> set[str] | None:
+    """The hold-out ledger of a checkpoint's state (`held_shards`: the shard files dataset.ReplayWindow held out when
+    they were new and has kept out of the window ever since), or None when the state has none or it cannot be trusted.
+    save_checkpoint stamps the ledger with the sample count it was saved at (`held_shards_at`). A trainer from before
+    the ledger existed carries both keys along unchanged while it trains on, and that trainer pushes held-out files
+    back into its window at every start: after such a spell the stamp no longer matches `samples`, and the list is
+    dropped (those files may have been trained on). tools/make-ab-bundle.sh applies the same rule."""
+    if "held_shards" not in state:
+        return None
+    if state.get("held_shards_at") != state.get("samples"):
+        return None
+    return set(state["held_shards"])
+
+
 def save_checkpoint(run_dir: Path, model, opt, sched, state: dict, keep: int, ema: WeightEMA | None = None,
                     extra: dict | None = None) -> None:
     """Checkpoint keys: "model" = the weights to serve (what infer_server, export, initFrom and build_from_checkpoint
     load); with weight averaging on that is the average, "model_raw" holds the trained weights the optimizer state
-    belongs to and "ema" = {"decay", "updates"}. Without it the file is as before (no "model_raw" / "ema")."""
+    belongs to and "ema" = {"decay", "updates"}. Without it the file is as before (no "model_raw" / "ema").
+    A state with a hold-out ledger (`held_shards`) is stamped with its sample count (`held_shards_at`, see
+    held_ledger)."""
     d = ckpt_dir(run_dir)
     step = state["step"]
+    if "held_shards" in state:
+        state["held_shards_at"] = state["samples"]
     ck = {"model": (ema.model if ema is not None else model).state_dict(), "model_cfg": model.cfg,
           "schema_hash": model.cfg["schema_hash"], "step": step,
           "optimizer": opt.state_dict(), "scheduler": sched.state_dict(), "state": state, "time": time.time()}
@@ -845,8 +863,20 @@ def main(argv=None):
         promote_best(run_dir, 0)
         print("[train] wrote initial checkpoint step 0 (latest + best)", flush=True)
 
+    # hold-out ledger: the files held out so far stay out of the window across this restart (dataset.ReplayWindow)
+    holdout_every = int(tc.get("holdoutEvery", 0))
+    ledger = held_ledger(state) if holdout_every > 0 else None
+    if "held_shards" in state and ledger is None:   # never carry a list forward that this process does not vouch for
+        why = ("train.holdoutEvery is 0: every file trains" if holdout_every <= 0 else
+               f"it was saved at {state.get('held_shards_at')} samples and the checkpoint is at {state.get('samples')} "
+               "(a trainer without the ledger ran in between)")
+        print(f"[train] hold-out ledger dropped ({why}); its {len(state['held_shards'])} files are no longer counted as "
+              "unseen", flush=True)
+        state.pop("held_shards", None)
+        state.pop("held_shards_at", None)
     window = make_window(run_dir / "shards", tc, schema.schema_hash, seed=int(cfg["run"]["seed"]),
-                         preseen=set(state.get("seen_shards", [])), holdout_every=int(tc.get("holdoutEvery", 0)),
+                         preseen=set(state.get("seen_shards", [])), holdout_every=holdout_every,
+                         held_names=ledger,
                          holdout_keep=int(tc.get("holdoutKeep", 4096)),
                          frozen_dir=(run_dir / "holdout") if tc.get("holdoutFreeze") else None,
                          holdout_after=int(tc.get("holdoutAfterPositions", 0)),
@@ -916,6 +946,7 @@ def main(argv=None):
     if per_position_cap(tc):
         print(f"[train] a position is sampled at most {per_position_cap(tc)} times while the window fills", flush=True)
     last_refresh, last_log_t, last_log_samples = 0.0, time.time(), state["samples"]
+    first_refresh = True
     acc = {"loss": 0.0, "pi": 0.0, "v": 0.0, "ent": 0.0, "n": 0, "aux": 0.0, "n_aux": 0, "hid": 0.0, "n_hid": 0}
     max_steps = args.max_steps
     steps_this_run = 0
@@ -932,6 +963,13 @@ def main(argv=None):
                     window.refresh()
                 state["positions_seen"] = window.total_positions
                 state["seen_shards"] = sorted(window.seen)
+                if holdout_every > 0:
+                    state["held_shards"] = sorted(window.held_names)
+                    if first_refresh:   # what the restart did with the hash-picked files already on disk
+                        print(f"[train] hold-out: {window.kept_out} hash-picked shard files from before this start stay out of "
+                              f"training; {len(window.held_names)} files in the ledger (held out when new, never trained on)",
+                              flush=True)
+                first_refresh = False
                 last_refresh = now
                 if fresh_acc is not None:   # score the new positions now, before the next optimiser step can train on them
                     with pre.lock:

@@ -23,9 +23,24 @@ Sampling (`sampling:`):
             new positions are sampled as often as the live trainer sampled them. Use with a large --pre-hours.
   uniform   design B's static set: every training position loaded first, reuse x N / batch steps.
 Arm keys: train / model (overrides of the bundle's config), base (an arm, or @bestA = the best rule-A arm from
-ab/best_a.txt or --base), rule (A-E), static (v1 | v2 | v2-notext: the v2 static card table of the bundle, with or
-without the text-embedding columns; needs the epyc-3 model's side projection), heldOutCards (k: card indices whose
-identity embedding is replaced by the unknown row when scoring, §4.4 check 4), start, sampling.
+ab/best_a.txt or --base), rule (A-E, or S / T for the review of 2026-12-21's step S8: riftzero.score RULES), static
+(v1 | v2 | v2-notext: the v2 static card table of the bundle, with or without the text-embedding columns; needs the
+epyc-3 model's side projection), heldOutCards (k: card indices whose identity embedding is replaced by the unknown row
+when scoring, §4.4 check 4), start, sampling, and:
+  ref            the arm this one is compared with, without inheriting its settings (base does both)
+  keepPositions  f in (0, 1]: of every game keep a random f of its positions (S8 arm B1: fewer lessons per game)
+  keepGames      f in (0, 1]: keep a random f of the games, with all their positions (S8 arm B2: fewer games)
+The two thinning keys apply to the pre-window and the training shards, never to the test set, and are decided per
+game from (run seed, shard file name, game id), so an arm is reproducible. They need the shard v2 game ids
+(selfplay.recordAux). With stream sampling the window's capacity is scaled by the kept share, so the window spans the
+same hours of play as the live one and the cold-start cap (perPositionCap) stays out of play as it is in the baseline.
+Steps follow positions (maxSampleReuse x positions arrived), so an arm that keeps half the positions takes half the
+steps: B1 and B2 keep the same share and so get the same budget, up to the luck of which games are drawn.
+
+The hidden-card loss (train.hidWeight > 0, as epyc-3 runs since 2026-12-04) is trained here as in the live trainer:
+batches carry the hidden-card targets and the head's term is in the loss. Before 2026-12-21 it was not wired in, so
+an arm on a bundle whose config had hidWeight > 0 stopped at its first step, and every epyc-3 arm had to set
+hidWeight 0, which is not what the live trainer does.
 """
 from __future__ import annotations
 
@@ -35,22 +50,24 @@ import json
 import math
 import sys
 import time
+import zlib
 from pathlib import Path
 
 import numpy as np
 import torch
 
 from .config import deep_merge
-from .dataset import BadStepGuard, make_batch
+from .dataset import BadStepGuard, hid_cols_of, make_batch
 from .model import RiftNet, batch_to_torch
 from .schema import load_schema
 from .score import (bundle_files, ensure_aux, held_out_cards, hide_cols_of, read_records, save_scores,
                     score_checkpoint_sets)
 from .train import (AMP, BfSwap, LossOpts, WeightEMA, apply_lr_config, apply_model_opts, batch_extras_to_torch,
                     build_optimizer, ckpt_layout_names, compute_losses, forward_train, layout_mults, layout_names,
-                    load_optimizer_state, lr_lambda, make_window, model_has_aux)
+                    load_optimizer_state, lr_lambda, make_window, model_has_aux, model_has_hid)
 
-ARM_KEYS = {"train", "model", "base", "rule", "static", "heldOutCards", "start", "sampling", "stage", "note", "trainSample"}
+ARM_KEYS = {"train", "model", "base", "rule", "static", "heldOutCards", "start", "sampling", "stage", "note", "trainSample",
+            "ref", "keepPositions", "keepGames"}
 NEW_MODULES = ("glob_x", "ent_x", "act_x", "static_x", "aux_head", "hid_head")   # may be missing from init.pt
 
 
@@ -86,11 +103,48 @@ def resolve_arm(arms: dict, name: str, best_a: str | None, _seen: tuple = ()) ->
                              "`python -m riftzero.score summary` first (writes ab/best_a.txt), or pass --base")
         base = best_a
     spec = resolve_arm(arms, base, best_a, _seen + (name,)) if base else deep_merge({}, arms["defaults"])
-    for k in ("rule", "stage", "heldOutCards", "reference_arm"):
+    for k in ("rule", "stage", "heldOutCards", "reference_arm", "ref"):
         spec.pop(k, None)
     spec = deep_merge(spec, {k: v for k, v in a.items() if k != "base"})
-    spec["reference_arm"] = base if base else (None if name == "baseline" else "baseline")
+    ref = a.get("ref")
+    if ref is not None and ref not in arms["arms"]:
+        raise SystemExit(f"[abtrain] arm {name}: ref {ref!r} is not an arm of the file")
+    spec["reference_arm"] = ref or (base if base else (None if name == "baseline" else "baseline"))
     return spec
+
+
+def keep_fraction(spec: dict, key: str) -> float:
+    f = spec.get(key, 1.0)
+    if isinstance(f, bool) or not isinstance(f, (int, float)) or not 0.0 < f <= 1.0:
+        raise SystemExit(f"[abtrain] {key} must be a number in (0, 1] (got {f!r})")
+    return float(f)
+
+
+def thin_records(recs: list, file_name: str, seed: int, keep_positions: float = 1.0, keep_games: float = 1.0) -> list:
+    """S8's sampling arms on one shard file's records (whole games, in order). keep_games f: each game stays with
+    probability f, all its positions with it. keep_positions f: of each game of n positions a random round(f n) stay
+    (f n rounded up or down at random, so the kept share is f on average), in their order. Decided from (seed, file
+    name) and the game's id, never from the order files are read in. Both at 1 return the list itself."""
+    if keep_positions >= 1.0 and keep_games >= 1.0:
+        return recs
+    if any(getattr(r, "game_id", None) is None or r.game_id < 0 for r in recs):
+        raise SystemExit(f"[abtrain] keepPositions / keepGames need the shard v2 game ids ({file_name} has records without one: "
+                         "selfplay.recordAux)")
+    games: dict[int, list[int]] = {}
+    for i, r in enumerate(recs):
+        games.setdefault(int(r.game_id), []).append(i)
+    keep: list[int] = []
+    for gid, idx in games.items():
+        rng = np.random.default_rng([int(seed), zlib.crc32(file_name.encode()), gid & 0xFFFFFFFF, 0x4B454550])
+        if keep_games < 1.0 and rng.random() >= keep_games:
+            continue
+        if keep_positions < 1.0:
+            x = keep_positions * len(idx)
+            k = int(math.floor(x)) + (1 if rng.random() < x - math.floor(x) else 0)
+            idx = sorted(rng.choice(idx, size=k, replace=False).tolist()) if k > 0 else []
+        keep.extend(idx)
+    keep.sort()
+    return [recs[i] for i in keep]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -181,6 +235,11 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     lo = LossOpts(tc)
     if lo.aux_on and not model_has_aux(model):
         raise SystemExit("[abtrain] train.auxWeight > 0 needs model.aux: 6")
+    if lo.hid_on and not model_has_hid(model):
+        raise SystemExit("[abtrain] train.hidWeight > 0 needs a model with the hidden-card head (model.hid: 2)")
+    hid_cols = hid_cols_of(schema) if lo.hid_on else None   # batches carry the hidden-card targets, as in the live trainer
+    keep_pos, keep_games = keep_fraction(spec, "keepPositions"), keep_fraction(spec, "keepGames")
+    kept_share = keep_pos * keep_games
     model.to(dev)
     amp = AMP.get(tc.get("ampDtype", "bf16")) if dev.type == "cuda" else None
     scaler = torch.amp.GradScaler("cuda", enabled=(amp is torch.float16))
@@ -201,7 +260,10 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
         apply_lr_config(opt, sched, tc, layout_mults(layout))
     print(f"[abtrain] {name}: start {start} (optimizer {how}{'; new: ' + ', '.join(sorted({k.split('.')[0] for k in missing})) if missing else ''}), "
           f"sampling {sampling}, reuse {float(tc['maxSampleReuse']):g}, lr {float(tc['lr']):g}, value weight {lo.value_weight:g}, "
-          f"groups {'1' if layout is None else ', '.join(f'{k} x{m:g}' for k, m, _ in layout)}, on {dev}", flush=True)
+          f"groups {'1' if layout is None else ', '.join(f'{k} x{m:g}' for k, m, _ in layout)}, on {dev}"
+          + (f", hidden-card loss x{lo.hid_weight:g}" if lo.hid_on else "")
+          + (f", keeping {keep_pos:g} of each game's positions" if keep_pos < 1 else "")
+          + (f", keeping {keep_games:g} of the games" if keep_games < 1 else ""), flush=True)
 
     hide = hide_cols_of(cfg, schema)
     bs, reuse, clip = int(tc["batchSize"]), float(tc["maxSampleReuse"]), float(tc["gradClip"])
@@ -211,10 +273,21 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     vs_gen = torch.Generator().manual_seed(seed * 1_000_003 + 0x5653) if lo.value_sample_frac < 1.0 else None
     # the live window's capacity (stream: older positions drop out as in the run); uniform keeps every position
     wtc = tc if sampling == "stream" else {**tc, "replayPositions": 1 << 40}
+    if sampling == "stream" and kept_share < 1.0:
+        # a thinned arm: the window holds the same hours of play as the live one, not the same number of positions
+        wtc = {**tc, "replayPositions": max(int(tc["batchSize"]), int(round(int(tc["replayPositions"]) * kept_share)))}
     window = make_window(bundle / "shards" / ".none", wtc, schema.schema_hash, seed=seed)
+    thinned = {"read": 0, "kept": 0}
+
+    def load(f) -> list:
+        recs = read_records(f, schema.schema_hash)
+        kept = thin_records(recs, Path(f).name, seed, keep_pos, keep_games)
+        thinned["read"] += len(recs)
+        thinned["kept"] += len(kept)
+        return kept
     pre_recs: list = []
     for f in bundle_files(bundle, "pre"):
-        recs = read_records(f, schema.schema_hash)
+        recs = load(f)
         if sampling == "live":
             pre_recs.extend(recs)
         else:
@@ -251,18 +324,23 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
         recs = draw(bs)
         if recs is None:
             return False
-        nb = make_batch(recs, schema.max_entities, hide)
+        nb = make_batch(recs, schema.max_entities, hide, hid_cols, flags=True) if lo.value_selfplay_only else \
+            make_batch(recs, schema.max_entities, hide, hid_cols)
         if lo.aux_on:
             ensure_aux(nb, recs)
         if bf_prob > 0:
             bfswap.apply(nb, bf_rng.random(len(recs)) < bf_prob)
         b = batch_to_torch(nb, dev)
-        if lo.aux_on:
+        if lo.aux_on or lo.hid_on or lo.value_selfplay_only:
             batch_extras_to_torch(nb, b, dev)
         model.train()
+        hid = None
         with torch.autocast(dev.type, dtype=amp, enabled=amp is not None):
-            value, logits, aux = forward_train(model, b, lo.aux_on)
-        L = compute_losses(value, logits, aux, b, lo, vs_gen)
+            if lo.hid_on:
+                value, logits, aux, hid = forward_train(model, b, lo.aux_on, True)
+            else:
+                value, logits, aux = forward_train(model, b, lo.aux_on)
+        L = compute_losses(value, logits, aux, b, lo, vs_gen, hid=hid)
         opt.zero_grad(set_to_none=True)
         samples += bs   # a skipped batch still counts against the reuse budget (no infinite loop on bad data)
         if not bool(torch.isfinite(L["loss"])):
@@ -298,7 +376,7 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
 
     if sampling == "uniform":
         for f in files:
-            recs = read_records(f, schema.schema_hash)
+            recs = load(f)
             window._push(recs)
             arrived += len(recs)
         while samples + bs <= reuse * arrived and not done():
@@ -306,7 +384,7 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
                 break
     else:
         for f in files:
-            recs = read_records(f, schema.schema_hash)
+            recs = load(f)
             if sampling == "live":
                 new_recs.extend(recs)
             else:
@@ -332,8 +410,12 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     tmp.replace(out / "ckpt" / f"{name}.pt")
     print(f"[abtrain] {name}: {steps} steps on {arrived} positions ({samples / max(1, arrived):.2f} samples per position) "
           f"in {train_sec / 60:.1f} min", flush=True)
+    if kept_share < 1.0:
+        print(f"[abtrain] {name}: kept {thinned['kept']} of {thinned['read']} positions read "
+              f"({thinned['kept'] / max(1, thinned['read']):.4f}; window {int(wtc['replayPositions'])})", flush=True)
     return {"model": pub, "schema": schema, "cfg": cfg, "steps": steps, "samples": samples, "positions": arrived,
-            "train_sec": train_sec, "amp": amp, "bfswap": bfswap if bfswap.ok else None}
+            "train_sec": train_sec, "amp": amp, "bfswap": bfswap if bfswap.ok else None,
+            "thinned": dict(thinned, keepPositions=keep_pos, keepGames=keep_games) if kept_share < 1.0 else None}
 
 
 def main(argv=None) -> None:
@@ -364,7 +446,8 @@ def main(argv=None) -> None:
         raise SystemExit("[abtrain] CUDA is not available to torch (pass --cpu for a CPU dry run)")
     r = train_arm(bundle, a.arm, spec, out, dev, a.max_steps, a.log_every)
     info = {"arm": a.arm, "rule": spec.get("rule"), "reference_arm": spec.get("reference_arm"), "spec": spec,
-            "steps": r["steps"], "samples": r["samples"], "positions": r["positions"], "train_sec": r["train_sec"]}
+            "steps": r["steps"], "samples": r["samples"], "positions": r["positions"], "train_sec": r["train_sec"],
+            **({"thinned": r["thinned"]} if r.get("thinned") else {})}
     if not a.no_score:
         t0 = time.time()
         k = int(spec.get("heldOutCards", 0) or 0)

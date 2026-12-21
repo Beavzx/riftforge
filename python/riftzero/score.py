@@ -522,7 +522,13 @@ RULES = {
     "D": "card-ID dropout: unseen value corr not below the reference by > 0.003, policy CE not above by > 0.003",
     "E": "text embeddings (§4.4 check 4): on positions with a held-out card, value corr / policy CE with the text "
          "columns vs without (both with card-ID dropout); text helps if an interval excludes 0 in its favour",
+    # the review of 2026-12-21, step S8 (config/ab-arms-s8.yaml), written before any arm ran
+    "S": "S8 value rule: unseen value error (MSE) lower than the reference by 0.010 or more, the by-game interval of "
+         "the difference wholly below 0, policy CE not higher by more than 0.003",
+    "T": "S8 policy rule: unseen policy CE lower than the reference by 0.005 or more, and value error not above the "
+         "reference's (the by-game interval of the difference reaches 0 or below)",
 }
+VALIDITY_V_MSE = 0.005   # S8: the baseline arm's unseen value error must be within this of live.pt's
 
 
 def _match(ab_dir: Path, a: str, b: str, kind: str) -> dict | None:
@@ -559,6 +565,12 @@ def apply_rule(rule: str, cmp: dict, arm_s: dict, ref_s: dict, match96: dict | N
     elif rule == "D":
         v, _ = d("v_corr"); c, _ = d("pi_ce")
         out["checks"] = {"v_corr >= -0.003": v >= -0.003, "pi_ce <= +0.003": c <= 0.003}
+    elif rule == "S":
+        v, vci = d("v_mse"); c, _ = d("pi_ce")
+        out["checks"] = {"v_mse -0.010": v <= -0.010, "v_mse interval < 0": vci[1] < 0, "pi_ce <= +0.003": c <= 0.003}
+    elif rule == "T":
+        c, _ = d("pi_ce"); v, vci = d("v_mse")
+        out["checks"] = {"pi_ce -0.005": c <= -0.005, "v_mse not above the reference": vci[0] <= 0}
     elif rule == "E":
         if not hoc_cmp:
             out["checks"] = {}
@@ -611,9 +623,11 @@ def run_summary(ab_dir: Path, baseline: str = "baseline", live: str = "live", re
         B = dict(base, z=zref)
         c = compare(game, L, B, reps=reps)
         ok = {k: c[k]["a_ci"][0] <= c[k]["b"] <= c[k]["a_ci"][1] for k in ("v_corr", "pi_ce")}
+        gap = c["v_mse"]["b"] - c["v_mse"]["a"]   # S8's own bar, reported beside the interval check (not part of `pass`)
         res["validity"] = {"pass": all(ok.values()), "checks": ok, "live": {k: c[k]["a"] for k in METRICS},
                            "live_ci": {k: c[k]["a_ci"] for k in METRICS}, "baseline": {k: c[k]["b"] for k in METRICS},
-                           "diff_ci": {k: c[k]["diff_ci"] for k in METRICS}}
+                           "diff_ci": {k: c[k]["diff_ci"] for k in METRICS},
+                           "v_mse_gap": gap, "v_mse_within": abs(gap) <= VALIDITY_V_MSE}
     for n, info in infos.items():
         if n == live or "error" in res["arms"].get(n, {}):
             continue
@@ -665,6 +679,9 @@ def render_md(res: dict, baseline: str, live: str) -> str:
               "| | value corr | value MSE | policy CE | policy KL | top-1 agreement |", "|---|---|---|---|---|---|",
               f"| {live} | " + " | ".join(f"{v['live'][k]:.4f} [{v['live_ci'][k][0]:.4f}, {v['live_ci'][k][1]:.4f}]" for k in METRICS) + " |",
               f"| {baseline} | " + " | ".join(f"{v['baseline'][k]:.4f}" for k in METRICS) + " |", ""]
+        if "v_mse_gap" in v:
+            L += [f"Unseen value error, {baseline} minus {live}: {v['v_mse_gap']:+.4f} "
+                  f"({'within' if v['v_mse_within'] else 'OUTSIDE'} the {VALIDITY_V_MSE} that step S8 of the 2026-12-21 review asks for).", ""]
     L += ["## Arms", "", "| arm | ref | rule | steps | value corr | value MSE | policy CE | top-1 agreement | in-window corr (gap) | |v-v_swap| | decision |",
           "|---|---|---|---|---|---|---|---|---|---|---|"]
     for n, r in res["arms"].items():

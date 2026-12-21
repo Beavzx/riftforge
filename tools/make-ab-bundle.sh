@@ -4,7 +4,11 @@
 #
 #   tools/make-ab-bundle.sh runs/epyc-2 [--train-hours 5] [--pre-hours 2] [--live-step N] [--backfill-aux]
 #                           [--out ~/handoff] [--no-tar] [--compress] [--dry-run] [--start-margin-hours 2.5]
+#                           [--shards-dir DIR]
 #
+# --shards-dir DIR: take the shard files from DIR instead of <run>/shards (same file names and modification times: a
+# hard-link archive of the run's shards, for a span longer than train.keepShardFiles keeps). Checkpoints, the trainer
+# log, the ledger and the frozen set still come from the run.
 # Contents of <out>/ab-<run>-<live step>/ (then tarred to <out>/ab-<run>-<live step>.tar[.zst]):
 #   live.pt          the newest checkpoint (or --live-step): the reference the baseline arm must reproduce
 #   init.pt          the newest checkpoint written at least --train-hours before live.pt: every arm starts here
@@ -29,26 +33,28 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 RUN=${1:?run dir}; shift
-TRAIN_H=5; PRE_H=2; LIVE=""; BACKFILL=""; OUT="$HOME/handoff"; TAR=1; ZST=""; DRY=""; MARGIN=2.5
+TRAIN_H=5; PRE_H=2; LIVE=""; BACKFILL=""; OUT="$HOME/handoff"; TAR=1; ZST=""; DRY=""; MARGIN=2.5; SHARDS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --train-hours) TRAIN_H=$2; shift 2;; --pre-hours) PRE_H=$2; shift 2;; --live-step) LIVE=$2; shift 2;;
     --backfill-aux) BACKFILL=1; shift;; --out) OUT=$2; shift 2;; --no-tar) TAR=""; shift;; --compress) ZST=1; shift;;
-    --dry-run) DRY=1; shift;; --start-margin-hours) MARGIN=$2; shift 2;;
+    --dry-run) DRY=1; shift;; --start-margin-hours) MARGIN=$2; shift 2;; --shards-dir) SHARDS=$2; shift 2;;
     *) echo "unknown option $1"; exit 1;;
   esac
 done
 PY=.venv/bin/python; [ -x "$PY" ] || PY=python3
 RUN=$(cd "$RUN" && pwd)
 NAME=$(basename "$RUN")
+if [ -n "$SHARDS" ]; then SHARDS=$(cd "${SHARDS/#\~/$HOME}" && pwd); else SHARDS="$RUN/shards"; fi
 mkdir -p "$OUT"
 PLAN=$(mktemp)
 trap 'rm -f "$PLAN"' EXIT
 # selection (python: mtimes, the held-out hash, trainer starts)
-"$PY" - "$RUN" "$TRAIN_H" "$PRE_H" "$LIVE" "$MARGIN" > "$PLAN" <<'EOF'
+"$PY" - "$RUN" "$TRAIN_H" "$PRE_H" "$LIVE" "$MARGIN" "$SHARDS" > "$PLAN" <<'EOF'
 import json, os, re, sys, time, zlib
 from pathlib import Path
 run, train_h, pre_h, live_arg, margin = Path(sys.argv[1]), float(sys.argv[2]), float(sys.argv[3]), sys.argv[4], float(sys.argv[5])
+shards_dir = Path(sys.argv[6])
 cfg = json.loads((run / "config.json").read_text())
 every = int(cfg["train"].get("holdoutEvery", 0) or 0)
 ck = {int(m.group(1)): p for p in (run / "ckpt").glob("step_*.pt") if (m := re.fullmatch(r"step_(\d+)\.pt", p.name))}
@@ -90,7 +96,7 @@ def held(name, t):
     # no record: unseen only if no trainer start could have trained on it (it was not on disk at any start, and did not
     # arrive in the margin after one, while the trainer was not holding files out yet)
     return not any(t < s + margin * 3600 for s in starts)
-files = sorted(((p.stat().st_mtime, p.name) for p in (run / "shards").glob("*.rfs")))
+files = sorted(((p.stat().st_mtime, p.name) for p in shards_dir.glob("*.rfs")))
 plan = {"train": [], "pre": [], "test": [], "frozen": []}
 for t, n in files:
     if held(n, t):
@@ -107,12 +113,12 @@ if fz.exists():
         orig = p.name.split("-", 1)[1] if "-" in p.name else p.name
         if orig not in seen:
             plan["frozen"].append(p.name)
-print(json.dumps({"live": live, "init": init, "t_live": t_live, "t_init": t_init, "starts": starts,
+print(json.dumps({"live": live, "init": init, "t_live": t_live, "t_init": t_init, "starts": starts, "shards_dir": str(shards_dir),
                   "ledger": None if ledger is None else len(ledger),
                   "test_from_ledger": sum(1 for n in plan["test"] if ledger is not None and n in ledger), **plan}))
 EOF
 read -r LIVE_STEP INIT_STEP NTR NPRE NTEST NFZ < <("$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["live"], d["init"], len(d["train"]), len(d["pre"]), len(d["test"]), len(d["frozen"]))' "$PLAN")
-BYTES=$("$PY" -c 'import json,os,sys; d=json.load(open(sys.argv[1])); r=sys.argv[2]; print(sum(os.path.getsize(f"{r}/shards/{n}") for k in ("train","pre","test") for n in d[k]) + sum(os.path.getsize(f"{r}/holdout/{n}") for n in d["frozen"]))' "$PLAN" "$RUN")
+BYTES=$("$PY" -c 'import json,os,sys; d=json.load(open(sys.argv[1])); r=sys.argv[2]; s=sys.argv[3]; print(sum(os.path.getsize(f"{s}/{n}") for k in ("train","pre","test") for n in d[k]) + sum(os.path.getsize(f"{r}/holdout/{n}") for n in d["frozen"]))' "$PLAN" "$RUN" "$SHARDS")
 LEDGER=$("$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print("no hold-out ledger in the live checkpoint: unseen files by the time rule only" if d["ledger"] is None else "%d of the test files are in the hold-out ledger (%d names)" % (d["test_from_ledger"], d["ledger"]))' "$PLAN")
 echo "run $NAME: init step $INIT_STEP -> live step $LIVE_STEP; shard files: train $NTR, pre $NPRE, test $NTEST (+ frozen $NFZ); $(( BYTES / 1000000 )) MB"
 echo "  $LEDGER"
@@ -131,7 +137,7 @@ import hashlib, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 plan, run, b, backfill = json.load(open(sys.argv[1])), Path(sys.argv[2]), Path(sys.argv[3]), bool(sys.argv[4])
 names = {"train": plan["train"], "pre": plan["pre"], "test": plan["test"] + [f"frozen-{n}" for n in plan["frozen"]]}
-src = lambda part, n: run / "holdout" / n[len("frozen-"):] if n.startswith("frozen-") else run / "shards" / n
+src = lambda part, n: run / "holdout" / n[len("frozen-"):] if n.startswith("frozen-") else Path(plan["shards_dir"]) / n
 for part, ns in names.items():
     for n in ns:
         shutil.copyfile(src(part, n), b / "shards" / part / n)
@@ -152,7 +158,7 @@ except OSError:
     commit = ""
 man = {"run": run.name, "made": time.strftime("%Y-%m-%d %H:%M:%S"), "commit": commit, "live_step": plan["live"],
        "init_step": plan["init"], "t_live": plan["t_live"], "t_init": plan["t_init"], "trainer_starts": plan["starts"],
-       "holdout_ledger": plan["ledger"], "test_from_ledger": plan["test_from_ledger"],
+       "holdout_ledger": plan["ledger"], "test_from_ledger": plan["test_from_ledger"], "shards_dir": plan["shards_dir"],
        "backfill_aux": backfill, "files": names, "sha256": {"init.pt": sha(b / "init.pt"), "live.pt": sha(b / "live.pt")}}
 (b / "manifest.json").write_text(json.dumps(man, indent=1))
 EOF

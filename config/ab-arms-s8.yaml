@@ -1,0 +1,66 @@
+# Offline trainer tests on archived epyc-3 games: step S8 of reports/Riftforge review and strategy 2026-12-21.md.
+# How the value is trained, and how the self-play budget is split. Nothing here touches the live run or which decks are
+# practised: every arm trains on the bundle's games as they were played (even practice over the 20 decks).
+#
+# The bundle (tools/make-ab-bundle.sh): every arm starts from the same checkpoint (init.pt) and replays 24 hours of
+# games in the order they arrived, with the 18 hours before that filling the window as it was; all arms are scored on
+# games no arm and no checkpoint has trained on.
+#   tools/make-ab-bundle.sh runs/epyc-3 --train-hours 24 --pre-hours 18 --shards-dir ~/shard-archive/epyc-3 --out <dir> --no-tar
+# (42 hours of shard files; the run itself keeps about 20, so --shards-dir points at the archive of step S1. The test
+# games are the hash-held-out files the trainer's hold-out ledger vouches for, which starts about 1.4 h after the first
+# restart with the hold-out fix: about 1,600 games a day.)
+# Run (CPU, beside the live run, at idle priority, two arms at a time; an arm already scored is skipped):
+#   FORCE=1 AB_CPU=1 OMP_NUM_THREADS=12 nice -n 19 scripts/ab-train.sh <bundle> --arms config/ab-arms-s8.yaml --stages 1 --only baseline,A2_q05,B2_half_games
+#   FORCE=1 AB_CPU=1 OMP_NUM_THREADS=12 nice -n 19 scripts/ab-train.sh <bundle> --arms config/ab-arms-s8.yaml --stages 1 --only A1_vsf025,B1_half_positions
+#   then --stages 2 the same way; python -m riftzero.score summary --ab-dir <bundle>/ab prints the table.
+#
+# Every arm changes one setting of the bundle's own config (epyc-3 as it runs: maxSampleReuse 1.5, valueWeight 1,
+# valueSampleFrac 1, valueTargetQ 0.25, hidWeight 0.2, the cosine learning rate at about 1.0e-4 and falling).
+#
+# The rule, written before any arm ran (the review's own words, as riftzero.score applies them):
+#   validity  baseline must land within 0.005 of live.pt on unseen value error, or the harness is wrong and no arm counts
+#             (the summary prints that gap, beside its older check that the baseline is inside live.pt's interval)
+#   rule S    adopt at the January restart: unseen value error lower than the baseline's by 0.010 or more, the by-game
+#             95% interval of the difference wholly below 0, policy loss not higher by more than 0.003
+#   rule T    (D1 only, against A1): policy loss lower by 0.005 or more, value error not above A1's
+#   A1, A2, A3 all within 0.005 of the baseline: the value is limited by data, not by how it is trained; stop tuning the
+#             value loss
+#   B2 worse than B1 on unseen value error by 0.010 or more, policy about equal: games, not positions, are what the
+#             value is short of; plan the fast-move trial
+#   C1, C2    no pass rule: the rate for the January restart is the one with the best unseen policy loss that does not
+#             lose on value (1.0e-4 if they do not separate)
+# Predictions (the review's): A1 improves unseen value error by 0.005-0.02 with the policy unchanged; A2 by
+# 0.005-0.015; B2 is worse than B1 by 0.01 or more.
+#
+# Read with care:
+#   - Steps follow positions (maxSampleReuse x positions arrived). B1 and B2 keep half the positions and so take half
+#     the steps; D1 takes twice. The learning rate follows the step count: over 24 hours of games the baseline moves
+#     about 15,000 steps down the cosine, B1 and B2 about 7,500 and D1 about 30,000. Compare B2 with B1 (same budget);
+#     against the baseline they also differ by the steps taken and so by the rate they end at.
+#   - B1 and B2 (keepPositions / keepGames, python/riftzero/abtrain.py thin_records): the pre-window is thinned the same
+#     way and the window's capacity is halved, so the window spans the same hours of play as the live one.
+#     Their "in-window" value column in the summary is not comparable: its sample includes positions the arm dropped.
+#   - A1 is valueSampleFrac, not valueWeight: the optimiser (AdamW) rescales each weight's update by the size of its
+#     recent gradients, so shrinking the value loss does not slow how hard the value output's own weights fit each
+#     result; showing each result less often does.
+#   - E1 needs the hidden-card loss in the harness (added 2026-12-21). Before that an arm on an epyc-3 bundle stopped
+#     at its first step unless it set hidWeight 0, which the earlier epyc-3 arms files (branch feat/ab-scratch) did in
+#     every arm: their baselines did not train as the live trainer does.
+defaults:
+  start: resume        # continue as the live trainer did after init.pt (raw weights, Adam state, schedule, EMA)
+  sampling: stream     # the live loop: pre-window + training shards in arrival order, reuse pacing
+arms:
+  # ---- stage 1: the first five (the review's estimate, made before the hidden-card loss was in the harness: about 9 h
+  #      per full arm and 4.5 h for B1 and B2 on 12 idle threads each)
+  baseline: {stage: 1, note: "A0: nothing changed. The validity check"}
+  A1_vsf025: {stage: 1, rule: S, train: {valueSampleFrac: 0.25}, note: "each game result shown to the value output a quarter as often"}
+  A2_q05: {stage: 1, rule: S, train: {valueTargetQ: 0.5}, note: "more weight on the search's own estimate, less on the shared game result (live: 0.25)"}
+  B1_half_positions: {stage: 1, keepPositions: 0.5, note: "a random half of the positions of every game: fewer lessons per game"}
+  B2_half_games: {stage: 1, keepGames: 0.5, ref: B1_half_positions, note: "half the games, all their positions: fewer games, the same number of positions and steps as B1"}
+  # ---- stage 2
+  A3_vsf025_q05: {stage: 2, rule: S, train: {valueSampleFrac: 0.25, valueTargetQ: 0.5}, note: "A1 and A2 together; only worth running if either helps"}
+  C1_lr3e5: {stage: 2, train: {schedule: constant, lr: 3.0e-5}, note: "the floor the cosine reaches at step 400,000"}
+  C2_lr2e4: {stage: 2, train: {schedule: constant, lr: 2.0e-4}, note: "twice today's rate"}
+  E1_hid0: {stage: 2, rule: S, train: {hidWeight: 0.0}, note: "does training the hidden-card output cost the value anything?"}
+  D1_reuse3_vsf0125: {stage: 2, rule: T, ref: A1_vsf025, train: {maxSampleReuse: 3, valueSampleFrac: 0.125},
+                      note: "the policy gets twice the passes over the same games while the value's exposure stays as in A1"}

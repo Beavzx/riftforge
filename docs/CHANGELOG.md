@@ -2836,3 +2836,41 @@ a move, a filter, a reward or the encoder (schema hash 3747784266 as before).
   reading R2's prediction is written in, and nothing in the run measured it. A reading only: the same training and
   the same other numbers with it on (tested). Stage `t0_4` is turns 0-3; the review's figure is for turns 0-4.
 - **Tests:** `python/tests/test_value_selfplay_only.py`.
+
+### Offline trainer tests (review step S8): the sampling arms, the hidden-card loss in the harness, an arms file
+
+- **`config/ab-arms-s8.yaml`:** the review's ten arms, each one change to the bundle's own config: `baseline` (A0),
+  A1 `valueSampleFrac 0.25`, A2 `valueTargetQ 0.5`, B1 half the positions of every game, B2 half the games, A3 (A1 and
+  A2), C1 / C2 constant rate 3e-5 / 2e-4, E1 `hidWeight 0`, D1 `maxSampleReuse 3` with `valueSampleFrac 0.125`. The
+  first five are stage 1. No arm touches which decks are practised. The header carries the bundle and run commands,
+  the review's predictions, and what to read with care.
+- **Where the plan was wrong:** it says the harness "already exists" and that B1 and B2 "both need a small sampling
+  option". The harness could not run a valid baseline or E1 on epyc-3 data at all: the hidden-card loss was not wired
+  into `abtrain`, so an arm on a bundle whose config has `hidWeight` 0.2 (epyc-3 since 2026-12-04) stopped at its first
+  step (shown with the unchanged harness from `main` on a small bundle: exit 1, "the batches carry no hidden-card
+  targets"). The epyc-3 arms files on branch `feat/ab-scratch` set `hidWeight 0.0` in every arm and say why, so those
+  arms did not train as the live trainer does. Now `abtrain` builds the hidden-card targets and adds the head's term
+  exactly as `train.py` does (same `make_batch`, `forward_train`, `compute_losses`). Tested: the baseline moves the
+  head's weights, E1 leaves them bit-identical and trains the rest of the net differently.
+- **The two sampling options (arm keys, `abtrain.thin_records`):** `keepPositions: f` keeps a random f of every game's
+  positions (f n rounded up or down at random, order kept); `keepGames: f` keeps each game with probability f, with all
+  its positions. Decided per game from (run seed, shard file name, game id), so an arm is reproducible. Applied to the
+  pre-window and the training shards, never the test set. They need the shard v2 game ids. With stream sampling the
+  window's capacity is scaled by the kept share: without that a thinned arm's window would never fill, would span
+  twice the hours of play, and the cold-start cap (`perPositionCap`, off in the baseline because its window is full)
+  would be on for the whole arm.
+- **`ref`** (arm key): compare with another arm without inheriting its settings (`base` does both). B2 is compared
+  with B1, D1 with A1.
+- **Rules in `riftzero.score`:** S (unseen value error lower by 0.010 or more, interval wholly below 0, policy CE not
+  higher by more than 0.003) and T (policy CE lower by 0.005 or more, value error not above the reference's), the
+  review's rule in its own numbers. The validity block also reports the baseline's unseen value error minus
+  live.pt's and whether it is within the review's 0.005; the older interval check still decides `pass`.
+- **`tools/make-ab-bundle.sh --shards-dir DIR`:** take the shard files from an archive (same names and times) for a
+  span longer than the run keeps; S8 needs 42 hours and the run keeps about 20.
+- **Read with care** (in the arms file too): steps follow positions, so B1 and B2 take half the baseline's steps and
+  D1 twice, and the cosine learning rate moves with the step count. B2 against B1 is a clean comparison; either
+  against the baseline also differs in steps taken. The "in-window" value column is not comparable for B1 and B2 (its
+  sample includes positions the arm dropped). The review's time estimates were made before the hidden-card loss was
+  in the harness; the cost per step with it is not measured.
+- **Not run:** no arm, no bundle, nothing on the GPU. Only the tests below, on synthetic bundles on CPU.
+- **Tests:** `python/tests/test_ab_s8.py`.

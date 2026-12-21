@@ -2800,3 +2800,9 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   `KNOWN_TRACKING` unless the caller gives a value (schema 1: off, as before). No other setting of the coach's search
   differs from the run's `evalSearch` (compared field by field on 2026-12-21). Test: a fourth case in
   `known-review.test.ts` (every world of a search keeps seat 0's known bottom card; fails without the fix).
+- **Fix: a move that names another copy of the same hand card is scored.** The net's option list keeps one copy of each
+  identical hand card (`env.dedupOptions`); a record names the copy the player clicked. `analyseNet` matched "choose"
+  answers by object id, so such a move came out as "not in the net's option list" (in the 18 December game: the Fizz
+  discarded to Ezreal). `towards()` / `pathTo()` in `src/ai/coach/analyse.ts` now also match by card. Test: a new case in
+  `nn-review.test.ts` (an opening hand with two Soul Swords: either copy, alone or with another card, gets the same
+  rank and cost; fails without the fix).

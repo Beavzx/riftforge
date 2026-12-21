@@ -194,6 +194,31 @@ test('analyseNet: a decision made of several sub-choices is reported as one move
   assert.ok(found >= 1, 'no multi-unit move came up');
 });
 
+test('analyseNet: a choice of either copy of the same hand card is the same move, and is scored', async () => {
+  // seat 0's opening hand here holds two Soul Swords. The net's option list keeps one copy of each card (the self-play
+  // dedup filter); a record may name the other copy, and until 2026-12-21 that move came out as "not in the option list"
+  const g = createGame({ seed: 1, cardDb: cardDb(), battlefieldSelection: 'random', firstPlayer: 0, enforceBanlist: false,
+    players: POOL.map((f, i) => ({ name: `P${i}`, deck: recordedDeck(f) })) } as GameSetup);
+  assert.equal(g.pending?.kind, 'mulligan');
+  const hand = g.pending!.options!.map(o => o.id);
+  const name = (id: string) => g.cards[g.objects[id].cardId].name;
+  const twins = hand.filter(id => hand.some(x => x !== id && g.objects[x].cardId === g.objects[id].cardId));
+  assert.equal(twins.length, 2, `expected one pair of copies in ${hand.map(name).join(', ')}`);
+  const other = hand.find(id => !twins.includes(id))!;
+  const run = (ids: string[]) => analyseNet(g, 0, { nn: coachOf(new HashEvaluator()), sims: 24, lineSims: 0 },
+    { include: [{ type: 'choose', player: 0, optionIds: ids }], handSamples: 0, seed: 4 });
+  for (const ids of [[twins[0]], [twins[1]], [other, twins[0]], [other, twins[1]], [twins[1], twins[0]]]) {
+    const an = await run(ids);
+    assert.ok(an.played?.found, `put back ${ids.map(name).join(' + ')}: not found among the net's options`);
+    assert.ok(an.played.rank !== null && an.played.winProb !== null);
+  }
+  // the two copies are one move: same rank, same cost, same number
+  const a = (await run([twins[0]])).played!, b = (await run([twins[1]])).played!;
+  assert.deepEqual({ rank: b.rank, cost: b.cost, winProb: b.winProb }, { rank: a.rank, cost: a.cost, winProb: a.winProb });
+  const c = (await run([other, twins[0]])).played!, d = (await run([other, twins[1]])).played!;
+  assert.deepEqual({ rank: d.rank, cost: d.cost, winProb: d.winProb }, { rank: c.rank, cost: c.cost, winProb: c.winProb });
+});
+
 test('heuristic path: the review without a net is byte-identical to before the net was wired in', () => {
   // hashes recorded on commit 5dbbcd8 (before this change) with the same calls
   const rec = simulate(13, ['01-azir.json', '02-vex.json'], 'bot', 'bot');

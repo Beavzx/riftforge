@@ -396,13 +396,25 @@ function towards(g: GameState, c: NNChoice, a: Action): string | null {
   const obj = (x: Action) => x.type === 'playCard' || x.type === 'activate' || x.type === 'hide' ? x.obj : null;
   const whole = c.options.find(o => o.action && sameJson(o.action, a))
     ?? c.options.find(o => o.action && obj(o.action) === obj(a) && sameMove(g, o.action, a))
-    ?? c.options.find(o => o.action && sameMove(g, o.action, a));
+    ?? c.options.find(o => o.action && sameMove(g, o.action, a))
+    // another copy of the same hand card picked in a "choose" decision: the option list keeps one copy of each
+    // (the self-play dedup filter), and to the player the copies are one choice
+    ?? c.options.find(o => o.action && sameCard(g, o.action, a));
   if (whole) return whole.id;
+  /** a hand card of the chooser stands for any of its identical copies; anything else is itself */
+  const copyKey = (id: string) => { const o = g.objects[id]; return o && o.zone === 'hand' ? `${o.cardId}@hand${o.owner}` : `#${id}`; };
   const follow = (want: string[]) => {
     const picked = c.partial.picked ?? [];
-    if (picked.some(x => !want.includes(x))) return null;
-    const rest = want.filter(x => !picked.includes(x));
-    return (rest.length ? c.options.find(o => !o.isDone && rest.includes(o.id)) : c.options.find(o => o.isDone))?.id ?? null;
+    const exact = !picked.some(x => !want.includes(x));
+    if (exact) {
+      const rest = want.filter(x => !picked.includes(x));
+      const id = (rest.length ? c.options.find(o => !o.isDone && rest.includes(o.id)) : c.options.find(o => o.isDone))?.id;
+      if (id !== undefined) return id;
+    }
+    // by card: what is still to pick is the wanted cards minus the cards picked so far, whichever copies those were
+    const left = want.map(copyKey);
+    for (const x of picked) { const k = left.indexOf(copyKey(x)); if (k < 0) return null; left.splice(k, 1); }
+    return (left.length ? c.options.find(o => !o.isDone && left.includes(copyKey(o.id))) : c.options.find(o => o.isDone))?.id ?? null;
   };
   if (a.type === 'move') {
     if (c.kind === 'engine') return c.options.find(o => !o.action && o.value === a.to)?.id ?? null;
@@ -426,7 +438,7 @@ function pathTo(nn: NNCoach, root: FState, p: PlayerId, a: Action): string[] | n
       if (id === null) return null;
       path.push(id);
       const nx = nn.advance(s, p, id);
-      if (!isFState(nx)) return sameMove(s.g, nx, a) ? path : null;
+      if (!isFState(nx)) return sameMove(s.g, nx, a) || sameCard(s.g, nx, a) ? path : null;
       s = nx;
     }
   } catch { /* the layer refused a step: not offered */ }

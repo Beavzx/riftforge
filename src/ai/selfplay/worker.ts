@@ -4,10 +4,11 @@
 // this process computes), records positions, writes shards to runs/<name>/shards/, stats to runs/<name>/workers/.
 // With `selfplay.opponents` set, a share of the games puts the net against a fixed opponent (opponents.ts); each of
 // those appends one line to runs/<name>/workers/wNNN-opponents.jsonl:
-//   {"t": <unix s>, "opp": "best"|"bot"|"searchai", "seat": <net's seat>, "result": "win"|"loss"|"draw"|"timeout"|"error", "turns": N, "ms": N}
+//   {"t": <unix s>, "opp": "best"|"bot"|"searchai", "seat": <net's seat>, "first": <the seat that went first>, "result": "win"|"loss"|"draw"|"timeout"|"error", "turns": N, "ms": N}
 // With `telemetry.behaviour` on (default off), every finished game also appends one line to
-// runs/<name>/workers/wNNN-behaviour.jsonl (telemetry.ts BehaviourLine: per seat, facedown attacks, Equip, runes by
-// turn, leaving a held battlefield at 6+ points, optional prompts, standalone Adds); tools/behaviour-trend.py reads them.
+// runs/<name>/workers/wNNN-behaviour.jsonl (telemetry.ts BehaviourLine: who went first, and per seat, facedown attacks,
+// Equip, runes by turn, leaving a held battlefield at 6+ points, optional prompts, standalone Adds);
+// tools/behaviour-trend.py reads them.
 // With `selfplay.recordAux` on (default off), shards are version 2: each record carries a trailer with gameId, ply,
 // oppKind, flags and auxiliary value labels (shards.ts, game.ts assignAux); off, shards are version 1 as before.
 // `selfplay.recordHidden` (needs recordAux, default off) adds the opponent's hidden cards to the trailer (version 2;
@@ -91,8 +92,8 @@ async function main() {
     nextGame: 0 };
   const statsPath = join(statsDir, `w${String(id).padStart(3, '0')}.json`);
   const oppPath = join(statsDir, `w${String(id).padStart(3, '0')}-opponents.jsonl`);
-  const logOpponent = (kind: string, seat: number, result: string, turns: number, ms: number) =>
-    appendFileSync(oppPath, JSON.stringify({ t: Date.now() / 1000, opp: kind, seat, result, turns, ms: Math.round(ms) }) + '\n');
+  const logOpponent = (kind: string, seat: number, first: number, result: string, turns: number, ms: number) =>
+    appendFileSync(oppPath, JSON.stringify({ t: Date.now() / 1000, opp: kind, seat, first, result, turns, ms: Math.round(ms) }) + '\n');
   const behaviourPath = join(statsDir, `w${String(id).padStart(3, '0')}-behaviour.jsonl`);
   const behaviour = !!cfg.telemetry?.behaviour;
   const botRollbackFix = !!cfg.harness?.botRollbackFix;
@@ -125,7 +126,7 @@ async function main() {
           ...(recordHidden ? { recordHidden } : {}), ...(mix.bestFull ? { bestFull: true } : {}), ...(mix.bestValueTargets ? { bestValueTargets: true } : {}), captureErrorState: true });
         st.rollbacks += r.rollbacks ?? 0; st.maxTurns = caps.maxTurns;
         st.games++; st.decisions += r.decisions; st.sims += sims; st.turns += r.turns; st.lastGameMs = r.ms;
-        if (netSeat !== null) { st.vsFixed++; logOpponent(kind, netSeat, netResult(r, netSeat), r.turns, r.ms); }
+        if (netSeat !== null) { st.vsFixed++; logOpponent(kind, netSeat, firstPlayer, netResult(r, netSeat), r.turns, r.ms); }
         if (r.status === 'error') {
           st.errors++;
           if (r.error?.includes('inference server error')) st.inferenceErrors++;
@@ -164,7 +165,7 @@ async function main() {
       } catch (e) {
         if (e instanceof Aborted) return;
         st.errors++;
-        if (netSeat !== null) { st.vsFixed++; logOpponent(kind, netSeat, 'error', 0, 0); }
+        if (netSeat !== null) { st.vsFixed++; logOpponent(kind, netSeat, firstPlayer, 'error', 0, 0); }
         appendFileSync(join(errDir, `w${id}.jsonl`), JSON.stringify({ t: Date.now(), lane, ...(netSeat !== null ? { opp: kind, netSeat } : {}), error: (e as Error).stack ?? String(e) }) + '\n');
         if (/inference (server|client)|connection closed|ECONNREFUSED|ECONNRESET/.test(String(e))) { stopping = true; process.exitCode = 3; }
       }

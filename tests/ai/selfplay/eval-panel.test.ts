@@ -20,7 +20,7 @@ import { HashEvaluator, UniformEvaluator, type EvalRequest, type EvalResult, typ
 import { DeckPicker, loadDeckFile, pairedDeals, panelCycle, panelDeals, type Deal, type NamedDeck } from '../../../src/ai/selfplay/decks.ts';
 import { FactoredEnv } from '../../../src/ai/selfplay/factored-env.ts';
 import { playTrainingGame, type OpponentKind } from '../../../src/ai/selfplay/opponents.ts';
-import { byDeckOf, checkEvalOpponents, evalPlan, gameRngSeed, isEvalOpponent, PANEL_BASE_SEED, PANEL_OPPONENT, panelNext, type PanelConfig, type PerGame } from '../../../tools/train-eval.ts';
+import { byDeckOf, checkEvalOpponents, codeVersion, evalPlan, gameRngSeed, isEvalOpponent, PANEL_BASE_SEED, PANEL_OPPONENT, panelNext, type CodeVersion, type PanelConfig, type PerGame } from '../../../tools/train-eval.ts';
 import { encodeActions, encodeObservation } from '../../../src/ai/encode/index.ts';
 import { getLegalActions } from '../../../src/engine/index.ts';
 import { makeRng } from '../../../src/engine/rng.ts';
@@ -178,7 +178,7 @@ function runDir(evalOver: Record<string, unknown>, maxTurns: number): string {
   return d;
 }
 const env = () => { const e = { ...process.env }; delete e.RIFTFORGE_SCHEMA; return e; };
-type EvalFile = { step: number; panel?: { from: number; deals: number; next: number; cycle: number; decks: string[]; opponents: string[]; net?: { step: number } };
+type EvalFile = { step: number; code?: CodeVersion; panel?: { from: number; deals: number; next: number; cycle: number; decks: string[]; opponents: string[]; net?: { step: number } };
   results: { opponent: string; games: number; errors: number; wins: number; losses: number; draws: number; schedule: string; byMatchup: Record<string, [number, number, number]>; byDeck: Record<string, [number, number, number]>; perGame: PerGame[] }[] };
 function evalRun(dir: string, step: number, args: string[] = [], out?: string): EvalFile {
   execFileSync(process.execPath, ['--import', 'tsx', join(ROOT, 'tools/train-eval.ts'), '--run', dir, '--step', String(step), '--backend', 'inproc-hash', ...(out ? ['--out', join(dir, out)] : []), ...args],
@@ -198,6 +198,10 @@ test('the tool plays the panel beside the fixed deals; per-deck results are in t
     assert.deepEqual(a.results.map(r => [r.opponent, r.schedule, r.games, r.perGame.length]), [['panel', 'panel', 8, 8], ['epyc2', 'fixed', 4, 4], ['bot', 'panel', 4, 4]]);
     assert.deepEqual({ ...a.panel, net: undefined }, { from: 0, deals: 4, next: 4, cycle: 15, decks: POOL5, opponents: ['panel', 'bot'], net: undefined });
     assert.equal(a.panel!.net!.step, 199500, "the frozen net's identity (ckpt/panel.json) is in the file");
+    // the code that played, in every eval file (sharded or not)
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
+    assert.equal(a.code!.commit, head);
+    assert.equal(typeof a.code!.dirty, 'boolean');
     // per game: both decks, who went first, and for panel games the deal's number
     const n: Record<string, number> = { panel: 8, epyc2: 4, bot: 4 };
     const plan = evalPlan(JSON.parse(readFileSync(join(dir, 'resolved.json'), 'utf8')) as ResolvedConfig as PlanCfg, 1500, Object.keys(n), o => n[o], { panelFrom: 0 });
@@ -223,6 +227,7 @@ test('the tool plays the panel beside the fixed deals; per-deck results are in t
     // the next eval starts where this one stopped; its fixed line is the same deals again
     const b = evalRun(dir, 3000, ['--procs', '2']);
     assert.deepEqual([b.panel!.from, b.panel!.next], [4, 8]);
+    assert.deepEqual(b.code, a.code, 'a sharded eval records the same code version');
     assert.deepEqual(of(b, 'panel').perGame.map(g => g.deal), [4, 4, 5, 5, 6, 6, 7, 7]);
     assert.deepEqual(of(b, 'epyc2').perGame.map(g => [g.k, g.deck, g.vs, g.first]), of(a, 'epyc2').perGame.map(g => [g.k, g.deck, g.vs, g.first]));
     assert.deepEqual(of(b, 'epyc2').perGame, of(a, 'epyc2').perGame, 'same deals, same rng, same (hash) net: the same games');
@@ -325,4 +330,31 @@ test('a training game asks the servers for slots 0 and 1 only: the anchor and th
   // and no opponent kind can name them: the mix only knows self, best, bot and searchai
   const src = readFileSync(join(ROOT, 'src/ai/selfplay/opponents.ts'), 'utf8') + readFileSync(join(ROOT, 'src/ai/selfplay/worker.ts'), 'utf8');
   assert.ok(!/SLOT_PANEL|SLOT_ANCHOR|panelSlot|anchorSlot/.test(src), 'self-play code does not mention the frozen eval slots');
+});
+
+// ---- the code version in every eval file
+test('codeVersion: commit and branch; uncommitted changes to tracked files show as dirty with a hash of the diff', () => {
+  const d = mkdtempSync(join(tmpdir(), 'code-version-'));
+  const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: d, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    assert.deepEqual(codeVersion(d), {}, 'not a git checkout');
+    git('init', '-q', '-b', 'main');
+    writeFileSync(join(d, 'a.txt'), 'one\n');
+    git('add', 'a.txt'); git('commit', '-q', '-m', 'first');
+    const head = git('rev-parse', 'HEAD').trim();
+    assert.deepEqual(codeVersion(d), { commit: head, branch: 'main', dirty: false });
+    writeFileSync(join(d, 'untracked.txt'), 'x');                       // untracked files are not looked at
+    assert.deepEqual(codeVersion(d), { commit: head, branch: 'main', dirty: false });
+    writeFileSync(join(d, 'a.txt'), 'two\n');
+    const v = codeVersion(d);
+    assert.equal(v.commit, head); assert.equal(v.dirty, true); assert.deepEqual(v.changed, ['a.txt']);
+    assert.match(v.diff!, /^[0-9a-f]{40}$/);
+    writeFileSync(join(d, 'a.txt'), 'three\n');
+    assert.notEqual(codeVersion(d).diff, v.diff, 'another edit, another hash');
+    writeFileSync(join(d, 'a.txt'), 'two\n');
+    assert.equal(codeVersion(d).diff, v.diff, 'the same tree, the same hash');
+    assert.ok(!existsSync(join(d, '.git', 'index.lock')));
+  } finally { rmSync(d, { recursive: true, force: true }); }
+  // this checkout: the function's default is the repository the tool runs from
+  assert.equal(codeVersion().commit, execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim());
 });

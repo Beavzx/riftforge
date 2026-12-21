@@ -10,6 +10,8 @@ eval.everyCheckpoints checkpoints (node tools/train-eval.ts → elo.csv), writes
 Stop: Ctrl-C here, or `python -m riftzero.stop --run runs/<name>` from another terminal (creates runs/<name>/STOP; every
 process finishes cleanly and the trainer saves a final checkpoint). Starting again with the same run name resumes.
 Logs: runs/<name>/logs/*.log.
+Every start appends one line to runs/<name>/events.jsonl (kind "start") with the code version the run starts from
+(the checkout's commit, and whether tracked files differ from it; riftzero/version.py) and the step it resumes at.
 Every child gets RIFTFORGE_SCHEMA = encoder.schema (default 1). With eval.anchor set, the file is copied once to
 ckpt/anchor.pt (served as slot 3, eval opponent `epyc2`) and never rewritten while the run lives; eval.panel.net
 likewise to ckpt/panel.pt (slot 4, eval opponent `panel`).
@@ -34,6 +36,7 @@ from . import checkpoints as _ck
 from .checkpoints import atomic_copy, ckpt_dir, list_steps, pin_eval
 from .config import ANCHOR_OPPONENTS, PANEL_OPPONENT, REPO_ROOT, encoder_schema, load_config, write_resolved
 from .elo import record_eval
+from .version import code_label, code_version
 
 
 def _scalar(v: str):
@@ -272,6 +275,20 @@ class Launcher:
         with open(self.logs / "launch.log", "a", encoding="utf-8") as f:
             f.write(line + "\n")
 
+    def record_start(self) -> dict:
+        """Append this start to events.jsonl: {t, step, kind: "start", label, code, config}. `step` is the newest
+        checkpoint (where the trainer resumes), 0 for a new run. Returns the line. Never stops a launch."""
+        steps = list_steps(self.rd) if (self.rd / "ckpt").exists() else []
+        code = code_version()
+        ev = {"t": time.time(), "step": steps[-1] if steps else 0, "kind": "start", "label": f"start: code {code_label(code)}",
+              "code": code, "config": str(self.args.config), "backend": self.backend}
+        try:
+            with open(self.rd / "events.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps(ev) + "\n")
+        except OSError as e:
+            self.say(f"could not write the start line to events.jsonl: {e}")
+        return ev
+
     def abort(self, why: str, child: Child | None = None):
         self.say(f"ABORT: {why}")
         if child:
@@ -287,6 +304,7 @@ class Launcher:
             stop_file.unlink()
         (self.rd / "run.pid").write_text(json.dumps({"pid": os.getpid(), "started": time.time(), "config": str(self.args.config)}))
         self.say(f"run {self.r['runName']} in {self.rd}")
+        self.say(f"{self.record_start()['label']} (recorded in events.jsonl)")
         self.say(f"{self.r['workers']['count']} workers x {self.r['workers']['concurrentGames']} games, env {self.r['env']['kind']}, "
                  f"backend {self.backend}, servers on ports {self.r['servers']['ports']}")
         ow = self.r["opponents"]["weights"]

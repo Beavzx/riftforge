@@ -48,6 +48,7 @@ test('telemetry on changes nothing: same games, same positions (self-play and vs
     const line = obs.line(on.r, { opp: kind, netSeat, who: ['nn', 'nn'] });
     assert.equal(line.seats.length, 2);
     assert.equal(line.seats[0].deck, names[0]);
+    assert.equal(line.first, seed % 2, 'the line says which seat went first');
     assert.ok(line.seats.reduce((n, s) => n + s.turns, 0) >= on.r.turns - 2, 'every finished turn is counted');
     assert.equal(JSON.parse(JSON.stringify(line)).turns, on.r.turns);
   }
@@ -147,9 +148,14 @@ test('worker with telemetry.behaviour writes one line per finished game (and non
       if (!on) { assert.ok(!existsSync(path)); continue; }
       const lines = readFileSync(path, 'utf8').trim().split('\n').map(l => JSON.parse(l));
       assert.equal(lines.length, stats.games);
-      const vsBot = existsSync(join(d, 'workers', 'w000-opponents.jsonl')) ? readFileSync(join(d, 'workers', 'w000-opponents.jsonl'), 'utf8').trim().split('\n').length : 0;
+      const oppLines: { opp: string; seat: number; first: number }[] = existsSync(join(d, 'workers', 'w000-opponents.jsonl'))
+        ? readFileSync(join(d, 'workers', 'w000-opponents.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
+      const vsBot = oppLines.length;
       assert.equal(lines.filter(l => l.opp === 'bot').length, vsBot);
+      // who went first is in every line of both files, and the two files agree game for game (same order: no errors)
+      assert.deepEqual(oppLines.map(o => [o.seat, o.first]), lines.filter(l => l.opp === 'bot').map(l => [l.netSeat, l.first]));
       for (const l of lines) {
+        assert.ok(l.first === 0 || l.first === 1, `first: ${l.first}`);
         assert.equal(l.seats.length, 2);
         if (l.opp === 'self') assert.deepEqual(l.seats.map((s: { who: string }) => s.who), ['nn', 'nn']);
         else assert.equal(l.seats[l.netSeat].who, 'nn');

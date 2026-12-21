@@ -127,10 +127,13 @@ def _jsonl(p: Path) -> list[dict]:
 def read_events(rd: Path) -> list[dict]:
     """runs/<name>/events.jsonl: one {t, step, label, kind} per line (kind "change" or "incident"), appended by hand
     when the run's setup changes or something goes wrong. Lines without a label are skipped; an unknown kind counts
-    as a change. Sorted by step (lines without one last), then time. A missing file means no events."""
+    as a change. The launcher's own "start" lines are left out (read_starts). Sorted by step (lines without one last),
+    then time. A missing file means no events."""
     out = []
     for r in _jsonl(rd / "events.jsonl"):
         if not isinstance(r, dict) or not str(r.get("label") or "").strip():
+            continue
+        if r.get("kind") == "start":   # the launcher's own line at every start (read_starts): not a change marker
             continue
         try:
             step = int(r["step"]) if r.get("step") is not None else None
@@ -144,6 +147,17 @@ def read_events(rd: Path) -> list[dict]:
         out.append({"t": t, "step": step, "label": str(r["label"]).strip(), "kind": kind})
     out.sort(key=lambda e: (e["step"] is None, e["step"] or 0, e["t"] or 0))
     return out[-MAX_EVENTS:]
+
+
+def read_starts(rd: Path) -> list[dict]:
+    """The launcher's start lines of events.jsonl (kind "start", one per launch: python/riftzero/launch.py
+    record_start), oldest first: [{t, step, label, code: {commit, branch, dirty, diff, changed}}]."""
+    out = []
+    for r in _jsonl(rd / "events.jsonl"):
+        if isinstance(r, dict) and r.get("kind") == "start":
+            out.append({"t": r.get("t"), "step": r.get("step"), "label": str(r.get("label") or ""),
+                        "code": r.get("code") if isinstance(r.get("code"), dict) else {}})
+    return out
 
 
 def _iso(s: str) -> float | None:

@@ -2757,3 +2757,24 @@ a move, a filter, a reward or the encoder (schema hash 3747784266 as before).
   restart. The reading has only been tested with a fake backend.
 - **Tests:** `tests/ai/selfplay/eval-panel.test.ts`, `tests/ai/selfplay/decks.test.ts` (schedule coverage),
   `python/tests/test_eval_panel.py`.
+
+### Records: who went first, and which code ran
+
+- **Who went first.** Every line of `workers/wNNN-behaviour.jsonl` and `workers/wNNN-opponents.jsonl` has `first`, the
+  seat that took the first turn (in the opponents file, `first == seat` means the net went first). The review found
+  the first player wins 60-61% of games and that no telemetry said who it was, so every deck table carried it as
+  noise. Eval files have it per game (`perGame[].first`, 1 = the net went first; see the panel entry). Nothing else
+  about the games changes: the telemetry test still plays the same games with it on and off.
+- **Which code.** The launcher appends a `kind: "start"` line to `events.jsonl` at every start: the step it resumes
+  at and the checkout's git state (`python/riftzero/version.py`: commit, branch, and with uncommitted changes to
+  tracked files a hash of the diff and the changed files). `tools/train-eval.ts` writes the same block as `code` into
+  every eval file, read when the eval starts, because an eval runs the working tree as it is then. Git is called
+  with `--no-optional-locks`, so these readings do not write to the repository. The dashboard reads start lines
+  separately; they are not change markers.
+- **Not done:** the run still executes from the working tree. The review's "pinned copy of the code" is not built;
+  these records only make a change visible afterwards.
+- **Tests:** `python/tests/test_code_version.py`, `tests/ai/selfplay/telemetry.test.ts`,
+  `tests/ai/selfplay/eval-panel.test.ts` (codeVersion; `code` in sharded and unsharded eval files).
+- **Smoke test (mock backend, CPU, scratch folder):** `python -m riftzero.smoke --backend mock` on a six-deck config
+  with `panel`, `epyc2` and `searchai:strong`: all checks passed, 94 self-play games, the start line, the panel net
+  installed in slot 4, and an eval file with the panel block, `code`, `byDeck` and per-game decks.

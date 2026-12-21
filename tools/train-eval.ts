@@ -25,7 +25,11 @@
 //   deals [from, from + n) of an endless list in which every cycle holds every pairing of the panel's decks once
 //   (decks.ts panelDeals). `from` is where the newest earlier eval of the run stopped (its file's panel.next; 0 for
 //   the first), or --panel-from N. Opponents not listed keep eval.decks and eval.dealSeed, deal for deal as before.
-// Writes runs/<name>/eval/step-<step>.json.
+// Writes runs/<name>/eval/step-<step>.json. Every file carries `code`: the git state of the checkout this tool ran
+// from (commit, branch, dirty; with uncommitted changes also a hash of the diff and the changed files), because an
+// eval runs the working tree as it is when the eval starts, whatever the run was launched from.
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,6 +54,32 @@ function progress(runDir: string, step: number, o: Record<string, unknown>) {
     appendFileSync(join(dir, `progress-${step}.jsonl`), JSON.stringify({ t: Date.now() / 1000, ...o }) + '\n');
   } catch { /* ignore */ }
 }
+
+/** The git state of a checkout (default: the one this file is in), the same fields as python/riftzero/version.py:
+ *  { commit, branch, dirty } and, when tracked files differ from the commit, `diff` (sha1 of `git diff HEAD`) and
+ *  `changed` (the first 20 changed files). {} outside a git checkout. Reads only: git takes none of its optional
+ *  locks, so the index is not refreshed on disk. */
+export function codeVersion(root: string = join(fileURLToPath(import.meta.url), '..', '..')): CodeVersion {
+  const git = (...a: string[]): string | null => {
+    try { return execFileSync('git', ['--no-optional-locks', ...a], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30000, maxBuffer: 256 << 20 }); } catch { return null; }
+  };
+  const commit = git('rev-parse', 'HEAD')?.trim();
+  if (!commit) return {};
+  const out: CodeVersion = { commit };
+  const branch = git('rev-parse', '--abbrev-ref', 'HEAD')?.trim();
+  if (branch && branch !== 'HEAD') out.branch = branch;
+  const status = git('status', '--porcelain', '--untracked-files=no');
+  if (status === null) return out;
+  const changed = status.split('\n').filter(l => l.trim()).map(l => l.slice(3));
+  out.dirty = changed.length > 0;
+  if (changed.length) {
+    const diff = git('diff', 'HEAD');
+    if (diff !== null) out.diff = createHash('sha1').update(diff, 'utf8').digest('hex');
+    out.changed = changed.slice(0, 20);
+  }
+  return out;
+}
+export interface CodeVersion { commit?: string; branch?: string; dirty?: boolean; diff?: string; changed?: string[] }
 
 /** The anchor opponent's names: `epyc2` (epyc-3's yardstick, epyc-2's final net) and the generic `anchor`. */
 export const ANCHOR_OPPONENTS: readonly string[] = ['epyc2', 'anchor'];
@@ -204,8 +234,10 @@ async function main() {
   const shard = arg('shard') === undefined ? null : Number(arg('shard'));
   const shards = Number(arg('shards', '1'));
   const procs = Math.max(1, Math.min(Number(arg('procs', String(conc))), Math.ceil(games / 2)));
+  // the code this eval runs, read once (the parent of a sharded eval; its children start from the same tree at once)
+  const code = shard === null ? codeVersion() : undefined;
   if (shard === null) progress(runDir, step, { start: true, games, gamesByOpponent: Object.fromEntries(opponents.map(o => [o, gamesFor(o)])), opponents, procs });
-  if (shard === null && procs > 1) return runSharded(runDir, cfg, step, games, opponents, conc, procs, panelFrom);
+  if (shard === null && procs > 1) return runSharded(runDir, cfg, step, games, opponents, conc, procs, panelFrom, code!);
   // --backend inproc: uniform priors, no server (dry runs); inproc-hash: position-hashed answers, no server (tests)
   const ev: Evaluator = arg('backend') === 'inproc' ? new UniformEvaluator() : arg('backend') === 'inproc-hash' ? new HashEvaluator() : await InferenceClient.connect({ host: cfg.servers.host, port: Number(arg('port', String(cfg.servers.ports[0]))), clientId: 9999 });
   // eval.decks set: evals keep their own decks (widening the training pool then leaves the eval series comparable)
@@ -317,7 +349,7 @@ async function main() {
   }
   const out = arg('out') ?? join(runDir, 'eval', `step-${step}.json`);
   mkdirSync(join(runDir, 'eval'), { recursive: true });
-  writeFileSync(out, JSON.stringify({ step, time: Date.now(), ...(plan.panel ? { panel: panelRecord(runDir, plan.panel) } : {}), results }, null, 1));
+  writeFileSync(out, JSON.stringify({ step, time: Date.now(), ...(code ? { code } : {}), ...(plan.panel ? { panel: panelRecord(runDir, plan.panel) } : {}), results }, null, 1));
   if (shard === null) progress(runDir, step, { done: true });
   await ev.close?.();
   process.exit(0);
@@ -331,7 +363,7 @@ function panelRecord(runDir: string, p: PanelRecord): PanelRecord {
 
 /** Parent of a sharded eval: start `procs` children (same deals, disjoint pairs), spread over the inference servers,
  *  then merge their results into the same step-<step>.json a single-process eval writes. */
-async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, step: number, games: number, opponents: string[], conc: number, procs: number, panelFrom?: number) {
+async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, step: number, games: number, opponents: string[], conc: number, procs: number, panelFrom: number | undefined, code: CodeVersion) {
   const { spawn } = await import('node:child_process');
   const { rmSync } = await import('node:fs');
   // one game per process leaves it mostly waiting on inference (~30% CPU on epyc-1): 3 lanes overlap those waits
@@ -382,7 +414,7 @@ async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, 
   });
   const out = arg('out') ?? join(runDir, 'eval', `step-${step}.json`);
   const panel = parts[0].panel;   // the same in every shard (same --panel-from)
-  writeFileSync(out, JSON.stringify({ step, time: Date.now(), ...(panel ? { panel } : {}), results }, null, 1));
+  writeFileSync(out, JSON.stringify({ step, time: Date.now(), code, ...(panel ? { panel } : {}), results }, null, 1));
   rmSync(tmp, { recursive: true, force: true });
   progress(runDir, step, { done: true });
   console.log(`[eval] step ${step}: ${procs} processes, ${((performance.now() - t0) / 1000).toFixed(0)}s`);

@@ -58,6 +58,9 @@ export interface BehaviourLine {
   opp: string;
   /** the net's seat against a fixed opponent; null in self-play (both seats are the net) */
   netSeat: PlayerId | null;
+  /** the seat that took the first turn (the game's firstPlayer). The first player wins about 60% of self-play games,
+   *  so a deck table that ignores it carries that as noise. null only for a result without its setup */
+  first: PlayerId | null;
   status: GameResult['status'];
   winner: PlayerId | null;
   turns: number;
@@ -217,7 +220,7 @@ export class BehaviourObserver implements GameObserver {
   line(r: GameResult, o: { opp: string; netSeat: PlayerId | null; who: [string, string]; t?: number }): BehaviourLine {
     const res = (p: number) => r.status === 'timeout' ? 'timeout' as const : r.winner === null ? 'draw' as const : r.winner === p ? 'win' as const : 'loss' as const;
     return {
-      t: o.t ?? Date.now() / 1000, opp: o.opp, netSeat: o.netSeat, status: r.status, winner: r.winner, turns: r.turns,
+      t: o.t ?? Date.now() / 1000, opp: o.opp, netSeat: o.netSeat, first: r.repro?.firstPlayer ?? null, status: r.status, winner: r.winner, turns: r.turns,
       seats: this.seats.map((s, p) => ({ deck: r.decks[p], who: o.who[p], result: res(p), ...s })),
     };
   }

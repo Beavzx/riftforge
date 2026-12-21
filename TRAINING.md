@@ -235,6 +235,11 @@ so a later jump in a curve can be matched to its cause:
   echo "{\"t\": $(date +%s), \"step\": $S, \"label\": \"lr 3e-4 -> 2e-4\", \"kind\": \"change\"}" >> $R/events.jsonl
   ```
 - A missing or empty file means no markers. Lines without a label, and lines that aren't JSON, are skipped.
+- The launcher adds one line by itself at every start, `kind: "start"`: the step it resumes at and the code it starts
+  from (`code`: the checkout's `commit` and `branch`, `dirty` when tracked files differ from the commit, then also a
+  hash of the diff and the changed files). The dashboard keeps these apart from your markers. Every eval file
+  (`eval/step-N.json`) has the same `code` block, read when that eval starts: a run executes its working tree, so an
+  edit or a checkout between two evals changes the next eval, and comparing the two blocks shows it.
 
 Evals are played in **pairs**: both games of a pair use the same decks, shuffle and first player, with the seats
 swapped, so the net plays each side of the same deal once. Luck of the matchup and the draw then cancels within a pair

@@ -3,12 +3,14 @@
 //
 // Options (after the record file):
 //   --net <checkpoint.pt | run or bundle dir> [--step N] [--device auto|gpu|cpu] [--threads N] [--servers N] [--python path]
-//                       start an inference server (or N of them) for that checkpoint and stop it again by PID
+//                       start an inference server (or N of them) for that checkpoint and stop it again by PID.
+//                       On a CPU (no free GPU, or --device cpu) the default is 2 servers of 4 torch threads each
 //   --server [host:]port[,[host:]port...] [--slot best|latest|eval] [--step N] [--run-name name]
 //                       use servers that are already running (never a training run's own, unless that was agreed)
 //   --player 0|1        the seat to review (default: the record's `you`)
 //   --sims N            simulations per decision (default 800)
-//   --procs N           worker processes (default 8), --concurrent N decisions in flight per process (default 4)
+//   --procs N           worker processes (default 8; 7 on a CPU), --concurrent N decisions in flight per process
+//                       (default 4; 8 on a CPU). On a CPU that is 15 busy threads in all: give smaller numbers on a small box
 //   --playouts N        "was it winnable": games the net plays from the same deal (default 10; 0 = none)
 //   --playout-sims N    simulations per decision of the net in the reviewed seat (default 96, the bot's own setting)
 //   --playout-opp-sims N  ... and of the net in the other seat (default: the same)
@@ -500,7 +502,7 @@ function wilsonText(wins: number, games: number): string {
 
 const SLOTS: Record<string, number> = { latest: SLOT_LATEST, best: SLOT_BEST, eval: SLOT_EVAL };
 const USAGE = `usage: node --import tsx tools/review-last.ts <game.json> (--net <checkpoint | run dir> | --server [host:]port[,...] --step N)
-       [--player 0|1] [--sims 800] [--procs 8] [--concurrent 4] [--playouts 10] [--playout-sims 96] [--playout-opp-sims N]
+       [--player 0|1] [--sims 800] [--procs 8] [--concurrent 4] [--seed 0] [--playouts 10] [--playout-sims 96] [--playout-opp-sims N]
        [--run <run dir>] [--trust-hours 72] [--numbers auto|percent|ranks] [--top 5] [--line-sims 0] [--out <base>]
        [--engine <checkout> | --engine here] [--schema 1|2] [--device auto|gpu|cpu] [--threads N] [--servers N] [--no-nice]
        node --import tsx tools/review-last.ts --render <review.json> [--numbers percent|ranks] [--top N] [--refresh-noise] [--out <base>]
@@ -599,7 +601,7 @@ async function main() {
   const rec = normalizeRecord(JSON.parse(readFileSync(recFile, 'utf8')));
   const player = Number(opts.player ?? String(rec.you ?? 0)) as PlayerId;
   if (player !== 0 && player !== 1) throw new Error('--player must be 0 or 1');
-  const sims = Number(opts.sims ?? '800'), concurrent = Number(opts.concurrent ?? '4');
+  const sims = Number(opts.sims ?? '800');
   if (!(sims >= 2)) throw new Error('--sims must be at least 2');
 
   // ---- a worker: its share of the decisions, or of the play-outs
@@ -611,7 +613,8 @@ async function main() {
     if (opts.worker) {
       const nn = await NNCoach.connect({ host, port: Number(port), slot: SLOTS[opts.slot ?? 'latest'], retries: 5 });
       try {
-        const o: NetReviewOptions = { nn, sims, calibration: loadNNCalibration(opts.calibration), log, concurrent, lineSims: 0, handSamples: 0, start, seed: Number(opts.seed ?? '0') };
+        const o: NetReviewOptions = { nn, sims, calibration: loadNNCalibration(opts.calibration), log, concurrent: Number(opts.concurrent ?? '4'), lineSims: 0, handSamples: 0, start,
+          seed: Number(opts.seed ?? '0') };
         writeFileSync(opts.out, JSON.stringify(await netDecisions(rec, player, o, (i, k) => k % n === w && !rp.voided.has(i))));
       } finally { await nn.close(); }
     } else {
@@ -641,24 +644,27 @@ async function main() {
   log(`[review-last] replayed ${rec.actions.length} actions: ${rp.final.winner === null ? 'no winner' : `seat ${rp.final.winner} won`} ${rp.final.players.map(p => p.points).join('-')} on turn ${rp.final.turn}`
     + `${rp.resultChecked ? ', as recorded' : ' (the record has no result to compare with)'}${rp.voided.size ? `; ${rp.rollbacks} undone and ${rp.cancels} cancelled plays are not reviewed` : ''}`);
   const cal = loadNNCalibration(opts.calibration);   // refuses a calibration fitted for another encoder schema
-  const procs = Math.max(1, Number(opts.procs ?? '8'));
   const playouts = Math.max(0, Number(opts.playouts ?? '10'));
   const playoutSims = Number(opts['playout-sims'] ?? '96'), playoutOpp = Number(opts['playout-opp-sims'] ?? String(playoutSims));
   const lineSims = Number(opts['line-sims'] ?? '0');
 
   const served: Served[] = [];
   const endpoints: Endpoint[] = [];
+  let onCpu = false;
   let slot = opts.slot ?? 'best';
   const info: NetSettings['served'] = {};
   try {
     if (opts.net) {
-      const nServers = Math.max(1, Number(opts.servers ?? '1'));
-      for (let k = 0; k < nServers; k++) {
-        const s = await startServer({ net: opts.net, step: opts.step !== undefined ? Number(opts.step) : undefined, device: (opts.device ?? 'auto') as Device,
-          gpu: opts.gpu !== undefined ? Number(opts.gpu) : undefined, threads: opts.threads !== undefined ? Number(opts.threads) : undefined, python: opts.python, log,
-          backend: opts.backend === 'mock' ? 'mock' : 'torch' });
-        served.push(s); endpoints.push({ host: s.host, port: s.port });
-      }
+      const start1 = () => startServer({ net: opts.net, step: opts.step !== undefined ? Number(opts.step) : undefined, device: (opts.device ?? 'auto') as Device,
+        gpu: opts.gpu !== undefined ? Number(opts.gpu) : undefined, threads: opts.threads !== undefined ? Number(opts.threads) : undefined, python: opts.python, log,
+        backend: opts.backend === 'mock' ? 'mock' : 'torch' });
+      served.push(await start1());
+      // On a CPU the inference server is the limit, not the workers (measured 2026-12-21: 2 servers of 4 threads with
+      // 6 workers were 1.6 times as fast as 1 server with 8; a third server with 4 workers was slower again)
+      onCpu = served[0].device === 'cpu';
+      const nServers = Math.max(1, Number(opts.servers ?? (onCpu ? '2' : '1')));
+      for (let k = 1; k < nServers; k++) served.push(await start1());
+      for (const s of served) endpoints.push({ host: s.host, port: s.port });
       slot = 'latest';
       const s0 = served[0];
       const m = /([^/\\]+)[/\\]ckpt[/\\][^/\\]+$/.exec(s0.checkpoint);
@@ -674,6 +680,8 @@ async function main() {
       Object.assign(info, { step: opts.step !== undefined ? Number(opts.step) : null, run: opts['run-name'] ?? (opts.run ? basename(resolve(opts.run)) : undefined),
         device: opts['served-device'] ?? null, slot });
     }
+    // more decisions in flight per worker where a slow server is shared: its batches fill up
+    const procs = Math.max(1, Number(opts.procs ?? (onCpu ? '7' : '8'))), concurrent = Math.max(1, Number(opts.concurrent ?? (onCpu ? '8' : '4')));
     const ep = (w: number) => { const e = endpoints[w % endpoints.length]; return `${e.host}:${e.port}`; };
     log(`[review-last] net ${info.run ?? ''} step ${info.step ?? '?'} on ${info.device ?? ep(0)}: ${sims} simulations per decision, ${procs} processes x ${concurrent} decisions, ${endpoints.length} server${endpoints.length === 1 ? '' : 's'}`);
     const common = [recFile, '--player', String(player), '--slot', slot, '--sims', String(sims), '--concurrent', String(concurrent), '--seed', opts.seed ?? '0',
@@ -753,7 +761,12 @@ async function main() {
 
 if (process.argv[1]?.endsWith('coach-review-last.ts')) {
   main().catch(e => {
-    console.error(e instanceof ReplayDivergence ? e.message : (e as Error).message);
+    console.error((e as Error).message);
+    if (e instanceof ReplayDivergence) {
+      let root = '?';
+      try { root = loadedEngineRoot(); } catch { /* keep the first message */ }
+      console.error(`The engine used was ${root}${root === ROOT ? ' (this checkout)' : ''}. --engine <checkout> names the one the game was played on (--engine here: this checkout).`);
+    }
     process.exit(e instanceof ReplayDivergence ? 3 : 1);
   });
 }

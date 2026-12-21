@@ -2881,6 +2881,32 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   same newline again and started the piece over: the review hung at the trust line with a full core, and because the
   loop never returned to Node's event loop it did not react to SIGTERM either. With lines of about 1,050 bytes and
   some 300 pieces read per review, that is roughly one review in four at the run's current file sizes. It hit the
-  thirteenth review made with the tool (twelve before it finished). No number was ever wrong: the reader either
+  eleventh review run against the live run's telemetry (ten before it finished). No number was ever wrong: the reader either
   finished correctly or did not finish. Fixed with a guard; test: every line is read exactly once for reads of 1 to 64
   bytes at every alignment (fails without the fix).
+- **`review-last` defaults.** A record this checkout's own tools made (`source: "sim"`: `tools/net-game.ts`,
+  `tools/review.ts --sim`) is replayed on this checkout's engine without `--engine here`. When the server runs on a
+  CPU the defaults are the layout measured above (2 servers, 7 workers, 8 decisions in flight each). A replay that
+  diverges also names the engine checkout that was used. A longer batch wait in the CPU server was tried and dropped
+  (200 simulations, same layout: 80 s at the 0.2 ms default, 71 s at 2 ms, 74 s at 6 ms).
+- **S6's acceptance tests, as far as CPU inference allows** (2026-12-21, epyc-3 step 258,000; none run on a GPU or on
+  the run's servers).
+  - *(a) The same game reviewed twice at 800 simulations gives the same choice at 90% of decisions:* **87%** (58 of
+    67), one website game. Not met, by two decisions; the nine that changed cost 2.3 points or less.
+  - *(b) Rules bot, SearchAI and the net reviewed from their own seats: the average cost per decision falls in that
+    order:* run at a fifth of the size and a quarter of the budget (4 games each instead of 20, 200 simulations
+    instead of 800; `home-azir` in seat 0 against SearchAI's `home-vex`, seeds 1-4, `tools/net-game.ts`, this
+    checkout's engine). **Not met as written:** bot 1.97 points per decision (163 decisions), SearchAI 2.91 (268), net
+    0.26 (236). The bot is lost by turn 9 (its mean win chance before a decision is 11%; 75 of its decisions come at
+    about 0%, where no move costs anything), so the plain average rewards losing early. Where the game is still open
+    (win chance before the decision at least 20%) the order holds: bot 5.94 (36 decisions), SearchAI 4.53 (147), net
+    0.26 (236); and so does the share of decisions that are the net's first choice: 43%, 50%, 90%. Consequence for the
+    plan's "your own improvement" numbers (section 6.1): use the share of matching decisions, or the cost in open
+    positions; the average cost per decision is lower in a game that is lost early.
+  - *(c) Self-play drops by less than 5% during a review:* only for a CPU review at nice 19 (15 busy threads): 50.3
+    games a minute during it against 51.9 in the 70 minutes before, in which lighter jobs of the same session ran.
+    The test the plan means, a review on the run's own inference servers, was not run.
+- **Not done, and why.** `nn-coach-review` is merged into this branch, not into `main`, and `main` is not merged into
+  `site-next-1217` (this branch was told to touch neither); the resolve hook stands in for the second merge. The review
+  takes a record file: fetching the newest game from the site's database is handled elsewhere. CLAUDE.md still says the
+  battlefield-pick leak is open and that the coach uses the hand-tuned evaluation; this branch does not edit CLAUDE.md.

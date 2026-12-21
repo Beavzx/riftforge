@@ -16,15 +16,16 @@
 //  - the ENGINE: a record replays exactly only on the engine build it was played on. Website games are played on
 //    the website's engine, the worktree ~/riftforge-site (branch site-next-1217), which is not main's. The child is
 //    started with tools/engine-root.mjs, which loads src/engine and src/cards from that checkout.
-//    --engine <dir> names another checkout, --engine here this one. Default: $RIFTFORGE_ENGINE_ROOT, else
-//    ~/riftforge-site when it exists, else this checkout.
+//    --engine <dir> names another checkout, --engine here this one. Default: $RIFTFORGE_ENGINE_ROOT; else this
+//    checkout for a record made by this checkout's own tools (source "sim": tools/net-game.ts, tools/review.ts --sim);
+//    else ~/riftforge-site when it exists, else this checkout.
 //  - the encoder SCHEMA (read once at load, src/ai/encode/version.ts): --schema 1|2, else $RIFTFORGE_SCHEMA, else 2
 //    (epyc-3). A server holding a net of another schema refuses the connection, and the error says so.
 //  - the PRIORITY: everything runs at nice 19 (a training run usually shares the box); --no-nice turns that off.
 //
 // Options of the real tool: tools/coach-review-last.ts (or --help).
 import { spawn } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, setPriority } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,6 +42,9 @@ function engineRoot(): string {
     if (!existsSync(join(p, 'src/engine/index.ts'))) { console.error(`--engine ${given}: no src/engine/index.ts there (it must be a Riftforge checkout)`); process.exit(2); }
     return realpathSync(p);
   }
+  // a game this checkout's own tools played and recorded was played on this checkout's engine
+  const file = args.find((a, i) => !a.startsWith('--') && !(args[i - 1]?.startsWith('--') && !['--no-nice', '--refresh-noise'].includes(args[i - 1])));
+  try { if (file && (JSON.parse(readFileSync(file, 'utf8')) as { source?: string }).source === 'sim') return ROOT; } catch { /* the tool itself reports an unreadable record */ }
   const site = join(homedir(), 'riftforge-site');
   return existsSync(join(site, 'src/engine/index.ts')) ? realpathSync(site) : ROOT;
 }

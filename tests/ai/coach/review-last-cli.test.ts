@@ -177,8 +177,15 @@ test('review-last: a record that does not replay is refused before anything is s
     assert.equal(r.status, 3, r.stderr.slice(-2000));
     assert.match(r.stderr, /The record does not replay on this engine: /);
     assert.match(r.stderr, /Nothing was reviewed/);
+    assert.match(r.stderr, /The engine used was .* \(this checkout\)\. --engine <checkout> names the one the game was played on/);
     assert.ok(!/coach-server/.test(r.stderr), 'a server was started for a record that does not replay');
     assert.deepEqual(readdirSync(dir).sort(), ['bad.json', 'good.json', 'step_7.pt']);
+    // a record this checkout's own tools made ("sim") is replayed on this checkout's engine without being told
+    // (a website record goes to ~/riftforge-site when that exists)
+    writeFileSync(bad, JSON.stringify({ ...rec, source: 'sim', setup: { ...rec.setup, seed: 10 } }));
+    const sim = run([bad, ...common.filter((x, i) => x !== '--engine' && common[i - 1] !== '--engine'), '--out', join(dir, 'review')]);
+    assert.equal(sim.status, 3, sim.stderr.slice(-2000));
+    assert.match(sim.stderr, /The engine used was .* \(this checkout\)/);
     // a result that is not the replay's
     writeFileSync(bad, JSON.stringify({ ...rec, result: { ...rec.result!, points: [9, 9] } }));
     const r2 = run([bad, ...common, '--out', join(dir, 'review')]);

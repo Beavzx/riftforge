@@ -252,8 +252,9 @@ node --import tsx tools/review-last.ts game.json --net ~/ckpt-archive/epyc-3/ste
 # servers that are already running (a training run's own only when that has been agreed: plan decision D9)
 node --import tsx tools/review-last.ts game.json --server 47100,47101 --step 258000 --run runs/epyc-3
 
-# a box without a free GPU (what was measured on the EPYC with the run live: see "Measured")
-node --import tsx tools/review-last.ts game.json --net step_258000.pt --run runs/epyc-3 --device cpu --threads 4 --servers 2 --procs 7 --concurrent 8
+# a box without a free GPU: --device cpu (also what `auto` falls back to when the GPU is more than half full). The
+# defaults are then 2 servers of 4 torch threads and 7 workers x 8 decisions, the layout measured below
+node --import tsx tools/review-last.ts game.json --net step_258000.pt --run runs/epyc-3 --device cpu
 ```
 
 `game.json` is a record as the website exports it (`riftforge-game/1`). The tool writes `<record>.review.md` for the
@@ -268,14 +269,15 @@ inside the repository: records and reviews are never committed.
    small launcher: it starts the real tool (`tools/coach-review-last.ts`) with `tools/engine-root.mjs`, a Node resolve
    hook that loads `src/engine` and `src/cards` from that checkout. Everything else (the coach, the search, the encoder
    that must match the net) stays this checkout's. `--engine <dir>` names another checkout, `--engine here` this one;
-   default `$RIFTFORGE_ENGINE_ROOT`, else `~/riftforge-site` when it exists. The game is created with the engine
+   default `$RIFTFORGE_ENGINE_ROOT`, else this checkout for a record this checkout's own tools made (`source: "sim"`),
+   else `~/riftforge-site` when it exists. The game is created with the engine
    checkout's own `data/cards.json`. The launcher also sets the encoder schema (`--schema`, default 2) and runs
    everything at nice 19 (`--no-nice`).
 2. **Replays and checks** (`replayRecord`). Every action must be by the seat the engine is waiting for and legal there,
    the game must not end early or late, and the final winner, turn and points must be the recorded ones. Otherwise the
    tool stops with exit code 3 and the reason ("action 57 of 188 …"), before a server is started, and writes nothing.
    A record carries no engine version, so the check cannot prove the engine is the right one when the two engines
-   happen to agree on a game: the 18 December Ezreal game also replays to its recorded result on `main`'s engine. That
+   happen to agree on a game: the first website game reviewed also replays to its recorded result on `main`'s engine. That
    is why the engine is chosen by construction and the review names the checkout, branch and commit it used, and warns
    when that checkout has uncommitted engine changes or engine commits newer than the game.
 3. **Searches every decision of the human's seat** (`netDecisions`, as `tools/review.ts --net`): default 800
@@ -302,8 +304,8 @@ inside the repository: records and reviews are never committed.
   game, in coarse words ("about half the size of the largest"), with one anchor: how many times the search noise the
   largest was. No win percentage appears in that part of the review. Same order as with percentages: the net's own
   count of the cost, biggest first. (A first version ordered by the share of the net's own winning chances a move gave
-  up, `cost / win chance after the net's move`. On the 18 December game that put a turn-15 choice at 1-7 down first,
-  2.4% against 0.9%: a ratio of two numbers near the noise. The JSON still carries it as `relative`.)
+  up, `cost / win chance after the net's move`. On the first game reviewed that put a choice in a lost position
+  first, 2.4% against 0.9%: a ratio of two numbers near the noise. The JSON still carries it as `relative`.)
 - **A pattern** is the same choice of the net at two or more decisions, with the turns, and whether the player made
   that move later in the same turn (a difference of order) or never in that turn (a move left out). This is read off
   the record; it is not a rule about any card.
@@ -311,7 +313,41 @@ inside the repository: records and reviews are never committed.
 ### Tests (generated games only)
 
 `tests/ai/coach/review-last.test.ts` (8: the replay check and each way it must stop, voided plays, the differences,
-both number modes, twice-reviewed agreement), `review-last-cli.test.ts` (3: the resolve hook on a marked copy of the
-engine, the command end to end with the mock backend on that copy, the refusals), `coach-trust.test.ts` (5),
+both number modes, twice-reviewed agreement), `review-last-cli.test.ts` (4: the resolve hook on a marked copy of the
+engine, the command end to end with the mock backend on that copy, with servers that are already running, the
+refusals), `coach-trust.test.ts` (6),
 `coach-playout.test.ts` (4), `battlefield-pick-leak.test.ts` (5), `known-review.test.ts` (4, schema 2),
 `open-looks.test.ts` (2).
+
+### Measured (2026-12-21, EPYC, CPU inference only, nice 19, epyc-3 running)
+
+One 188-action website game, 67 decisions of the human's seat, epyc-3 step 258,000, website engine.
+
+| What | Result |
+|---|---|
+| Decisions at 800 simulations (2 CPU servers of 4 torch threads, 7 workers x 8 decisions in flight) | 338 s and 332 s, 56,452 simulations |
+| Ten play-outs at 96 simulations, both seats | 929 s (one search at a time per game: the slow part on a CPU) |
+| Whole review | 1,281 s (21 min); without play-outs 348 s |
+| The same decisions at 200 simulations, 1 server and 8 workers / 2 servers and 6 workers / 3 servers and 4 workers | 132 s / 84 s / 100 s |
+| The same game searched twice (`--seed 0`, `--seed 1`, `--compare`) | same net move at 58 of 67 decisions (87%); cost of the move played: median change 0.0 points, 90th percentile 2.7; win chance 0.7 / 2.2 |
+| epyc-3's self-play during the review (its telemetry, games finished per minute) | 50.3 over 22:10-22:35 against 51.9 over the 70 minutes before (lighter jobs of the same session ran in those) |
+| The same game with epyc-3 step 199,500 instead of 258,000 (same tool, 800 simulations) | same net move at 56 of 67 decisions, same "your move was the net's or not" at 60; the win chance before a decision differed by 8 points in the median, 30 at the 90th percentile, 42 at most (at the start of the player's turns 5 to 11: 18-28% against 26-67%) |
+
+Not measured: a GPU server, the run's own inference servers, or any website game but this one. S6's bar for "the same
+choice when reviewed twice" is 90%; this measured 87%, and the nine decisions that changed all cost 2.3 points or less.
+The last row is why the trust line exists: which moves the net would make changes little between two checkpoints
+58,500 steps apart, while the win percentage it puts on the same position can change by 40 points.
+
+### Limits of review-last
+
+- **It measures agreement with one net.** The trust line says how that net does with the deck; it cannot say whether
+  a move the net ranks lower is worse.
+- **800 simulations is still not checked against results** (as for `tools/review.ts`); the calibration is of the
+  96-simulation search value.
+- **Play-outs are the net against itself** at 96 simulations a side, ten games: a wide interval, and not the opponent
+  that was faced.
+- **The engine hook is a stand-in for a merge.** It keeps working only while this checkout's AI layer and the other
+  checkout's engine fit together (today they differ in one place that matters, open looks, which `determinize` handles).
+  A module the AI layer imports from `src/engine` that the other checkout lacks fails at load with the missing path.
+- **A record names no engine build**, so the tool cannot detect a wrong engine that happens to reach the same result.
+- **No reasons.** The review says what the net preferred and how much, not why (plan section 7, item 6).

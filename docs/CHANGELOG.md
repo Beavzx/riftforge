@@ -2675,3 +2675,12 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
 - **Correction to 2026-12-07 ("the value head is not memorising"):** the net does memorise. On games of the same age, value
   error 0.355 in the replay window against 0.616 on games never trained on (step 254,000, 472 games each; 0.379 against
   0.586 at step 256,500, 320 games). The 7 December check used "held-out" files that a trainer restart had put into training.
+
+## 2026-12-21: epyc-3's training opponents are 95% self-play and 5% SearchAI
+
+- **What:** `selfplay.opponents.weights: { self: 0.95, searchai: 0.05 }` (was self 0.85, best 0.05, bot 0.05, searchai
+  0.05). Approved by Jonathon. Same restart as the even-practice change, so the two are not separable in the curves.
+- **Why:** the net beats the rules bot about 97% of the time, so those games teach little; `best` is a near-copy and those
+  games record one seat only. About 12% more self-play games for the same compute.
+- **What is lost:** games against `best` were the only all-deck progress signal (51.4 ± 0.4% of 13,494 in the three days
+  before the practice weights, 50.2 ± 0.4% of 17,543 since). The 20-deck eval panel has to replace it.

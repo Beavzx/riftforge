@@ -62,7 +62,9 @@ selfplay:
   opponents:            # as epyc-2 (Fable review 2026-12-01: slim launch; change the mix later as its own step, and keep
                         # SearchAI at 5% or less: it is also the eval yardstick). The anchor and searchai:strong are never
                         # training opponents
-    weights: { self: 0.85, best: 0.05, bot: 0.05, searchai: 0.05 }
+                        # 2026-12-21 (Jonathon: yes): the rules bot (beaten ~97%) and `best` (a copy ~2,000 steps older, one
+                        # seat recorded) dropped; was self 0.85, best 0.05, bot 0.05, searchai 0.05
+    weights: { self: 0.95, searchai: 0.05 }
 
 env:                    # exactly as epyc-2 runs them (stage 2, since step 38,892; Fable review 2026-12-01: this file had them off)
   kind: factored

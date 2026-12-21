@@ -130,8 +130,11 @@ def test_epyc3_configs():
     assert cfg["model"]["hid"] == 2 and tr["hidWeight"] == 0.2
     # everything else as epyc-2
     e2 = resolve(load_config(ROOT / "config" / "train-epyc-2.yaml"))
-    for k in ("caps", "workers", "servers", "env", "target", "telemetry", "harness", "opponents"):
+    for k in ("caps", "workers", "servers", "env", "target", "telemetry", "harness"):
         assert r[k] == e2[k], k
+    # opponent mix (Jonathon, 2026-12-21): no rules bot, no recent copy
+    w = r["opponents"]["weights"]
+    assert w["self"] == 0.95 and w["searchai"] == 0.05 and not w.get("best") and not w.get("bot")
     # decks: epyc-2's four first, then four new ones (2026-12-11), then twelve more (2026-12-15, 6ca7336); evals keep
     # epyc-2's four
     assert r["decks"]["pool"][:4] == e2["decks"]["pool"] and r["eval"]["decks"] == e2["decks"]

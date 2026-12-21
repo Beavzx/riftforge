@@ -2782,3 +2782,15 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   test still passes). Test: `tests/ai/coach/known-review.test.ts` (3, schema 2; from a schema-1 run it re-runs itself in a
   child process): the first state has the record, every reviewed decision reaches the net with exactly the observation
   self-play encodes there, and coach-noise's positions carry the same record. Without the fix all three fail.
+- **Fix: a private battlefield pick stays private in search (`src/ai/determinize.ts`).** With `battlefieldSelection:
+  'choose'` (every website game) the picks are hidden and simultaneous. The engine asks seat 0 first and keeps the answer
+  only in the replay unit (`ex.unit.actions`) until seat 1 has chosen, and a set-aside battlefield object's id says which
+  card it is (the objects are made in decklist order). `determinize()` copied those actions unchanged, so every world a
+  search sampled for seat 1's pick replayed seat 0's true pick: 300 of 300 worlds in the new test. Now, while a player's own
+  pick is pending, each earlier pick of another player is drawn uniformly from that player's three battlefields (the first
+  one in the coach's canonical `publicState`). No other state is touched and no extra random number is drawn, so self-play
+  and evals (which use `'random'`) deal exactly as before: the determinise, edge-key and hid-deal goldens pass unchanged.
+  The engine is not changed; this also closes the CLAUDE.md note about `ex.unit` for the search side. Test:
+  `tests/ai/coach/battlefield-pick-leak.test.ts` (5): seat 1 sees the same game whatever seat 0 picked; sampled worlds
+  hold each of seat 0's battlefields in 60 to 140 of 300; `publicState`, `analyseNet` and `tools/review` from seat 1 are
+  identical for two different picks of seat 0. Three of the five fail without the fix.

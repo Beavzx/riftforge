@@ -3,7 +3,9 @@
 // their unseen cards (the decklist is treated as known, as in open-decklist events), the decider's own main
 // deck is reshuffled, rune decks are reshuffled, and the engine RNG is reseeded (so future shuffles/random
 // effects are not foreseen). The same permutation is applied to the replay unit base (ex.unit.base), because
-// in-step decisions are applied by replaying from that base.
+// in-step decisions are applied by replaying from that base. Battlefield picks the other players made before the
+// deciding player's own (hidden and simultaneous; kept in the replay unit's recorded actions) are redrawn too
+// (withoutPrivatePicks).
 //
 // Seen-card memory (engine/known.ts, state.ex.known; present in schema-v2 games): with `opts.known` (search.knownCards,
 // default off) every card the deciding player knows stays where they know it: an exact deck position keeps its card, the
@@ -22,7 +24,7 @@
 // is the same multiset: only which unseen cards land in hand / facedown vs the deck changes; the deck gets the rest in a
 // uniform random order. With `opts.known` the known cards stay put first and only the rest is weighted (p_c is then
 // conditioned on the known copies). λ 0 or no predictions: exactly the deal without it (same rng draws).
-import type { GameState, ObjId, PlayerId } from '../engine/types.ts';
+import type { Action, GameState, ObjId, PlayerId } from '../engine/types.ts';
 import type { KnownEntry } from '../engine/known.ts';
 import { zoneInstance } from '../engine/hidden-ids.ts';
 import { seedToState } from '../engine/rng.ts';
@@ -91,7 +93,7 @@ function deal(real: GameState, p: PlayerId, r: () => number, opts: DeterminizeOp
     base = cloneDeep({ ...rest2, ex: exRest2 }) as GameState;
     base.cards = c2; base.log = l2.slice(); base.ex.lastEvents = []; base.ex.unit = u2 ?? null;
     void le2;
-    g.ex.unit = { base, actions: unit.actions };
+    g.ex.unit = { base, actions: withoutPrivatePicks(real, p, unit.actions, r) };
   } else g.ex.unit = null;
 
   const revealed = shownTo(real, p);
@@ -137,6 +139,28 @@ function deal(real: GameState, p: PlayerId, r: () => number, opts: DeterminizeOp
   // different RNG there would rewrite what already happened. Only quiescent states get a fresh RNG.
   if (!base) g.rng = seedToState(seed);
   return g;
+}
+
+/**
+ * Battlefield picks made before `p`'s own are hidden from `p` (battlefieldSelection 'choose': the picks are private and
+ * simultaneous, src/engine/turn.ts chooseBattlefields). The engine asks the players in turn order and keeps the earlier
+ * answers only as the replay unit's recorded actions until everyone has chosen; an answer names a set-aside battlefield
+ * object, and that object's id gives its card away (the objects are created in decklist order, and decklists are open).
+ * Replayed as recorded, every world would hold the other player's TRUE pick. So while `p`'s own pick is pending, each
+ * earlier pick of another player is dealt like any other hidden card: a uniform draw from that player's candidates
+ * (canonical: the first one), and the world replays a pick the player could have made.
+ * Any other state gets its actions back unchanged and `r` is not called (self-play and evals use 'random', where the
+ * engine never asks: their deals are exactly as before).
+ */
+function withoutPrivatePicks(real: GameState, p: PlayerId, actions: Action[], r: () => number): Action[] {
+  const d = real.pending;
+  if (!d || d.kind !== 'chooseBattlefield' || d.player !== p) return actions;
+  return actions.map(a => {
+    if (a.type !== 'choose' || a.player === p || a.optionIds.length !== 1) return a;
+    const cands = real.ex.setAsideBattlefields[a.player] ?? [];
+    if (cands.length < 2 || !cands.includes(a.optionIds[0])) return a;
+    return { ...a, optionIds: [cands[CANON ? 0 : Math.min(cands.length - 1, Math.floor(r() * cands.length))]] };
+  });
 }
 
 /** The object ids whose card identity `determinize(real, p, r)` may change: the ids it resamples (own main deck, the

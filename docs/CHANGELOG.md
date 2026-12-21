@@ -2824,3 +2824,9 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
   judge and never says what to play (a test greps for verdict words). On 2026-12-21 21:35 UTC, 72 h, 201,589 self-play
   games: Ezreal 23% of 37,036 (20th of 20; the others 42% to 69%), Ezreal against Vex 14% of 1,703.
   Test: `tests/ai/coach/coach-trust.test.ts` (5, generated telemetry).
+- **"Was it winnable" (`tools/coach-playout.ts`).** `playOut()` lets the net play both seats on from a state of the
+  recorded game, as in an eval game (training env and filters, no noise, turn cap 40), with its own search seed per
+  play-out. `playGame` gets an optional `start` state for this (`src/ai/selfplay/game.ts`; absent = a new game, exactly
+  as before). `openingOf()` reads a seat's mulligan and first three turns off a list of actions by card name, leaving out
+  plays the engine undid or the player cancelled. The play-outs run on the true deal (the real order of both decks);
+  the net is never shown a hidden card (it searches worlds it deals itself). Test: `tests/ai/coach/coach-playout.test.ts` (4).

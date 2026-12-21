@@ -36,7 +36,7 @@ export interface NetGameOptions {
 
 /** A FactoredEnv that also writes down every engine action the GAME applies. Only playGame steps through this object;
  *  the agents search on a plain env of their own, so nothing a search tries is recorded. */
-class RecordingEnv extends FactoredEnv {
+export class RecordingEnv extends FactoredEnv {
   actions: Action[] = [];
   override applyAction(s: FState, a: Action, key?: string): FState {
     const next = super.applyAction(s, a, key);   // throws on a rollback: nothing is recorded then

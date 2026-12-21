@@ -648,7 +648,8 @@ function renderDrift(d) {
   const marks = eventMarks(d), SHOW = 120;   // evals drawn per chart: the long view is the Elo chart above
   keys.forEach((k, i) => {
     const S = by[k], P = S.points.slice(-SHOW), W = S.window, last = P[P.length - 1];
-    document.getElementById(`drift-h-${i}`).textContent = `${oppName(d, k)}: ${pct(last.roll)} over the last ${last.rollN} eval${last.rollN === 1 ? "" : "s"}`;
+    document.getElementById(`drift-h-${i}`).textContent = `${oppName(d, k)}: ${pct(last.roll)} over the last ${last.rollN} eval${last.rollN === 1 ? "" : "s"}`
+      + (S.common ? ` (on the ${S.common} games every eval has)` : "");
     const roll = P.filter(p => p.rollN >= Math.min(5, W)).map(p => ({ x: p.step, y: p.roll, note: `(this eval ${fix(100 * p.score, 1)}% of ${p.games}${p.alarm ? "; drift alarm on" : ""})` }));
     const rows = P.slice(-25).reverse().map(p => [compact(p.step), fix(100 * p.score, 1) + "%", String(p.games), fix(100 * p.roll, 1) + "%", p.cusum == null ? "—" : fix(p.cusum, 1), p.alarm ? "on" : ""]);
     lineChart(document.getElementById(`drift-c-${i}`), {

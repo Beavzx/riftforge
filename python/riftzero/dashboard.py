@@ -612,7 +612,8 @@ _EVAL_FILES_LOCK = threading.Lock()
 
 def _eval_file_summary(p: Path) -> dict | None:
     """What the page needs of one eval/step-N.json (tools/train-eval.ts): step, time (s), code, the panel block, and per
-    opponent its schedule, wins / losses / draws and, for panel games, each game as (deck, vs, first, result, deal)."""
+    opponent its schedule, wins / losses / draws and, for panel games, each game as (deck, vs, first, result, deal); for
+    an opponent on the fixed deals, `byK`: the results of games 0..n-1 as a string of W / L / D / E."""
     d = _json(p)
     if not isinstance(d, dict) or "step" not in d:
         return None
@@ -622,12 +623,17 @@ def _eval_file_summary(p: Path) -> dict | None:
             continue
         sched = r.get("schedule") or "fixed"      # files from before eval.panel: fixed deals
         games = []
+        by_k = None
         if sched == "panel":
             for g in r.get("perGame") or []:
                 if isinstance(g, dict) and g.get("result") in ("W", "L", "D") and g.get("deck"):
                     games.append((str(g["deck"]), str(g.get("vs") or ""), g.get("first"), g["result"], g.get("deal")))
+        else:   # fixed deals: game k is the same deal at every eval, so keep each game's result by its number
+            pg = {g["k"]: g.get("result") for g in r.get("perGame") or [] if isinstance(g, dict) and isinstance(g.get("k"), int)}
+            if pg and sorted(pg) == list(range(len(pg))):
+                by_k = "".join(pg[k] if pg[k] in ("W", "L", "D") else "E" for k in range(len(pg)))
         opps[str(r["opponent"])] = {"schedule": sched, "wins": int(r.get("wins") or 0), "losses": int(r.get("losses") or 0),
-                                    "draws": int(r.get("draws") or 0), "games": games}
+                                    "draws": int(r.get("draws") or 0), "games": games, "byK": by_k}
     try:
         t = float(d.get("time") or 0) / 1000
     except (TypeError, ValueError):
@@ -811,15 +817,31 @@ def _eval_sd(unit: float, mean: float, games: int) -> float:
     return max(_unit_sd(unit, mean) / math.sqrt(n), 0.5 / n)
 
 
+def _first_games(by_k: str, n: int) -> tuple[float, int] | None:
+    """(score, games) of games 0..n-1 of a fixed-deal eval (`byK` of _eval_file_summary); None if it has fewer."""
+    if len(by_k) < n:
+        return None
+    part = by_k[:n]
+    w, d = part.count("W"), part.count("D")
+    played = w + d + part.count("L")
+    return ((w + 0.5 * d) / played, played) if played else None
+
+
 def drift_summary(evals: list[dict], events: list[dict], files: list[dict]) -> dict:
     """drift_series for every eval opponent of the run (rows of elo.csv), with each series cut where it stops being
     comparable: at the newest eval-series marker (eval_series_start), and where the opponent moved between the fixed
-    deals and the panel. `current` lists the opponents of the newest eval; `alarms` those of them in alarm."""
+    deals and the panel. `current` lists the opponents of the newest eval; `alarms` those of them in alarm.
+
+    A fixed-deal opponent that now plays fewer games than before (epyc-3's four-deck line: 80 games, then the first 40
+    of them) is compared on the games every eval has: earlier evals are scored on their first n games, n = the newest
+    eval's count (`common` in the result). Without that the line would step by whatever the dropped deals were worth
+    (1.8 points over epyc-3's last 17 evals of 80)."""
     if not evals:
         return {"byOpponent": {}, "current": [], "alarms": []}
     changes = [e for e in events or [] if e.get("kind") == "change" and e.get("step") is not None]
     series0 = eval_series_start(events, max(e["step"] for e in evals))
     sched = {(f["step"], o): r["schedule"] for f in files for o, r in f["opponents"].items()}
+    by_k = {(f["step"], o): r.get("byK") for f in files for o, r in f["opponents"].items() if r["schedule"] == "fixed"}
     by: dict[str, list] = {}
     for e in evals:
         n = e["wins"] + e["losses"] + e["draws"]
@@ -833,7 +855,12 @@ def drift_summary(evals: list[dict], events: list[dict], files: list[dict]) -> d
             a, b = sched.get((pts[i - 1][0], opp)), sched.get((pts[i][0], opp))
             if a is not None and b is not None and a != b:
                 start = max(start, pts[i][0])
-        out[opp] = {**drift_series(pts, changes, start), "from": start}
+        common = None
+        n_now = len(by_k.get((pts[-1][0], opp)) or "")
+        if n_now and any(len(by_k.get((s, opp)) or "") > n_now for s, _, _ in pts if s >= start):
+            common = n_now
+            pts = [(s, *(_first_games(by_k.get((s, opp)) or "", n_now) or (x, n))) for s, x, n in pts]
+        out[opp] = {**drift_series(pts, changes, start), "from": start, "common": common}
     last_step = max(e["step"] for e in evals)
     current = [e["opponent"] for e in evals if e["step"] == last_step]
     return {"byOpponent": out, "current": current, "alarms": [o for o in current if out.get(o, {}).get("alarm")]}

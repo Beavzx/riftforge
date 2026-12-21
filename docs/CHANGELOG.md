@@ -2874,3 +2874,15 @@ a move, a filter, a reward or the encoder (schema hash 3747784266 as before).
   in the harness; the cost per step with it is not measured.
 - **Not run:** no arm, no bundle, nothing on the GPU. Only the tests below, on synthetic bundles on CPU.
 - **Tests:** `python/tests/test_ab_s8.py`.
+
+### Dashboard: the four-deck line is compared on the games every eval has
+
+- **Why:** the new line-up plays `epyc2` on the first 40 games of its 80-game series. Over the whole run those 40
+  score the same as all 80 (62.0% against 62.0%, 173 evals), but over the last 17 evals they score 62.1% against
+  63.9% for all 80 (difference -1.8 points, standard error 1.0). Plotted from `elo.csv`, the line would step down by
+  that much at the restart for no reason but which deals were kept.
+- **What:** for an opponent on fixed deals whose newest eval has fewer games than earlier ones, the drift chart and
+  alarm score every earlier eval on its first n games (the eval files have each game's result), and say so in the
+  chart's title. The Elo chart and `elo.csv` are unchanged.
+- **Test:** `python/tests/test_dashboard_panel.py` (a line whose dropped deals were worth 25 points more: no step, no
+  alarm; the same evals taken from `elo.csv` alone would alarm).

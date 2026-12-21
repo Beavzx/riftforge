@@ -316,3 +316,44 @@ def test_page_reads_the_new_blocks():
     for needle in ("renderDrift(DATA)", "renderPanel(DATA)", "d.drift", "d.panel", "d.code", 'id="driftGrid"', 'id="panelTable"',
                    '{ key: "panel"'):
         assert needle in page, needle
+
+
+def test_a_fixed_line_with_fewer_games_is_compared_on_the_games_every_eval_has(tmp_path):
+    """epyc-3's four-deck line goes from 80 games to the first 40 of the same deals. The dropped deals were not worth
+    the same as the kept ones, so the old evals are scored on their first 40 games too."""
+    rd = tmp_path / "run"
+    (rd / "eval").mkdir(parents=True)
+    rows = []
+
+    def fixed_eval(step, results: str):
+        per = [{"k": k, "result": r, "turns": 9} for k, r in enumerate(results)]
+        w, l = results.count("W"), results.count("L")
+        (rd / "eval" / f"step-{step}.json").write_text(json.dumps({"step": step, "time": 1, "results": [
+            {"opponent": "epyc2", "games": len(results), "wins": w, "losses": l, "draws": 0, "errors": 0, "score": w / len(results), "perGame": per}]}))
+        rows.append(_elo_row(step, "epyc2", w, l))
+    # ten evals of 8 games: the first 4 games score 50%, the last 4 score 100% (75% in elo.csv) ...
+    for i in range(10):
+        fixed_eval(1500 * (i + 1), "WLWL" + "WWWW")
+    # ... then the line-up change: only the first 4 games are played, at the same 50%
+    for i in range(10, 14):
+        fixed_eval(1500 * (i + 1), "WLLW")
+    (rd / "elo.csv").write_text(",".join(FIELDS) + "\n" + "\n".join(rows) + "\n")
+    files = read_eval_files(rd)
+    assert files[0]["opponents"]["epyc2"]["byK"] == "WLWLWWWW" and files[-1]["opponents"]["epyc2"]["byK"] == "WLLW"
+    d = drift_summary(dash.read_evals(rd), [{"t": 1.0, "step": 15001, "label": "line-up", "kind": "change"}], files)["byOpponent"]["epyc2"]
+    assert d["common"] == 4
+    assert [(p["score"], p["games"]) for p in d["points"]] == [(0.5, 4)] * 14          # the same deals throughout: no step
+    assert d["ref"]["mean"] == pytest.approx(0.5) and d["since"]["diff"] == pytest.approx(0.0) and not d["alarm"]
+    # compared on elo.csv's numbers the same evals would read as a 25-point drop
+    naive = drift_series([(e["step"], e["score"], e["games"]) for e in dash.read_evals(rd)], [{"step": 15001, "label": "x"}])
+    assert naive["since"]["diff"] == pytest.approx(-0.25) and naive["alarm"]
+    # an eval file without per-game results keeps its elo.csv score; a line whose count never fell is left alone
+    (rd / "eval" / "step-1500.json").unlink()
+    d2 = drift_summary(dash.read_evals(rd), [], read_eval_files(rd))["byOpponent"]["epyc2"]
+    assert d2["points"][0]["score"] == 0.75 and d2["points"][1]["score"] == 0.5 and d2["common"] == 4
+    for f in list((rd / "eval").glob("step-*.json"))[:]:
+        if int(f.stem.split("-")[1]) > 15000:
+            f.unlink()
+    rows[:] = rows[:10]
+    (rd / "elo.csv").write_text(",".join(FIELDS) + "\n" + "\n".join(rows) + "\n")
+    assert drift_summary(dash.read_evals(rd), [], read_eval_files(rd))["byOpponent"]["epyc2"]["common"] is None

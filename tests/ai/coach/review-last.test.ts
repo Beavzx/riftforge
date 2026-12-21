@@ -228,7 +228,7 @@ test('the written review: the trust line comes first; win percentages only when 
     assert.match(blocks[1], /epyc-3 step 258,000, 12 simulations a decision/);
     assert.match(blocks[1], /200,000 self-play games of epyc-3/);
     assert.match(blocks[2], /^The record was replayed on this checkout's engine: all 120 moves were accepted/);
-    for (const re of [/## The short version/, /## The biggest differences, largest first/, /### 1\. Turn \d+: you played \*\*.+\*\*; the net's move was \*\*.+\*\*/,
+    for (const re of [/## The short version/, /## The biggest differences, largest first/, /### 1\. Turn \d+\. You: \*\*.+\*\*\. The net: \*\*.+\*\*/,
       /## Was it winnable\? The net plays your seat from the same deal/, /it won 1 and lost 2/, /They use the true deal/, /The net is never shown a hidden card/,
       /The opponent is this same net/, /3 games is a small sample/, /## What this review can and cannot tell you/, /never why/, /Not reviewed: \d+ plays? that the engine undid or you took back/,
       /Your first turns: mulligan: /, /The net's first turns in 3 of 3 play-outs \(1 won\)/]) assert.match(md, re);
@@ -250,7 +250,7 @@ test('the written review: the trust line comes first; win percentages only when 
   assert.ok(!/win chance|points/.test(body));
   // both modes list the same decisions in the same order: biggest cost first
   const shown = listedDifferences(bad.differences, bad.noise.points);
-  const heads = (md: string) => [...md.matchAll(/### \d+\. Turn (\d+): you played \*\*(.+?)\*\*; the net's move was \*\*(.+?)\*\*/g)].map(m => [Number(m[1]), m[2], m[3]]);
+  const heads = (md: string) => [...md.matchAll(/### \d+\. Turn (\d+)\. You: \*\*(.+?)\*\*\. The net: \*\*(.+?)\*\*/g)].map(m => [Number(m[1]), m[2], m[3]]);
   assert.deepEqual(heads(mdR), shown.slice(0, 5).map(x => [x.turn, x.played, x.net]));
   assert.deepEqual(heads(reviewLastMarkdown(bad, { mode: 'percent' })), heads(mdR));
   if (shown.length > 1) assert.match(mdR, /By the net's count the difference was (under|about) [a-z ]+ the size of the largest one\./);

@@ -404,7 +404,7 @@ export function reviewLastMarkdown(doc: ReviewLastDoc, o: { mode?: NumberMode; t
     L.push('## The biggest differences, largest first');
     diffs.slice(0, top).forEach((d, k) => {
       L.push('');
-      L.push(`### ${k + 1}. Turn ${d.turn}: you played **${d.played}**; the net's move was **${d.net}**`);
+      L.push(`### ${k + 1}. Turn ${d.turn}. You: **${d.played}**. The net: **${d.net}**`);
       L.push('');
       L.push(`- ${d.rank !== null ? `Your move was the net's ${ordinal(d.rank)} choice of ${d.options}. ` : ''}${costLine(d)}`);
       if (d.later) L.push('- You made the net\'s move later in the same turn, so this is about the order.');
@@ -423,7 +423,7 @@ export function reviewLastMarkdown(doc: ReviewLastDoc, o: { mode?: NumberMode; t
       L.push('');
       L.push('## The other differences above noise');
       L.push('');
-      L.push(mode === 'percent' ? '| Turn | You played | The net\'s move | Your move\'s rank | After the net\'s move | After yours | Cost |' : '| Turn | You played | The net\'s move | Your move\'s rank | Size of the difference |');
+      L.push(mode === 'percent' ? '| Turn | Your move | The net\'s move | Your move\'s rank | After the net\'s move | After yours | Cost |' : '| Turn | Your move | The net\'s move | Your move\'s rank | Size of the difference |');
       L.push(mode === 'percent' ? '|---|---|---|---|---|---|---|' : '|---|---|---|---|---|');
       for (const d of diffs.slice(top)) {
         const rank = d.rank !== null ? `${d.rank} of ${d.options}` : '-';

@@ -939,8 +939,11 @@ card('sfd-211-221', "While you control this battlefield, friendly [Repeat] costs
 card('sfd-213-221', "While you control this battlefield, the first friendly non-token gear played each turn costs [1] less.", [
   costModDyn((ctx, id) => {
     const p = bfCtl(ctx);
-    if (p === null || payer(ctx) !== p || !isGearCard(ctx, id) || ctx.isToken(id)) return null;
-    const before = ctx.playedThisTurn(p).filter(x => x !== id && ctx.exists(x) && ctx.g.cards[ctx.obj(x).cardId]?.type === 'Gear' && !ctx.isToken(x));
+    // a Gear Unit (Patched Porobot, printed UNIT GEAR) is a gear: it gets the discount and uses it up (CR 178.3; RJ#11842,
+    // RJ#12166; engine audit 2026-12)
+    const gearCard = (x: ObjId) => { const d = ctx.g.cards[ctx.obj(x).cardId]; return d?.type === 'Gear' || !!d?.additionalTypes?.includes('Gear'); };
+    if (p === null || payer(ctx) !== p || !gearCard(id) || ctx.isToken(id)) return null;
+    const before = ctx.playedThisTurn(p).filter(x => x !== id && ctx.exists(x) && gearCard(x) && !ctx.isToken(x));
     return before.length === 0 ? { energy: -1 } : null;
   }, { text: 'The first friendly non-token gear each turn costs [1] less' }),
 ]);

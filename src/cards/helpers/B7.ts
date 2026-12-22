@@ -23,7 +23,9 @@ export function modeFor(ctx: Ctx, p: PlayerId, options: { id: string; label: str
 
 export const def = (ctx: Ctx, id: ObjId) => ctx.g.cards[ctx.cardIdOf(id)];
 export const isUnitCard = (ctx: Ctx, id: ObjId) => ctx.type(id) === 'Unit';
-export const isGearCard = (ctx: Ctx, id: ObjId) => ctx.type(id) === 'Gear';
+/** A gear card in any zone, counting cards printed with Gear as a further type (Patched Porobot, "UNIT GEAR"): a Gear Unit is a
+ *  gear (CR 178.3; RJ#11842, RJ#12166) — engine audit 2026-12: Ornn, Blacksmith and Aspiring Engineer couldn't take it. */
+export const isGearCard = (ctx: Ctx, id: ObjId) => ctx.type(id) === 'Gear' || !!def(ctx, id)?.additionalTypes?.includes('Gear');
 /** A gear on the board, counting cards printed with Gear as an additional type (Patched Porobot, "UNIT GEAR").
  * SCRIPT-FIX: the engine's isGear does not read CardDef.additionalTypes yet (docs/dsl-requests.md SF-1). */
 export const isGearAny = (ctx: Ctx, id: ObjId) => ctx.isGear(id) || !!def(ctx, id)?.additionalTypes?.includes('Gear');

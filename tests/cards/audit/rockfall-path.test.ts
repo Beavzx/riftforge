@@ -29,3 +29,15 @@ test('Rockfall Path is not offered as the place for a played unit token (Herald 
   assert.equal(h.pending!.kind, 'mainAction');
   assert.equal(tokens(h, 0, 'Recruit').length, 3, 'three Recruits, none lost at Rockfall Path');
 });
+
+test('Thrill of the Hunt: "plays it to any battlefield" does not offer Rockfall Path (the unit stayed banished)', () => {
+  let g = game();
+  setBattlefield(g, 0, ROCKFALL);
+  exactMana(g, 0, 3, 'Fury', 'Body');
+  const u = put(g, 0, 't-u3', 'base');
+  const th = handCard(g, 0, THRILL);
+  g = run(play(g, 0, th));
+  // one battlefield left to choose: played there without a prompt
+  assert.equal(zoneOf(g, u), 'battlefield');
+  assert.equal(g.objects[u].battlefieldIndex, 1);
+});

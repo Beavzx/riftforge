@@ -904,7 +904,10 @@ card('unl-184-219', TXT['unl-184-219'], [spell(ctx => {
   const owner = ctx.owner(u);
   ctx.banish(u);
   if (zone(ctx, u) !== 'banishment') return;
-  const bf = ctx.as(owner).chooseBattlefield(undefined, `Play ${ctx.name(u)} to which battlefield?`);
+  // "any battlefield" it can be played to: one where units can't be played (Rockfall Path) is not a choice (CR 355.16) — it was
+  // offered, and choosing it left the unit banished (engine audit 2026-12)
+  const oc = ctx.as(owner);
+  const bf = oc.chooseBattlefield(b => oc.canPlayByEffect(u, { cost: 'free', destinations: [b] }), `Play ${ctx.name(u)} to which battlefield?`);
   if (bf !== undefined) playIt(ctx, u, { payer: owner, cost: 'free', dest: bf });
 }, { targets: [T.unit(F.friendly, { hint: 'help', prompt: 'Banish a friendly unit (its owner plays it to any battlefield)' })] })]);
 

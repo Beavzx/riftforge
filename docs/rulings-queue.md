@@ -151,3 +151,14 @@ official sources (card text > official FAQ/rulings > Core Rules 1.5 > tournament
   "nothing is stunned"; a ready patch for the other reading is at ~/riftforge-patches/facebreaker-rj3003.patch (outside the repo).
 - Row 552 (Add abilities and priority/focus): the reasoning cites the pre-Radiance CR 337.2/429 wording; Radiance rule 430
   rewrote Add abilities. The outcome matched RJ, but recheck the reasoning against CR 1.5.
+
+## From the 2026-12-22 card audit of the training decks (docs/engine-audit-2026-12.md)
+- Open, each with a test pinning today's behaviour in `tests/cards/audit/questions.test.ts`: Lady of Clockwork (does the
+  earlier gear stop being a unit when the new one is chosen, or on resolution?), Abandoned Hall (is the unit chosen as
+  the trigger goes on the chain?), Bellows Breath (refuse a set of targets whose Deflect can't be paid?).
+- Quick-Draw (the item above from 2026-11-27): now reachable, the Orianna list has Cloth Armor and Irelia, Fervent. The
+  chain-time target is written on branch `audit/quick-draw-target`, kept apart because it moves a prompt in about a
+  fifth of all games.
+- Switcheroo (the item above from 2026-11-27): riftboundfaq.com rules it as the engine does it (an increase and a
+  decrease by the difference of the current Mights, not recalculated later, negative Might possible). Unofficial
+  source; no layer ruling from the rules team yet.

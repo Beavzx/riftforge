@@ -2773,5 +2773,45 @@
     ]
    }
   ]
+ },
+ {
+  "date": "2026-12-22T19:56:02.925Z",
+  "seed": 701859,
+  "games": 1078,
+  "workers": 4,
+  "seconds": 488,
+  "steps": 156774,
+  "turns": 21342,
+  "ended": 1063,
+  "newRepros": 0,
+  "stats": {
+   "probesIllegal": 539500,
+   "probesLegal": 22351,
+   "enumChecks": 11208,
+   "jsonChecks": 9396,
+   "viewChecks": 24562,
+   "rollbacks": 212
+  },
+  "signatures": [
+   {
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 15,
+    "cards": [
+     "Frozen Fortress",
+     "Loose Cannon",
+     "Sprite"
+    ],
+    "seeds": [
+     701893,
+     702017,
+     702047,
+     702045,
+     702262
+    ]
+   }
+  ]
  }
 ]

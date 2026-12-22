@@ -7,6 +7,10 @@ and the rulings, fixed what was clearly wrong, and wrote down what needs Jonatho
 Branch `audit/engine-cards-2026-12` (from `main` d074c95), and `audit/quick-draw-target` on top of it for the one fix
 kept apart (Q4). Not merged, nothing restarted, the live run untouched.
 
+**On `audit/quick-draw-target` (this copy):** Q4 is applied (commit `8003fa4`). Its test in `questions.test.ts` is
+replaced by `tests/cards/audit/quick-draw.test.ts`, and the recorded test data follow it (commit `718023e`). The rest
+of this document describes the audit branch.
+
 ## Result
 
 | | |

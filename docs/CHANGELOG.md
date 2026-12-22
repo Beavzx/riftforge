@@ -2975,3 +2975,23 @@ method and the questions are in `docs/engine-audit-2026-12.md`. 210 ok, 29 chang
   repros (1 soft long-game signature); `tools/audit-rollbacks.ts` on the fixed engine, 6,000 pool games, 924,357 listed
   actions walked: none undone at once, none impossible to complete, the only dead end is Bellows Breath (4 games).
   Python tests not run (nothing they read changed).
+
+## 2026-12-22: Quick-Draw's unit is a target (branch `audit/quick-draw-target`, on top of the card audit; not merged)
+
+Question Q4 of `docs/engine-audit-2026-12.md`, kept on its own branch so it can be taken or left.
+
+- **What:** "When you play this, attach it to a unit you control" (Long Sword, Sterak's Gage, Cloth Armor) names the
+  unit, so it is a target: chosen as the trigger goes on the chain, and choosing it counts for "When you choose me"
+  (CR 819.1.d, 355.10; `docs/keywords.md`; the todo in `docs/rulings-queue.md`). The engine picked the unit on
+  resolution without choosing it. Commit `8003fa4`, tests in `tests/cards/audit/quick-draw.test.ts`.
+- **What it corrects:** Irelia, Fervent gets her +1 from a Quick-Draw attach (23 of 3,000 bot games, all with the
+  Orianna list); the opponent sees the unit before responding; if the unit leaves in response, the gear stays
+  unattached instead of going to another unit.
+- **Reach:** the prompt comes earlier in every Quick-Draw play with two or more units: 666 of 3,000 bot games change
+  course. The net meets that choice in a new place (a `chooseTargets` decision, was a `chooseCards` on resolution).
+- **Recorded data:** records with such a play no longer replay. The exactness fixture was re-recorded (19 of its 48
+  games changed) and 8 rows of `tests/ai/selfplay/fixtures/determinize-golden.json` updated; the encoder and the
+  determiniser are untouched. Against d074c95, 40 of 600 engine and 14 of 64 self-play golden hashes differ.
+- **Checks:** engine suites 9,287 tests, 9,286 pass, 1 todo (RJ#906); AI, fuzz and smoke suites 309 of 309; fuzzer
+  1,078 games, 0 new repros (1 soft long-game signature); `tools/audit-rollbacks.ts`, 6,000 pool games on an engine
+  with the same rules as this branch: nothing listed undone at once or impossible, the only dead end is Bellows Breath.

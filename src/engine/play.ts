@@ -1007,8 +1007,15 @@ export function playCardAction(g: GameState, a: Extract<Action, { type: 'playCar
   const p = a.player;
   const opts = playOptions(g, p).filter(o => o.obj === a.obj);
   const dest = a.destination;
-  const opt = opts.find(o => canPlay(g, p, o, dest)) ?? opts[0];
+  let opt = opts.find(o => canPlay(g, p, o, dest)) ?? opts[0];
   if (!opt) throw new Rollback('card cannot be played');
+  // a spell in the trash that may be played through several Flow abilities (its own [Flow], and "[Flow] equal to its cost" given
+  // by Kennen, Storm of Shuriken): the player uses the one that costs least — it paid its printed Flow whenever that was
+  // affordable (engine audit 2026-12). Both banish it afterwards.
+  if (g.objects[a.obj]?.zone === 'trash' && opts.length > 1) {
+    const sum = (o: PlayOption) => { const c = playCost(g, p, o, undefined, undefined, { dest }); return c.energy + c.power.length; };
+    for (const o of opts) if (o !== opt && canPlay(g, p, o, dest) && sum(o) < sum(opt)) opt = o;
+  }
   playProcess(g, p, opt, { dest, plan: a.payment, mode: a.mode });
 }
 

@@ -476,7 +476,10 @@ card('rad-066-167', "You may return a friendly gear to its owner's hand as an ad
   }],
 });
 
-const playedUnitOrGearToBf = (ctx: Ctx) => ctx.count(`b6:playedPermToBf:${ctx.controller}`) > 0
+// the engine counts every unit / gear card a player plays to a battlefield this turn (play.ts `playedToBf:<p>`), also while this
+// card was still in the deck and after the played permanent moved away or died (engine audit 2026-12: the tracker below only
+// sees plays made while Hold 'Em is in hand / trash, and the fallback needs the permanent still there, unmoved)
+const playedUnitOrGearToBf = (ctx: Ctx) => ctx.count(`playedToBf:${ctx.controller}`) > 0 || ctx.count(`b6:playedPermToBf:${ctx.controller}`) > 0
   || ctx.playedThisTurn().some(id => ctx.exists(id) && (ctx.isUnit(id) || ctx.isGear(id)) && ctx.atBattlefield(id) && !ctx.obj(id).movedThisTurn);
 card('rad-070-167', "[Action]\nThis costs [2] less if you've played a unit or gear to a battlefield this turn.\nGive a unit +3 [S] this turn.", [
   selfCostDyn(ctx => (playedUnitOrGearToBf(ctx) ? { energy: -2 } : {}), { text: "This costs [2] less if you've played a unit or gear to a battlefield this turn." }),

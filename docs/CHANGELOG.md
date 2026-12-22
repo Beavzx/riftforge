@@ -3198,3 +3198,14 @@ neural bot), `site-build` (site-port + the built `dist/`). From now on this repo
   (tests/fixtures/shipped-net.ts SHIPPED_POOL_SIZE). Neural AI tests pass with RIFTFORGE_SCHEMA=2 (the shipped net's schema).
   Expected failures on this branch: the encoder fixture and search golden tests (recorded on main's engine; the site
   engine's auto-ready runes / auto-pay change the games), RJ#906 (todo), Dark Child (todo), "Might breakdown" (flaky).
+
+## 2026-12-22 Website: Hard bot on epyc-3 step 258,000
+
+- Jonathon (2026-12-22): "just use whatever net is going to be the best long term on the website". So no split by deck
+  (the step-100,500 net for original-vs-original games is not used): the site takes the newest net with a measured gain.
+- Step 258,000 vs step 199,500 (≈ the previous site net, 198,750) on all 20 decks, 96 simulations both sides, 800
+  seat-swapped games on new deals (seeds 8801-8804): 55.4% ± 3.4, about +38 Elo (prediction written first: 52-57%).
+- Exported with `RIFTFORGE_SCHEMA=2 scripts/export-web.sh --run <copy of runs/epyc-3 with ckpt/step_258000.pt from
+  ~/ckpt-archive> --which step_258000`: ONNX vs PyTorch on 200 positions, max |value diff| 4.8e-6, same argmax 200/200.
+  Same 20-deck pool. `npm run bundle` changed only dist/ai/riftnet.{0,1}.b64.txt and riftnet.json; those three were
+  uploaded to the artifact. tests/ui/neural-bot.test.ts + bot-decks.test.ts: 5/5 (RIFTFORGE_SCHEMA=2).

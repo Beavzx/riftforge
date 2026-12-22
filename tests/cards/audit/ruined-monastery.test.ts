@@ -4,6 +4,7 @@
 // empty hand.
 import { test } from 'node:test';
 import { assert, game, setBf, moveIn, resolveAll, yes, no, choose, expectPending } from '../B8/b8-util.ts';
+import * as A from './util.ts';
 import { moveToZone } from '../../../src/engine/state.ts';
 import { touch } from '../../../src/engine/testkit.ts';
 import type { GameState, PlayerId } from '../../../src/engine/types.ts';
@@ -49,4 +50,32 @@ test('Ruined Monastery with an empty hand and an empty rune deck: nothing to do,
   touch(g);
   g = moveIn(g, 0, 1).g;
   assert.equal(g.pending!.kind, 'mainAction');
+});
+
+// The Rek'Sai list's turn in one test: conquer Ruined Monastery with an empty hand; the Monastery channels, Void Burrower reveals
+// and plays a unit (to base or to the battlefield just conquered), and Rek'Sai, Breacher gives that unit Accelerate.
+test("Rek'Sai list: conquering Ruined Monastery with an empty hand channels a rune, then Void Burrower's unit can Accelerate", () => {
+  const BURROWER = 'sfd-187-221', REKSAI = 'sfd-029-221', HOPEFUL = 'ogn-012-298';
+  let g = A.game();
+  A.setLegend(g, 0, BURROWER);
+  A.setBattlefield(g, 0, MONASTERY);
+  const rek = A.put(g, 0, REKSAI, 'base');
+  emptyHand(g, 0);
+  const top = g.players[0].mainDeck[0];
+  g.objects[top].cardId = HOPEFUL; touch(g);               // Noxus Hopeful on top of the deck: [4], Fury
+  A.exactMana(g, 0, 6, 'Fury');
+  g = A.move(g, 0, [rek], 0);
+  const asked: string[] = [];
+  for (let i = 0; i < 30 && g.pending && g.pending.kind !== 'mainAction'; i++) {
+    const d = g.pending;
+    if (!d.inStep) { g = A.pass(g); continue; }
+    asked.push(`${d.kind}:${d.prompt}`);
+    g = A.choose(g, d.kind === 'optional' ? 'yes' : d.kind === 'chooseDestination' ? '0' : (d.options!.find(o => o.id === top)?.id ?? d.options![0].id));
+  }
+  assert.ok(asked.some(a => /Discard 1 and channel/.test(a)), 'the Monastery is offered with an empty hand');
+  assert.ok(asked.some(a => /Accelerate/.test(a)), 'a unit played from banishment has Accelerate with Rek\'Sai, Breacher');
+  assert.ok(g.log.some(l => /channels 1 rune exhausted/.test(l.text)), 'one rune channelled (the Accelerate Power then recycles a rune)');
+  assert.equal(A.zoneOf(g, top), 'battlefield');
+  assert.equal(g.objects[top].battlefieldIndex, 0, 'played to the battlefield just conquered');
+  assert.equal(g.objects[top].exhausted, false, 'ready (Accelerate paid)');
 });

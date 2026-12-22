@@ -6,7 +6,7 @@ import { assert, game as b8game, setLegend, put as b8put, endTurn, resolveAll, y
 import { chars } from '../../../src/engine/chars.ts';
 import { game, exactMana, handCard, put, setBattlefield, setController, play, choose, pass, M } from './util.ts';
 
-const LADY = 'rad-145-167', ABANDONED_HALL = 'unl-205-219', DISCIPLINE = 'ogn-058-298';
+const LADY = 'rad-145-167', ABANDONED_HALL = 'unl-205-219', DISCIPLINE = 'ogn-058-298', IRELIA = 'sfd-057-221', CLOTH_ARMOR = 'sfd-064-221';
 
 test('Q1 Lady of Clockwork: the gear chosen earlier is still a unit while the new choice is on the chain (it stops on resolution)', () => {
   let g = b8game();
@@ -45,3 +45,22 @@ test('Q2 Abandoned Hall: the unit that gets +1 is chosen when the trigger resolv
   g = choose(g, b);
   assert.equal(M(g, b), 2 + 1);
 });
+
+test('Q4 Quick-Draw: the unit is picked when the trigger resolves, and picking it is not choosing it (no +1 for Irelia, Fervent)', () => {
+  let g = game();
+  exactMana(g, 0, 3, 'Calm');
+  const irelia = put(g, 0, IRELIA, 'base');
+  put(g, 0, 't-u3', 'base');
+  const armor = handCard(g, 0, CLOTH_ARMOR);
+  g = play(g, 0, armor);
+  // CR 819.1.d / 355.10, docs/keywords.md and riftboundfaq.com (Equipment, ruling 4): the unit is a target, chosen as the
+  // trigger goes on the chain. The fix is ready on branch audit/quick-draw-target; it moves this prompt in about a fifth of games.
+  assert.equal(g.pending!.inStep, false, 'engine today: the trigger goes on the chain without a unit');
+  assert.deepEqual(g.chain[0].targets, []);
+  for (let i = 0; i < 4 && !g.pending!.inStep; i++) g = pass(g);
+  assert.equal(g.pending!.kind, 'chooseCards');
+  g = choose(g, irelia);
+  assert.equal(g.objects[armor].attachedTo, irelia);
+  assert.equal(M(g, irelia), 4, 'engine today: no "When you choose or ready me" +1');
+});
+

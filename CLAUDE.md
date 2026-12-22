@@ -58,7 +58,7 @@ are in `docs/agents/*.md`; read the relevant one before changing an area.
      OOM / errors in 30 min, training-game results vs SearchAI and bot and games/h ≥ 90% of epyc-2 in 2 h, fresh
      losses vs epyc-2's last (policy 0.873, value 0.586). epyc-2's self-ladder: +65 ± 10 Elo per 10k steps at the end.
      Pre-launch review and runbook: CHANGELOG 2026-12-02, TRAINING.md §11.
-   - Website (the Riftforge artifact): **live since 2026-12-17** with epyc-3 step 198,750 (schema v2) and all 20 pool
+   - Website (the Riftforge artifact): **live since 2026-12-17** (net updated 2026-12-22 to epyc-3 step 258,000) (schema v2) and all 20 pool
      decks, from branch `site-next-1217` (site-port + main 085ba7a; CHANGELOG there). To refresh the net:
      `RIFTFORGE_SCHEMA=2 scripts/export-web.sh --run ~/riftforge/runs/epyc-3 --which step_N`, `npm run bundle`, then
      upload only the changed dist files. The page doesn't pass the bot's seen-card memory yet (kn:* inputs zero).

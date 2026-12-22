@@ -418,9 +418,11 @@ card('unl-051-219', TXT['unl-051-219'], [
 
 card('unl-179-219', TXT['unl-179-219'], [
   onMove(revealAndDraw(3, isUnitCard, 'You may reveal a unit and draw it'), { toBattlefield: true, text: 'When I move to a battlefield, look at the top 3 ... draw a unit.' }),
+  // CR 128.6: an instruction that names a card type can't compel a player to act on private cards (the hand, CR 108.7.c) —
+  // the play may be declined with a playable unit in hand
   deathknell(ctx => {
     const cands = ctx.hand().filter(id => isUnitCard(ctx, id) && canAffordPlay(ctx, id, 'noEnergy'));
-    const pick = ctx.chooseCards(cands, 1, 1, 'Play a unit from your hand to your base, ignoring its Energy cost')[0];
+    const pick = ctx.chooseCards(cands, 0, 1, 'You may play a unit from your hand to your base, ignoring its Energy cost')[0];
     if (pick) playIt(ctx, pick, { cost: 'noEnergy', dest: 'base' });
   }, { text: 'Deathknell — Play a unit from your hand to your base, ignoring its Energy cost.' }),
 ]);

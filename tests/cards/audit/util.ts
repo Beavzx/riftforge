@@ -3,15 +3,25 @@
 import { applyAction } from '../../../src/engine/game.ts';
 import { getLegalActions } from '../../../src/engine/game.ts';
 import type { Action, GameEvent, GameState, ObjId, PlayerId } from '../../../src/engine/types.ts';
-import { noRunes, mana, RUNE } from '../B3/util.ts';
+import { noRunes, mana, runes, RUNE } from '../B3/util.ts';
+import { moveToZone } from '../../../src/engine/state.ts';
+import { touch } from '../../../src/engine/testkit.ts';
 
 export * from '../B3/util.ts';
 export { playCostOf } from '../../../src/engine/testkit.ts';
 
-/** Exactly these ready runes for p (the ones already in play are exhausted): `energy` Fury runes plus one per listed domain. */
+/** Exactly these ready runes for p (the ones already in play are exhausted): `energy` Fury runes plus one per listed domain.
+ *  Exhausted runes can still be recycled for power: for a test about power use runesOf. */
 export function exactMana(g: GameState, p: PlayerId, energy: number, ...domains: (keyof typeof RUNE)[]): void {
   noRunes(g, p);
   mana(g, p, energy, ...domains);
+}
+
+/** p's runes in play become exactly these (by domain, all ready); the runes that were in play go back to the rune deck. */
+export function runesOf(g: GameState, p: PlayerId, ...domains: (keyof typeof RUNE)[]): void {
+  for (const r of [...g.players[p].runesInPlay]) moveToZone(g, r, 'runeDeck');
+  for (const d of domains) runes(g, p, 1, RUNE[d]);
+  touch(g);
 }
 
 /** Apply an action and return state + events. */

@@ -331,9 +331,10 @@ One 188-action website game, 67 decisions of the human's seat, epyc-3 step 258,0
 
 | What | Result |
 |---|---|
-| Decisions at 800 simulations (2 CPU servers of 4 torch threads, 7 workers x 8 decisions in flight) | 338 s and 332 s, 56,452 simulations |
-| Ten play-outs at 96 simulations, both seats | 929 s (one search at a time per game: the slow part on a CPU) |
-| Whole review | 1,281 s (21 min); without play-outs 348 s |
+| Decisions at 800 simulations (2 CPU servers of 4 torch threads, 7 workers x 8 decisions in flight) | 338, 332, 322 and 304 s (four runs), 56,452 simulations |
+| Ten play-outs at 96 simulations, both seats | 929 s and 813 s (one search at a time per game: the slow part on a CPU) |
+| Whole review | 1,281 s and 1,130 s (21 and 19 min); without play-outs 348 s |
+| The same command twice (same checkpoint, same seeds) | the same review: 67 of 67 net moves, every cost and all ten play-outs identical |
 | The same decisions at 200 simulations, 1 server and 8 workers / 2 servers and 6 workers / 3 servers and 4 workers | 132 s / 84 s / 100 s |
 | The same game searched twice (`--seed 0`, `--seed 1`, `--compare`) | same net move at 58 of 67 decisions (87%); cost of the move played: median change 0.0 points, 90th percentile 2.7; win chance 0.7 / 2.2 |
 | epyc-3's self-play during the review (its telemetry, games finished per minute) | 50.3 over 22:10-22:35 against 51.9 over the 70 minutes before (lighter jobs of the same session ran in those) |

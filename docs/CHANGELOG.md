@@ -2853,7 +2853,8 @@ No code change. Docs and runbook corrected; everything below ran on the EPYC bes
     in words. The same order in both: biggest cost first. Costs below the search noise are counted, not listed.
   - *Measured on the EPYC, CPU only, nice 19, epyc-3 live* (2 servers of 4 torch threads, 7 worker processes, step
     258,000, one 188-action website game, 67 decisions): 338 s and 332 s for the decisions at 800 simulations
-    (56,452 simulations), 929 s for ten play-outs at 96, 1,281 s in all. With one server and 8 workers the same decisions
+    (56,452 simulations), 929 s for ten play-outs at 96, 1,281 s in all; a second complete run with the defaults took
+    304 + 813 = 1,130 s and gave the identical review (same seeds: 67 of 67 net moves, every cost, all ten play-outs). With one server and 8 workers the same decisions
     took 1.6 times as long at 200 simulations (132 s against 84 s): CPU inference is the limit. Not measured: a GPU, or
     the live inference servers (plan decision D9; this branch was told not to use them).
   - *The same game reviewed twice* (`--seed 1`, `--compare`): the net's move was the same at 58 of 67 decisions (87%;

@@ -696,9 +696,13 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
   for (const ab of script?.abilities ?? []) if (ab.kind === 'asPlay') (ab as AsPlayAbility).effect(ctx);
   // B3-4: an "as you play" effect may set the destination ("If you do, I enter there")
   if (isPerm && ctx.data.__destination !== undefined) { const d = ctx.data.__destination as Destination; if (d === 'base' || (typeof d === 'number' && g.battlefields[d])) { if (dest !== undefined && dest !== d) ctx.data.__chosenDest = dest; dest = d; item.choices.dest = d; item.choices.keepsDestination = true; } delete ctx.data.__destination; }
+  // DECISIONS #12853 (CR 355 before 356): the cost is determined for the location chosen for the play, also when an "as you play"
+  // effect then makes the card enter elsewhere (Baron Nashor played to Hunters' Circle: [1] less, then he enters the Baron Pit).
+  // canPlay / playCostOf compute it for the chosen location too, so a play listed as affordable is paid at that cost.
+  const costDest = (ctx.data.__chosenDest as Destination | undefined) ?? dest;
   const costNow = (targets: ObjId[][] = item.targets, add?: ResolvedCost): ResolvedCost => {
     const probe = { ...item, targets };
-    if (costMode === 'full') return playCost(g, p, opt, probe, undefined, { dest }, add);
+    if (costMode === 'full') return playCost(g, p, opt, probe, undefined, { dest: costDest }, add);
     if (typeof costMode === 'object' && 'reduce' in costMode) return effectBaseCost(g, p, opt, costMode, probe, add);
     const b = effectBaseCost(g, p, opt, costMode, probe);
     return add ? addCosts(b, add) : b;
@@ -760,7 +764,7 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
         // no optional additional cost with a discount, and no cost reduction that asks for a choice, comes after the targets
         if (additional.some(ac => ac.optional && ac.discount) || ruleAdditionalCosts(g, p, id).some(r => r.dest === null && r.discount)) return false;
         const hs: ModHit[] = [];
-        playCost(g, p, opt, item, hs, { dest });
+        playCost(g, p, opt, item, hs, { dest: costDest });
         return !hs.some(h => h.either || h.optional);
       } });
       item.targets = r.targets;
@@ -778,7 +782,7 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
   let mods: ModHit[] = [];
   const reduceMode = typeof costMode === 'object' && 'reduce' in costMode ? costMode : null;
   if (costMode === 'full' || reduceMode) {
-    playCost(g, p, opt, item, hits, { dest });
+    playCost(g, p, opt, item, hits, { dest: costDest });
     // B8-6 "[1] or [A] less": ask when both choices matter; B8-10 optional discounts: ask
     for (const h of hits) {
       if (h.optional && !askYesNo(g, p, h.optional, id)) h.declined = true;
@@ -854,7 +858,7 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
     // executions' choices: add the ones that apply now and didn't before (a second Irelia, Graceful)
     if (item.repeat && (costMode === 'full' || reduceMode)) {
       const again: ModHit[] = [];
-      playCost(g, p, opt, item, again, { dest });
+      playCost(g, p, opt, item, again, { dest: costDest });
       for (const h of again) {
         if (hits.some(x => x.ref === h.ref && x.src === h.src) || h.optional) continue;
         if (h.either && h.either.length > 1) {

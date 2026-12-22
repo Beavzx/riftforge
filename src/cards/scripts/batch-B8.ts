@@ -908,8 +908,15 @@ card('rad-165-167', "For each player, the first time they play a unit or gear he
 ]);
 
 card('rad-166-167', "When you conquer here, you may discard 1 and channel 1 rune exhausted.", [
-  // principle 11 (CR 383.3.a-b): the leading "you may" (and its cost) is decided as the trigger is chained (ENGINE-6)
-  conquerHere(ctx => { if (ctx.discard(1).length) ctx.channel(1, true); }, undefined, { payer: evPlayer, optional: 'Discard 1 and channel 1 rune exhausted?', offerIf: ctx => ctx.as(evPlayer(ctx)).hand().length > 0, text: 'You may discard 1 and channel 1 rune exhausted' }),
+  // principle 11 (CR 383.3.a-b): the leading "you may" is decided as the trigger is chained (ENGINE-6).
+  // The discard is an instruction, not a cost: the text is "discard 1 and channel", not "[do X] to [do Y]" (CR 204.3), and the
+  // channel doesn't refer to the discard. With an empty hand the discard is negated and the rune is still channelled (CR 423.4
+  // "Discard 2, then draw 2", 359.3.e.14.b). Not offered only when neither half can do anything.
+  conquerHere(ctx => { ctx.discard(1); ctx.channel(1, true); }, undefined, {
+    payer: evPlayer, optional: 'Discard 1 and channel 1 rune exhausted?',
+    offerIf: ctx => { const p = evPlayer(ctx); return ctx.as(p).hand().length > 0 || ctx.g.players[p].runeDeck.length > 0; },
+    text: 'You may discard 1 and channel 1 rune exhausted',
+  }),
 ]);
 
 // Forge of the Fluft

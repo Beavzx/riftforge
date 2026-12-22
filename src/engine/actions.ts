@@ -687,6 +687,21 @@ export function findTokenDef(g: GameState, nameOrId: string): CardId | null {
   return null;
 }
 
+/**
+ * Could player p play a unit token of this card at `loc`? "Units can't be played here" (Rockfall Path) stops played unit tokens:
+ * the instruction does nothing there (RJ#10713, `cantPlayToken`). For effects that let the player choose where a token goes: a
+ * location where it would not be played is not a choice (CR 355.16; engine audit 2026-12).
+ */
+export function canPlayUnitTokenAt(g: GameState, p: PlayerId, nameOrId: string, loc: Loc): boolean {
+  if (loc === 'base') return true;
+  const cardId = findTokenDef(g, nameOrId);
+  if (!cardId) return false;
+  // the rule reads the token as an object (is it a unit?): a probe that is never on the board and is removed again at once
+  const id = '__tokenProbe';
+  g.objects[id] = { id, cardId, owner: p, controller: p, zone: 'setAside', exhausted: false, faceDown: false, damage: 0, counters: {}, modifiers: [], enteredThisTurn: false, timestamp: g.timestamp, epoch: 0, isToken: true };
+  try { return !ruleApplies(g, 'cantPlayToken', id, p, loc); } finally { delete g.objects[id]; }
+}
+
 export interface TokenOpts { exhausted?: boolean; might?: number; play?: boolean; controller?: PlayerId }
 
 /** Create (or "play") a token at a location (CR 179, 439). */

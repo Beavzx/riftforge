@@ -793,20 +793,25 @@ function renderFoot() {
   put("foot", esc(`Read from runs/${D.run}. The figures refresh every 30 seconds, the charts and deck tables every 5 minutes. Building this page's data took the server ${fix(D.serverMs, 1)} ms.`)
     + (runs.length > 1 ? ` <label for="runSel">Another run:</label> <select id="runSel">${runs.map(r => `<option value="${esc(r.name)}"${r.name === D.run ? " selected" : ""}>${esc(r.name)}${r.running ? " (running)" : ""}</option>`).join("")}</select>` : ""));
 }
-$("foot").addEventListener("change", e => { if (e.target.id !== "runSel") return; const u = new URL(location.href); u.searchParams.set("run", e.target.value); history.replaceState(null, "", u); D = null; shown.clear(); refresh(true); });
+$("foot").addEventListener("change", e => { if (e.target.id !== "runSel") return; const u = new URL(location.href); u.searchParams.set("run", e.target.value); history.replaceState(null, "", u);
+  gen++; D = null; shown.clear(); refresh(true); });
 
 function render() {
-  if (!D) return;
+  if (!D) {   // nothing has arrived yet: say so if the server can't be reached
+    if (failed) { $("pill").className = "pill off"; put("pillText", "Not connected");
+      put("alerts", `<li class="lost">The page cannot reach the dashboard server (${esc(failed.message || failed)}). Is scripts/dashboard.sh still running?</li>`); }
+    return;
+  }
   part("status", renderStatus); part("strength", renderStrength); part("health", renderHealth);
   if (D.decks) part("decks", renderDecks);
   part("foot", renderFoot);
 }
 
 // ---------- data: the light document every 30 s, the heavy parts (chart series, deck tables) every 5 minutes
-let busy = false, ticks = 0;
+let busy = null, ticks = 0, gen = 0;      // gen counts run switches: an answer for the run shown before is dropped
 async function refresh(slow) {
-  if (busy) return;
-  busy = true;
+  if (busy === gen) return;
+  const mine = busy = gen;
   let again = false;
   try {
     const q = new URLSearchParams(), want = new URLSearchParams(location.search).get("run");
@@ -815,12 +820,13 @@ async function refresh(slow) {
     const r = await fetch("api/data?" + q, { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const doc = await r.json();
+    if (mine !== gen) return;
     D = D && D.run === doc.run ? Object.assign(D, doc) : doc;
     failed = null; lastOk = Date.now();
     // a new eval has landed, or the deck games are still being read: fetch the heavy parts again
     again = !D.history || D.strength.latestStep !== D.history.latestStep ? 0 : D.decks && D.decks.state === "loading" ? 4000 : false;
-  } catch (e) { failed = e; }
-  busy = false;
+  } catch (e) { if (mine !== gen) return; failed = e; }
+  busy = null;
   render();
   if (again !== false) setTimeout(() => refresh(true), again);
 }

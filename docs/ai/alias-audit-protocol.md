@@ -81,3 +81,28 @@ Others: restricted resources (`poolRestricted.only`) 2 to 10; timed keyword gran
 - A removed fact can make a state the game could not reach (a count of 0 next to a play that was made). It is only
   counted when the engine runs on without an error.
 - The positions are from games the nets played here mostly without search, as the position suite's.
+
+## Amendment before the counted run (2026-12-23, after the development run)
+
+The development run (131 games, one decision in 20, 1,387 positions; `~/riftforge-evidence/2026-12-23/j10/audit-dev.json`)
+changed the tool in four ways. No counted position had been looked at.
+
+- **Cost.** A twin is first judged by its frame alone, one fact at a time; only the facts the frame does not show go on
+  to the consequence tests, as a batch per group. The random playouts (4, up to 40 steps, to the end of the turn) run
+  for the per-turn batch (`counts`, `turnFacts`, `memo`, `usage` together), restricted resources, play permissions and
+  extra turns; the other groups get the legal list, one step and the fixed-policy play-on only.
+- **A new fact: the decider's own play in progress.** In an in-step decision of a play the decider opened, the
+  destination it chose with the play is not on the frame. `unit.open.destination` changes a battlefield destination to
+  base in the replay unit's opening action. (Mutating the chain item's `choices.dest`, as first written, does nothing:
+  the engine replays from the opening action.)
+- **The control `ctl:usageObj`** only counts keys of objects that still exist with the same epoch (the others are dead
+  keys of objects that are gone, family `ex.usage:<object gone>`); it must then be seen in every position.
+- **Two more direct measurements** (`derived.ts`, no mutation): how often plays completed differ from plays finalized
+  (the v2 input), and how often "the chain was opened by a trigger" differs from "the bottom chain item is a trigger";
+  and `prompts.ts`: decisions whose kind, source card and option shape are shared by two or more different prompts.
+
+What the development run showed, and what it does to the predictions (they stand as written; this is the record):
+per-turn counters gave 2 aliases in 1,387 positions, against a prediction of 10 to 60 per 1,000. I now expect
+prediction 1 to fail on the counted games. The control families behaved as required (legend 1,387 of 1,387 seen;
+Ezreal's count aliased in 11 of 47 positions that held it). Sensitivity note: 11 of 47 says that a fact which needs a
+follow-up play is found in roughly a quarter of the positions that hold it; rates for such facts are lower bounds.

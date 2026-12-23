@@ -44,7 +44,13 @@ export function mutations(g: GameState, me: PlayerId): Mut[] {
   for (const k in ex.turnFacts) out.push({ family: `ex.turnFacts:${normKey(k)}`, group: 'turnFacts', apply: s => { delete s.ex.turnFacts[k]; } });
   for (const k in ex.memo) if (!k.startsWith('__')) out.push({ family: `ex.memo:${normKey(k)}`, group: 'memo', apply: s => { delete s.ex.memo[k]; } });
   for (const k in ex.usage) {
-    if (OBJ_USAGE.test(k)) out.push({ family: 'ctl:usageObj', group: 'ctlUsage', apply: s => { delete s.ex.usage[k]; } });
+    const mu = OBJ_USAGE.exec(k);
+    if (mu) {
+      // a control when the object is still that object (the encoder reads it as usedThisTurn); a key of an object that is gone is dead
+      const [, oid, ep] = /^(?:mem:|B8:)?(o\d+)#(\d+)/.exec(k)!; const o = g.objects[oid];
+      const live = !!o && (o.epoch ?? 0) === Number(ep);
+      out.push({ family: live ? 'ctl:usageObj' : 'ex.usage:<object gone>', group: live ? 'ctlUsage' : 'usageGone', apply: s => { delete s.ex.usage[k]; } });
+    }
     else out.push({ family: `ex.usage:${normKey(k)}`, group: 'usage', apply: s => { delete s.ex.usage[k]; } });
   }
   for (const d of ex.delayed) out.push({ family: `ex.delayed:${normKey(d.key)}`, group: `delayed:${d.id}`, apply: s => { s.ex.delayed = s.ex.delayed.filter(x => x.id !== d.id); } });
@@ -80,6 +86,15 @@ export function mutations(g: GameState, me: PlayerId): Mut[] {
     if (it.fromHidden) out.push({ family: 'chain.fromHidden', group: `chainFH${i}`, apply: s => { const x = at(s); if (x) delete x.fromHidden; } });
     if (it.x !== undefined) out.push({ family: 'chain.x', group: `chainX${i}`, apply: s => { const x = at(s); if (x) x.x = (x.x ?? 0) + 1; } });
   });
+  // the play in progress: the decider's own opening action of this replay unit (its destination is asked before the
+  // play's other choices and is not on the frame afterwards)
+  const open = ex.unit?.actions[0];
+  if (g.pending?.inStep && g.pending.player === me && open && open.player === me) {
+    if (open.type === 'playCard' && typeof open.destination === 'number') out.push({ family: 'unit.open.destination', group: 'openDest', apply: s => {
+      const a = s.ex.unit?.actions[0]; if (a?.type === 'playCard') a.destination = 'base';
+      for (const it of s.chain) if (it.pending && it.source === open.obj && typeof it.choices.dest === 'number') it.choices.dest = 'base';
+    } });
+  }
   // controls: facts the encoder does read (must come out "seen")
   const L = g.objects[g.players[me].legend];
   if (L) out.push({ family: 'ctl:legendExhausted', group: 'ctlLegend', apply: s => { const x = s.objects[L.id]; if (x) x.exhausted = !x.exhausted; } });
@@ -133,7 +148,7 @@ function policy(g: GameState): Action | null {
 }
 
 export interface Verdict { verdict: 'seen' | 'alias' | 'inert' | 'broken'; kind?: 'options' | 'step1' | 'later' | 'playout'; steps?: number; what?: string }
-const MAX_BRANCH = 16, MAX_ROLL = 140, PLAYOUTS = 6, MAX_PLAYOUT = 60;
+const MAX_BRANCH = 16, MAX_ROLL = 140, PLAYOUTS = 4, MAX_PLAYOUT = 40;
 function rng32(seed: number): () => number { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 /** a random legal action: passing and ending the turn at a third of the weight of anything else, so cards get played */
 function randomAction(g: GameState, r: () => number): Action | null {
@@ -144,11 +159,13 @@ function randomAction(g: GameState, r: () => number): Action | null {
   return legal[legal.length - 1];
 }
 
-/** Compare `g` with its mutated twin `m` from `me`'s seat (frame0 = the frame of `g`). */
-export function judge(g: GameState, m: GameState, me: PlayerId, frame0: Uint8Array, horizon: number, seed = 1): Verdict {
-  let fm: Uint8Array;
-  try { fm = frame(m, me); } catch (e) { return { verdict: 'broken', what: `encode: ${(e as Error).message.slice(0, 60)}` }; }
-  if (!same(frame0, fm)) return { verdict: 'seen' };
+/** Is the twin `m` told apart by the decider's frame? (`null`: the encoder threw) */
+function seenByFrame(m: GameState, me: PlayerId, frame0: Uint8Array): boolean | null {
+  try { return !same(frame0, frame(m, me)); } catch { return null; }
+}
+
+/** Compare `g` with a twin `m` whose frame is the same, from `me`'s seat: can `me` tell them apart later? */
+export function consequences(g: GameState, m: GameState, me: PlayerId, horizon: number, seed: number, playouts: number): Verdict {
   let legal: Action[], legalM: Action[];
   try { legal = getLegalActions(g, me); legalM = getLegalActions(m, me); } catch (e) { return { verdict: 'broken', what: `legal: ${(e as Error).message.slice(0, 60)}` }; }
   if (JSON.stringify(legal) !== JSON.stringify(legalM)) return { verdict: 'alias', kind: 'options', steps: 0, what: 'legal' };
@@ -178,7 +195,7 @@ export function judge(g: GameState, m: GameState, me: PlayerId, frame0: Uint8Arr
   }
   // random play to the end of the turn, the same action in both games (per-turn facts that only matter once something
   // else is played: "if you've played a spell this turn", the second enemy unit chosen, ...)
-  for (let r = 0; r < PLAYOUTS; r++) {
+  for (let r = 0; r < playouts; r++) {
     const rnd = rng32(seed * 7919 + r); a = g; b = m;
     for (let k = 1; k <= MAX_PLAYOUT; k++) {
       const pa = randomAction(a, rnd); if (!pa) break;
@@ -203,6 +220,10 @@ function mutated(g: GameState, muts: Mut[]): GameState {
   return m;
 }
 
+/** groups whose facts only matter once something else is played this turn: these get the random playouts, as one batch */
+const PER_TURN = new Set(['counts', 'turnFacts', 'memo', 'usage']);
+const PLAYOUT_GROUPS = new Set(['restricted', 'playPermissions', 'extraTurns']);
+
 /** All verdicts of one position: family -> verdict (the worst over its instances: alias > broken > inert > seen). */
 export function auditPosition(g: GameState, horizon = 2, seed = 1): Map<string, Verdict> {
   const me = g.pending!.player;
@@ -211,13 +232,20 @@ export function auditPosition(g: GameState, horizon = 2, seed = 1): Map<string, 
   const put = (fam: string, v: Verdict) => { const o = out.get(fam); if (!o || rank[v.verdict] > rank[o.verdict]) out.set(fam, v); };
   const muts = mutations(g, me); if (!muts.length) return out;
   const frame0 = frame(g, me);
+  // 1. each fact by itself: does the frame change?
+  const blind: Mut[] = [];
+  for (const mu of muts) {
+    const s = seenByFrame(mutated(g, [mu]), me, frame0);
+    if (s === null) put(mu.family, { verdict: 'broken', what: 'encode' }); else if (s) put(mu.family, { verdict: 'seen' }); else blind.push(mu);
+  }
+  // 2. the facts the frame does not show: consequences, a batch first and its members only when the batch is not inert
   const groups = new Map<string, Mut[]>();
-  for (const mu of muts) { let l = groups.get(mu.group); if (!l) groups.set(mu.group, l = []); l.push(mu); }
-  for (const l of groups.values()) {
-    const v = judge(g, mutated(g, l), me, frame0, horizon, seed);
+  for (const mu of blind) { const k = PER_TURN.has(mu.group) ? 'perTurn' : mu.group; let l = groups.get(k); if (!l) groups.set(k, l = []); l.push(mu); }
+  for (const [k, l] of groups) {
+    const po = k === 'perTurn' || PLAYOUT_GROUPS.has(k) ? PLAYOUTS : 0;
+    const v = consequences(g, mutated(g, l), me, horizon, seed, po);
     if (l.length === 1 || v.verdict === 'inert') { for (const mu of l) put(mu.family, v); continue; }
-    // a batch that is seen / aliases / breaks: its members one by one
-    for (const mu of l) put(mu.family, judge(g, mutated(g, [mu]), me, frame0, horizon, seed));
+    for (const mu of l) put(mu.family, consequences(g, mutated(g, [mu]), me, horizon, seed, po));
   }
   return out;
 }

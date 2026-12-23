@@ -1,0 +1,25 @@
+# Riftforge process kit: cron lines for the EPYC (simulation-server). NOT installed by any script.
+#
+# To install (Jonathon): review, then append to the user's crontab, keeping what is there (the checkpoint archive):
+#     ( crontab -l; grep -v '^#' ~/riftforge/scripts/cron/riftforge.cron ) | crontab -
+# To remove: crontab -e and delete the lines.
+#
+# Times: cron uses the box's clock, which is Europe/London (timedatectl). That is UTC until the last Sunday of March;
+# in summer time the lines below run an hour earlier in UTC (the digest at 05:30 UTC) unless the hours are moved.
+# Every job reads ~/riftforge (the main checkout) and writes only under ~/riftforge-evidence or ~/shard-archive.
+# Each was run once by hand on 2026-12-23 (docs/process-kit.md says how and what came out). cron needs no PATH
+# change: node and git are in /usr/bin.
+
+# Shard archive, every 10 minutes: hard-links the run's shards into ~/shard-archive/epyc-3, drops links older than
+# 7 days, links nothing under 300 GB free. It replaces ~/shard-archive/loop.sh, which ends by itself on 30 December:
+# stop that loop when this line goes in (pkill -f shard-archive/loop.sh); the two do not harm each other meanwhile.
+*/10 * * * * $HOME/riftforge/scripts/shard-archive.sh >> $HOME/shard-archive/cron.log 2>&1
+
+# Nightly fuzz (1,000 games) and rollback hunt (1,000 pool games) on that night's own seeds, 6 at a time at nice 19,
+# about 15 minutes; skips itself when the thermal guard is missing or DDR5 is at 74 °C or more. Before the digest, so
+# the digest carries its result. The hunt is reported as skipped until tools/audit-rollbacks.ts is on main.
+40 4 * * * mkdir -p $HOME/riftforge-evidence/nightly && $HOME/riftforge/scripts/nightly-hunt.sh >> $HOME/riftforge-evidence/nightly/cron.log 2>&1
+
+# Morning digest, 06:30: writes latest.md / latest.json (with the `alarms` list) and a dated copy to
+# ~/riftforge-evidence/digest. About 2 seconds, under 1 CPU-second. Exit code 10 means "there are alarms".
+30 6 * * * mkdir -p $HOME/riftforge-evidence/digest && cd $HOME/riftforge && nice -n 19 .venv/bin/python tools/digest.py --run runs/epyc-3 --out-dir $HOME/riftforge-evidence/digest --print none >> $HOME/riftforge-evidence/digest/cron.log 2>&1

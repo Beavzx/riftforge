@@ -621,3 +621,19 @@ Jonathon picks the time. About 30 minutes of work plus waiting for epyc-2's eval
   default, so epyc-2 resumes from `runs/epyc-2/ckpt/latest.pt` and refills its window from its own shards (epyc-3
   only read its checkpoint). Point the dashboard back at `runs/epyc-2`, add an `incident` marker to both runs'
   `events.jsonl`, and note it in the CHANGELOG. Keep `runs/epyc-3` for the post-mortem.
+
+## 12. Around the run: digest, pre-merge gate, pinned start, nightly hunt
+
+`docs/process-kit.md` has the details; the cron lines are in `scripts/cron/riftforge.cron` (not installed by any script).
+
+```bash
+python3 tools/digest.py --run runs/epyc-3                 # the morning page with its `alarms` list (reads only)
+scripts/premerge.sh <branch> --detach                     # every check a branch needs before it merges; one table
+scripts/keep-evidence.sh <job> <paths>                    # results to ~/riftforge-evidence/<date>/<job>/ with checksums
+scripts/start-pinned.sh --commit <c> -- --config config/train-epyc-3.yaml   # the run executes commit <c> from ~/riftforge-run
+scripts/nightly-hunt.sh                                   # 1,000 fuzz + 1,000 rollback-hunt games on tonight's seeds
+python3 tools/changelog.py new <name>                     # a changelog fragment for this branch (docs/changes/)
+```
+
+With a pinned start the run directory stays `runs/<name>` in the main checkout (the worktree links to it), so every
+command in sections 4 and 5 works as before, and `main` can take merges while the run is up.

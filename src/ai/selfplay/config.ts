@@ -122,8 +122,9 @@ export interface ResolvedConfig {
   workers: { count: number; concurrentGames: number; gamesPerShard: number; statsEverySec: number };
   /** route 'length' (inference.route; absent = one server per worker, as before): each worker connects to every server
    *  and sends a request to the server of its length band (client.ts LengthRouter); routeBands (inference.routeBands):
-   *  fixed thresholds, one fewer than servers; absent = the worker's own running quantiles */
-  servers: { host: string; ports: number[]; route?: 'length'; routeBands?: number[] };
+   *  fixed thresholds, one fewer than servers; absent = cut at the run's current mix of lengths; routeHoldSec
+   *  (inference.routeHoldSec): a worker keeps to its own server this long after it starts; absent = 600 */
+  servers: { host: string; ports: number[]; route?: 'length'; routeBands?: number[]; routeHoldSec?: number };
   /** self-play move filters (docs/ai/selfplay-action-filters.md, src/ai/selfplay/factored-env.ts EnvFilters); absent = off */
   env: { kind: 'engine' | 'factored'; hideRuneActions?: boolean; autoPassOwnChain?: boolean; legendPayment?: boolean;
     autoAcceptFree?: boolean; hideIdleAdds?: boolean; dedupOptions?: boolean; equipGuard?: boolean };

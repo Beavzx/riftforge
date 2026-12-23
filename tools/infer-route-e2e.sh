@@ -10,6 +10,9 @@
 # is only read (a bundle is copied to --out).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
+# bash reads a script while it runs it: the whole run is one function, so editing this file during a run (it happened,
+# and cost a run its summary) cannot change that run
+main() {
 RUN=$HOME/riftforge/runs/epyc-3; CKPT=; PORT=48225; N=3; GAMES=16; SECS=240; OUT=; AUTOCAST=1; WARM=45
 while [ $# -gt 0 ]; do case "$1" in
   --run) RUN=$2; shift 2;; --ckpt) CKPT=$2; shift 2;; --port) PORT=$2; shift 2;; --servers) N=$2; shift 2;;
@@ -35,7 +38,8 @@ json.dump(c, open(f"{b}/config.json", "w"), indent=1)
 r = json.load(open(f"{b}/resolved.json"))
 r["runDir"] = b
 r["workers"].update({"count": n, "concurrentGames": games, "statsEverySec": 5})
-r["servers"] = {"host": "127.0.0.1", "ports": [port + i for i in range(n)], **({"route": "length"} if route else {})}
+# routeHoldSec 0: route from the first request (a run holds each worker on its own server for its first 10 minutes)
+r["servers"] = {"host": "127.0.0.1", "ports": [port + i for i in range(n)], **({"route": "length", "routeHoldSec": 0} if route else {})}
 r["opponents"] = {"weights": {"self": 1.0, "best": 0.0, "bot": 0.0, "searchai": 0.0}, "searchAiOptions": {}}
 json.dump(r, open(f"{b}/resolved.json", "w"), indent=1)
 EOF
@@ -106,3 +110,5 @@ w, l = res["worker"], res["length"]
 print(f"padded rows per request: {w['paddedRows'] / w['requests']:.1f} -> {l['paddedRows'] / l['requests']:.1f} "
       f"(x{(w['paddedRows'] / w['requests']) / (l['paddedRows'] / l['requests']):.3f} fewer);  requests/s x{l['requests'] / w['requests']:.3f}")
 EOF
+}
+main "$@"

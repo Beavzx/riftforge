@@ -16,7 +16,7 @@ named in each row.
 
 | # | Change | Gain | Standing | Risk | Built |
 |---|---|---|---|---|---|
-| 1 | **Length bands**: `inference.route: length`. A worker sends each request to the server of its length band | 1.23 times fewer tokens per evaluation (*measured*, 61,992 archived positions: 97.0 to 79.1). On one CPU thread the same batches ran 1.33 times faster (*proxy*). On the GPU: benchmark rows `bands` and `multi` | The padding is measured; whether the card's time follows the rows is not | Low. Same request bytes (tested). Every worker now depends on every server. Unbalanced for the first minutes after a restart (section 4.1) | Yes, off |
+| 1 | **Length bands**: `inference.route: length`. A worker sends each request to the server of its length band | 1.23 times fewer tokens per evaluation (*measured*, 61,992 archived positions: 97.0 to 79.1). On one CPU thread the same batches ran 1.33 times faster (*proxy*). On the GPU: benchmark rows `bands` and `multi` | The padding is measured; whether the card's time follows the rows is not | Low. Same request bytes (tested). Every worker now depends on every server. Unbalanced while all games are young, so a worker starts routing 10 minutes after it starts (section 4.1) | Yes, off |
 | 2 | **An eval's requests on one server**: `eval.servers: 1` | The card serves a tenth to a seventh fewer requests for the same busy time while an eval's net-against-net games run (*measured* from the run, three windows, section 3.3), and evals now run back to back. If the cause is the small extra forward passes an eval adds to every batch of every server, one server instead of four takes most of that back: 5 to 8% of the card (*estimate*). Benchmark rows `4 x (110 + 3 + 3)` and `3 x 116 + 1 x (110 + 12 + 12)` | The loss is measured; its cause and the fix are not | Low (same games, same weights) | Yes, off |
 | 3 | **Fewer evals** | An eval took 11.9% of self-play while it ran on 22 December (*measured*, 22.1 h against 2.6 h), about 910 self-play games per eval of 200 | Measured before restart 1 | A question for Jonathon (section 8) | Config key |
 | 4 | **Two servers instead of four** with `inference.lengthSplit: 2` | Unknown: benchmark rows `2 x ...` against `4 x ...`. Frees about 2.1 GB of the card (*measured* footprint: 1,052 to 1,132 MiB a server) | One server process cannot carry the run: it tops out at 8,300 requests a second with a forward pass that costs nothing (*measured*, CPU). Two can | Medium: larger batches, a different operating point | The option yes, off |
@@ -108,9 +108,10 @@ Padded rows per position, and in brackets how far above the real 71.7. The last 
   because it depends on the longest of 116 draws. The banded columns barely move.
 - The option rows are padded far more, 4.9 real to 29.7 in a batch of 116, and it does not matter: on CPU the fitted
   cost of the padded options is about a seventh of a batch's time (a rough fit), and bands do not change it.
-- These are recorded decisions (search roots). Live requests are search leaves a few moves further on. The three
-  CPU end-to-end runs saw 60 to 62 rows a request, but in games that had all just started, so that is not the run's
-  mix either. **The live number comes free with the branch**: the servers' stats files gain `rows` and `paddedRows`,
+- These are recorded decisions (search roots). Live requests are search leaves a few moves further on, and they are
+  about as long: 73.5 and 71.6 rows a request in the two arms of the 40-minute CPU run of section 4.1 (*measured*,
+  real self-play requests, 320,000 of them), against 71.7 for the recorded positions. **The live number comes free
+  with the branch**: the servers' stats files gain `rows` and `paddedRows`,
   always on, so `paddedRows / rows` can be read before any option is switched on.
 
 ### 3.2 Does time follow the rows? (CPU proxy)
@@ -158,8 +159,8 @@ Before restart 1 (`eval-cost.py`: shard creation times against the eval windows 
   | 11:56 to 12:32, new eval busy, evalCache on | 388 | 5,969 | 91.8% | 65.0 |
 
   With an eval's net-against-net games running, the card serves a tenth to a seventh fewer requests for the same
-  busy time (9% fewer at 247 eval requests a second, 14% fewer at 388). The eval's requests are 4 to 6% of the
-  requests, so each costs the card about as much as three self-play requests. Not controlled: evalCache came on
+  busy time (9% fewer at 247 eval requests a second, 14% fewer at 388). The eval's requests are 4 to 6.5% of
+  the requests, so each costs the card about as much as three to four self-play requests. Not controlled: evalCache came on
   between the second and third windows (it removes repeated requests, which should not change what a request
   costs), and the box's other load changed.
 - Why an eval request could cost more than one self-play request: a server runs one forward pass per model slot of a
@@ -271,9 +272,22 @@ bytes a client sends. One thing is not optional: the server's stats file gains t
   0.53 and 0.57 of the unrouted arm (two runs). With the servers' shared counts it was 0.93, with 18, 38 and 44% of
   the requests per server. On CPU each server is its own thread, so imbalance is lost capacity. On the GPU the
   servers share one card, so an overloaded band means a larger batch on that server and not an idle card (*argued*).
-  Still: **the first minutes after a restart, when all 720 games are young, are the unbalanced case.** Read the
-  routing after 20 minutes, not after 2.
-- Steady state (games at every stage, as in the run) is what the 80-minute CPU run measures: section 7.
+- **The hold.** Because of that, a routed worker keeps to its own server for its first 10 minutes
+  (`inference.routeHoldSec`, default 600; `routeHolding` in the worker's stats): after a restart the run behaves
+  exactly as unrouted until the games are at different stages. So read the routing 20 to 30 minutes after a restart,
+  not sooner. A worker the launcher restarts later holds for 10 minutes too, which costs nothing.
+- **Steady state** (games at every stage, as in the run): three CPU servers and three workers of 16 games, 25 minutes
+  of warm-up, then 15 minutes measured per arm, 55 and 61 games finished (`tools/infer-route-e2e.sh --warmup 1500
+  --seconds 900`; *measured*, CPU, real self-play requests):
+
+  | | Requests | Per forward pass | Real rows | Padded rows | Requests per server |
+  |---|---|---|---|---|---|
+  | Each worker on its own server | 156,654 | 5.3 | 73.5 | 85.1 (+15.7%) | 33 / 32 / 34% |
+  | Routed by length | 163,126 | 4.1 | 71.6 | 76.0 (+6.2%) | 37 / 33 / 30% |
+
+  The bands balance (every worker cut at 72 or 73 and 81 rows, from the servers' counts), no request failed, and the
+  padding fell by 1.12 times at these small batches, as the table of section 3.1 says it should for three bands.
+  Requests a second rose 1.04 times; on CPU with batches of 4 that is all it can show.
 - A server that dies takes one connection from every worker, so all 120 exit with code 3 and are restarted by the
   launcher, where today 30 are. The launcher restarts the server as before.
 
@@ -407,10 +421,10 @@ Each step is one restart by the coordinator. The golden tests cover "off"; nothi
    eval:
      servers: 1           # R2
    ```
-   Read after 20 to 30 minutes, not sooner (section 4.1):
+   Read after 20 to 30 minutes, not sooner (for its first 10 minutes a worker does not route: section 4.1):
    - `paddedRows / rows` per server: expected 1.05 to 1.15 (was about 1.34). Above 1.25: the routing is not working;
-     look at `routeShared` and `routeBands` in `runs/epyc-3/workers/w000.json` (`routeShared` should be true and
-     every worker should show the same bands).
+     look at `routeHolding`, `routeShared` and `routeBands` in `runs/epyc-3/workers/w000.json` (after 10 minutes
+     `routeHolding` is false, `routeShared` true, and every worker shows the same bands, give or take a row).
    - `requests` per server over the same minutes: expected within 20 to 30% of each other, the short band highest
      in count.
    - Evaluations a second, GPU load, worker CPU against step 0's reading. More evaluations, or the same number at a
@@ -427,11 +441,8 @@ Each step is one restart by the coordinator. The golden tests cover "off"; nothi
   batch, not whether bf16 answers depend on the batch on CUDA.
 - The benchmark has never run on CUDA. Its guard has been run against the live run (`--check-only`) and against a
   fake run directory (tests); its `--device cuda` path has not been executed.
-- Live requests' lengths (search leaves) against recorded positions' (roots).
-- The routed workers in steady state. The CPU end-to-end runs covered only the first 4.5 minutes of 48 games that
-  all started together. An 80-minute run (25 minutes of warm-up and 15 measured per arm) was started at 11:33 UTC;
-  its result is `~/riftforge-evidence/2026-12-23/n5-inference/route-e2e-long.log` (about 12:55 UTC) and is not in
-  this document unless a line below says so.
+- The routed workers at the run's scale: 120 workers, four servers, batches of 100. The steady-state check was three
+  workers and three CPU servers with batches of 4 to 5 (section 4.1).
 - That the other jobs on the box are what took the workers from 76% to 94% busy: the two readings are three hours
   apart and the eval's phase differs too. The cores in use by owner are measured; the cause is inferred.
 - The post-restart cost of an eval (section 3.3) is one eval, uncontrolled.

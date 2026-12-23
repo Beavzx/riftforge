@@ -75,9 +75,12 @@ def test_route_config(tmp_path):
     r = resolve(load_config(cfg_file, {**base, "inference": {"route": "length"}}))
     assert r["servers"]["route"] == "length" and "routeBands" not in r["servers"]
     r = resolve(load_config(cfg_file, {**base, "inference": {"route": "length", "routeBands": [64, 72, 79]}}))
-    assert r["servers"]["routeBands"] == [64, 72, 79]
+    assert r["servers"]["routeBands"] == [64, 72, 79] and "routeHoldSec" not in r["servers"]
+    r = resolve(load_config(cfg_file, {**base, "inference": {"route": "length", "routeHoldSec": 0}}))
+    assert r["servers"]["routeHoldSec"] == 0.0
     for bad in ({"route": "shortest"}, {"routeBands": [64, 72, 79]}, {"route": "length", "routeBands": [64, 72]},
                 {"route": "length", "routeBands": [72, 64, 79]}, {"route": "length", "routeBands": [64, 72, 79.5]},
+                {"routeHoldSec": 60}, {"route": "length", "routeHoldSec": -1}, {"route": "length", "routeHoldSec": True},
                 {"lengthSplit": 0}, {"lengthSplit": True}, {"lengthSplit": 2.5}, {"lengthSplitMin": 0}):
         with pytest.raises(ValueError, match="inference\\."):
             resolve(load_config(cfg_file, {**base, "inference": bad}))

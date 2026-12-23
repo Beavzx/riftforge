@@ -28,7 +28,7 @@ function trainerStep(runDir: string): number {
   stepCache = { t: Date.now(), step }; return step;
 }
 import { makeEnv } from './env.ts';
-import { InferenceClient, LengthRouter, readServerLengths } from './client.ts';
+import { InferenceClient, LengthRouter, readServerLengths, ROUTE_HOLD_SEC } from './client.ts';
 import { CachingEvaluator, UniformEvaluator, type Evaluator } from './evaluator.ts';
 import { DeckPicker, filterWarnings } from './decks.ts';
 import { Aborted } from './game.ts';
@@ -57,7 +57,8 @@ async function main() {
   // the server of its length band (client.ts LengthRouter). Off: the one server the launcher named, as before
   const routed = cfg.servers.route === 'length' && !arg('backend');
   const net: Evaluator = arg('backend') === 'inproc' ? new UniformEvaluator()
-    : routed ? await LengthRouter.connect({ host, clientId: id }, cfg.servers.ports, cfg.servers.routeBands)
+    : routed ? await LengthRouter.connect({ host, clientId: id }, cfg.servers.ports, cfg.servers.routeBands,
+      { home: Math.max(0, cfg.servers.ports.indexOf(port)), ms: 1000 * (cfg.servers.routeHoldSec ?? ROUTE_HOLD_SEC) })
     : await InferenceClient.connect({ host, port, clientId: id });
   // routed without fixed bands: every 5 s, cut the bands at the whole run's current mix of lengths (the servers' counts)
   const routeTimer = net instanceof LengthRouter && !cfg.servers.routeBands
@@ -116,7 +117,7 @@ async function main() {
   const writeStats = () => {
     st.updated = Date.now(); st.evals = ev.count; st.positions = shards.positions;
     if (ev instanceof CachingEvaluator) (st as Record<string, unknown>).evalHits = ev.hits;   // requests answered from memory (not in evals)
-    if (net instanceof LengthRouter) { (st as Record<string, unknown>).routeSent = net.sent; (st as Record<string, unknown>).routeBands = net.thresholds; (st as Record<string, unknown>).routeShared = net.shared; }
+    if (net instanceof LengthRouter) { (st as Record<string, unknown>).routeSent = net.sent; (st as Record<string, unknown>).routeBands = net.thresholds; (st as Record<string, unknown>).routeShared = net.shared; (st as Record<string, unknown>).routeHolding = net.holding; }
     writeFileSync(statsPath + '.tmp', JSON.stringify(st)); renameSync(statsPath + '.tmp', statsPath);
   };
   const timer = setInterval(writeStats, cfg.workers.statsEverySec * 1000);

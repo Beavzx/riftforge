@@ -339,6 +339,11 @@ def resolve(cfg: dict) -> dict:
                 or any(b2 <= b1 for b1, b2 in zip(bands, bands[1:]))):
             raise ValueError(f"inference.routeBands must be {n_servers - 1} rising whole numbers, one fewer than the "
                              f"{n_servers} inference server(s) (got {bands!r})")
+    # inference.routeHoldSec (default absent = 600, the Node side's ROUTE_HOLD_SEC): a routed worker keeps to its own
+    # server this long after it starts (after a restart every game starts at once and the lengths move together)
+    hold = inf.get("routeHoldSec")
+    if hold is not None and (route != "length" or isinstance(hold, bool) or not isinstance(hold, (int, float)) or hold < 0):
+        raise ValueError(f"inference.routeHoldSec must be a number >= 0 and needs inference.route: length (got {hold!r})")
     # inference.lengthSplit N (default absent / 1 = off): the server sorts each batch by length and runs it as up to N
     # forward passes of similar length (python/riftzero/infer_server.py); read by the server from config.json
     ls = inf.get("lengthSplit", 1)
@@ -380,7 +385,8 @@ def resolve(cfg: dict) -> dict:
         "workers": {"count": int(workers), "concurrentGames": int(sp["concurrentGames"]), "gamesPerShard": int(sp["gamesPerShard"]),
                     "statsEverySec": int(sp["statsEverySec"])},
         "servers": {"host": inf["host"], "ports": [int(inf["basePort"]) + i for i in range(n_servers)],
-                    **({"route": "length", **({"routeBands": [int(b) for b in bands]} if bands is not None else {})}
+                    **({"route": "length", **({"routeBands": [int(b) for b in bands]} if bands is not None else {}),
+                        **({"routeHoldSec": float(hold)} if hold is not None else {})}
                        if route == "length" else {})},
         "env": cfg["env"], "target": cfg["target"],
         "eval": {"gamesPerOpponent": int(cfg["eval"]["gamesPerOpponent"]), "opponents": list(cfg["eval"]["opponents"]),

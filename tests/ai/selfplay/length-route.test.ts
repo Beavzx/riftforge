@@ -127,6 +127,26 @@ test('no fixed bands: the first requests go round, then the bands follow the len
   assert.deepEqual(f.thresholds, [60, 70, 80]); assert.equal(f.shared, false);
 });
 
+test('the hold: a routed worker keeps to its own server for its first minutes', () => {
+  const sent: number[][] = [[], [], []];
+  const fake = sent.map(list => ({ count: 0, nSlots: 3, inFlight: 0, isClosed: false, close: async () => {},
+    evaluate(req: { obs: { nEntities: number } }) { list.push(req.obs.nEntities); return Promise.resolve({ value: 0, logits: new Float32Array(0) }); } }));
+  let clock = 1_000_000;
+  const r = new LengthRouter(fake as unknown as InferenceClient[], [60, 80], { home: 1, ms: 600_000 }, () => clock);
+  const req = (n: number) => ({ obs: { nEntities: n }, acts: {} }) as never;
+  for (const n of [40, 70, 95, 50]) void r.evaluate(req(n));
+  assert.equal(r.holding, true);
+  assert.deepEqual(sent.map(s => s.length), [0, 4, 0]);                 // everything to its own server, as unrouted
+  clock += 599_999; void r.evaluate(req(40)); assert.deepEqual(sent.map(s => s.length), [0, 5, 0]);
+  clock += 1; assert.equal(r.holding, false);
+  for (const n of [40, 70, 95]) void r.evaluate(req(n));
+  assert.deepEqual(sent.map(s => s.length), [1, 6, 1]);                 // then by length
+  assert.deepEqual(r.sent, [1, 6, 1]);
+  // no hold given, or 0 ms: routed from the first request
+  assert.equal(new LengthRouter(fake as unknown as InferenceClient[], [60, 80], { home: 1, ms: 0 }).holding, false);
+  assert.equal(new LengthRouter(fake as unknown as InferenceClient[], [60, 80]).holding, false);
+});
+
 test('the servers\' shared counts: summed over the servers; missing, stale or thin = none', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rfhist-'));
   try {
@@ -208,7 +228,7 @@ test('the worker: servers.route length -> one connection per server, and it says
         decks: { mode: 'pool', allowMirror: true, pool: ['home-vex', 'home-mordekaiser'].map(n => join(ROOT, 'decks', n + '.json')) },
         caps: { ...DEFAULT_CAPS, maxTurns: 8 }, search: s, evalSearch: s,
         workers: { count: 1, concurrentGames: 2, gamesPerShard: 1, statsEverySec: 10 },
-        servers: { host: '127.0.0.1', ports, ...(route ? { route: 'length' } : {}) },
+        servers: { host: '127.0.0.1', ports, ...(route ? { route: 'length', routeHoldSec: 0 } : {}) },
         env: { kind: 'factored', hideRuneActions: true }, target: { pointsShaping: 0 },
         eval: { gamesPerOpponent: 2, opponents: ['bot'], concurrentGames: 1 },
       }));

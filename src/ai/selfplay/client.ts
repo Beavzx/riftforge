@@ -176,6 +176,8 @@ export class InferenceClient implements Evaluator {
 export const ROUTE_WARMUP = 1024, ROUTE_RECALC = 512, ROUTE_DECAY = 8192;
 /** the servers' shared counts are used only when they are this fresh (ms) and hold at least this many requests */
 export const ROUTE_SHARED_MAX_AGE_MS = 60_000, ROUTE_SHARED_MIN = 500;
+/** a routed worker keeps to its own server for this long after it starts (inference.routeHoldSec; see LengthRouter) */
+export const ROUTE_HOLD_SEC = 600;
 
 /** Thresholds that cut a histogram of entity counts (index = rows, value = requests) into `bands` parts of equal
  *  WORK: a request of n rows counts n + 1 (the tokens the network reads for it), so every server gets the same share
@@ -221,7 +223,12 @@ export function readServerLengths(runDir: string, ports: number[], now = Date.no
  *  of lengths, which the worker reads from the servers' stats files every few seconds and passes to setShared (all
  *  workers then cut at the same places, and the cut follows the mix within seconds, e.g. when every game starts at
  *  once after a restart); the worker's own counts (the first ROUTE_WARMUP requests go to the servers in turn, then its
- *  own thresholds, recomputed every ROUTE_RECALC requests). Bands are parts of equal work (lengthThresholds). */
+ *  own thresholds, recomputed every ROUTE_RECALC requests). Bands are parts of equal work (lengthThresholds).
+ *  The hold: for `hold.ms` after it is made (inference.routeHoldSec, default ROUTE_HOLD_SEC) the router sends everything
+ *  to `hold.home`, the one server the worker would use unrouted. After a restart every game starts at once and the
+ *  lengths grow together faster than any count of them can follow; cut then, one server gets most of the requests
+ *  (measured on CPU: 73% of them on one of two servers in the first minute). Ten minutes on, the games are at
+ *  different stages and the mix is a run's. */
 export class LengthRouter implements Evaluator {
   /** requests sent to each server */
   readonly sent: number[];
@@ -231,16 +238,22 @@ export class LengthRouter implements Evaluator {
   private rr = 0;
   /** thresholds came from the servers' shared counts (then the worker's own counts no longer set them) */
   shared = false;
-  constructor(readonly clients: InferenceClient[], private fixed?: number[] | null) {
+  private holdUntil = 0;
+  constructor(readonly clients: InferenceClient[], private fixed?: number[] | null,
+    private hold?: { home: number; ms: number } | null, private now: () => number = Date.now) {
     if (clients.length < 1) throw new Error('LengthRouter needs at least one inference client');
+    if (hold && hold.ms > 0) this.holdUntil = now() + hold.ms;
     if (fixed && fixed.length !== clients.length - 1) throw new Error(`inference.routeBands needs ${clients.length - 1} thresholds for ${clients.length} servers (got ${fixed.length})`);
     this.th = fixed ? [...fixed] : null;
     this.sent = clients.map(() => 0);
   }
 
-  static async connect(o: ClientOptions, ports: number[], bands?: number[] | null): Promise<LengthRouter> {
-    return new LengthRouter(await Promise.all(ports.map(port => InferenceClient.connect({ ...o, port }))), bands);
+  static async connect(o: ClientOptions, ports: number[], bands?: number[] | null, hold?: { home: number; ms: number } | null): Promise<LengthRouter> {
+    return new LengthRouter(await Promise.all(ports.map(port => InferenceClient.connect({ ...o, port }))), bands, hold);
   }
+
+  /** still keeping to its own server (the first minutes after the worker started) */
+  get holding(): boolean { return this.holdUntil > 0 && this.now() < this.holdUntil; }
 
   /** the thresholds in use (null while the first requests are spread in turn) */
   get thresholds(): number[] | null { return this.th; }
@@ -268,7 +281,8 @@ export class LengthRouter implements Evaluator {
       }
     }
     let b: number;
-    if (!this.th) { b = this.rr; this.rr = (this.rr + 1) % this.clients.length; }
+    if (this.holdUntil > 0 && this.now() < this.holdUntil) b = this.hold!.home % this.clients.length;
+    else if (!this.th) { b = this.rr; this.rr = (this.rr + 1) % this.clients.length; }
     else { b = 0; while (b < this.th.length && nEntities >= this.th[b]) b++; }
     this.sent[b]++;
     return b;

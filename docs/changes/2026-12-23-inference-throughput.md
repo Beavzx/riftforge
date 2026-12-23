@@ -11,7 +11,9 @@ Branch `feat/inference-throughput`. Findings, the GPU benchmark and its reading 
   per request), cut at the whole run's current mix of lengths: with the option on, each server keeps a decaying
   histogram of the lengths it sees in its stats file (`lenHist`, half-life 10 s) and each worker reads the servers'
   files every 5 s (`readServerLengths`). Fallbacks: `inference.routeBands` (fixed thresholds), else the worker's own
-  recent counts. Worker stats gain `routeSent`, `routeBands`, `routeShared` when routed.
+  recent counts. A routed worker keeps to its own server for its first 10 minutes (`inference.routeHoldSec`, default
+  600): after a restart every game starts at once, the lengths move together, and bands cut then put most requests on
+  one server (measured on CPU). Worker stats gain `routeSent`, `routeBands`, `routeShared`, `routeHolding` when routed.
 - **`inference.lengthSplit: N`** (absent / 1 = off; `inference.lengthSplitMin`, default 24). The server sorts each
   slot's requests of a batch by length and runs them as up to N forward passes (`infer_server.py` `length_groups`).
   The server-side form of the same idea, for a run with fewer servers than bands wanted.

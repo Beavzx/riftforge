@@ -19,6 +19,11 @@ import { gameDoc, uploadGame, netStep, netStepNow, queueGame, flushQueue } from 
 import { sealedScreen, isSealed, type SealedDeck, PACKS, sealedSetSelect, sealedSet, setName } from './sealed';
 import { applyTheme, themeToggle } from './theme';
 import { type PrintMap, loadImageManifest } from './art';
+import { ReviewPanel } from './review';
+import { applyPart, newReviewState } from '../ai/review/state';
+import type { ReviewState } from '../ai/review/types';
+import type { AiClient } from '../net/ai-client';
+import { confirmDialog } from './overlay';
 import css from './styles.css';
 
 /** NEURAL-BOT: the Hard bot's search settings (simulations per sub-choice). 96 = the training run's eval search. */
@@ -37,6 +42,13 @@ export function neuralBudget(sims: number): { neuralSoftMs: number; neuralHardMs
 }
 
 type Screen = 'home' | 'decks' | 'lobby' | 'game' | 'history' | 'sealed';
+
+/** SITE-REVIEW: the review of one finished game against the trained net, and what is needed to start it again from one
+ *  of its positions. `client`: the game's AI worker, kept until the review's numbers are done. */
+export interface ReviewEntry {
+  state: ReviewState; session: LocalSession | null; L: NonNullable<App['lastLocal']>;
+  client: AiClient | null; stop: (() => void) | null;
+}
 
 const BRAND_SVG = `<svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="rfg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd08a"/><stop offset="1" stop-color="#ff6a1f"/></linearGradient></defs><path d="M16 2 L29 16 L16 30 L3 16 Z" fill="none" stroke="url(#rfg)" stroke-width="2.4"/><path d="M17.5 7 L12 16.5 L16 16.5 L14.5 25 L20 14.5 L16 14.5 Z" fill="url(#rfg)"/></svg>`;
 
@@ -289,7 +301,8 @@ export class App {
         h('div', { class: 'panel mode-card' }, h('h3', null, 'Versus bot'), h('p', null, 'Practice against the trained net (Hard), playing one of the decks it learned with.'),
           h('label', { for: 'bot-deck' }, 'Bot’s deck'), botDeck.el,
           botSims.el,
-          h('button', { class: 'btn primary', 'data-testid': 'play-bot', disabled: !decks.length, onClick: () => this.startLocal('bot') }, 'Play vs bot')),
+          h('button', { class: 'btn primary', 'data-testid': 'play-bot', disabled: !decks.length, onClick: () => this.startLocal('bot') }, 'Play vs bot'),
+          this.originReview ? h('button', { class: 'btn small', 'data-testid': 'home-review', onClick: () => this.openReview(this.originReview) }, 'Review of your last game') : null),
         h('div', { class: 'panel mode-card' }, h('h3', null, 'Online'), h('p', null, this.roomAvailable ? 'Host a game, or join one from the list.' : (this.roomChecked ? 'Online play isn’t available in this view. Open the page signed in to Claude, from a link the owner shared with you directly (not the public link), then reload.' : 'Connecting to online play…')),
           h('button', { class: 'btn primary', 'data-testid': 'create-room', disabled: !this.roomAvailable || !decks.length, onClick: () => this.openLobby(randomCode(), 'host') }, 'Host a game'),
           this.roomAvailable ? (this.gamesHead = h('div', { class: 'open-games-head' }, 'Open games')) : null,
@@ -357,6 +370,7 @@ export class App {
         neuralSims: this.neuralSims, ...neuralBudget(this.neuralSims) });
     } catch (e) { toast('Could not start game: ' + (e as Error).message, 'bad'); console.error(e); return; }
     this.watchHardGame(sess, L);
+    this.watchReview(sess, L);
     const next = (loser: PlayerId, goFirst: boolean) => {
       const m = sess.status.match; if (!m || matchOver(m)) return;
       L.match = nextGame(m);
@@ -380,6 +394,8 @@ export class App {
     this.hardGameDone?.('abandoned');
     this.hardGameDone = null;
     if (L.mode !== 'bot' || L.ai[1] !== 'neural' || !L.botNetDeck) return;
+    // SITE-REVIEW: a game started again from a reviewed position is practice with hindsight, not a game to log
+    if (sess.gameRecord().resumed) return;
     const id = `${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}-${Math.random().toString(36).slice(2, 8)}`;
     const sims = this.neuralSims, player = this.name, deckNames = L.deckNames ?? ['', ''];
     let done = false;
@@ -400,16 +416,102 @@ export class App {
     this.hardGameDone = finish;
   }
 
+  // ---------- SITE-REVIEW: the review after a game against the trained net ----------
+  /** the review of the game that ended last, and of the last game that was not started from a reviewed position */
+  review: ReviewEntry | null = null;
+  originReview: ReviewEntry | null = null;
+  private panel: ReviewPanel | null = null;
+  /** tests: the review's settings (default: src/ai/review/types.ts REVIEW_DEFAULTS) */
+  reviewOpts: import('../ai/review/types').ReviewOptions = {};
+  private isHard(sess: GameSession): sess is LocalSession { return sess instanceof LocalSession && sess.mode === 'bot' && sess.aiLevels[1] === 'neural'; }
+  private watchReview(sess: LocalSession, L: NonNullable<App['lastLocal']>) {
+    if (!this.isHard(sess)) return;
+    let started = false;
+    const off = sess.subscribe(() => {
+      if (started || sess.state.winner === null) return;
+      started = true;
+      // after the session has finished its own step (the bot's last estimate is recorded after its move is applied)
+      queueMicrotask(() => { off(); this.startReview(sess, L); });
+    });
+  }
+  /** The game is over: the review takes the game's AI worker (model loaded) and computes in it. Nothing of this goes to a bot. */
+  private startReview(sess: LocalSession, L: NonNullable<App['lastLocal']>) {
+    const input = { record: sess.gameRecord(), you: 0 as PlayerId, estimates: sess.estimates.slice() };
+    const state = newReviewState(input);
+    const client = sess.releaseAi();
+    const entry: ReviewEntry = { state, session: sess, L: { ...L }, client, stop: null };
+    const redraw = () => { if (this.panel?.state === state) this.panel.update(); };
+    if (!client || client.mode === 'off') { state.status = 'error'; state.error = 'the trained net was not running in this game'; client?.close(); entry.client = null; }
+    else entry.stop = client.review(input, this.reviewOpts, part => {
+      applyPart(state, part);
+      if (part.part === 'done') { entry.stop = null; entry.client?.close(); entry.client = null; }
+      redraw();
+    });
+    const old = [this.review, input.record.resumed ? null : this.originReview];
+    this.review = entry;
+    if (!input.record.resumed) this.originReview = entry;
+    for (const e of old) if (e && e !== this.review && e !== this.originReview) this.dropReview(e);
+    redraw();
+  }
+  private haltReview(e: ReviewEntry) {
+    e.stop?.(); e.stop = null; e.client?.close(); e.client = null;
+    if (e.state.status === 'running') e.state.status = e.state.timeline ? 'stopped' : 'error';
+  }
+  private dropReview(e: ReviewEntry) { this.haltReview(e); if (this.panel?.state === e.state) this.panel.close(); }
+  reviewFor(sess: GameSession | null): ReviewEntry | null { return [this.review, this.originReview].find(e => !!e && e.session === sess) ?? null; }
+  openReview(e: ReviewEntry | null) {
+    if (!e) { toast('The review is not ready yet.'); return; }
+    this.panel?.close();
+    const origin = this.originReview && this.originReview !== e ? this.originReview : null;
+    this.panel = new ReviewPanel(e.state, this.db.byId, { replay: at => { void this.replayFrom(e, at); }, openOrigin: origin ? () => this.openReview(origin) : undefined }, () => { this.panel = null; });
+    this.panel.open();
+  }
+  /** "Play it again from here": the same game (same setup, so every hidden card where it was) up to action `at`, then
+   *  you against a fresh bot that is given this seat's view only, as in any game. */
+  async replayFrom(e: ReviewEntry, at: number) {
+    const rec = e.state.input.record;
+    if (!(at >= 0 && at <= rec.actions.length)) return;
+    const cur = this.session;
+    if (cur instanceof LocalSession && cur.state.winner === null && cur !== e.session
+      && !(await confirmDialog('Leave the game in progress?', 'Starting again from this position ends the game you are playing now.', 'Start from here'))) return;
+    this.panel?.close();
+    // with no worker the review runs on the page's own thread: stop what is left of it so it does not slow the game
+    for (const x of [this.review, this.originReview]) if (x?.client?.mode === 'main') this.haltReview(x);
+    const L: NonNullable<App['lastLocal']> = { ...e.L, match: newMatch(1) };
+    let sess: LocalSession;
+    try {
+      sess = new LocalSession({ ...rec.setup, cardDb: this.db.byId }, 'bot', { botDelay: 700, match: L.match, printings: L.printings, autoPass: [this.autoPass, this.autoPass], autoPassDelay: this.autoPassDelay,
+        ai: L.ai, aiWorkerUrl: this.aiWorkerUrl, neuralSims: this.neuralSims, ...neuralBudget(this.neuralSims),
+        resume: { actions: rec.actions.slice(0, at), estimates: e.state.input.estimates.filter(x => x.at < at) } });
+    } catch (err) { toast('Could not start from that position: ' + (err as Error).message, 'bad'); console.error(err); return; }
+    this.lastLocal = L;
+    this.watchHardGame(sess, L);
+    this.watchReview(sess, L);
+    this.showGame(sess, () => { L.match = newMatch(this.opts.bestOf); L.reroll?.(); this.launchLocal(); });
+    toast(`Playing again from turn ${sess.state.turn}. The hidden cards are where they were.`);
+  }
+
   showGame(sess: GameSession, rematch?: () => void, onNextGame?: (loser: PlayerId, goFirst: boolean) => void) {
     this.session = sess;
     this.screen = 'game';
     clear(this.root);
     this.board?.destroy();
-    this.board = new Board(this.root, sess, this.db, { record: true, onExit: () => { this.leaveAll(); this.go('home'); }, onRematch: rematch, onNextGame: onNextGame ?? (this.lobby ? (l, f) => this.lobby?.chooseNext(l, f) : undefined) });
+    const hard = this.isHard(sess);
+    const menuItems = () => {
+      const items: { label: string; onClick: () => void }[] = [];
+      const mine = this.reviewFor(sess);
+      if (mine) items.push({ label: 'Review this game', onClick: () => this.openReview(mine) });
+      const first = this.originReview;
+      if (first && first !== mine) items.push({ label: hard && (sess as LocalSession).gameRecord().resumed ? 'Review of the first game' : 'Review of the last game', onClick: () => this.openReview(first) });
+      return items;
+    };
+    this.board = new Board(this.root, sess, this.db, { record: true, onExit: () => { this.leaveAll(); this.go('home'); }, onRematch: rematch, onNextGame: onNextGame ?? (this.lobby ? (l, f) => this.lobby?.chooseNext(l, f) : undefined),
+      onReview: hard ? () => this.openReview(this.reviewFor(sess)) : undefined, menuItems });
     (globalThis as Record<string, unknown>).__riftforge = { app: this, board: this.board, session: sess, lobby: this.lobby, botFromView: (v: PlayerView) => chooseBotAction(v) };
   }
 
   leaveAll() {
+    this.panel?.close();
     this.hardGameDone?.('abandoned');
     this.dir?.advertise(null);
     try { sessionStorage.removeItem('riftforge.room'); } catch { /* ignore */ }

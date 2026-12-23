@@ -16,6 +16,9 @@ export interface GameRecord {
   createdAt?: string;
   result?: { winner: PlayerId | null; turn: number; points: number[] };
   source?: 'local' | 'host' | 'sim';
+  /** SITE-REVIEW: the game was started again from a reviewed position ("Play it again from here"): the first `at`
+   *  actions are the earlier game's. The player has seen that game, so this is practice, not a fair sample. */
+  resumed?: { at: number };
 }
 
 export function newRecord(setup: GameSetup, source: GameRecord['source'], you?: PlayerId): GameRecord {

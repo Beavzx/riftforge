@@ -6,6 +6,7 @@
 import type { Action, CardDef, CardId, DeckList, PlayerId, PlayerView } from '../engine/types';
 import type { AiDecisionStats, FromAi, ToAi } from '../ai/host';
 import type { SearchOptions } from '../ai/search';
+import type { ReviewInput, ReviewOptions, ReviewPart, ReviewReply, ReviewRequest } from '../ai/review/types';
 
 /** The site's "Normal" bot: 4x the tuned node budgets (src/ai/search.ts defaults 30/130/60/340). A/B (tools/ai-bench.ts
  *  --vs ai, 200 games, seats swapped): 57.0% [50.1, 63.7] against the default budgets; ~45 ms/decision, turn plans
@@ -17,6 +18,9 @@ export interface AiHostLike {
   /** NEURAL-BOT: async handling (neural decisions); `isAsync(m)` says which messages need it */
   run?(m: ToAi): Promise<FromAi | null>;
   isAsync?(m: ToAi): boolean;
+  /** SITE-REVIEW: review a finished game, posting the parts (ends with part 'done') */
+  review?(m: ReviewRequest, post: (r: ReviewReply) => void): Promise<void>;
+  cancelReview?(id: number): void;
 }
 
 /** NEURAL-BOT: the "Hard — trained net" bot's default search (simulations per sub-choice) and time budget. */
@@ -72,6 +76,7 @@ export class AiClient {
   private host: AiHostLike | null = null;
   private ready: Promise<void> = Promise.resolve();
   private waiting = new Map<number, (r: FromAi | null) => void>();
+  private reviews = new Map<number, (p: ReviewPart) => void>();
   private nextId = 1;
   private closed = false;
   private readonly softMs: number;
@@ -99,6 +104,7 @@ export class AiClient {
       w.onmessage = e => {
         const m = e.data;
         if (m.type === 'ready') { if (this.worker === w) this.mode = 'worker'; clearTimeout(timer); res(); return; }
+        if (m.type === 'review') { const { type: _t, id: rid, ...part } = m; void _t; const f = this.reviews.get(rid); if (part.part === 'done') this.reviews.delete(rid); f?.(part as ReviewPart); return; }
         const id = (m as { id?: number }).id;
         if (id !== undefined) { const f = this.waiting.get(id); if (f) { this.waiting.delete(id); f(m); } }
       };
@@ -108,6 +114,7 @@ export class AiClient {
         // fail whatever was asked; before 'ready' the worker never started: run on the main thread from now on
         for (const f of this.waiting.values()) f(null);
         this.waiting.clear();
+        this.failReviews('the AI worker stopped');
         if (this.mode === 'starting') { clearTimeout(timer); this.toMain('worker failed to load'); res(); }
         else { this.mode = 'starting'; this.start(); }
       };
@@ -158,6 +165,38 @@ export class AiClient {
     else if (this.mode === 'starting' && this.worker) this.worker.postMessage(m);
   }
 
+  private failReviews(why: string): void {
+    const subs = [...this.reviews.values()];
+    this.reviews.clear();
+    for (const f of subs) { f({ part: 'error', message: why }); f({ part: 'done', ms: 0 }); }
+  }
+
+  /** SITE-REVIEW: review a finished game in the worker (or, without one, on the main thread: the review awaits between
+   *  its steps). `onPart` gets every part, the last one being 'done'. Returns a function that stops it. */
+  review(input: ReviewInput, opts: ReviewOptions, onPart: (p: ReviewPart) => void): () => void {
+    const id = this.nextId++;
+    const msg: ReviewRequest = { type: 'review', id, input, cards: this.o.cards, opts };
+    let stopped = false;
+    const part = (p: ReviewPart) => { if (!stopped) onPart(p); };
+    void this.ready.then(() => {
+      if (stopped) return;
+      if (this.closed) { part({ part: 'error', message: 'the AI was closed' }); part({ part: 'done', ms: 0 }); return; }
+      if (this.mode === 'worker' && this.worker) {
+        this.reviews.set(id, part);
+        try { this.worker.postMessage(msg); } catch (e) { this.reviews.delete(id); part({ part: 'error', message: String(e) }); part({ part: 'done', ms: 0 }); }
+      } else if (this.mode === 'main' && this.host?.review) {
+        this.host.review(msg, r => { const { type: _t, id: _i, ...p } = r; void _t; void _i; part(p as ReviewPart); })
+          .catch(e => { part({ part: 'error', message: (e as Error)?.message ?? String(e) }); part({ part: 'done', ms: 0 }); });
+      } else { part({ part: 'error', message: 'no AI is running in this page' }); part({ part: 'done', ms: 0 }); }
+    });
+    return () => {
+      if (stopped) return;
+      stopped = true;
+      this.reviews.delete(id);
+      try { if (this.mode === 'worker' && this.worker) this.worker.postMessage({ type: 'reviewCancel', id }); else this.host?.cancelReview?.(id); } catch { /* ignore */ }
+    };
+  }
+
   private viaWorker(msg: Extract<ToAi, { type: 'decide' }>, waitMs = this.hardMs + 1000): Promise<FromAi | null> {
     const w = this.worker!;
     return new Promise(res => {
@@ -166,7 +205,7 @@ export class AiClient {
         this.waiting.delete(msg.id);
         this.lastError = `worker gave no answer within ${waitMs} ms`;
         // a worker stuck in a long search can't be interrupted: replace it (its turn line is lost, nothing else)
-        if (this.worker === w) { w.terminate(); this.worker = null; this.mode = 'starting'; this.start(); }
+        if (this.worker === w) { w.terminate(); this.worker = null; this.failReviews('the AI worker was restarted'); this.mode = 'starting'; this.start(); }
         res(null);
       }, waitMs);
       this.waiting.set(msg.id, r => { clearTimeout(timer); res(r); });
@@ -196,6 +235,7 @@ export class AiClient {
     this.closed = true;
     for (const f of this.waiting.values()) f(null);
     this.waiting.clear();
+    this.reviews.clear();
     this.worker?.terminate(); this.worker = null;
   }
 }

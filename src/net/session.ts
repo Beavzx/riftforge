@@ -45,7 +45,15 @@ export interface LocalSessionOptions {
   aiOpts?: SearchOptions;
   /** the in-page AI host for the main-thread fallback (default: the bundle's; tests and benches inject one) */
   aiMakeHost?: (() => AiHostLike) | null;
+  /** SITE-REVIEW ("Play it again from here"): start from a position of an earlier game with the same setup: these
+   *  actions are applied first (the engine is deterministic, so every hidden card is where it was). `estimates`: the
+   *  bot's win estimates of that game up to there (their log lines are put back; the new bot never sees them). */
+  resume?: { actions: Action[]; estimates?: BotEstimate[] };
 }
+
+/** SITE-REVIEW: the trained net's win estimate at one of its decisions, kept for the review after the game.
+ *  `at` = the index in the game record's actions of the move the bot then made. */
+export interface BotEstimate { at: number; turn: number; seat: PlayerId; winProb: number; sims: number; mode: 'search' | 'policy'; best?: string; step?: number | null }
 
 export interface GameSession {
   readonly status: SessionStatus;
@@ -71,6 +79,13 @@ export interface GameSession {
 }
 
 type Sub = (view: PlayerView, events: GameEvent[]) => void;
+
+/** NEURAL-BOT: the log line beside each of the net's moves. */
+function estimateLogText(e: BotEstimate): string {
+  const step = e.step ?? null;
+  const how = e.mode === 'search' ? `${e.sims} sims` : e.sims ? `${e.sims} sims, some steps policy only` : 'policy only';
+  return `Trained net${step !== null ? ` (step ${step})` : ''}: ${Math.round(100 * e.winProb)}% to win · ${how}`;
+}
 
 /** Local session: hotseat ("play both sides"), vs bot, or bot vs bot. Full state lives here. */
 export class LocalSession implements GameSession {
@@ -101,11 +116,14 @@ export class LocalSession implements GameSession {
   readonly aiAnswered = [0, 0];
   readonly aiFellBack = [0, 0];
   private neuralLog = true;
+  /** SITE-REVIEW: the net's win estimate at each decision it answered (in game order), for the review after the game */
+  readonly estimates: BotEstimate[] = [];
   private aiWarned = false;
   private botGen = 0;
   constructor(setup: GameSetup, public mode: 'hotseat' | 'bot' | 'botvbot', opts: LocalSessionOptions = {}) {
     this.state = Eng.createGame(setup);
     this.record = newRecord(setup, 'local', mode === 'bot' ? (opts.human ?? 0) : undefined);
+    if (opts.resume) this.resumeFrom(opts.resume);
     this.aiLevels = [0, 1].map(p => { const l = opts.ai?.[p]; return this.isBot(p as PlayerId) && (l === 'search' || l === 'neural') ? l : 'rules'; });
     const aiSeats = this.aiLevels.map((l, p) => ({ l, p })).filter(x => x.l !== 'rules');
     const makeHost = opts.aiMakeHost !== undefined ? opts.aiMakeHost : Eng.makeAiHost;
@@ -128,6 +146,22 @@ export class LocalSession implements GameSession {
     if (mode === 'hotseat') this.followPending();
     queueMicrotask(() => this.tick([]));
   }
+  /** SITE-REVIEW: replay the earlier game's actions (same setup => same states), with the net's log lines put back. */
+  private resumeFrom(r: NonNullable<LocalSessionOptions['resume']>) {
+    const est = new Map<number, BotEstimate>((r.estimates ?? []).map(e => [e.at, e]));
+    for (let i = 0; i < r.actions.length; i++) {
+      const before = this.state;
+      this.state = Eng.applyAction(this.state, r.actions[i]).state;
+      this.record.actions.push(r.actions[i]);
+      const e = est.get(i);
+      if (e && this.state !== before) { this.estimates.push(e); this.state = { ...this.state, log: [...this.state.log, { turn: this.state.turn, player: e.seat, text: estimateLogText(e) }] }; }
+    }
+    this.actionsApplied = r.actions.length;
+    this.record.resumed = { at: r.actions.length };
+  }
+  /** SITE-REVIEW: the AI client, handed over when the game is over (the review keeps using its worker and loaded
+   *  model after this session is closed). The session no longer owns it. */
+  releaseAi(): AiClient | null { if (this.state.winner === null) return null; const ai = this.ai; this.ai = null; return ai; }
   names() { return this.state.players.map(p => p.name); }
   printings() { return this.prints; }
   seat() { return this.shown; }
@@ -173,11 +207,12 @@ export class LocalSession implements GameSession {
     if (!act) return;
     // NEURAL-BOT: what the network thought, beside its move in the log (Jonathon talks the net's thinking through later)
     const nn = fromSearch && a && this.aiLevels[p] === 'neural' && this.neuralLog ? this.ai?.lastStats.get(p)?.neural : undefined;
+    const at = this.record.actions.length;   // the index this move gets in the record
     const err = this.apply(act);
     if (!err && nn && nn.winProb !== null && this.state !== before) {
-      const how = nn.mode === 'search' ? `${nn.sims} sims` : nn.sims ? `${nn.sims} sims, some steps policy only` : 'policy only';
-      const text = `Trained net${nn.step !== null ? ` (step ${nn.step})` : ''}: ${Math.round(100 * nn.winProb)}% to win · ${how}`;
-      this.state = { ...this.state, log: [...this.state.log, { turn: this.state.turn, player: p, text }] };
+      const e: BotEstimate = { at, turn: before.turn, seat: p, winProb: nn.winProb, sims: nn.sims, mode: nn.mode, ...(nn.steps[0]?.best ? { best: nn.steps[0].best } : {}), step: nn.step };
+      this.estimates.push(e);
+      this.state = { ...this.state, log: [...this.state.log, { turn: this.state.turn, player: p, text: estimateLogText(e) }] };
       this.emit([]);
     }
     if (err) {

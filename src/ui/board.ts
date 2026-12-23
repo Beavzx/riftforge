@@ -19,7 +19,11 @@ import { playSfx, sfxForViews, sfxEnabled, setSfxEnabled, sfxVolume, setSfxVolum
 const PHASES: [GameState['phase'], string][] = [['awaken', 'Awaken'], ['beginning', 'Beginning'], ['channel', 'Channel'], ['draw', 'Draw'], ['action', 'Action'], ['end', 'End']];
 const UNIT_TYPES = new Set(['Unit', 'Token']);
 
-export interface BoardOpts { record?: boolean; onExit: () => void; onRematch?: () => void; title?: string; onNextGame?: (loser: PlayerId, goFirst: boolean) => void }
+export interface BoardOpts { record?: boolean; onExit: () => void; onRematch?: () => void; title?: string; onNextGame?: (loser: PlayerId, goFirst: boolean) => void;
+  /** SITE-REVIEW: open the review of this game (a button on the game-over panel) */
+  onReview?: () => void;
+  /** SITE-REVIEW: more entries for the game menu */
+  menuItems?: () => { label: string; onClick: () => void }[] }
 
 export class Board {
   root: HTMLElement;
@@ -576,6 +580,7 @@ export class Board {
     if (this.status.mode === 'host' && !this.status.opponentConnected && hs.claimWin) items.push({ label: 'Claim win (opponent gone)', onClick: () => { const e = hs.claimWin!(); if (e) toast(e, 'bad'); } });
     const rec = this.session.gameRecord?.();
     if (rec) items.push({ label: 'Export game record (for review)', onClick: () => this.exportRecord(rec) });
+    for (const it of this.opts.menuItems?.() ?? []) items.push(it);
     items.push({ label: 'Rules text help', onClick: () => this.help() });
     items.push({ label: 'Leave game', onClick: async () => { if (!v || v.state.winner !== null || await confirmDialog('Leave the game?', this.status.online ? 'Your opponent will be told you left.' : 'This game will be lost.', 'Leave')) this.opts.onExit(); } });
     popover(this.root.querySelector('.hud .menu-btn')!, 'Menu', items);
@@ -1424,9 +1429,10 @@ export class Board {
       h('p', { class: 'muted' }, s.players.map(p => `${p.name}: ${p.points}`).join(' · ')),
       matchEl,
       h('div', { class: 'row', style: { justifyContent: 'center', marginTop: '8px' } },
+        this.opts.onReview && s.winner !== null ? h('button', { class: 'btn primary', 'data-testid': 'open-review', title: 'The bot’s estimate over the game, the largest swings, and what the engine can prove', onClick: () => this.opts.onReview!() }, 'Review this game') : null,
         h('button', { class: 'btn', onClick: () => { this.root.querySelector('.gameover')?.remove(); } }, 'View board'),
         this.opts.onRematch && (!inMatch || mw !== null) ? h('button', { class: 'btn', onClick: () => this.opts.onRematch!() }, inMatch ? 'New match' : 'Rematch') : null,
-        h('button', { class: ['btn', !(inMatch && mw === null) && 'primary'], onClick: () => this.opts.onExit() }, 'Main menu'))));
+        h('button', { class: ['btn', !(inMatch && mw === null) && !this.opts.onReview && 'primary'], onClick: () => this.opts.onExit() }, 'Main menu'))));
   }
   private endedOverlay(msg: string): HTMLElement {
     return h('div', { class: 'gameover' }, h('div', { class: 'panel' }, h('h2', null, 'Game ended'), h('p', { class: 'muted' }, msg),

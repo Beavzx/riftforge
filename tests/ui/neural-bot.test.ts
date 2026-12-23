@@ -10,7 +10,7 @@ import { createServer, type Server } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join, extname, normalize } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
-import { serveDist } from '../fixtures/serve';
+import { serveDist, listenLocal } from '../fixtures/serve';
 import { driveSeat } from '../fixtures/ui-driver';
 import { SHIPPED_STEP, SHIPPED_POOL_SIZE } from '../fixtures/shipped-net.ts';
 
@@ -29,7 +29,7 @@ async function serveWithCsp(csp: string): Promise<string> {
     try { const body = await readFile(file); res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'content-security-policy': csp }); res.end(body); }
     catch { res.writeHead(404); res.end('not found'); }
   });
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
+  await listenLocal(server);
   servers.push(server);
   return `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
 }

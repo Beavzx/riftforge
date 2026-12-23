@@ -940,3 +940,79 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .card .c-hide-state.ready { background: var(--accent); color: #fff; }
 .card .c-hide-state.wait { background: rgba(0,0,0,.72); color: #fff; }
 .slot.exh > .card .c-hide-state { rotate: -90deg; }
+
+/* ---------- SITE-REVIEW: the review after a game against the trained net (src/ui/review.ts) ---------- */
+.review-back { position: fixed; inset: 0; z-index: 70; background: rgba(0,0,0,.6); overflow: auto; padding: 24px 16px; animation: fade-in var(--t-fast); }
+.review.panel { width: min(960px, 100%); margin: 0 auto; padding: 20px 22px 24px; }
+.review section { margin-top: 22px; }
+.review h2 { margin: 0 0 2px; font-size: 26px; }
+.review h3 { margin: 0 0 4px; font-size: 17px; }
+.review p { margin: 6px 0; }
+.rv-sub { font-size: 13px; margin: 0 0 8px; }
+.rv-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.rv-title { min-width: 0; flex: 1 1 320px; }
+.rv-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.rv-status { min-height: 22px; margin-top: 8px; font-size: 13px; display: flex; align-items: center; gap: 8px; }
+.rv-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line2); border-top-color: var(--you); animation: rv-spin 900ms linear infinite; flex: none; }
+@keyframes rv-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .rv-spin { animation: none; } }
+.rv-graph { position: relative; width: 100%; background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; touch-action: pan-y; }
+.rv-graph svg { display: block; width: 100%; height: auto; }
+.rv-myturn { fill: var(--text); opacity: .045; }
+.rv-grid { stroke: var(--line); stroke-width: 1; }
+.rv-ref { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; opacity: .7; }
+.rv-tick { fill: var(--muted); font: 11px var(--font-body); font-variant-numeric: tabular-nums; }
+.rv-end { fill: var(--text); font-weight: 700; }
+.rv-line { fill: none; stroke: var(--you); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.rv-area { fill: var(--you); opacity: .1; stroke: none; }
+.rv-swing { stroke: var(--text); stroke-width: 4; stroke-linecap: round; }
+.rv-dot { fill: var(--you); stroke: var(--bg2); stroke-width: 2; }
+.rv-hov { pointer-events: none; }
+.rv-cross { stroke: var(--muted); stroke-width: 1; pointer-events: none; }
+.rv-badge { cursor: pointer; }
+.rv-badge circle { fill: var(--panel); stroke: var(--text); stroke-width: 1.5; }
+.rv-badge text { fill: var(--text); font: 700 11px var(--font-body); pointer-events: none; }
+.rv-badge:hover circle, .rv-badge:focus-visible circle { fill: var(--panel2); stroke-width: 2.5; }
+.rv-badge:focus { outline: none; }
+.rv-fact { fill: var(--gold); stroke: var(--bg2); stroke-width: 1.5; }
+.rv-tip { position: absolute; top: 4px; width: 220px; padding: 4px 8px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line2); font-size: 12px; line-height: 1.3; pointer-events: none; box-shadow: var(--shadow-sm); }
+.rv-details { margin-top: 8px; font-size: 13px; }
+.rv-details > summary { cursor: pointer; color: var(--muted); padding: 6px 0; min-height: 32px; }
+.rv-numbers { display: flex; flex-wrap: wrap; gap: 4px 14px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.rv-numbers b { color: var(--text); }
+.rv-card { border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); padding: 12px 14px; margin-top: 10px; scroll-margin-top: 12px; }
+.rv-card-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rv-card-head .spacer { flex: 1; }
+.rv-rank { width: 26px; height: 26px; border-radius: 50%; display: inline-grid; place-items: center; font-weight: 800; font-size: 13px; border: 1.5px solid var(--text); background: var(--panel); flex: none; }
+.rv-delta { font-weight: 800; font-size: 18px; font-variant-numeric: tabular-nums; }
+.rv-delta.up { color: var(--good); } .rv-delta.down { color: var(--bad); }
+.rv-fromto { color: var(--muted); font-variant-numeric: tabular-nums; }
+.rv-decs { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.rv-dec { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 10px; }
+.rv-dec-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.rv-played { font-weight: 650; overflow-wrap: anywhere; }
+.rv-prompt { font-size: 12px; }
+.rv-num { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-top: 4px; }
+.rv-num.rv-search { color: var(--text); }
+.rv-bar { width: 44px; height: 6px; border-radius: 3px; background: var(--line); flex: none; overflow: hidden; }
+.rv-bar i { display: block; height: 100%; background: var(--you); border-radius: 3px 0 0 3px; }
+.rv-dec-foot { margin-top: 6px; display: flex; justify-content: flex-end; }
+.review .btn.small { min-height: 34px; padding: .3em .8em; font-size: 12.5px; }
+.rv-log { margin: 4px 0 0; padding-left: 0; list-style: none; max-height: 260px; overflow: auto; font-size: 12.5px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--panel); }
+.rv-log li.rv-you { border-left: 2px solid var(--you); padding-left: 6px; }
+.rv-log li.rv-bot { border-left: 2px solid var(--line2); padding-left: 6px; }
+.rv-facts { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.rv-factrow { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); padding: 10px 12px; }
+.rv-factrow p { margin: 0 0 6px; }
+.rv-diamond { color: var(--gold); line-height: 1.5; }
+.rv-about ul { margin: 4px 0 0; padding-left: 18px; color: var(--muted); }
+@media (max-width: 719px) {
+  .review-back { padding: 0; }
+  .review.panel { border-radius: 0; border-left: 0; border-right: 0; min-height: 100%; padding: 14px 12px 28px; }
+  .review h2 { font-size: 22px; }
+  .rv-actions { width: 100%; }
+  .rv-actions .btn { flex: 1 1 auto; }
+  .rv-card { padding: 10px; }
+  .rv-card-head .btn { width: 100%; }
+  .rv-dec-foot .btn { width: 100%; min-height: 44px; }
+}

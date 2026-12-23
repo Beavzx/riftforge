@@ -12,7 +12,10 @@
 //           hardMs: give up (error 'timeout', the caller plays the rules bot's move).
 //   observe { seat, view, action }                 an answer the seat gave without the AI (trivial decisions)
 //   reset   {}                                     forget every seat
-// Replies: ready { protocol } (on load) · action { id, action, ms, stats } · error { id?, message }
+//   review  { id, input, cards, opts? }            SITE-REVIEW: review a FINISHED game (src/ai/review): answered with a
+//           stream of review { id, part: ... } replies ending in part 'done'. Not a seat's message: no AI seat ever reads it.
+//   reviewCancel { id }                            stop that review after its current step
+// Replies: ready { protocol } (on load) · action { id, action, ms, stats } · error { id?, message } · review { id, part, ... }
 // A neural decide is async (onnxruntime): `run` handles any message to completion as a Promise; `steps` / `handle`
 // stay synchronous for the search AI and answer a neural decide with an error.
 import type { Action, CardDef, CardId, DeckList, PlayerId, PlayerView } from '../engine/types.ts';
@@ -21,6 +24,8 @@ import type { SearchOptions } from './search.ts';
 import type { Evaluator } from './selfplay/evaluator.ts';
 import { NeuralAI, type NeuralStep } from './neural/neural-ai.ts';
 import type { ModelMeta } from './neural/onnx-evaluator.ts';
+import { runReview } from './review/index.ts';
+import type { ReviewCancel, ReviewReply, ReviewRequest } from './review/types.ts';
 
 export const AI_PROTOCOL = 2;
 
@@ -35,7 +40,8 @@ export type ToAi =
   | { type: 'init'; seat: PlayerId; seed: number; decks: DeckList[]; cards: Record<CardId, CardDef>; opts?: AiInitOpts }
   | { type: 'decide'; id: number; seat: PlayerId; view: PlayerView; undone?: string[]; softMs?: number; hardMs?: number }
   | { type: 'observe'; seat: PlayerId; view: PlayerView; action: Action }
-  | { type: 'reset' };
+  | { type: 'reset' }
+  | ReviewRequest | ReviewCancel;
 
 /** NEURAL-BOT: what the network thought (steps: one per sub-choice of the decision). */
 export interface NeuralDecisionInfo { step: number | null; winProb: number | null; sims: number; evals: number; mode: 'search' | 'policy'; steps: NeuralStep[]; reason?: string; listed?: boolean }
@@ -43,7 +49,8 @@ export interface AiDecisionStats { nodes: number; searched: number; replayedUnit
 export type FromAi =
   | { type: 'ready'; protocol: number }
   | { type: 'action'; id: number; action: Action | null; ms: number; stats: AiDecisionStats }
-  | { type: 'error'; id?: number; message: string };
+  | { type: 'error'; id?: number; message: string }
+  | ReviewReply;
 
 export class AiTimeout extends Error {}
 
@@ -77,6 +84,20 @@ export class AiHost {
       get count() { return n; },
       evaluate: async (req, slot) => { const m = await load; const r = await m.evaluator.evaluate(req, slot); n++; return r; },
     };
+  }
+
+  // ---- SITE-REVIEW: the review of a finished game. It shares the loaded network and nothing else: the seats' AIs
+  // (this.seats, this.nets) are never touched, and no review message reaches them.
+  private reviewsStopped = new Set<number>();
+  cancelReview(id: number): void { this.reviewsStopped.add(id); }
+  /** Review one finished game, posting the parts as they are ready (always ends with part 'done'). */
+  async review(m: ReviewRequest, post: (r: ReviewReply) => void): Promise<void> {
+    let ev: Evaluator | null = null;
+    let why = '';
+    if (this.loadNet) { try { ev = (await this.net()).evaluator; } catch (e) { why = this.modelError || ((e as Error)?.message ?? String(e)); } }
+    if (!ev && why) post({ type: 'review', id: m.id, part: 'error', message: 'the trained net is not available (' + why + '): the review has no policy or search numbers' });
+    await runReview(m.input, m.cards, ev, p => post({ type: 'review', id: m.id, ...p }), m.opts ?? {}, () => this.reviewsStopped.has(m.id));
+    this.reviewsStopped.delete(m.id);
   }
 
   /** Does this message need `run` (an async neural decision)? */

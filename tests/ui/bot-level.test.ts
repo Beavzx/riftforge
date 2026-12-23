@@ -9,7 +9,7 @@ import { createServer, type Server } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join, extname, normalize } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
-import { serveDist } from '../fixtures/serve';
+import { serveDist, listenLocal } from '../fixtures/serve';
 import { driveSeat } from '../fixtures/ui-driver';
 
 let browser: Browser; let srv: Awaited<ReturnType<typeof serveDist>>;
@@ -27,7 +27,7 @@ before(async () => {
     try { const body = await readFile(file); res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'content-security-policy': CSP }); res.end(body); }
     catch { res.writeHead(404); res.end('not found'); }
   });
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
+  await listenLocal(server);
   csp = { url: `http://127.0.0.1:${(server.address() as { port: number }).port}/`, server };
   browser = await chromium.launch();
 });

@@ -61,18 +61,31 @@ function shuffled<T>(xs: T[], r: () => number): T[] {
   return a;
 }
 
+/** The deep copy of a state's own data (engine/game.ts cloneState does the same). PERF 2026-12: ex.hid and ex.known are
+ *  carried over by reference, as there: both are only ever replaced as a whole (trackHidden, trackKnown, syncKnown
+ *  below), never edited in place. Their keys keep their place in `ex`. */
+function copyOwn(rest: object, exRest: Partial<GameState['ex']>): GameState {
+  const hid = exRest.hid, known = exRest.known;
+  if (hid !== undefined) exRest.hid = undefined;
+  if (known !== undefined) exRest.known = undefined;
+  const g = cloneDeep({ ...rest, ex: exRest }) as GameState;
+  if (hid !== undefined) g.ex.hid = hid;
+  if (known !== undefined) g.ex.known = known;
+  return g;
+}
+
 export function determinize(real: GameState, p: PlayerId, r: () => number, opts: DeterminizeOptions = {}): GameState {
   // shallow-share immutable parts the same way the engine's own clone does
   const { cards, log, ex, ...rest } = real;
   const { unit, lastEvents, ...exRest } = ex;
-  const g = cloneDeep({ ...rest, ex: exRest }) as GameState;
+  const g = copyOwn(rest, exRest);
   g.cards = cards; g.log = log.slice(); g.ex.lastEvents = [];
   void lastEvents;
   let base: GameState | null = null;
   if (unit) {
     const { cards: c2, log: l2, ex: ex2, ...rest2 } = unit.base;
     const { unit: u2, lastEvents: le2, ...exRest2 } = ex2;
-    base = cloneDeep({ ...rest2, ex: exRest2 }) as GameState;
+    base = copyOwn(rest2, exRest2);
     base.cards = c2; base.log = l2.slice(); base.ex.lastEvents = []; base.ex.unit = u2 ?? null;
     void le2;
     g.ex.unit = { base, actions: unit.actions };

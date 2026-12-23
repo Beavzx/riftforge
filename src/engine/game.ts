@@ -236,7 +236,16 @@ function snapshotBase(s: GameState): GameState {
 function cloneState(s: GameState): GameState {
   const { cards, ex, log: lg, ...rest } = s;
   const { unit, lastEvents, ...exRest } = ex;
+  // PERF 2026-12: ex.hid (view-alias record) and ex.known (seen-card memory) are carried over, not copied. Both are
+  // rebuilt as new objects at the checkpoint after every step (hidden-ids.ts trackHidden, known.ts trackKnown) and never
+  // edited in place, and nothing reads them while a step runs. Their keys keep their place in `ex` (the copy is made
+  // with the key present and empty, then filled in).
+  const hid = exRest.hid, known = exRest.known;
+  if (hid !== undefined) exRest.hid = undefined;
+  if (known !== undefined) exRest.known = undefined;
   const c = clone({ ...rest, ex: exRest }) as GameState;
+  if (hid !== undefined) c.ex.hid = hid;
+  if (known !== undefined) c.ex.known = known;
   c.cards = cards;               // card defs are immutable
   c.log = lg.slice();            // log entries are never mutated after creation
   c.ex.unit = unit;              // bases are immutable snapshots: share them

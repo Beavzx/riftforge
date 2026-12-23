@@ -20,7 +20,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { applyAction, chooseAction, createGame, getLegalActions } from '../../src/engine/index.ts';
-import { activeAbilities, allAbilities, chars, keywordAbilities, mayHaveGrantedAbilities, playGrants, withCharsMemo, type AbilityRef } from '../../src/engine/chars.ts';
+import { activeAbilities, allAbilities, chars, keywordAbilities, mayHaveGrantedAbilities, playGrants, withCharsMemo } from '../../src/engine/chars.ts';
 import { splitKeyword } from '../../src/engine/keywords.ts';
 import { costMods } from '../../src/engine/play.ts';
 import { makeRng } from '../../src/engine/rng.ts';
@@ -120,6 +120,7 @@ function* states(games: number): Generator<{ g: GameState; gi: number; n: number
     }
   }
 }
+type AbilityRef = ReturnType<typeof activeAbilities>[number];
 const refSig = (l: AbilityRef[]) => l.map(r => [r.obj, r.index, r.viaHost ?? null, !!r.granted, (r as { key?: string }).key ?? null]);
 function sameRefs(got: AbilityRef[], want: AbilityRef[], what: string): void {
   assert.deepEqual(refSig(got), refSig(want), what);
@@ -189,7 +190,7 @@ test('objects the speed pass shares between all callers are never written to (fr
   const seen = new Set<object>();
   const freezeShared = (g: GameState) => {
     const rune = g.players[0].runesInPlay[0] ?? g.players[1].runesInPlay[0];
-    if (rune) for (const r of keywordAbilities(g, rune)) { if (!seen.has(r.ability)) { seen.add(r.ability); Object.freeze(r.ability); Object.freeze(r.ability.cost); } }
+    if (rune) for (const r of keywordAbilities(g, rune)) { if (!seen.has(r.ability)) { seen.add(r.ability); Object.freeze(r.ability); Object.freeze((r.ability as { cost?: object }).cost); } }
     for (const d of Object.values(g.cards)) for (const k of d.keywords ?? []) { const pair = splitKeyword(k); if (!seen.has(pair)) { seen.add(pair); Object.freeze(pair); } }
   };
   let n = 0, runeStates = 0;
@@ -211,12 +212,12 @@ test("getScript's remembered answers follow registerScript, aliasPrinting and un
   try {
     assert.equal(getScript('zz-j1-a'), undefined);                  // remembered as "no script"
     assert.equal(getScript('zz-j1-b'), undefined);
-    const s: CardScript = { id: 'zz-j1-a', abilities: [] };
+    const s: CardScript = { id: 'zz-j1-a', text: '', abilities: [] };
     registerScript(s);
     assert.equal(getScript('zz-j1-a'), s, 'a script registered after a miss is found');
     aliasPrinting('zz-j1-b', 'zz-j1-a');
     assert.equal(getScript('zz-j1-b'), s, 'an alias registered after a miss is followed');
-    const s2: CardScript = { id: 'zz-j1-a', abilities: [] };
+    const s2: CardScript = { id: 'zz-j1-a', text: '', abilities: [] };
     registerScript(s2);
     assert.equal(getScript('zz-j1-a'), s2, 'a script registered again replaces the remembered one');
     assert.equal(getScript('zz-j1-b'), s2, 'also through the alias');

@@ -3051,3 +3051,40 @@ the evidence, is `docs/perf-2026-12.md`.
 - **Not done / not verified:** nothing was run on the GPU or through the launcher with the torch backend; the gain
   on the live run is an estimate. The fast loader on a Node older than 22.15, the home PC, and the published page's
   content security policy (for the compiled cloners) were not tried. The doc's section 8 has the full list.
+
+## 2026-12-23: independent review of the speed pass (job J1; branch `review/perf-2026-12`, nothing merged, nothing restarted)
+
+A second agent, which did not write `perf/engine-2026-12`, tried to show that it changes a game and could not. The
+full account is `docs/reviews/perf-2026-12-review.md`; the protocol and the prediction were committed before the
+first game on the branch (`docs/reviews/perf-2026-12-protocol.md`).
+
+- **Fresh seeds, the branch against `main`** (d176b22 against d074c95; golden offset 310000, identity seed 20261223,
+  none used by the branch's own checks): 664 golden games and 80 training games through the worker's path (373,061
+  simulations, 18,126 real steps, 2,254 recorded positions) are identical, under the fast loader and, with
+  `RIFTFORGE_CHECK_OBJECT_IDS=1`, under `tsx`. The same 80 games with every state frozen: no write
+  caught. Also equal: 49 games of 2v2, 56 games through the eval tool with the in-process hash evaluator, and the
+  fuzzer's summary on 900 games. A shadow run that recomputed every remembered value each time it was served found
+  no difference in 9,265 tests, 664 golden games and 7 training games. The launcher runs on the mock backend with
+  `harness.tsLoader: fast`.
+- **With the audit branch** (`integration/perf-audit-2026-12`: `main` 138a254 + aff84c3 + d176b22 + the author's
+  stand-in patch, checked against baselines recorded on the audit tip alone, which changes 55 of the 80 identity
+  games): 664 golden games and 80 training games are identical (the training games also with the id-list check on);
+  the suite passes with the check on (3,041; 6,265 of 6,266 with the known todo; 317 of 317 counting the two that
+  need a git checkout); the fuzzer gives the same summary on both trees; the launcher runs. The patch is right and
+  stays.
+- **What the branch remembers** is listed value by value in the review (17 entries), each with the state change that
+  would make it stale and the test that makes that change. Five of the ten steps had no test of their own. Of 23
+  planted faults, four that remove an invalidation (`mayHaveGrantedAbilities` and the notes kept past their scope,
+  `getScript` not cleared, every action passed as validated) passed the branch's tests and 27 golden games.
+- **New tests** (9 in two files; no change under `src`): `tests/rules/scope-memo.test.ts` (a state edited between
+  two scopes; in every state of 24 real games what a scope serves equals what a call outside any scope computes;
+  the shared lists and objects frozen during real games; the script registry; the dependency kinds pinned) and
+  `tests/ai/selfplay/validated-step.test.ts` (another state's options are validated against the state they are
+  applied to). They catch the four faults.
+- **Found, not fixed here:** the read-only scopes are written to (`g.timestamp` and the trigger queue by the scan,
+  `ex.usage`, `ex.turnFacts` and script counters in `ex.counts` by card scripts); no remembered value reads those
+  fields today, and nothing enforces it. Eight cautions in the branch cannot be told from their absence by any test
+  (no card has a dependency that reads a characteristic). `nvidia-smi` fails on the EPYC (module 595.99.02, libraries
+  595.112.07 since 5 December); CUDA starts, the GPU's load cannot be read.
+- **Not done:** no timing rounds, nothing on the GPU, no restart. The runbook for the restart is in the review
+  (section 8). Evidence: `~/riftforge-evidence/2026-12-23/perf-review/`.

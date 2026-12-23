@@ -11,14 +11,15 @@
 #
 # Checks, in this order (names for --only / --skip):
 #   merge        the branch merges into main without conflicts (git merge-tree; nothing is merged)
-#   tsc          npx tsc -p .
+#   tsc          npx tsc -p . (on errors it is run at the merge base as well: FAIL(base) when every error is there too)
 #   suite-1..4   the test suite in four parts, the same files as `npm test`: 1 = rules, basics, conformance, puzzles,
 #                riftjudge; 2 = cards; 3 = ai; 4 = everything else. A part that fails is rerun file by file at the
 #                merge base, so the table says whether the failure is the branch's or was there before it.
 #   pytest       python -m pytest python/tests
 #   fuzz         tools/fuzz.ts, 900 games on a seed of its own: no hard failure signature and no new repro
 #   perf-golden  tools/perf-golden.sh: recorded at the merge base, checked at the tip (every engine and self-play game
-#                hash identical). A branch that changes engine behaviour on purpose passes --engine-change: the check
+#                hash identical). The recording of a commit is kept in ~/riftforge-evidence/premerge-baselines and
+#                used again (the games are deterministic); --full records it afresh. A branch that changes engine behaviour on purpose passes --engine-change: the check
 #                then reports how many hashes changed and does not fail on them.
 #   identity     every identity or golden test in the tree (tests/**/*identity*.test.ts, *golden*.test.ts and test
 #                files that read a *golden* fixture), and tools/perf-identity.sh when both the merge base and the tip
@@ -29,9 +30,9 @@
 #                purpose passes --schema-change (old checkpoints then no longer load)
 #   changelog    a note, never a failure: whether the branch adds docs/changes/<date>-<name>.md
 #
-# perf-golden and the schema regeneration are skipped as "same inputs" when no file under src/, data/, decks/, tools/
-# or tests/fixtures/, nor package.json or tsconfig.json, differs between the merge base and the tip (the hashes
-# cannot differ then); --full runs them anyway.
+# perf-golden and the schema regeneration are skipped as "same inputs" when no file under src/, data/, decks/ or
+# tests/fixtures/, no TypeScript or shell file under tools/, nor package.json or tsconfig.json, differs between the
+# merge base and the tip (the hashes cannot differ then); --full runs them anyway.
 # --merged tests the merge result (main with the branch merged in, uncommitted, in the temporary worktree) instead of
 # the branch tip; the baseline of perf-golden and schema is then main.
 # --detach starts the gate in the background (setsid) and returns; the table appears in summary.md.
@@ -40,10 +41,15 @@
 # not start a heavy check while the thermal guard is missing or DDR5 is at 74 °C or more (house rule 2).
 # Env: J, FUZZ_GAMES (900), FUZZ_SEED, SP / EG (perf-golden's game counts: 64 / 600), PREMERGE_TMP, PREMERGE_RUN,
 #      EVIDENCE_ROOT, MAIN_BRANCH (main).
-# Exit code: 0 every check passed; 1 a check failed; 3 nothing failed but a check was left out or could not run.
+# Exit code: 0 every check passed; 1 a check failed because of the branch; 2 the only failures are ones the merge
+# base has too (FAIL(base): tsc errors or failing test files that are the same there); 3 nothing failed but a check
+# was left out or could not run.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 . "$here/scripts/lib/box.sh"
+# bash reads a script while it runs it: the whole gate is one function, so editing this file during a run (a gate
+# takes most of an hour) cannot change that run
+gate() {
 branch=""; only=""; skip=""; full=0; engine_change=0; schema_change=0; merged=0; keep=0; detach=0
 args=("$@")
 while [ $# -gt 0 ]; do
@@ -56,7 +62,7 @@ while [ $# -gt 0 ]; do
     --merged) merged=1; shift ;;
     --keep) keep=1; shift ;;
     --detach) detach=1; shift ;;
-    -h|--help) sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 64 ;;
     *) [ -z "$branch" ] || { echo "one branch at a time" >&2; exit 64; }; branch=$1; shift ;;
   esac
@@ -80,7 +86,8 @@ fi
 
 tmp="${PREMERGE_TMP:-$HOME/riftforge-premerge}/$safe-$$"
 tip="$tmp/tip"; base="$tmp/base"
-[ "$merged" = 1 ] && ref_sha=$main_sha || ref_sha=$base_sha       # what perf-golden and the schema are compared with
+[ "$merged" = 1 ] && ref_sha=$main_sha || ref_sha=$base_sha       # what the tree under test is compared with
+refname=$([ "$merged" = 1 ] && echo "$MAIN_BRANCH" || echo "the merge base")
 names=(); stats=(); secs=(); notes=()
 record() { names+=("$1"); stats+=("$2"); secs+=("$3"); notes+=("$4"); printf '%s  %-12s %-9s %5ss  %s\n' "$(date -u +%T)" "$1" "$2" "$3" "$4"; }
 wanted() { [[ -z "$only" || "$only" == *",$1,"* ]] && [[ "$skip" != *",$1,"* ]]; }
@@ -101,12 +108,13 @@ tree() {   # tree <dir> <sha>: a detached worktree with the main checkout's node
   [ -d "$main/.venv" ] && ln -s "$main/.venv" "$1/.venv"
   return 0
 }
+base_tree() { tree "$base" "$ref_sha"; }   # the tree the branch is compared with: the merge base, or main with --merged
 PYBIN() { if [ -x "$tip/.venv/bin/python" ]; then echo "$tip/.venv/bin/python"; else echo python3; fi; }
 # run <name> <minutes> <dir> <command...>: the command at nice 19 with a time limit, output to $out/<name>.log
 run() { local name=$1 tmo=$2 dir=$3; shift 3; ( cd "$dir" && exec timeout "${tmo}m" nice -n 19 "$@" ) >> "$out/$name.log" 2>&1; }
 last() { grep -v '^\s*$' "$out/$1.log" 2>/dev/null | tail -n 1 | cut -c1-110; }
 heavy_ok() { local why; why=$(thermal_ok) || { record "$1" "NOT RUN" 0 "$why"; return 1; }; return 0; }
-changed_inputs() { ! git -C "$here" diff --quiet "$ref_sha" "$tested_sha" -- src data decks tools tests/fixtures package.json tsconfig.json 2>/dev/null; }
+changed_inputs() { ! git -C "$here" diff --quiet "$ref_sha" "$tested_sha" -- src data decks 'tools/*.ts' 'tools/*.mjs' 'tools/*.sh' tests/fixtures package.json tsconfig.json 2>/dev/null; }
 
 echo "premerge: $branch ($(git -C "$here" log -1 --format=%h "$tip_sha")) against $MAIN_BRANCH ($(git -C "$here" log -1 --format=%h "$main_sha")), merge base $(git -C "$here" log -1 --format=%h "$base_sha"); J=$J; logs in $out"
 rm -f "$out"/*.log.tmp; for f in "$out"/*.log; do [ -e "$f" ] && [ "$(basename "$f")" != run.log ] && rm -f "$f"; done
@@ -145,7 +153,18 @@ else
 if wanted tsc; then
   t0=$(date +%s)
   if run tsc 20 "$tip" npx tsc -p .; then record tsc PASS $(( $(date +%s) - t0 )) "clean"
-  else record tsc FAIL $(( $(date +%s) - t0 )) "$(grep -c 'error TS' "$out/tsc.log") error(s); first: $(grep -m1 'error TS' "$out/tsc.log" | cut -c1-90)"; fi
+  else
+    # the same errors at the baseline? (compared without line numbers, which move when a file is edited)
+    errs() { grep 'error TS' "$1" 2>/dev/null | sed -E 's/\([0-9]+,[0-9]+\)//' | sort -u; }
+    n=$(grep -c 'error TS' "$out/tsc.log"); st=FAIL; note="$n error(s); first: $(grep -m1 'error TS' "$out/tsc.log" | cut -c1-90)"
+    if [ "$n" -gt 0 ] && base_tree; then
+      run tsc-base 20 "$base" npx tsc -p .
+      new=$(comm -23 <(errs "$out/tsc.log") <(errs "$out/tsc-base.log") | wc -l)
+      if [ "$new" = 0 ]; then st="FAIL(base)"; note="$n error(s), all of them at $refname too; first: $(grep -m1 'error TS' "$out/tsc.log" | cut -c1-90)"
+      else note="$n error(s), $new of them not at $refname; first new: $(comm -23 <(errs "$out/tsc.log") <(errs "$out/tsc-base.log") | head -n 1 | cut -c1-90)"; fi
+    fi
+    record tsc "$st" $(( $(date +%s) - t0 )) "$note"
+  fi
 else record tsc SKIPPED 0 "left out"; fi
 
 # ---- the suite in four parts
@@ -168,15 +187,15 @@ for p in 1 2 3 4; do
     note="${#files[@]} files; $(counts "$out/$name.log")"
     [ "$rc" = 124 ] && note="$note; stopped at the 60-minute limit"
     st=FAIL
-    if [ "${#bad[@]}" -gt 0 ] && [ "$merged" = 0 ] && tree "$base" "$base_sha"; then
-      # the same files at the merge base: a failure that is there too is not the branch's
+    if [ "${#bad[@]}" -gt 0 ] && base_tree; then
+      # the same files at the baseline: a failure that is there too is not the branch's
       there=(); for f in "${bad[@]}"; do [ -f "$base/$f" ] && there+=("$f"); done
       also=0
       if [ "${#there[@]}" -gt 0 ]; then
         run "$name-base" 30 "$base" node --import tsx --test --test-reporter=spec --test-concurrency="$J" "${there[@]}"
         for f in "${there[@]}"; do grep -q -E "$f:[0-9]+:[0-9]+" "$out/$name-base.log" && also=$((also + 1)); done
       fi
-      note="$note; failing: ${bad[*]:0:4}$([ "${#bad[@]}" -gt 4 ] && echo ' ...'); $also of ${#bad[@]} failing file(s) also fail at the merge base"
+      note="$note; failing: ${bad[*]:0:4}$([ "${#bad[@]}" -gt 4 ] && echo ' ...'); $also of ${#bad[@]} failing file(s) also fail at $refname"
       [ "$also" = "${#bad[@]}" ] && st="FAIL(base)"
     fi
     record "$name" "$st" $(( $(date +%s) - t0 )) "$note"
@@ -220,18 +239,22 @@ PYEOF
 elif ! wanted fuzz; then record fuzz SKIPPED 0 "left out"; fi
 
 # ---- perf-golden: recorded at the baseline, checked on the tree under test
-refname=$([ "$merged" = 1 ] && echo "$MAIN_BRANCH" || echo "the merge base")
 if ! wanted perf-golden; then record perf-golden SKIPPED 0 "left out"
-elif [ "$full" = 0 ] && ! changed_inputs; then record perf-golden PASS 0 "same inputs: no file under src/, data/, decks/, tools/, tests/fixtures/, nor package.json or tsconfig.json, differs from $refname (--full runs it)"
+elif [ "$full" = 0 ] && ! changed_inputs; then record perf-golden PASS 0 "same inputs: no file under src/, data/, decks/, tests/fixtures/, no .ts or .sh under tools/, nor package.json or tsconfig.json, differs from $refname (--full runs it)"
 elif heavy_ok perf-golden; then
   t0=$(date +%s)
-  if [ "$merged" = 1 ]; then tree "$base" "$main_sha"; else tree "$base" "$base_sha"; fi
-  if ! [ -f "$base/tools/perf-golden.sh" ]; then record perf-golden "NOT RUN" 0 "tools/perf-golden.sh is not in the baseline tree"
-  elif ! J=$J run perf-golden 40 "$base" tools/perf-golden.sh record "$out/perf-golden-baseline.jsonl"; then record perf-golden FAIL $(( $(date +%s) - t0 )) "recording at $refname failed: $(last perf-golden)"
+  kept="${EVIDENCE_ROOT:-$HOME/riftforge-evidence}/premerge-baselines/perf-golden-$ref_sha-sp${SP:-64}-eg${EG:-600}.jsonl"
+  from="recorded now"
+  if [ "$full" = 0 ] && [ -s "$kept" ]; then cp "$kept" "$out/perf-golden-baseline.jsonl"; from="recorded $(date -u -r "$kept" +'%F %H:%M') UTC, kept"; rec=0
+  elif ! base_tree || ! [ -f "$base/tools/perf-golden.sh" ]; then rec=2
+  else J=$J run perf-golden 60 "$base" tools/perf-golden.sh record "$out/perf-golden-baseline.jsonl"; rec=$?
+    [ "$rec" = 0 ] && mkdir -p "$(dirname "$kept")" && cp "$out/perf-golden-baseline.jsonl" "$kept.tmp" && mv "$kept.tmp" "$kept"; fi
+  if [ "$rec" = 2 ]; then record perf-golden "NOT RUN" 0 "tools/perf-golden.sh is not in the baseline tree"
+  elif [ "$rec" != 0 ]; then record perf-golden FAIL $(( $(date +%s) - t0 )) "recording at $refname failed: $(last perf-golden)"
   else
-    J=$J run perf-golden 40 "$tip" tools/perf-golden.sh check "$out/perf-golden-baseline.jsonl"; rc=$?
+    J=$J run perf-golden 60 "$tip" tools/perf-golden.sh check "$out/perf-golden-baseline.jsonl"; rc=$?
     res=$(last perf-golden)
-    if [ "$rc" = 0 ]; then record perf-golden PASS $(( $(date +%s) - t0 )) "$res (against $refname)"
+    if [ "$rc" = 0 ]; then record perf-golden PASS $(( $(date +%s) - t0 )) "$res (against $refname; baseline $from)"
     elif [ "$engine_change" = 1 ] && grep -q '^FAIL: [0-9]* mismatches' "$out/perf-golden.log"; then record perf-golden PASS $(( $(date +%s) - t0 )) "CHANGED as declared (--engine-change): $res"
     else record perf-golden FAIL $(( $(date +%s) - t0 )) "$res (against $refname; a branch that changes engine behaviour on purpose passes --engine-change)"; fi
   fi
@@ -248,7 +271,7 @@ if wanted identity; then
   fi
   if [ -f "$tip/tools/perf-identity.sh" ]; then
     prun=${PREMERGE_RUN:-}
-    if [ "$merged" = 1 ]; then tree "$base" "$main_sha"; else tree "$base" "$base_sha"; fi
+    base_tree
     if ! [ -f "$base/tools/perf-identity.sh" ]; then note="$note; perf-identity.sh is new on this branch (nothing to compare with)"
     elif [ -z "$prun" ] || ! [ -f "$prun/resolved.json" ]; then note="$note; perf-identity.sh NOT RUN (set PREMERGE_RUN to a run directory with resolved.json)"; [ "$st" = PASS ] && st="NOT RUN"
     elif ! heavy_ok identity; then st="NOT RUN"
@@ -304,9 +327,12 @@ elif ! git -C "$here" diff --quiet "$base_sha" "$tip_sha" -- docs/CHANGELOG.md; 
 else record changelog NOTE 0 "no changelog entry on the branch (docs/changes/<date>-<name>.md)"; fi
 
 # ---- the table
-fail=0; incomplete=0
-for s in "${stats[@]}"; do case "$s" in PASS|NOTE) ;; FAIL*) fail=1 ;; *) incomplete=1 ;; esac; done
-verdict=$([ "$fail" = 1 ] && echo "FAIL" || { [ "$incomplete" = 1 ] && echo "INCOMPLETE (nothing failed; a check was left out or could not run)" || echo "PASS"; })
+fail=0; basefail=0; incomplete=0
+for s in "${stats[@]}"; do case "$s" in PASS|NOTE) ;; "FAIL(base)") basefail=1 ;; FAIL*) fail=1 ;; *) incomplete=1 ;; esac; done
+if [ "$fail" = 1 ]; then verdict="FAIL"
+elif [ "$basefail" = 1 ]; then verdict="FAIL(base): the only failures are ones $refname has too (not this branch's; they need fixing on $MAIN_BRANCH)"
+elif [ "$incomplete" = 1 ]; then verdict="INCOMPLETE (nothing failed; a check was left out or could not run)"
+else verdict="PASS"; fi
 {
   echo "# Pre-merge gate: \`$branch\`"
   echo
@@ -323,5 +349,8 @@ cat "$out/summary.md"
 echo
 echo "logs: $out"
 [ "$fail" = 1 ] && exit 1
+[ "$basefail" = 1 ] && exit 2
 [ "$incomplete" = 1 ] && exit 3
 exit 0
+}
+gate "$@"

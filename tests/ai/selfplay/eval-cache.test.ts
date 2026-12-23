@@ -15,7 +15,8 @@ import { loadDeckFile } from '../../../src/ai/selfplay/decks.ts';
 import { makeRng } from '../../../src/engine/rng.ts';
 import { encodeObservation } from '../../../src/ai/encode/index.ts';
 import { samplePositions } from './_util.ts';
-import { LIVE } from './_root-golden.ts';
+// the live run's move filters (config/train-epyc-3.yaml env)
+const LIVE = { hideRuneActions: true, autoPassOwnChain: false, legendPayment: true, autoAcceptFree: true, hideIdleAdds: true, dedupOptions: true, equipGuard: false };
 
 const D = new URL('../../../decks/', import.meta.url).pathname;
 const decks = [loadDeckFile(D + 'pool-irelia.json'), loadDeckFile(D + 'home-vex.json')] as [ReturnType<typeof loadDeckFile>, ReturnType<typeof loadDeckFile>];

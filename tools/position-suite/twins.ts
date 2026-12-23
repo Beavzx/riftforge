@@ -4,10 +4,12 @@
 //
 // At a decision inside a play (an engine in-step decision), every answer is played in the engine and the positions
 // they leave are compared. Answer A is strictly dominated by answer B when
-//   1. both end at a settled state: no play in progress, the chain empty, no trigger waiting, the same player to decide
-//      the same kind of decision (or the game over). An answer that leaves an item on the chain is played on while
-//      nobody has a choice (solve.ts playForced: the decider can only pass, and so can the other player whatever they
-//      hold); if somebody has a choice before the state settles, the answer is not compared;
+//   1. both end at a settled state of a game that goes on: no play in progress, the chain empty, no trigger waiting.
+//      An answer that leaves an item on the chain is played on while nobody has a choice (solve.ts playForced: the
+//      decider can only pass, and so can the other player whatever they hold); if somebody has a choice before the
+//      state settles, the answer is not compared. An answer after which the game is over is not compared either: in a
+//      finished game nothing is left to be richer for (Targon's Peak's end-of-turn ready just before the opponent's
+//      winning hold was such a case: readying fewer runes there is no mistake);
 //   2. neither step touched anything hidden: the random-number state did not move; both main decks, both rune decks,
 //      the other player's hand and the facedown cards are the same lists as before; nothing was revealed; the seen-card
 //      record is unchanged. So the comparison is the same in every world the decider considers possible;
@@ -98,6 +100,7 @@ export function twins(g: GameState, path: string[], env: FactoredEnv, envFull: F
       if (!f) { parts.push(null); out.skipped[i] = 'not settled'; continue; }
       k = f.s; (out.forced ??= {})[i] = f.steps;
     }
+    if (k.g.winner !== null) { parts.push(null); out.skipped[i] = 'the game is over'; continue; }
     if (touchedHidden(g, k.g, me)) { parts.push(null); out.skipped[i] = 'touched hidden cards'; continue; }
     parts.push(split(k.g, me));
   }

@@ -1,6 +1,6 @@
 // POSITION SUITE: check a position's certificate again, from scratch and by a second route.
 //
-//   RIFTFORGE_SCHEMA=2 node --import tsx tools/position-suite/verify.ts [--suite file] [--subset fast] [--shard k/n]
+//   RIFTFORGE_SCHEMA=2 node --import tsx tools/position-suite/verify.ts [--suite file] [--subset fast] [--category dominated,...] [--shard k/n]
 //        [--carriers 2] [--worlds 4] [--budget 4000] [--out problems.jsonl]
 //
 // Run it after any engine or env change: a position whose replay no longer gives the verified position, or whose proof
@@ -235,7 +235,8 @@ async function main() {
   // --retry a.jsonl,...: only the positions that failed in those results (e.g. again with a larger --budget)
   const retry = new Set<string>();
   for (const f of (arg('retry') ?? '').split(',').filter(Boolean)) for (const r of readJsonl<{ claim?: string; ok?: boolean }>(f)) if (r.claim && !r.ok) retry.add(r.claim);
-  const ps = suite.positions.filter(p => subset !== 'fast' || p.fast).filter(p => !done0.has(claimOf(p)) && (!arg('retry') || retry.has(claimOf(p)))).filter((_, i) => i % sn === sk);
+  const cats = arg('category')?.split(',');
+  const ps = suite.positions.filter(p => (subset !== 'fast' || p.fast) && (!cats || cats.includes(p.category))).filter(p => !done0.has(claimOf(p)) && (!arg('retry') || retry.has(claimOf(p)))).filter((_, i) => i % sn === sk);
   const out = arg('out');
   if (out) writeFileSync(out, '');
   const t0 = performance.now();

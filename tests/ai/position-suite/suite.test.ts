@@ -4,12 +4,13 @@
 // The whole suite is re-verified by tools/position-suite/verify.ts (minutes, in parallel), not here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import type { PlayerId } from '../../../src/engine/types.ts';
 import { encodeObservation } from '../../../src/ai/encode/index.ts';
-import { CATEGORIES, fstateAt, liveEnv, loadSuite, positionPrint, suiteStates, SUITE_FILE, type FChoices, type SuitePosition } from '../../../tools/position-suite/lib.ts';
+import { CATEGORIES, fstateAt, liveEnv, loadSuite, positionPrint, replayTo, suiteStates, SUITE_FILE, type FChoices, type GameRec, type SuitePosition } from '../../../tools/position-suite/lib.ts';
 import { fullEnv } from '../../../tools/position-suite/mine.ts';
 import { mirrorOptions, mirrorReplay, slotSwapEqual } from '../../../tools/position-suite/mirror.ts';
+import { twins } from '../../../tools/position-suite/twins.ts';
 import { verifyPosition } from '../../../tools/position-suite/verify.ts';
 
 const have = existsSync(SUITE_FILE);
@@ -110,6 +111,20 @@ test('the scorer runs without a network, is repeatable, and the tally reads its 
   const n = Object.values(t.policy).reduce((x, c) => x + c.n, 0);
   assert.equal(n, sample.filter(p => p.good.length).length, 'one policy cell entry per policy position');
   assert.equal(t.valueRaw.won.n + t.valueRaw.lost.n, sample.filter(p => p.value !== 0).length);
+});
+
+// A hole found when the suite was first used on a pending filter (docs/ai/position-suite.md section 4.2): five positions
+// called "ready fewer runes" dominated at Targon's Peak's end-of-turn prompt, where the opponent wins at their Beginning
+// Phase whatever is answered. Nothing is poorer in a finished game. The recorded game is kept as a fixture (the suite's
+// decklists are registered by loadSuite above).
+test("an answer after which the game is over is not compared (Targon's Peak before the opponent's winning hold)", { skip: !have }, () => {
+  const fx = JSON.parse(readFileSync(new URL('./fixtures/targons-peak-game-over.json', import.meta.url), 'utf8')) as { ply: number; game: GameRec };
+  const g = replayTo(fx.game, fx.ply);
+  assert.equal(g.pending?.prompt, 'Ready up to 2 runes');
+  const t = twins(g, [], liveEnv(suite!.env), fullEnv());
+  assert.ok(t.n >= 2);
+  assert.deepEqual(t.dominated, [], 'no answer is called dominated');
+  assert.equal(Object.values(t.skipped).filter(x => x === 'the game is over').length, t.n, 'every answer ends the game');
 });
 
 // A finding, kept as a todo so that it is not lost (it does not fail the run): the engine's `clockwork` counter on a

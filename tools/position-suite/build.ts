@@ -110,8 +110,12 @@ function main() {
   let verified: Set<string> | null = null;
   if (arg('verified')) {
     verified = new Set();
-    // a result counts for the claim it checked (verify.ts claimOf), so a position re-classified since is not let in on an old check
-    for (const f of arg('verified')!.split(',')) for (const r of readJsonl<{ id: string; claim: string; ok: boolean; problems: string[] }>(f)) { if (r.ok) verified.add(r.claim); else problems.set(r.claim, r.problems); }
+    // a result counts for the claim it checked (verify.ts claimOf), so a position re-classified since is not let in on
+    // an old check; and the last result given for a claim is the one that counts (files in the order given), so a
+    // later verification with a stricter check takes out what an earlier one let in
+    for (const f of arg('verified')!.split(',')) for (const r of readJsonl<{ id: string; claim: string; ok: boolean; problems: string[] }>(f)) {
+      if (r.ok) { verified.add(r.claim); problems.delete(r.claim); } else { verified.delete(r.claim); problems.set(r.claim, r.problems); }
+    }
   }
 
   // ---- select (a fixed order: by game id, ply, path)

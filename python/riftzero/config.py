@@ -252,10 +252,11 @@ def ts_loader(cfg: dict) -> str:
 
 
 def encoder_schema(cfg: dict) -> int:
-    """encoder.schema (1 or 2; absent = 1)."""
+    """encoder.schema (1, 2 or 3; absent = 1). 3 is the schema-v3 prototype (docs/ai/schema-v3-spec.md): no run
+    config uses it."""
     v = (cfg.get("encoder") or {}).get("schema", 1)
-    if isinstance(v, bool) or v not in (1, 2):
-        raise ValueError(f"encoder.schema must be 1 or 2 (got {v!r})")
+    if isinstance(v, bool) or v not in (1, 2, 3):
+        raise ValueError(f"encoder.schema must be 1, 2 or 3 (got {v!r})")
     return int(v)
 
 

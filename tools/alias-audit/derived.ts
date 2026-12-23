@@ -106,7 +106,7 @@ if (process.argv[1]?.endsWith('derived.ts')) {
   const n: Record<string, number> = {}; const byDeck: Record<string, Record<string, number>> = {}; const deckPos: Record<string, number> = {};
   let positions = 0, maxE = 0, sumE = 0;
   for (const rec of games) eachDecision(rec, every, (_ply, g) => {
-    positions++; const deck = rec.decks[g.pending!.player]; deckPos[deck] = (deckPos[deck] ?? 0) + 1;
+    positions++; const deck = rec.decks[g.pending!.player as 0 | 1]; deckPos[deck] = (deckPos[deck] ?? 0) + 1;
     const f = derived(g); maxE = Math.max(maxE, f.__nEntities); sumE += f.__nEntities;
     for (const k in f) if (!k.startsWith('__')) { n[k] = (n[k] ?? 0) + 1; ((byDeck[k] ??= {})[deck] = (byDeck[k][deck] ?? 0) + 1); }
   });

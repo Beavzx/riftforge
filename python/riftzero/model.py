@@ -29,6 +29,11 @@ today's model exactly:
              never an input. Computed only by forward(..., return_hid=True): the trainer, and the inference server on
              a request with OBS_FLAG_HID (search.hidDeal, off by default: a weighted deal of the opponent's hidden cards
              predicted from the deciding player's observation; Jonathon's sign-off 2026-12-02). ONNX never computes it.
+  ext_dims   [{G, F, A, S}, ...]: a second (third, ...) surgery (docs/ai/schema-v3-spec.md §5). Each entry is the full
+             input width of an earlier schema the net was already widened to, in order; with it the extra columns are
+             split into stages, one bias-free side projection per stage and layout: stage 1 (base -> ext_dims[0]) is
+             `glob_x` ... as above, stage k >= 2 is `glob_x<k>` ... , zero-initialised. So a net surgered v1 -> v2 and
+             trained keeps `*_x` as they are and gets `*_x2` for the v3 columns; absent = one stage, exactly as before.
   card_id_dropout (constructor argument / attribute, not in model_cfg): in training mode only, each entity's
              `card_emb` index becomes 1 ("unknown") with this probability; the static card features keep the true row.
 """
@@ -58,6 +63,28 @@ BASE_KEYS = (("G", "G"), ("F", "F"), ("A", "A"), ("S", "static_dim"))
 SIDE_LAYERS = ("glob_x", "ent_x", "act_x", "static_x")
 
 
+def stage_layers(stage: int) -> tuple[str, str, str, str]:
+    """Names of the side projections of a surgery stage (1 = the first surgery's `*_x`; k >= 2: `*_x<k>`)."""
+    return SIDE_LAYERS if stage == 1 else tuple(f"{n}{stage}" for n in SIDE_LAYERS)
+
+
+def normalise_ext_dims(cfg: dict, bd: dict | None, ext) -> list[dict]:
+    """Validated ext_dims: every stage at least as wide as the one before and no wider than the full widths."""
+    if not ext:
+        return []
+    if bd is None:
+        raise ValueError("ext_dims needs base_dims")
+    out, prev = [], bd
+    for e in ext:
+        d = {k: int(e[k]) for k, _ in BASE_KEYS}
+        for k, fk in BASE_KEYS:
+            if not prev[k] <= d[k] <= int(cfg[fk]):
+                raise ValueError(f"ext_dims[{len(out)}][{k}] = {d[k]} must be in {prev[k]}..{cfg[fk]}")
+        out.append(d)
+        prev = d
+    return out
+
+
 def model_config(schema, size: str = "small", base_dims: dict | None = None, aux: int = 0, hid: int = 0, **over) -> dict:
     if size not in SIZES:
         raise ValueError(f"unknown model size {size}; one of {list(SIZES)}")
@@ -68,6 +95,11 @@ def model_config(schema, size: str = "small", base_dims: dict | None = None, aux
     bd = normalise_base_dims(c, base_dims)
     if bd:
         c["base_dims"] = bd
+    ext = normalise_ext_dims(c, bd, over.get("ext_dims"))
+    if ext:
+        c["ext_dims"] = ext
+    else:
+        c.pop("ext_dims", None)
     if aux:
         c["aux"] = int(aux)
     if hid:
@@ -124,11 +156,17 @@ class RiftNet(nn.Module):
         # epyc-3 modules, created after all of the above so the base modules' initialisation (RNG draws) is unchanged.
         # None when absent (plain attributes, not in the state dict).
         self.glob_x = self.ent_x = self.act_x = self.static_x = None
+        # column boundaries per layout: [base, (earlier stages...), full]; side layer k reads [bounds[k-1], bounds[k]).
+        # Without ext_dims there is one stage and `*_x` read everything past the base, as before.
+        ext = normalise_ext_dims(cfg, bd, cfg.get("ext_dims")) if bd is not None else []
+        full = {"G": cfg["G"], "F": cfg["F"], "A": cfg["A"], "S": cfg["static_dim"]}
+        self.bounds = {k: [bd[k]] + [e[k] for e in ext] + [full[k]] for k in "GFAS"} if bd is not None else None
         if bd is not None:
-            self.glob_x = self._side(cfg["G"] - in_G, d)
-            self.ent_x = self._side(cfg["F"] - in_F, d)
-            self.act_x = self._side(cfg["A"] - in_A, d)
-            self.static_x = self._side(cfg["static_dim"] - in_S, d)
+            b = self.bounds
+            self.glob_x = self._side(b["G"][1] - in_G, d)
+            self.ent_x = self._side(b["F"][1] - in_F, d)
+            self.act_x = self._side(b["A"][1] - in_A, d)
+            self.static_x = self._side(b["S"][1] - in_S, d)
         n_aux = int(cfg.get("aux", 0) or 0)
         self.aux_head = None
         if n_aux:
@@ -144,6 +182,26 @@ class RiftNet(nn.Module):
             nn.init.zeros_(head[2].weight)
             nn.init.zeros_(head[2].bias)
             self.hid_head = head
+        # later surgery stages (ext_dims), created last so nothing above changes its initialisation
+        self.n_stages = (len(ext) + 1) if bd is not None else 0
+        for k in range(2, self.n_stages + 1):
+            for name, key in zip(stage_layers(k), "GFAS"):
+                b = self.bounds[key]
+                setattr(self, name, self._side(b[k] - b[k - 1], d))
+
+    def _stages(self, key: str, x: torch.Tensor, names_at: int, card_idx=None):
+        """Sum of the later stages' side projections (stage >= 2) of layout `key` over the last axis of `x`, or None."""
+        out = None
+        for k in range(2, self.n_stages + 1):
+            layer = getattr(self, stage_layers(k)[names_at])
+            if layer is None:
+                continue
+            b = self.bounds[key]
+            part = x[..., b[k - 1]:b[k]]
+            part = part[card_idx] if card_idx is not None else part.contiguous()
+            y = layer(part)
+            out = y if out is None else out + y
+        return out
 
     @staticmethod
     def _side(n_in: int, d: int) -> nn.Linear | None:
@@ -153,9 +211,10 @@ class RiftNet(nn.Module):
         nn.init.zeros_(lin.weight)
         return lin
 
-    def side_layers(self) -> dict[str, nn.Linear]:
-        """The side projections that exist (name -> layer)."""
-        return {n: m for n in SIDE_LAYERS if (m := getattr(self, n)) is not None}
+    def side_layers(self, stage: int | None = None) -> dict[str, nn.Linear]:
+        """The side projections that exist (name -> layer): of every surgery stage, or of one (1 = `*_x`)."""
+        stages = range(1, max(self.n_stages, 1) + 1) if stage is None else [stage]
+        return {n: m for k in stages for n in stage_layers(k) if (m := getattr(self, n, None)) is not None}
 
     @staticmethod
     def set_card_static(table: np.ndarray, out: torch.Tensor | None = None) -> torch.Tensor:
@@ -187,16 +246,25 @@ class RiftNet(nn.Module):
             g = self.glob_proj(global_).unsqueeze(1)
         else:
             # y + 0.0 == y: with zero side weights every sum below equals the base net's, bit for bit
+            # Later stages (ext_dims) are added after each stage-1 sum, so a net with zero later-stage weights equals the
+            # net it was surgered from bit for bit as well.
             F0, S0, G0 = self.base_F, self.base_S, self.base_G
+            F1, S1, G1 = self.bounds["F"][1], self.bounds["S"][1], self.bounds["G"][1]
             ent = self.ent_proj(entities[..., :F0].contiguous())
             if self.ent_x is not None:
-                ent = ent + self.ent_x(entities[..., F0:].contiguous())
+                ent = ent + self.ent_x(entities[..., F0:F1].contiguous())
+            if (y := self._stages("F", entities, 1)) is not None:
+                ent = ent + y
             ent = ent + self.card_emb(eidx) + self.static_proj(self.card_static[:, :S0][cidx])
             if self.static_x is not None:
-                ent = ent + self.static_x(self.card_static[:, S0:][cidx])
+                ent = ent + self.static_x(self.card_static[:, S0:S1][cidx])
+            if (y := self._stages("S", self.card_static, 3, cidx)) is not None:
+                ent = ent + y
             g0 = self.glob_proj[0](global_[:, :G0].contiguous())
             if self.glob_x is not None:
-                g0 = g0 + self.glob_x(global_[:, G0:].contiguous())
+                g0 = g0 + self.glob_x(global_[:, G0:G1].contiguous())
+            if (y := self._stages("G", global_, 0)) is not None:
+                g0 = g0 + y
             g = self.glob_proj[2](self.glob_proj[1](g0)).unsqueeze(1)
         x = torch.cat([g, ent], dim=1)
         pad = torch.cat([torch.zeros(B, 1, dtype=torch.bool, device=x.device), ~entity_mask], dim=1)
@@ -218,7 +286,9 @@ class RiftNet(nn.Module):
         else:
             a = self.act_proj(actions[..., :self.base_A].contiguous())
             if self.act_x is not None:
-                a = a + self.act_x(actions[..., self.base_A:].contiguous())
+                a = a + self.act_x(actions[..., self.base_A:self.bounds["A"][1]].contiguous())
+            if (y := self._stages("A", actions, 2)) is not None:
+                a = a + y
             a = a + pooled + hg.unsqueeze(1)
         logits = self.policy_head(a).squeeze(-1).float()
         logits = logits.masked_fill(~action_mask, float("-inf"))

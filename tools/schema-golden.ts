@@ -20,7 +20,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyAction, getLegalActions } from '../src/engine/index.ts';
 import type { Action, DeckList, GameState, PlayerId } from '../src/engine/types.ts';
-import { encodeObservation, encodeActions, packObs, schemaHash, ENCODER_VERSION, type EncodedActions } from '../src/ai/encode/index.ts';
+import { encodeObservation, encodeActions, packObs, schemaHash, withLength, ENCODER_VERSION, type EncodedActions } from '../src/ai/encode/index.ts';
 import { cutToBase, type BaseDims } from './schema-fixture.ts';
 import { deckByName, liveEnv, newGame, readJsonl, registerDecks, type GameRec } from './position-suite/lib.ts';
 
@@ -104,6 +104,16 @@ if (process.argv[1]?.endsWith('schema-golden.ts')) {
     const out: Golden = { recorded: { schemaHash: schemaHash(), version: 2, commit, date: new Date().toISOString(), note: 'src identical to main 0b1e972; games of ~/position-suite/games (epyc-3 steps 258,000 and 199,500)' }, decks, games, positions };
     writeFileSync(GOLDEN_FILE, gzipSync(Buffer.from(JSON.stringify(out)), { level: 9 }));
     console.log(`recorded ${games.length} games, ${positions.length} positions, ${Object.keys(decks).length} decks -> ${GOLDEN_FILE}`);
+  } else if (process.argv.includes('--frames')) {
+    // --frames <file> [--limit-games N]: the F1 frames of the golden positions in THIS process's schema, length-prefixed
+    // (python: riftzero.surgery.frames_v1). The same positions under RIFTFORGE_SCHEMA=2 and =3 give the paired inputs of
+    // the surgery's exactness test (python/tests/test_schema_v3_surgery.py).
+    const file = process.argv[process.argv.indexOf('--frames') + 1];
+    const li = process.argv.indexOf('--limit-games'); const chunks: Uint8Array[] = [];
+    const f = loadGolden(); registerDecks(f.decks);
+    f.games.slice(0, li >= 0 ? Number(process.argv[li + 1]) : Infinity).forEach(gm => eachKept(gm, (_ply, g) => { chunks.push(withLength(goldenFrames(g)[0])); }));
+    writeFileSync(file, Buffer.concat(chunks));
+    console.log(`schema v${ENCODER_VERSION}: ${chunks.length} frames -> ${file}`);
   } else {
     const r = checkGolden(loadGolden());
     console.log(`schema v${ENCODER_VERSION}: ${r.checked} positions checked, ${r.errors.length} mismatches`); for (const e of r.errors.slice(0, 10)) console.log('  ' + e);

@@ -15,9 +15,10 @@ import { chars, withCharsMemo } from '../../engine/chars.ts';
 import { cancelBase } from '../../engine/cancel.ts';
 import { effectivePlayCost } from '../../engine/play.ts';
 import { cardIdxOf, CARD_TYPES, DOMAINS, KEYWORDS, UNKNOWN_IDX } from './cards.ts';
-import { SCHEMA_VERSION, V2 } from './version.ts';
+import { SCHEMA_VERSION, V2, V3 } from './version.ts';
+import { declaredFacts, factValue, FACT_SLOTS } from '../../engine/facts.ts';
 
-/** 1 = v1 (epyc-1/2), 2 = schema v2 (RIFTFORGE_SCHEMA=2, epyc-3 spec §3) */
+/** 1 = v1 (epyc-1/2), 2 = schema v2 (RIFTFORGE_SCHEMA=2, epyc-3 spec §3), 3 = schema v3 (docs/ai/schema-v3-spec.md) */
 export const ENCODER_VERSION: number = SCHEMA_VERSION;
 export const MAX_ENTITIES = 192;
 export const MAX_BF = 4;   // battlefield slots encoded (1v1 uses 2-3)
@@ -54,6 +55,40 @@ export const ENTITY_V2_EXT = [
   // hand rows (the opponent knows this card is in my hand)
   'kn:hand', 'kn:facedown', 'kn:deckTop', 'kn:deckNext', 'kn:deckDeep', 'kn:other', 'kn:oppKnows',
 ];
+
+// Schema v3 (docs/ai/schema-v3-spec.md §4): further extension columns, appended after the v2 columns of the global and
+// entity layouts and written only under V3 by encodeV3() below. A v3 frame with these columns cut is the v2 frame byte
+// for byte (tests/ai/encode/schema-v3.test.ts, the golden of tools/schema-golden.ts). No name indexes a battlefield slot.
+/** per-turn counters the ENGINE keeps for each player in g.ex.counts under "<name>:<player>" (cleared in turn.ts): [name, cap] */
+export const TURN_COUNTS: [string, number][] = [['draws', 4], ['discard', 3], ['spells', 4], ['maxSpellEnergy', 8], ['spellEnergy', 12], ['energySpent', 12],
+  ['powerSpent', 6], ['playedToBf', 4], ['unitsDied', 4], ['gearDied', 2], ['unitsDiedBeginning', 2], ['conquered', 3], ['holdPoints', 3], ['xpGained', 6],
+  ['choseEnemyUnit', 4]];
+/** what a restricted resource may be spent on (RestrictedResource.only), by the words in it; anything else counts as "other" */
+export const RESTRICT_CLASSES = ['spell', 'unit', 'gear', 'ability'] as const;
+export const PROMPT_BUCKETS = 24;
+export const CHAIN_HASH_BUCKETS = 6;
+export const GLOBAL_V3_EXT = [
+  'me:extraTurns', 'opp:extraTurns', 'turn:extra',
+  'me:playsCompleted', 'opp:playsCompleted', 'chain:openerTrigger',
+  ...['me', 'opp'].flatMap(w => [...RESTRICT_CLASSES, 'other'].map(k => `${w}:restricted:${k}`)),
+  ...['me', 'opp'].flatMap(w => TURN_COUNTS.map(([n]) => `${w}:tc:${n}`)),
+  ...Array.from({ length: PROMPT_BUCKETS }, (_, i) => `prompt:h${i}`),
+];
+export const ENTITY_V3_EXT = [
+  // chain rows: which ability of its source an item is, what was chosen with it, where a play in progress is headed
+  'chain:ab0', 'chain:ab1', 'chain:ab2', 'chain:ab3+', 'chain:abBuiltin', 'chain:abDelayed',
+  ...Array.from({ length: CHAIN_HASH_BUCKETS }, (_, i) => `chain:h${i}`),
+  'chain:repeat', 'chain:x', 'chain:fromHidden', 'chain:viaFlow', 'chain:accelerate', 'chain:destBase', 'chain:destBf',
+  // the battlefield card a pending play is headed for
+  'bf:playDest',
+  // what ends with the turn: the Might from timed modifiers, timed / lasting modifiers, timed keyword and ability grants
+  'mod:mightTimed', 'mod:timed', 'mod:lasting', 'mod:kwTimed', 'mightOver',
+  // a card someone has been allowed to play; linked banishment (the banished card, and the permanent holding it)
+  'permit:me', 'permit:opp', 'ban:linked', 'ban:holds',
+  // declared card facts (engine/facts.ts) on the declaring card's rows; units a named tag reaches
+  ...Array.from({ length: FACT_SLOTS }, (_, i) => `cf:turn${i}`), ...Array.from({ length: FACT_SLOTS }, (_, i) => `cf:memo${i}`),
+  'tag:hitMine', 'tag:hitOpp',
+];
 function layout(names: string[]): { names: string[]; at: Record<string, number>; dim: number } {
   const at: Record<string, number> = {};
   names.forEach((n, i) => { if (n in at) throw new Error(`duplicate feature ${n}`); at[n] = i; });
@@ -79,6 +114,7 @@ export const GLOBAL = layout([
     `bf${i}:scoredMe`, `bf${i}:scoredOpp`, `bf${i}:myUnits`, `bf${i}:oppUnits`, `bf${i}:myMight`, `bf${i}:oppMight`]).flat(),
   'entitiesTruncated',
   ...(V2 ? GLOBAL_V2_EXT : []),
+  ...(V3 ? GLOBAL_V3_EXT : []),
 ]);
 
 export const ENTITY = layout([
@@ -97,6 +133,7 @@ export const ENTITY = layout([
   'unseen:count',
   'opt:inMyDecision', 'opt:isSource', 'order',
   ...(V2 ? ENTITY_V2_EXT : []),
+  ...(V3 ? ENTITY_V3_EXT : []),
 ]);
 
 export interface Observation {
@@ -367,6 +404,7 @@ function encodeInner(g: GameState, me: PlayerId, pending: Decision | null, withC
   }
   G[GA.entitiesTruncated] = clip(truncated, 20);
   if (V2) encodeV2(g, me, pending, hidden, rows.length, entityOf, chainEntityOf, G, unseenRowOf!);
+  if (V3) encodeV3(g, me, pending, rows.length, entityOf, chainEntityOf, bfEntity, G);
 
   const n = rows.length;
   const entities = SCRATCH.slice(0, n * F);
@@ -572,6 +610,134 @@ function encodeKnown(g: GameState, me: PlayerId, oppId: PlayerId, hidden: Set<Ob
     const r = entityOf.get(id); if (r !== undefined) S[r * F + EA['kn:oppKnows']] = 1;
   }
   G[GA['me:handKnownByOpp']] = clip(byOpp, 6);
+}
+
+// ---------------- schema v3 extension (docs/ai/schema-v3-spec.md §4) ----------------
+// Runs after encodeV2, from the observed state `g` and `pending` only, and writes only the v3 columns. Hidden-information
+// rules: every entity column is written only on rows with known = 1 (object ids survive determinize(), so the leak test
+// cannot see an id-keyed leak: tests/ai/encode/v3-columns.test.ts); a link, a permission or a declared fact whose object
+// has no known row is skipped everywhere; a declared fact with vis 'controller' is shown to its controller only; the
+// prompt is the observer's own (another player's prompt is blanked by observedState()).
+const TIMED = new Set(['endOfTurn', 'endOfCombat', 'nextTurn']);
+const CARD_AB = /^card:[^:]+:(\d+)$/;
+function fnv(s: string): number { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return h >>> 0; }
+const PROMPT_CACHE = new Map<string, Float32Array>();
+/** averaged bag of hashed words of a prompt (numbers are words too: "[1]" and "[2]" differ) */
+function promptBuckets(prompt: string): Float32Array {
+  let b = PROMPT_CACHE.get(prompt);
+  if (!b) {
+    b = new Float32Array(PROMPT_BUCKETS);
+    const words = prompt.toLowerCase().match(/[a-z0-9+\-']+/g) ?? [];
+    for (const w of words) b[fnv('p/' + w) % PROMPT_BUCKETS] += 1 / words.length;
+    if (PROMPT_CACHE.size < 20000) PROMPT_CACHE.set(prompt, b);
+  }
+  return b;
+}
+const CHAIN_BUCKET = new Map<string, number>();
+function chainBucket(s: string): number { let b = CHAIN_BUCKET.get(s); if (b === undefined) { b = fnv('c/' + s) % CHAIN_HASH_BUCKETS; if (CHAIN_BUCKET.size < 20000) CHAIN_BUCKET.set(s, b); } return b; }
+
+function encodeV3(g: GameState, me: PlayerId, pending: Decision | null, n: number, entityOf: Map<ObjId, number>,
+  chainEntityOf: Map<string, number>, bfEntity: number[], G: Float32Array): void {
+  const F = ENTITY.dim, EA = ENTITY.at, GA = GLOBAL.at, S = SCRATCH;
+  const KNOWN = EA.known;
+  const known = (r: number | undefined): r is number => r !== undefined && r < n && S[r * F + KNOWN] === 1;
+  const oppId = g.players.find(p => p.id !== me)?.id ?? me;
+
+  // --- global: additional turns, completed plays, restricted resources by what they pay for, the engine's per-turn counters
+  let xMe = 0, xOpp = 0; for (const p of g.ex.extraTurns) if (p === me) xMe++; else xOpp++;
+  G[GA['me:extraTurns']] = clip(xMe, 2); G[GA['opp:extraTurns']] = clip(xOpp, 2); G[GA['turn:extra']] = g.ex.memo.__inExtraTurn ? 1 : 0;
+  G[GA['chain:openerTrigger']] = g.chain.length && g.ex.chainOpener?.byTrigger ? 1 : 0;
+  for (const [who, pl] of [['me', me], ['opp', oppId]] as const) {
+    G[GA[`${who}:playsCompleted`]] = clip(g.ex.usage[`playsCompleted:${pl}`] ?? 0, 6);
+    for (const r of g.players[pl].poolRestricted ?? []) {
+      const only = String(r.only).toLowerCase(); let hit = false;
+      for (const c of RESTRICT_CLASSES) if (only.includes(c)) { G[GA[`${who}:restricted:${c}`]] += r.amount / 4; hit = true; }
+      if (!hit) G[GA[`${who}:restricted:other`]] += r.amount / 4;
+    }
+    for (const c of [...RESTRICT_CLASSES, 'other']) { const k = GA[`${who}:restricted:${c}`]; if (G[k] > 1) G[k] = 1; }
+    for (const [name, cap] of TURN_COUNTS) { const v = g.ex.counts[`${name}:${pl}`]; if (v) G[GA[`${who}:tc:${name}`]] = clip(v, cap); }
+  }
+  if (pending && pending.player === me && pending.prompt) G.set(promptBuckets(pending.prompt), GA['prompt:h0']);
+
+  // --- chain rows
+  for (const it of g.chain) {
+    const r = it.kind === 'spell' ? entityOf.get(it.source) : chainEntityOf.get(it.id);
+    if (!known(r)) continue;
+    const o = r * F;
+    if (it.kind !== 'spell') {
+      const key = it.abilityKey ?? (it.abilityIndex !== undefined ? (it.abilityIndex >= 900 ? `builtin:${it.abilityIndex}` : `card::${it.abilityIndex}`) : '');
+      const m = CARD_AB.exec(key);
+      if (m) { const i = Number(m[1]); S[o + EA[i >= 3 ? 'chain:ab3+' : `chain:ab${i}`]] = 1; }
+      else if (key) {
+        if (key.startsWith('builtin:')) S[o + EA['chain:abBuiltin']] = 1; else if (key.startsWith('delayed:')) S[o + EA['chain:abDelayed']] = 1;
+        S[o + EA[`chain:h${chainBucket(key)}`]] = 1;
+      }
+    }
+    if (it.mode !== undefined) S[o + EA[`chain:h${chainBucket('mode=' + it.mode)}`]] = 1;
+    if (it.repeat) S[o + EA['chain:repeat']] = clip(it.repeat, 2);
+    if (it.x !== undefined) S[o + EA['chain:x']] = clip(it.x, 10);
+    if (it.fromHidden) S[o + EA['chain:fromHidden']] = 1;
+    if (it.viaFlow) S[o + EA['chain:viaFlow']] = 1;
+    if (it.choices?.accelerate) S[o + EA['chain:accelerate']] = 1;
+    const dest = it.choices?.dest;
+    if (dest === 'base') S[o + EA['chain:destBase']] = 1;
+    else if (typeof dest === 'number') { S[o + EA['chain:destBf']] = 1; const b = bfEntity[dest]; if (known(b)) S[b * F + EA['bf:playDest']] = 1; }
+  }
+
+  // --- play permissions, linked banishment
+  for (const pp of g.ex.playPermissions) {
+    const ob = g.objects[pp.obj]; const r = entityOf.get(pp.obj);
+    if (!ob || (ob.epoch ?? 0) !== pp.epoch || !known(r)) continue;
+    S[r * F + EA[pp.player === me ? 'permit:me' : 'permit:opp']] = 1;
+  }
+  let anyLink = false; for (const _ in g.ex.links) { anyLink = true; break; }
+  if (anyLink) for (const id in g.ex.links) {
+    const l = g.ex.links[id]; const ob = g.objects[id], by = g.objects[l.by];
+    if (!ob || ob.zone !== 'banishment' || !by || (by.epoch ?? 0) !== l.epoch) continue;
+    const r = entityOf.get(id), h = entityOf.get(l.by);
+    if (!known(r) || !known(h)) continue;
+    S[r * F + EA['ban:linked']] = 1;
+    const k = h * F + EA['ban:holds']; S[k] = Math.min(1, S[k] + 0.25);
+  }
+
+  // --- per known object row: timed modifiers, Might past the clip, declared card facts
+  const tagsMine: string[] = [], tagsOpp: string[] = [];
+  for (const [id, r] of entityOf) {
+    if (!known(r)) continue;
+    const ob = g.objects[id]; if (!ob) continue;
+    const o = r * F;
+    if (ob.modifiers.length) {
+      let mt = 0, nt = 0, nl = 0, kw = 0;
+      for (const m of ob.modifiers) {
+        if (TIMED.has(m.duration)) { nt++; mt += m.might ?? 0; kw += (m.addKeywords?.length ?? 0) + (m.grants?.length ?? 0) + (m.cantBeChosenByEnemy ? 1 : 0); }
+        else nl++;
+      }
+      S[o + EA['mod:mightTimed']] = clip(mt, 6); S[o + EA['mod:timed']] = clip(nt, 4); S[o + EA['mod:lasting']] = clip(nl, 4); S[o + EA['mod:kwTimed']] = clip(kw, 3);
+    }
+    // `might` is clip(might, 12): the part above 12 (the v2 column saturates)
+    if (S[o + EA.might] >= 1) { try { const c = chars(g, id); if (c.might !== null && c.might > 12) S[o + EA.mightOver] = clip(c.might - 12, 12); } catch { /* as the v1 block */ } }
+    const decls = declaredFacts(ob.cardId);
+    if (decls) for (const d of decls) {
+      if (d.vis === 'controller' && ob.controller !== me) continue;
+      const v = factValue(g, d, ob);
+      if (v === undefined || v === null || v === false) continue;
+      let x = 0;
+      if (d.kind === 'count') x = clip(Array.isArray(v) ? v.length : Number(v) || 0, d.cap ?? 4);
+      else if (d.kind === 'flag') x = v ? 1 : 0;
+      else if (typeof v === 'string' && v) { x = 1; if (ob.zone === 'base' || ob.zone === 'battlefield') (ob.controller === me ? tagsMine : tagsOpp).push(v); }
+      if (x) S[o + EA[`cf:${d.lasting ? 'memo' : 'turn'}${d.slot}`]] = x;
+    }
+  }
+  // units in play that a named tag reaches (the tag is named by a permanent I / the opponent control)
+  if (tagsMine.length || tagsOpp.length) for (const [id, r] of entityOf) {
+    if (!known(r)) continue;
+    const ob = g.objects[id]; if (!ob || (ob.zone !== 'base' && ob.zone !== 'battlefield')) continue;
+    let tags: readonly string[] | undefined;
+    try { const c = chars(g, id); if (c.type !== 'Unit') continue; tags = c.tags; } catch { continue; }
+    if (!tags) continue;
+    if (tagsMine.some(t => tags!.includes(t))) S[r * F + EA['tag:hitMine']] = 1;
+    if (tagsOpp.some(t => tags!.includes(t))) S[r * F + EA['tag:hitOpp']] = 1;
+  }
 }
 
 /** Pad an observation to MAX_ENTITIES rows (+ mask), for consumers that want fixed shapes. */

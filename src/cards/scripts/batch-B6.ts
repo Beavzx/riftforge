@@ -1,5 +1,6 @@
 // Batch B6 card scripts (pump / ready / buff). Owned by scripting agent B6.
 // Helpers: src/cards/helpers/B6.ts. Tests: tests/cards/B6/*.test.ts.
+import { declareFact } from '../../engine/facts.ts';
 import {
   card, spell, spellModes, mode, onPlay, onConquer, onHold, onMove, onCombatRole, deathknell, when, whenYouPlay,
   whenUnitDies, atEndOfTurn, atStartOfBeginning, activated, statik, anthem, rule, asPlay, showOff, selfCostDyn,
@@ -476,6 +477,7 @@ card('rad-066-167', "You may return a friendly gear to its owner's hand as an ad
   }],
 });
 
+declareFact('rad-070-167', { store: 'counts', key: 'b6:playedPermToBf:{controller}', kind: 'flag', vis: 'public' });
 const playedUnitOrGearToBf = (ctx: Ctx) => ctx.count(`b6:playedPermToBf:${ctx.controller}`) > 0
   || ctx.playedThisTurn().some(id => ctx.exists(id) && (ctx.isUnit(id) || ctx.isGear(id)) && ctx.atBattlefield(id) && !ctx.obj(id).movedThisTurn);
 card('rad-070-167', "[Action]\nThis costs [2] less if you've played a unit or gear to a battlefield this turn.\nGive a unit +3 [S] this turn.", [

@@ -270,7 +270,7 @@ if (process.argv[1]?.endsWith('audit.ts')) {
   for (const rec of games) {
     const r = eachDecision(rec, every, (ply, g) => {
       positions++;
-      const me = g.pending!.player; const deck = rec.decks[me];
+      const me = g.pending!.player; const deck = rec.decks[me as 0 | 1];
       deckPos[deck] = (deckPos[deck] ?? 0) + 1; byKind[g.pending!.kind] = (byKind[g.pending!.kind] ?? 0) + 1;
       let res: Map<string, Verdict>;
       try { res = auditPosition(g, horizon, fnv(`${rec.id}@${ply}`)); } catch (e) { console.error(`${rec.id}@${ply}: ${(e as Error).message}`); return; }

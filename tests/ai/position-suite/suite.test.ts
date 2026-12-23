@@ -186,13 +186,11 @@ test("an answer after which the game is over is not compared (Targon's Peak befo
   assert.equal(Object.values(t.skipped).filter(x => x === 'the game is over').length, t.n, 'every answer ends the game');
 });
 
-// A finding, kept as a todo so that it is not lost (it does not fail the run): the engine's `clockwork` counter on a
-// gear that Lady of Clockwork turned into a unit holds an object id (the legend's number: 1 in seat 0, 58 in seat 1),
-// and src/ai/encode/obs.ts adds every counter other than buff / xp into `counter:other`. The same position therefore
-// gives the network a different input depending on the seat (0.6 against 1.0 on The Ball's row here). The suite leaves
-// such decisions out of its mirrors (5 of 205 candidates, all with pool-orianna). The fix belongs to the encoder (a
-// schema change) or to where the engine keeps the reference; neither is touched here.
-test('seat symmetry of the observation with Lady of Clockwork on the board', { skip: !have || !suite!.games['raw258-00179'], todo: 'counter:other includes the clockwork counter, which is an object id' }, () => {
+// Found by the suite and fixed on 2026-12-23 (tests/cards/B8/counter-values.test.ts): the engine's `clockwork` counter
+// on a gear that Lady of Clockwork turned into a unit held an object id (the legend's number: 1 in seat 0, 58 in seat
+// 1), and src/ai/encode/obs.ts adds every counter other than buff / xp into `counter:other`, so the same position gave
+// the network a different input depending on the seat (0.6 against 1.0 on The Ball's row here). The counter is now 1.
+test('seat symmetry of the observation with Lady of Clockwork on the board', { skip: !have || !suite!.games['raw258-00179'] }, () => {
   const s = suite!;
   let checked = 0;
   mirrorReplay(s.games['raw258-00179'], [55], (_ply, g, m) => {

@@ -311,12 +311,15 @@ card('rad-143-167', "[Reaction][>] Banish a unit or gear from your trash, [T]: [
 ]);
 
 // Lady of Clockwork
-const clockworkMark = (ctx: Ctx) => Number(ctx.self.slice(1));
+// Which Lady of Clockwork animates a gear: the gear's `clockwork` counter says that one does (a counter holds a count,
+// never an object number: the net reads counters, and an object number differs by seat), and g.ex.memo says which.
+// Both are written together; the memory only counts while the counter is there (a gear that left play lost its counters).
+const clockworkBy = (ctx: Ctx, id: ObjId): boolean => ctx.obj(id)?.counters.clockwork !== undefined && ctx.g.ex.memo[`__clockworkBy:${id}`] === ctx.self;
 // "until you choose another gear with me": the gear chosen earlier stops being a unit
 const endClockwork = (ctx: Ctx) => {
   for (const id in ctx.g.objects) {
     const o = ctx.g.objects[id];
-    if (o.counters.clockwork === clockworkMark(ctx)) { delete o.counters.clockwork; ctx.stopBeingUnit(id); }
+    if (clockworkBy(ctx, id)) { delete o.counters.clockwork; ctx.stopBeingUnit(id); }
   }
 };
 card('rad-145-167', "At the start of your Main Phase, you may pay [1] to choose a friendly gear. It becomes a unit gear with Might equal to its Energy cost until you choose another gear with me.", [
@@ -330,14 +333,14 @@ card('rad-145-167', "At the start of your Main Phase, you may pay [1] to choose 
     // FUZZ: units can never be attached — an attached gear that becomes a unit detaches (CR 143.5, 435.1.h)
     if (ctx.obj(g).attachedTo) ctx.detach(g);
     ctx.becomeUnit(g, m);
-    ctx.obj(g).counters.clockwork = clockworkMark(ctx);
+    ctx.obj(g).counters.clockwork = 1; ctx.g.ex.memo[`__clockworkBy:${g}`] = ctx.self;
   }, {
     optional: 'Lady of Clockwork: pay [1] to choose a friendly gear?', cost: cost('[1]'),
     // Jonathon, 2026-12-22 ("at once", docs/rulings.md): the earlier gear stops being a unit when the new one is chosen — as
     // the trigger goes on the chain, before anyone can respond — not when the ability resolves. If the new gear is removed
     // in response, the earlier one is a plain gear all the same.
     onFinalize: endClockwork,
-    targets: [T.permanent(F.friendly, (c, id) => c.isGear(id) && c.obj(id).counters.clockwork !== clockworkMark(c), { prompt: 'Choose a friendly gear: it becomes a unit', hint: 'help' })],
+    targets: [T.permanent(F.friendly, (c, id) => c.isGear(id) && !clockworkBy(c, id), { prompt: 'Choose a friendly gear: it becomes a unit', hint: 'help' })],
     text: 'Pay [1]: a friendly gear becomes a unit',
   }),
 ]);

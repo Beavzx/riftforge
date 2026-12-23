@@ -3088,3 +3088,275 @@ first game on the branch (`docs/reviews/perf-2026-12-protocol.md`).
   595.112.07 since 5 December); CUDA starts, the GPU's load cannot be read.
 - **Not done:** no timing rounds, nothing on the GPU, no restart. The runbook for the restart is in the review
   (section 8). Evidence: `~/riftforge-evidence/2026-12-23/perf-review/`.
+
+## 2026-12-23: the training dashboard rebuilt around three questions (branch `feat/dashboard-redesign`; not merged, the live dashboard untouched)
+
+Jonathon, 2026-12-22: "tidy up the dashboard theres so much outdated information on there since inception ... make it
+clean and really pinpoint the information thats valuable to me and make it clear and exciting to look at, dont forget
+to add matchup winrates and each deck winrates". `python/riftzero/dashboard.{py,html}` are rewritten; the launcher
+(`scripts/dashboard.sh`, every option) is unchanged, so deploying is a merge and a restart of the `dashboard` window.
+
+- **The page, top to bottom.** One status ("All good" / "Needs attention" with a sentence per fault / "Run stopped").
+  **Is the AI getting stronger?** Its title is the finding ("+32 Elo on all 20 decks since step 199,500" on epyc-3 at
+  step 273,750: 54.5% of 1,080 panel games in the last 9 evals, 95% range 51.5% to 57.5%). Then one figure per
+  opponent of the newest eval (the average of its last 17 evals with games and 95% range, also in Elo; the newest
+  eval alone with wins, losses and range; both drawn on one scale), the eval in progress or the next one, and one
+  chart of every line over trainer steps with the change markers as numbered flags. **Is training healthy?** Step,
+  games an hour, positions, learning rate; value and policy loss on training positions, on unseen held-out games and
+  on new positions before training, named exactly so; temperatures against the guard's limits with the day's peak,
+  the guard, workers, inference servers, engine errors, rollbacks. **Which decks win?** Each deck's self-play win
+  rate and the 20 by 20 matchup grid, over a chosen window. What each part reads and how to read it: TRAINING.md
+  section 4.
+- **Kept:** the rolling 17-eval average, the drift alarm (`drift_series`, `drift_summary`, unchanged; an alarm is now
+  an amber item in the status, a sentence under that opponent's figure and a note in the chart's tooltip), the
+  fixed-deal line scored on the games every eval has, the eval panel's score by deck (`panel_summary`, now the deck
+  table's last column: last 7 days), the eval-in-progress estimate (`eval_schedule`), change markers, the thermal
+  readings, the run picker (now at the foot of the page), the code the run and the newest eval ran (now a line at the
+  foot, no longer a banner: any commit to the checkout sets it off).
+- **Reworked:** the three "How are we doing?" lines and the tiles became the status and the three chapters. Value and
+  policy loss show the three readings side by side over the same 2,000 steps: the mean of the trainer's last 40 log
+  rows, and the mean of the last 8 checkpoint readings of the two unseen sets (one reading of the value loss on new
+  positions moves by a median of 0.027 from one checkpoint to the next, over epyc-3's last 100 checkpoints; on the
+  held-out games by 0.0005). Games an hour is the last full clock hour from the telemetry, with 48 hours as a small
+  line (the launcher's figure is a one-minute sample and dips during evals: 2,804 against 3,479 at the time).
+- **The status's rules** (`attention`). Red: the launcher stopped the run itself (it writes state "stopped" with a
+  reason that starts "ABORT"; the reason is shown), a status file over 2 minutes old, an engine error in the last 6 h,
+  no trainer log row for 30 minutes (this replaces "no checkpoint for 45 minutes"), a temperature at its limit, the
+  thermal guard not running while the run is (it was amber; CLAUDE.md: never at full load without it), the guard's
+  LIMIT line. Amber: an engine error in the last 24 h, workers down, inference servers not reporting (new), a
+  temperature within 5 °C of its limit, stale sensors, a drift alarm, no eval result for three times the usual gap
+  (new). No longer amber for good because the run once had an engine error: after a day errors are only a number.
+  A run that is not running reads "Run stopped" with the launcher's reason, and none of its old records count; its
+  last rates are not shown as current, and an unfinished progress file is not "an eval running".
+- **Dropped from the page:** the rules-bot tile and the rules-bot and default-SearchAI Elo lines (those evals ended at
+  step 260,250), the deal-by-deal sign test (`strength_glance`, `deal_flips`, `sign_test`), "beats previous
+  checkpoint", the training games against fixed opponents over time and their logistic trend (`opponent_trend`,
+  `logistic_trend`; `scripts/status.sh` and `tools/opp-trend.py` still print them), the six behaviour charts
+  (facedown attacks, Azir's runes, Mordekaiser's Adds, Gloomist; `tools/behaviour-trend.py` prints them), policy
+  entropy, the positions-per-hour chart, the value-loss floor from epyc-1, the whole-run self-play matrix from the
+  workers' stats files (replaced, below). Their server code and tests went with them. Nothing is dropped from the run
+  directory: every file the old page read is still written.
+- **New: deck and matchup win rates with a window** (`DeckGames`, `deck_tables`, `deck_windows`). Source: the
+  workers' behaviour telemetry (`workers/wNNN-behaviour.jsonl`), games where both seats are the net only; a draw or
+  timeout is half a win, errored games don't count, mirrors are left out of a deck's rate and shown as the first
+  player's score. Windows: last 24 hours, last 7 days, since the newest change marker, whole run, in whole clock
+  hours. Per deck: rate with 95% range and games, the rate going first and going second with the games behind each
+  (who went first is in the telemetry since the restart of 2026-12-22 02:09 UTC), and the panel eval score beside it.
+  A deck, a matchup or a first/second split with fewer than 50 games in the window is greyed and gets no rate
+  (`GAMES_MIN`). Deck names and domains come from the deck files and `data/cards.json` ("Rek'Sai", Fury and Order).
+  On epyc-3, the 24 hours to 2026-12-23 00:53 UTC (74,106 self-play games): Master Yi 64.1% of 7,157 games, Ezreal
+  23.4% of 7,045; the first player wins 62.3% of the 70,689 games that record it. A run without the telemetry shows
+  the whole run from the stats files.
+  **These tables come from this run's own self-play and eval games. Nothing in the dashboard reads the collected
+  replays** (docs/data-sources.md); a test fails if either file ever names them.
+- **New: a trend for the leading line** (`eval_trend`): a straight line through its last 60 evals (needs 8), weighted
+  by games, in Elo per 10,000 steps with a 95% range, every game taken as independent (checked by simulation: over
+  400 flat series of 30 evals, slope / standard error has a spread of 0.99 and is beyond 1.96 in 5.5%). On epyc-3's
+  panel, 9 evals: +19 Elo per 10,000 steps, range -34 to +73, "no clear trend"; against epyc-2, 60 evals from step
+  185,000: +5.3, range -0.2 to +10.8.
+- **Change markers:** an optional `"short"` in an `events.jsonl` line is what the chart shows; without it the label's
+  first clause, cut at 44 characters (`short_label`). The run's 17 existing lines read acceptably that way; none was
+  edited. Markers that fall close together on the chart share one flag ("13-15").
+- **Cost on the box** (epyc-3, the dashboard at nice 19 beside the run, load average about 178 of 256 threads). The
+  old page asked for everything every 30 s: about 700 ms of CPU and 2.07 MB per refresh (the whole of
+  `metrics.jsonl`, every progress file and every stats file read again each time); the live instance has used 17 h of
+  CPU in 13 days. Now the page asks every 30 s for a light document (status, figures, temperatures): 3 ms of process
+  CPU and 1.9 KB on the wire, and every 5 minutes for the chart series and the deck tables: 55 ms and 56 KB (235 KB
+  before gzip). Per 5 minutes with one tab open: about 0.08 s of CPU against 7 s, 73 KB against 20.7 MB. How:
+  `metrics.jsonl` and the behaviour files are read by their new bytes (`_Appended`), small files once per version
+  (`_cached`), the strength figures only when `elo.csv` or `events.jsonl` changes, a window that began hours ago as
+  the total minus a cached sum of the hours before it, the panel's tallies at most every 10 minutes. A hidden tab
+  stops asking. Unchanged: the first read of the behaviour files after a start takes about 40 s of one core (1.5 GB);
+  it now runs in the background and the page shows the rest at once. Memory after that read: 118 MB (the live
+  instance: 162 MB).
+- **Look:** night-blue ground, antique gold for the AI's own line, teal and rune-blue for the other lines and the
+  controls, green / orange / red for status only; Marcellus for titles, Source Sans 3 for text (Google Fonts, loaded
+  without holding the page, system faces when offline). The three line colours pass the colour-blind and contrast
+  checks of the chart palette validator on every surface in both themes (dark `#bf9840 #3baca6 #707ed4`, light
+  `#976b03 #008e82 #474fb6`). Light and dark follow the device.
+- **A second read of the branch** (a separate agent, the code only) recomputed the page's figures from epyc-3's files
+  and the deck tables from 160,000 synthetic games and found the arithmetic right, and found these, all fixed:
+  an aborted run read as a plain "Run stopped" (the made-up state "error" was tested, which the launcher never
+  writes); "the eval is running" for up to 3 h after a stop or a dead eval; a stopped run's drift alarm or last
+  errors read as "Needs attention", and its last rates as current; "Whole run" began at the current line-up's first
+  eval, not the run's (epyc-2: 5 of 7 markers and the early loss history had no button); a frozen `best` was "previous
+  checkpoint" on the chart; the training loss was an exponential average weighted to its last 500 steps while the
+  page said 2,000; the cached window sums were thrown out in the wrong order (after six clock hours the 7-day sum
+  was added up from the run's first hour on every 5-minute request: answers right, 100 ms slower); the range lines
+  stopped being drawn above 90 evals in view while the legend still named them; a NaN in `metrics.jsonl` would have
+  made the answer unreadable to the browser; the 5-minute request failing alone was silent, and a request that never
+  answered stopped the polling. Smaller wording fixes with them (mirror cells, "went first in X% of the N that
+  record it", uncommitted changes in the code line, a sensor without a reading).
+- **Checked:** `python/tests/test_dashboard.py`, `test_dashboard_decks.py` (new), `test_dashboard_panel.py`: 51
+  tests; the whole Python suite passes except `test_holdout_ledger.py::test_bundle_trusts_the_ledger_and_only_a_valid_one`,
+  which fails the same way on an untouched copy of `main` (d074c95). In a headless browser against the live run
+  (read-only, a second instance on 127.0.0.1:8061): no script errors and no sideways scroll at 1440 and 400 px, light
+  and dark; the range buttons, the window buttons, the deck picker, a click on a grid row and the two kinds of
+  tooltip each do what they say; the other four runs in `runs/` open without errors, as do a run with only a status
+  file, a small run whose deck names and marker labels carry markup (shown as text), and a made-up aborted run
+  (red, the reason shown, no "eval running"). `scripts/dashboard.sh` (unchanged) started the new server with `--run`
+  and `--thermal-log`, with `--config`, and with `--runs-root`. With the page's data requests blocked and unblocked:
+  a first request that fails ("Not connected", then it fills in), the server away for 100 s (the last data kept, its
+  time named) and back, the 5-minute request alone failing (the page says the charts are old, the figures stay
+  current, and it clears), the run picker to epyc-2 and back. With the web fonts blocked: the page shows within half
+  a second in the fallback faces, no sideways scroll at 1440 or 400 px. Looked at once at both widths, fixed once
+  (figure baselines, the 50% label, markers that sat on top of each other on a phone, the deck table's columns),
+  looked again to confirm.
+- **Not checked:** a real phone and a real touch screen (only the 400 px headless view); the fallback faces of a
+  phone or a Windows PC (only this box's); the status going amber or red on a live fault (covered by
+  `test_attention_*` on made-up states and one made-up aborted run); a run directory mid-restart.
+- **To deploy** (after merging into `main`): in tmux session `train`, window `dashboard`, Ctrl-C, then the same
+  command as before, `scripts/dashboard.sh --host 100.70.185.38 --port 8050`. The deck chapter fills in after about
+  40 s. Nothing else needs restarting.
+
+<!-- BEGIN fragments: generated by tools/changelog.py from docs/changes/*.md in date order. Do not edit between the markers: add or edit a fragment and run `python3 tools/changelog.py assemble`. -->
+
+## 2026-12-23: the process kit's scripts (job J6b; branch `feat/process-kit-scripts`; nothing installed, the run untouched)
+
+Seven tools around the run; how to use each is in `docs/process-kit.md`. No engine, encoder, training or dashboard
+file changes. The cron lines are written to `scripts/cron/riftforge.cron` for Jonathon to install; no script
+installs them.
+
+- **`tools/digest.py`** writes a markdown page and a JSON file about a run, with an `alarms` list. Alarm codes:
+  `drift`, `engine_error`, `rate_low`, `status_stale`, `not_running`, `workers_down`, `ckpt_stale`, `guard_missing`,
+  `thermal`, `eval_code`, `disk_low`, `side_job`, `nightly`, `nightly_missing`, `transcripts`, `digest`. It reads
+  only; on epyc-3 it takes 1.7 s (1.0 s of it a pause between two readings of `/proc`), 0.75 CPU-seconds and 55 MB
+  (one run, 2026-12-23 00:43 UTC, 369 eval files). The eval readings and the drift alarm are
+  `python/riftzero/dashboard.py`'s own functions (`read_evals`, `read_events`, `read_starts`, `read_eval_files`,
+  `panel_summary`, `drift_summary`); a test pins that those names exist.
+  - The rate alarm is on positions written per hour (`positions_seen` in `metrics.jsonl`), not games per hour: the
+    run has no cheap per-game time series. Positions per game depend on the opponent mix.
+  - An eval that ran another commit than the start line is an alarm only if a file outside `docs/`, `reports/`,
+    `research_notes/` and `*.md` differs. Today: start line 2963a4f, evals from step 270,750 ran d074c95, the
+    difference is `CLAUDE.md`; it is a line under "What changed".
+  - Side jobs are grouped by the worktree their processes run in; caps come from
+    `~/riftforge-evidence/side-jobs/caps.json` (default 6). That file does not exist yet, so today's digest alarms on
+    every job over 6 busy processes or 7 cores.
+- **`scripts/premerge.sh <branch>`**: merge check, `tsc`, the suite in four parts, pytest, 900 fuzz games,
+  `perf-golden` against the merge base, the identity goldens, the leak test, the schema hashes; one table; logs in
+  `~/riftforge-evidence/<date>/premerge-<branch>/`. It works in its own temporary worktrees, at nice 19, with the
+  GPU hidden from every check. Exit code 0 only if every check passed; 1 for a failure of the branch's; 2 when the
+  only failures are also at the merge base (`FAIL(base)`: the same `tsc` errors, the same failing test files, or a
+  fuzz signature that the same seed shows there); 3 when a check was left out or could not run. `perf-golden` and
+  the schema regeneration are answered "same inputs" when the branch changes none of the files they read.
+- **`scripts/keep-evidence.sh <job> <paths>`** copies to `~/riftforge-evidence/<UTC date>/<job>/`, writes
+  `SHA256SUMS` and a `MANIFEST.txt` line, and refuses to overwrite a kept file with other content.
+- **`scripts/shard-archive.sh`**: one pass of `~/shard-archive/loop.sh`'s rules (hard links, 7 days, nothing linked
+  under 300 GB free), without the loop's 8-day end.
+- **`scripts/start-pinned.sh --commit <c> -- <start.sh options>`** puts a worktree (`~/riftforge-run`) on a named
+  commit, links `.venv`, `node_modules` and `runs` from the main checkout into it and starts the run from there. The
+  run directory does not move. `.gitignore`: `/runs/` and `.venv/` became `/runs` and `.venv`, so those links are
+  ignored too.
+- **`scripts/nightly-hunt.sh`** and **`tools/nightly-signatures.py`**: 1,000 fuzz games and 1,000 games of
+  `tools/audit-rollbacks.ts` on that night's seeds, six at a time at nice 19, results under
+  `~/riftforge-evidence/nightly/`, a ledger of signatures seen. A signature not in the ledger (or, for the fuzzer, in
+  the repository's repro files and run records) reaches the digest as an alarm with its repro seed. The hunt's first
+  night is a baseline and reports nothing as new. Without `tools/audit-rollbacks.ts` (it is on
+  `audit/engine-cards-2026-12`) the hunt is reported as skipped and the fuzz still runs.
+- **`tools/changelog.py`** and **`docs/changes/`**: a branch adds `docs/changes/<date>-<name>.md`; `assemble` rewrites
+  the block between two marker lines at the end of this file. Everything above the first marker is left byte for
+  byte. This section is the first fragment.
+
+**Tests.** `python/tests/test_digest.py` (21 tests: a run directory built to trip each alarm, and a healthy one),
+`test_nightly_signatures.py` (3), `test_changelog.py` (8, one of which merges two branches that each add a fragment
+in a scratch repository: no conflict).
+
+**Run by hand, 2026-12-23** (what each printed is in the job's report):
+- The digest on epyc-3, read-only.
+- `keep-evidence.sh` on scratch files: first copy, a repeat, a changed source (refused, exit 2), a missing path.
+- `shard-archive.sh` on scratch folders (link, prune, the free-space floor, the lock), then one pass over the live
+  run's 8,148 shards into a scratch archive on the same disk: 0.35 s; the scratch archive was removed.
+- `start-pinned.sh` with the mock backend in a scratch runs directory on port 48190: 4 games; the start line and an
+  in-process eval carry the pinned commit; a second start, an edited worktree and a missing commit are refused.
+- `nightly-hunt.sh` at full size from a scratch checkout of `audit/engine-cards-2026-12` (ce2bbfa), 6 processes:
+  8 min 55 s; 1,000 fuzz games in 339 s with one known soft signature (`long-game`, 14 games), 1,000 hunt games in
+  18.8 process-minutes with no signature. Also the skip paths: no hunt tool, and a stale thermal guard.
+- `premerge.sh` on a scratch branch built to fail, and on this branch (table in the job's report).
+
+**Not verified.**
+- No cron line has run from cron.
+- The pinned start with the torch backend, on a real restart, and the thermal guard stopping a pinned run.
+- A new hunt signature from a live night: the hunt found none in 1,000 games. The parser was run on an earlier real
+  report of 6,000 games (20 signatures; the 12 with a dumped state got their seed) and on synthetic reports.
+- `premerge.sh`'s `tools/perf-identity.sh` step: that tool is not on `main` yet, so only the "not present" path ran.
+- The digest's `rate_low`, `engine_error`, `drift`, `thermal`, `disk_low` and `nightly` alarms on the live run: none
+  of those conditions holds today, so they are tested on built run directories only.
+
+**Found on the way** (neither is this branch's; both are for whoever owns the area):
+- `npx tsc -p .` is not clean on `main` as checked out on the EPYC: three files import `sharp`
+  (`tests/ui/art.test.ts`, `tools/bundle.ts`, `tools/fake-images.ts`) and it is not in `node_modules` or
+  `package.json`. `tests/ui/art.test.ts` fails for the same reason. So the gate's best result today is exit code 2.
+- The gate's fuzz, seed 362263 (`node --import tsx tools/fuzz.ts --games 1 --seed 362263`): a soft signature with no
+  record in `tests/fuzz-repros`, `legal-rollback: listed activate rolled back: cannot pay A`, card Orb of Regret.
+  The repro (132 actions) is in `~/riftforge-evidence/2026-12-23/j6b-gate-first-run/`.
+
+<!-- END fragments -->
+
+## 2026-12-23: the position suite: positions whose answer the engine proved, and a tool that scores a net on them (branch `feat/position-suite`, not merged, nothing restarted)
+
+Why: today a search, filter or training change is judged by matches that take hours and resolve 3 to 9 points. The
+suite answers a narrower question in about a minute (the fast subset) or a few minutes (all of it): does a setting
+get right the positions where the answer is provable. `docs/ai/position-suite.md` has the categories, the method, the
+predictions written beforehand, the results and the findings; this entry is what was built.
+
+- **The suite** (`data/position-suite/suite-v1.json.gz`, 153 KB): 406 positions and 200 mirrored pairs from 312
+  recorded games, every one of the 20 pool decks as the decider. A position is a decision rebuilt by replay, with the
+  options that pass and fail and the reason in words. Nothing in an answer is strategy.
+  - `forced-win` (131): an option that wins this turn for certain, against options with no certain win.
+  - `avoid-loss` (73): an option after which the opponent wins for certain, against one shown not to lose.
+  - `dominated` (84): an answer that leaves another answer's position with less Energy, in a game that goes on
+    (Blade Dancer's re-arm with the legend ready and nobody able to act, "ready up to 2 runes" answered with fewer,
+    Hard Bargain's tax paid for a spell that is countered anyway).
+  - `value-won` (60) / `value-lost` (58): the sign of the value.
+  - mirrors (200): the same decision with the seats exchanged, built with the engine; value and top option must not
+    change.
+- **The proofs** (`tools/position-suite/solve.ts`, `twins.ts`): an exhaustive AND-OR search over the engine's moves.
+  Hidden cards are handled from the decider's side: every card the opponent could hold is given its plays, a hidden
+  card shown on the way (and a channelled rune) is followed through everything it could be, and "this option loses for
+  certain" lets the opponent use nothing hidden.
+- **Verified by a second route** (`verify.ts`): proofs re-run from the recorded state and from re-dealt states, and
+  checked against a plain full-information search in sampled worlds. Three holes were found and closed on the way,
+  each with a test: a world built inside a play did not reach the engine's replay base; cards named in the opponent's
+  own seen-card record were left out of what they could hold; and an answer after which the game is over was compared
+  (five Targon's Peak positions, taken out). Run `verify.ts` after any engine or env change;
+  `tests/ai/position-suite/suite.test.ts` fails first if a position no longer replays.
+- **The tool** (`scripts/position-suite.sh`, `tools/position-suite.ts`): scores checkpoints as raw policy and as
+  search at given simulation counts on its own single-thread CPU servers (GPU hidden, nice 19, ports from 48020), one
+  request in flight per server, so a rerun gives the same rows bit for bit. `--search` and `--env` put a search setting
+  or a move filter under test, `--seed` another search seed. Fast subset (50 positions, 12 mirrors, raw + 96
+  simulations): about one minute.
+- **Where the positions come from** (`gen.ts`, `mine.ts`, `build.ts`): 1,349 games played for the suite by steps
+  258,000 and 199,500 on CPU, recorded so every state rebuilds by replay (no network game already on disk can be
+  replayed: the live run keeps observations, the match outputs in `~/expert-pilot-runs/` and `~/riftforge-evidence/`
+  keep one summary line per game). Selection never looks at what a net played or thinks.
+- **Mirrors as a check of the engine and the encoder** (`mirror.ts`): a recorded game replayed with the seats
+  exchanged agrees with the original at every step, and the mirrored observation is exactly the original with the
+  battlefield-slot columns exchanged: `train.bfSwapProb` relabels a sample the way a real seat swap does.
+- **Results in one line each** (step 199,500 / step 258,000; the doc has the tables): policy tests 273 / 273 of 288
+  as raw policy, 271 / 269 at 96 simulations, 271 / 274 at 400; a random option 152; with the value negated 240; with
+  no network 188. The two nets can hardly be told apart on it, and both already pass 95% as raw policy: the suite is a
+  check that a change did not break something provable, not a measure of strength.
+- **Findings, reported and not fixed** (doc section 8):
+  - The search does worse than its own policy on dominated answers: step 258,000 79 of 84 raw, 76.5 on average over
+    six search seeds at 96 simulations (72 to 79); step 199,500 78 raw, 72.5 (70 to 74). The search's values for two
+    answers that differ by a rune differ by 0.06 on average, in either direction, and the root's rule makes 0.027 of
+    value outweigh a 79% prior at 96 simulations (0.011 at 400).
+  - Both nets' policies pay Hard Bargain's tax for a spell that is countered anyway (81% to 96%).
+  - A certain loss is chosen in 3 of 73 positions (step 258,000, 96 simulations); in two of them the search does not
+    find the opponent's forced win and values the certain loss above the alternatives.
+  - 12 of 191 won positions are valued as lost by each net. A queued extra turn (Time Warp) is not an input
+    (`ex.extraTurns` is read nowhere in `src/ai/encode`): at a prompt where every answer wins on the spot the net's
+    value for the winner is -0.59, and the search passes up the winning Time Warp with two of three seeds.
+  - The `clockwork` counter (an object id) reaches the net through `counter:other`; the newer net is the less
+    seat-symmetric one. No engine bug was found.
+- **First use, on the two options of `feat/poorer-twin-filter`** (doc section 10; run from an exported copy, nothing
+  merged): with both options off that branch gives today's rows exactly; `search.sameWorlds` lifts the dominated
+  category for step 199,500 (72.5 to 75.7 of 84, every seed above every seed of today's search) and not visibly for
+  step 258,000 (76.5 to 77.3); `env.hidePoorerTwins` hides the dominated answers in 42 of the 84 positions (Curator
+  of the Sands and Hard Bargain) and none of Blade Dancer's, by its design.
+- **Tests:** `tests/ai/position-suite/solve.test.ts` (8: the proofs on hand-built positions, including the dominated
+  and the not-dominated legend payment and the first two holes) and `suite.test.ts` (6, and 1 todo for the encoder
+  finding).
+- **No engine, env, search, encoder or training code changed.** New files only: `tools/position-suite.ts`,
+  `tools/position-suite/`, `scripts/position-suite.sh`, `data/position-suite/`, `tests/ai/position-suite/`,
+  `docs/ai/position-suite.md`.

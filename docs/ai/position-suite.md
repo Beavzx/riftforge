@@ -563,3 +563,66 @@ written before the first run (`~/position-suite/results/twin-PREDICTION.md`).
 What this is and is not: 84 positions, 80 of them two prompts, six seeds of the search on the same positions. It
 shows where each option acts and where it does not. It is not a match and says nothing about strength; that branch's
 own gate for `sameWorlds` is the S13 test of the 2026-12-21 review.
+
+## 11. Carried over the engine audit (2026-12-23, job J2): `suite-v2.json.gz`
+
+The engine audit of December 2026 changes the rules (14 fixes; `docs/engine-audit-2026-12.md`), and two of them move
+a choice earlier: the unit a Quick-Draw gear attaches to and Abandoned Hall's unit are chosen as the trigger goes on
+the chain, not when it resolves. A recorded game that played such a card then no longer replays: the engine waits for
+an answer where the recording has another action. On the audit's engine 128 of the 406 positions and 29 of the 200
+mirrors could not be rebuilt at all, and `tests/ai/position-suite/suite.test.ts` failed (the fast subset did not
+replay). `verify.ts` stops at the first such game, so it could not say which.
+
+`tools/position-suite/carry.ts` goes through every game, keeps what still stands and lists the rest:
+
+```bash
+RIFTFORGE_SCHEMA=2 node --import tsx tools/position-suite/carry.ts --from data/position-suite/suite-v1.json.gz \
+  --out /tmp/carried.json.gz --repair --report /tmp/carried.json          # which positions are still the recorded ones
+RIFTFORGE_SCHEMA=2 node --import tsx tools/position-suite/verify.ts --suite /tmp/carried.json.gz --shard k/10 --out /tmp/verify-k.jsonl   # every proof again
+RIFTFORGE_SCHEMA=2 node --import tsx tools/position-suite/carry.ts --from data/position-suite/suite-v1.json.gz \
+  --out data/position-suite/suite-v2.json.gz --repair --drop /tmp/verify-0.jsonl,...                         # the file
+```
+
+- **What "still stands" means.** The game replays to the position's ply and the decision is the recorded one: the
+  same decider, the same options in the same order, the same fingerprint (`positionPrint`). That is `verify.ts`'s
+  own first step. Then `verify.ts` proves every claim again on the new engine, from the state the replay gives, from
+  re-dealt worlds and with full information (section 4.3).
+- **`--repair`.** Where a recorded action is refused because the engine is waiting for a choice, the same player's
+  next recorded `choose` that is a valid answer there is moved up to that point, and the replay goes on. This is the
+  recorded game with the Quick-Draw or Abandoned Hall answer given where the new rules ask for it. Whether it rebuilt
+  the recorded position is decided by the same test as without it, and by the proofs. A position's claim is about the
+  state, not about how the game reached it; a wrongly moved answer gives another fingerprint and the position is
+  dropped. The file holds the action lists as replayed, and a position's `ply` follows.
+- **Result.** `suite-v2.json.gz`: **359 of 406 positions and 191 of 200 mirrors**, from 283 of 312 games. Without
+  `--repair` it would be 278 and 171. In 73 of the 283 games an answer was moved (140 answers); 91 of the 359 positions
+  and 44 of the 191 mirrors are in those games. `verify.ts` at its default budget passed 359 of the 363 that replayed;
+  the other four (`win-b1ef08`, `win-24af9d`, `win-28f06d`, `win-bf7f3f`: a "no certain win after this option" that
+  the search did not settle in 2,500 steps) do verify with `--budget 12000` and are left out all the same, so that a
+  default `verify.ts` run on the file is clean.
+
+  | Category | v1 | v2 | | Fast subset | v1 | v2 |
+  |---|---|---|---|---|---|---|
+  | `forced-win` | 131 | 108 | | positions | 50 | 46 |
+  | `avoid-loss` | 73 | 68 | | mirrors | 12 | 12 |
+  | `dominated` | 84 | 79 | | | | |
+  | `value-won` | 60 | 54 | | | | |
+  | `value-lost` | 58 | 50 | | | | |
+
+  By the decider's deck (v1 to v2): Orianna 14 to 6, Irelia 61 to 49, Mordekaiser 14 to 9, Nasus 59 to 56, Rengar 27
+  to 24, Viktor 23 to 20, Rek'Sai 18 to 16, Evelynn 14 to 12, Fiora 19 to 17, Lillia 11 to 9; Azir, Kennen, Kha'Zix,
+  Ornn and Sett lose one each; Vex, Akali, Ezreal, Kai'Sa and Master Yi none. Every deck still decides in at least six.
+- **Why the other 47 went.** 37 are in games that still do not replay after the repair (an action is refused later:
+  the turn order of passes differs once a choice is made earlier, or a play is no longer legal), 2 replay to a
+  decision with other options, 4 are the unsettled proofs above, and 4 more are refused for other reasons (the
+  report lists each: `~/riftforge-evidence/2026-12-23/j2/suite/carried-final.json`).
+- **Ids and the fast marks are unchanged,** so rows scored on v1 with the old engine can be compared with rows
+  scored on v2 with the new one on the 359 common ids. Totals over the whole file cannot: v2 is a subset.
+- **`SUITE_FILE` is now v2.** `suite-v1.json.gz` stays in the folder for an engine from before the audit (`main` up
+  to 0b1e972); it does not replay on this one.
+- **Tests:** `suite.test.ts` has three for `carry.ts`: on this engine it keeps every fast position and mirror and
+  moves nothing; a position with another fingerprint or other options is dropped with the reason; an answer placed one
+  action late in a suite game is refused without `--repair` and moved back with it, giving the original action list.
+- **Not done.** Nothing was mined or added, so the suite is smaller. Refilling it needs games played under the new
+  rules (`gen.ts`, then `mine.ts`, `twins.ts`, `build.ts`), which is a job of its own. The todo test about Lady of
+  Clockwork's counter in the observation used game `raw258-00179`, which is not in v2: the test is skipped now, the
+  finding stands (`docs/open-findings.md`).

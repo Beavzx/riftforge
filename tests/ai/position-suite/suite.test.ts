@@ -1,4 +1,4 @@
-// The position suite file (data/position-suite/suite-v1.json.gz, docs/ai/position-suite.md): it loads, it is
+// The position suite file (data/position-suite/suite-v2.json.gz, docs/ai/position-suite.md): it loads, it is
 // well-formed, its positions still replay to the decisions that were verified (so an engine change that moves one of
 // them fails here, before anybody trusts a score), a sample of certificates is proved again, and a mirror is rebuilt.
 // The whole suite is re-verified by tools/position-suite/verify.ts (minutes, in parallel), not here.
@@ -12,6 +12,9 @@ import { fullEnv } from '../../../tools/position-suite/mine.ts';
 import { mirrorOptions, mirrorReplay, slotSwapEqual } from '../../../tools/position-suite/mirror.ts';
 import { twins } from '../../../tools/position-suite/twins.ts';
 import { verifyPosition } from '../../../tools/position-suite/verify.ts';
+import { carry } from '../../../tools/position-suite/carry.ts';
+import { applyAction } from '../../../src/engine/index.ts';
+import { newGame, type Suite } from '../../../tools/position-suite/lib.ts';
 
 const have = existsSync(SUITE_FILE);
 const suite = have ? loadSuite() : null;
@@ -111,6 +114,62 @@ test('the scorer runs without a network, is repeatable, and the tally reads its 
   const n = Object.values(t.policy).reduce((x, c) => x + c.n, 0);
   assert.equal(n, sample.filter(p => p.good.length).length, 'one policy cell entry per policy position');
   assert.equal(t.valueRaw.won.n + t.valueRaw.lost.n, sample.filter(p => p.value !== 0).length);
+});
+
+// tools/position-suite/carry.ts takes the suite over a change of the rules (the engine audit of 2026-12 left 128 of 406
+// positions unreachable by replay: docs/ai/position-suite.md section 11). On the engine the file was made for it must
+// keep everything and move nothing.
+const fastPart = (s: Suite): Suite => ({ ...s, positions: s.positions.filter(p => p.fast), mirrors: (s.mirrors ?? []).filter(m => m.fast) });
+
+test('carry.ts: on this engine every position and mirror of the fast subset stands, as recorded', { skip: !have }, () => {
+  const part = fastPart(suite!);
+  const r = carry(part, { repair: true });
+  assert.deepEqual(r.dropped, []);
+  assert.deepEqual(r.moved, {}, 'no recorded answer has to be moved');
+  assert.deepEqual(r.suite.positions.map(p => [p.id, p.ply]), part.positions.map(p => [p.id, p.ply]));
+  assert.deepEqual((r.suite.mirrors ?? []).map(m => [m.id, m.ply]), (part.mirrors ?? []).map(m => [m.id, m.ply]));
+  for (const p of r.suite.positions) assert.deepEqual(r.suite.games[p.game].actions.slice(0, p.ply), suite!.games[p.game].actions.slice(0, p.ply), `${p.id}: the same actions`);
+});
+
+test('carry.ts: a position that is no longer the recorded one is dropped with the reason', { skip: !have }, () => {
+  const part = fastPart(suite!);
+  const bent: Suite = { ...part, positions: part.positions.map((p, i) => (i === 0 ? { ...p, print: 'not this engine' } : i === 1 ? { ...p, keys: [...p.keys].reverse() } : p)), mirrors: [] };
+  const r = carry(bent);
+  assert.deepEqual(r.dropped.map(d => [d.id, d.why]).sort(), [[part.positions[0].id, 'the position differs (fingerprint)'], [part.positions[1].id, 'the options differ']].sort());
+  assert.equal(r.suite.positions.length, part.positions.length - 2);
+  const drop = carry(part, { leaveOut: new Map([[part.positions[2].id, 'its proof no longer holds: test']]) });
+  assert.deepEqual(drop.dropped.map(d => d.id), [part.positions[2].id]);
+});
+
+// The repair: a recorded game that answers a choice later than this engine asks it. Made here from a suite game by
+// putting an in-step `choose` one action later than it was played.
+test('carry.ts --repair: an answer the recorded game gives later is moved up to where the engine asks, and only with --repair', { skip: !have }, () => {
+  const s = suite!;
+  let made: { p: SuitePosition; rec: GameRec; i: number } | null = null;
+  for (const p of s.positions.filter(x => x.fast)) {
+    const rec = s.games[p.game];
+    let g = newGame(rec);
+    for (let i = 0; i + 1 < p.ply && !made; i++) {
+      const a = rec.actions[i], b = rec.actions[i + 1];
+      if (a.type === 'choose' && !(b.type === 'choose' && b.player === a.player)) {
+        try { applyAction(g, b); } catch (e) { if (/expected a 'choose' action/.test((e as Error).message)) made = { p, rec, i }; }
+      }
+      g = applyAction(g, a).state;
+    }
+    if (made) break;
+  }
+  assert.ok(made, 'a suite game with an in-step choice');
+  const { p, rec, i } = made!;
+  const late = rec.actions.slice(); [late[i], late[i + 1]] = [late[i + 1], late[i]];
+  const one: Suite = { ...s, games: { [rec.id]: { ...rec, actions: late } }, positions: [p], mirrors: [] };
+  const plain = carry(one);
+  assert.equal(plain.suite.positions.length, 0);
+  assert.match(plain.dropped[0].why, /is refused on replay: expected a 'choose' action/);
+  const fixed = carry(one, { repair: true });
+  assert.deepEqual(fixed.dropped, []);
+  assert.deepEqual(fixed.moved, { [rec.id]: 1 });
+  assert.equal(fixed.suite.positions[0].ply, p.ply);
+  assert.deepEqual(fixed.suite.games[rec.id].actions, rec.actions.slice(0, p.ply), 'the action list as this engine replays it');
 });
 
 // A hole found when the suite was first used on a pending filter (docs/ai/position-suite.md section 4.2): five positions

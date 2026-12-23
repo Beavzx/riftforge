@@ -256,7 +256,9 @@ export interface Suite {
 
 export interface MirrorPosition { id: string; game: string; ply: number; actor: PlayerId; deck: string; opp: string; turn: number; kind: string; n: number; fast?: boolean }
 
-export const SUITE_FILE = join(ROOT, 'data', 'position-suite', 'suite-v1.json.gz');
+// suite-v2: suite-v1 carried over the engine audit of 2026-12 (carry.ts; docs/ai/position-suite.md section 11). suite-v1
+// stays in the folder for the engine before it (main up to 0b1e972): its games do not replay on this one.
+export const SUITE_FILE = join(ROOT, 'data', 'position-suite', 'suite-v2.json.gz');
 
 export function loadSuite(file: string = SUITE_FILE): Suite {
   const raw = file.endsWith('.gz') ? gunzipSync(readFileSync(file)).toString('utf8') : readFileSync(file, 'utf8');

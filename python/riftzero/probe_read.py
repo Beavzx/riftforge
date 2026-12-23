@@ -614,6 +614,29 @@ def t_arms(b: B) -> str:
         if len(sets) == 2:
             head += ["test + late: minus baseline"]
         out += [table(head, rows), ""]
+    # arms the arms files judge against another arm (B2 against B1, D1 against A1, the simulated blitz arms)
+    rows = []
+    for a in arms:
+        ref = json.loads((b.dir / "ab" / "arms" / f"{a}.json").read_text()).get("reference_arm")
+        if not ref or ref == "baseline" or not b.has(ref, "test"):
+            continue
+        row = [a, ref]
+        for s in sets:
+            if not (b.has(a, s) and b.has(ref, s)):
+                row += ["-", "-"]
+                continue
+            m = b.meta(s)
+            q = Ratio(m["key"], None, 5003)
+            A, R = b.score(a, s), b.score(ref, s)
+            ea, ba = q.of(se2(m, A)); er, br = q.of(se2(m, R))
+            ca, bca = q.of(A["ce"]); cr, bcr = q.of(R["ce"])
+            row += [fd(ea - er, pct(ba - br)), fd(ca - cr, pct(bca - bcr))]
+        rows.append(row)
+    if rows:
+        head = ["arm", "against"]
+        for s in sets:
+            head += [f"value error, {s}: arm minus the other", f"policy CE, {s}: arm minus the other"]
+        out += ["Arms that are judged against another arm, not against the baseline:\n", table(head, rows), ""]
     return "\n".join(out) + "\n"
 
 

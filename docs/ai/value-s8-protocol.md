@@ -82,8 +82,8 @@ Order:
 3. **Line B starts when the early check passes:** A1, then A2. Line A goes on: baseline, then B1, B2.
 4. **Validity (the arms file's rule):** the finished baseline must be within 0.005 of `live.pt` on unseen value error.
    If not, everything stops: the harness is wrong and no arm counts.
-5. **Probes 1** (section 5) on the stage-1 nets, then **stage 2**, trimmed by rule (below), then **probes 2** and
-   the `late` set.
+5. **Probes 1** (section 5) on the stage-1 nets, then the **simulated blitz arms** (section 10, added 2026-12-23
+   before anything ran), then **stage 2**, trimmed by rule (below), then **probes 2** and the `late` set.
 
 **Stage-2 trim, decided by `python -m riftzero.probe_read trim` from the stage-1 summary:**
 
@@ -160,7 +160,8 @@ and on `tw`. If `v0`'s error on test games differs from its error on training-fi
 than their intervals allow, the held-out files are not a fair sample and every unseen number needs that caveat.
 
 **At most one extra arm** may be proposed from the probes after stage 1, with its pass rule written before it runs. It
-is added to this file as a dated section, not to the arms file.
+is added to this file as a dated section, not to the arms file. (Section 10 is not that arm: it was asked for by the
+coordinator and written before anything ran.)
 
 ## 6. Predictions (written before the cut)
 
@@ -245,3 +246,68 @@ scored to write this section. Bundle: `~/ab-bundles/s8-282000/ab-epyc-3-282000`.
 - **Correction to section 4, made before any score:** I expected game ids to repeat across test files after a worker
   restart. They do not in this test set (0 of 2,000), so the tool's by-game bootstrap counts every game once here and
   no fix is needed. The probe's key (file and id) stays; it gives the same games.
+
+## 10. Simulated blitz arms (added 2026-12-23 10:30 UTC, before the run had started; nothing had been scored)
+
+Asked by the coordinator: idea N1 of `reports/Ideas beyond the plan 2026-12-23.md` ("blitz games for the value": idle
+CPU threads play whole games with no search and give the value a few value-only rows per game, about four times the
+independent results per hour). Its cheap check passed there (the live value predicts no-search games about as well as
+search games). The question for this harness: **do extra independent game results, given as a few value-only rows per
+game, lower the value error on unseen games?**
+
+**What the harness can and cannot do.** It cannot test blitz games: none exist, and playing them is N1's own build.
+It can test the idea's premise with the bundle's own games standing in: an arm trains in full on a share of the games
+and gets the rest of the games as 4 value-only rows each (the observation and the result, an all-zero policy target,
+the policy flag cleared: the row kind `selfplay.opponents.bestValueTargets` writes). Built for this: the arm key
+`valueOnlyRows` in `python/riftzero/abtrain.py` (off by default; the golden weights against `main` are unchanged).
+The stand-in games were played with the full search and come from the same stream, so this is the kindest case for
+the idea. A null here is strong evidence against N1. A pass says only that the premise holds and the generator is
+worth building; it does not say no-search games are as good.
+
+**Arms** (`config/ab-arms-s8-blitz.yaml`, run after probes 1, two at a time like every arm):
+
+| Arm | Trains on | Results against its reference | Reference |
+|---|---|---|---|
+| `NH_blitz4` | half the games in full (the same games as B2) + 4 value-only rows from each other game | 2 times, for about 6% more rows | `B2_half_games` (stage 1) |
+| `NQ_quarter_games` | a quarter of the games, all their positions | | |
+| `NQ_blitz4` | the same quarter in full + 4 value-only rows from each other game | 4 times, for about 37% more rows | `NQ_quarter_games` |
+| `NQ_quarter_positions` | every game, a quarter of its positions (policy targets included) | 4 times, for the same rows | `NQ_quarter_games` |
+
+`NQ_blitz4` is N1's own proportion (four times the results). `NQ_quarter_positions` is the control that separates
+"more independent results" from "more rows": it has the same rows and steps as its reference. The quarter arms take
+about 4,000 to 5,500 steps (3 to 4.5 hours each), `NH_blitz4` about 8,500 (6.5 hours): about 10 hours for the phase.
+
+**Reading rule** (rule S of the S8 header against the named reference; read on the test set, `late` as in section 4):
+
+- `NQ_blitz4` or `NH_blitz4` lowers the unseen value error by 0.010 or more, interval wholly below 0, policy loss not
+  higher by more than 0.003: **the premise holds**. Extra independent results help the value even as a few value-only
+  rows a game; N1's generator is worth building and its own arm then tests real no-search games.
+- Both within 0.005 of their references: **the premise fails at this horizon**. With search-quality games standing in,
+  two and four times the results do not move the value in a day of training. Real blitz rows cannot be expected to do
+  better; drop N1 or defer it behind the settings that did move the value.
+- Anything else: **not resolved**; say which arm moved and by how much.
+- `NQ_quarter_positions` against `NQ_quarter_games` is the B1-against-B2 question at four times the contrast; it is
+  reported, with the same 0.010 bar, and has no decision of its own.
+- Caveat that goes with every reading: the references are thinned runs (a half or a quarter of the day's games), not
+  the live run with blitz rows added on top. A gain when games are made scarce need not carry over to today's supply.
+
+**Predictions.**
+
+| What | Prediction | Range (about 80%) |
+|---|---|---|
+| `NH_blitz4` minus `B2`, unseen value error | -0.002 | -0.008 to +0.004; 8% that it meets the rule |
+| `NQ_blitz4` minus `NQ_quarter_games` | -0.004 | -0.012 to +0.003; 15% that it meets the rule |
+| `NQ_quarter_positions` minus `NQ_quarter_games` | -0.004 | -0.012 to +0.004 |
+| Policy loss, each blitz arm against its reference | 0.000 | ±0.002 |
+| `NQ_quarter_games` minus baseline, unseen value error | +0.004 | -0.004 to +0.012 |
+
+I expect "the premise fails at this horizon" (about 60%), for the same reason as section 6: a net trained for 280,000
+steps moves little in one day whatever it is fed, and what limits the value looks like the noise in a result given
+the position, which more results average out only slowly.
+
+**Marks for the windows** (from the coordinator, 2026-12-23): the live run restarts once more today with
+`selfplay.evalCache` (no rule change). That restart falls inside the `late` set's 24 hours (10:08 on 23 December to
+10:08 on 24 December), not inside the bundle. The write-up names its step from `runs/epyc-3/events.jsonl`. The first
+150,000 positions after a trainer start are not held out, so `late` has a gap of about an hour there. Also from the
+coordinator: the GPU is now what limits the live run (91-98% busy at 10:06 UTC), so the CPU these arms take costs the
+live run less than the 6% measured on 7 December.

@@ -8,6 +8,8 @@
 #            early check: the baseline's first snapshot against the live run's checkpoint of the same step: stop if it fails
 #            validity: the finished baseline within 0.005 of live.pt on unseen value error: stop if it is not
 #   probes1  P1 (live.pt, every blank), P2 (baseline on the training sample), P3 (stage-1 arms), T0 (snapshots)
+#   blitz    the simulated blitz arms of config/ab-arms-s8-blitz.yaml (protocol section 10): line A: NH_blitz4,
+#            NQ_quarter_positions.  line B: NQ_quarter_games, NQ_blitz4
 #   stage2   line A: E1, C1, A3 (if the trim rule keeps it).  line B: C2, D1 (if kept)
 #   probes2  P3 for stage 2, the held-out games written since live.pt (`late`), every table again
 # Stop it: touch $EV/STOP (the watcher ends every process within a minute). Status: $EV/logs/run.log.
@@ -22,7 +24,7 @@ AB=$B/ab; mkdir -p "$AB/logs"
 NTRAIN=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["files"]["train"]))' "$B/manifest.json")
 INIT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["init_step"])' "$B/manifest.json")
 SNAP=$(( (NTRAIN + 15) / 16 ))
-PHASES=${PHASES:-"ref stage1 probes1 stage2 probes2"}
+PHASES=${PHASES:-"ref stage1 probes1 blitz stage2 probes2"}
 say "run-s8: bundle $B, code $CODE ($(git -C "$CODE" rev-parse --short HEAD)), $NTRAIN training files, snapshot every $SNAP, phases: $PHASES"
 [ -e "$EV/STOPPED" ] && { say "a STOPPED file exists ($EV/STOPPED): remove it to run again"; exit 1; }
 take_slot
@@ -113,6 +115,16 @@ phase_probes1() {
   tables
 }
 
+phase_blitz() {
+  local af=$CODE/config/ab-arms-s8-blitz.yaml
+  arm_done B2_half_games || say "blitz: B2_half_games is not scored: NH_blitz4 will have no reference in the summary"
+  ( run_arm NH_blitz4 "$af"; run_arm NQ_quarter_positions "$af" ) & local pa=$!
+  ( run_arm NQ_quarter_games "$af"; run_arm NQ_blitz4 "$af" ) & local pb=$!
+  watch_until $pa $pb || return 1
+  summary
+  tables
+}
+
 phase_stage2() {
   local keep; keep=$(py 1 -m riftzero.probe_read trim --bundle "$B") || { stop_job "no trim decision (stage 1 summary missing)"; return 1; }
   echo "$keep" > "$AB/stage2-trim.json"; say "stage 2 trim: $(echo "$keep" | tr -d '\n' | cut -c1-600)"
@@ -131,8 +143,10 @@ phase_probes2() {
     [ -f "$AB/ckpt/$a.pt" ] && arms+=("$a")
   done
   ( probe_score "$THREADS" "$B/live.pt" live late; probe_score "$THREADS" "$B/init.pt" init late
-    for a in "${arms[@]:0:5}"; do probe_score "$THREADS" "$AB/ckpt/$a.pt" "$a" test,twW,late; done ) & local p1=$!
+    for a in "${arms[@]:0:5}"; do probe_score "$THREADS" "$AB/ckpt/$a.pt" "$a" test,twW,late; done
+    for a in NQ_quarter_games NQ_quarter_positions; do [ -f "$AB/ckpt/$a.pt" ] && probe_score "$THREADS" "$AB/ckpt/$a.pt" "$a" test,late; done ) & local p1=$!
   ( for a in "${arms[@]:5}"; do probe_score "$THREADS" "$AB/ckpt/$a.pt" "$a" test,twW,late; done
+    for a in NQ_blitz4 NH_blitz4; do [ -f "$AB/ckpt/$a.pt" ] && probe_score "$THREADS" "$AB/ckpt/$a.pt" "$a" test,late; done
     for a in A1_vsf025 C1_lr3e5; do [ -f "$AB/ckpt/$a.pt" ] && snap_scores "$THREADS" "$a"; done ) & local p2=$!
   watch_until $p1 $p2 || return 1
   tables

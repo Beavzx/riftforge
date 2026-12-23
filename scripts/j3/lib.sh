@@ -85,13 +85,13 @@ watch_until() {   # watch_until <pid>...: watch while any of the pids lives; 1 i
 
 arm_done() { [ -f "$B/ab/$1.npz" ]; }
 
-run_arm() {   # run_arm <arm>: train and score one arm of the frozen arms file (skipped when already scored)
-  local arm=$1
+run_arm() {   # run_arm <arm> [arms file]: train and score one arm of a frozen arms file (skipped when already scored)
+  local arm=$1 af=${2:-$CODE/config/ab-arms-s8.yaml}
   [ -e "$EV/STOPPED" ] && return 1
   arm_done "$arm" && { say "$arm: done already"; return 0; }
   say "$arm: start ($THREADS threads)"
   local t0; t0=$(date +%s)
-  if py "$THREADS" -m riftzero.abtrain --bundle "$B" --arms "$CODE/config/ab-arms-s8.yaml" --arm "$arm" --cpu \
+  if py "$THREADS" -m riftzero.abtrain --bundle "$B" --arms "$af" --arm "$arm" --cpu \
         --train-sample 0 --snap-files "$SNAP" --dose-log --log-every 250 > "$B/ab/logs/$arm.log" 2>&1; then
     say "$arm: $(tail -1 "$B/ab/logs/$arm.log" | sed 's/^\[abtrain\] //') ($(( ($(date +%s) - t0) / 60 )) min wall)"
   else

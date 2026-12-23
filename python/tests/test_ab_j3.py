@@ -171,3 +171,69 @@ def test_probe_scores_sets_and_blanks(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     probe.main(["score", "--bundle", str(b), "--ckpt", str(b / "live.pt"), "--name", "live", "--sets", "test", "--blank", "none,kn"])
     assert "done already" in capsys.readouterr().out
+
+
+def test_value_only_rows_from_the_dropped_games():
+    """valueOnlyRows: the games keepGames drops give k value-only rows each; the kept games are the same games."""
+    from riftzero.abtrain import FLAG_POLICY, thin_records
+    from riftzero.dataset import Record
+    recs = []
+    for g, n in enumerate([9, 3, 12, 7, 20, 5, 11, 2, 14, 6, 8, 10]):
+        for i in range(n):
+            recs.append(Record(frame=b"", z=float(g), q=0.0, pi=np.array([0.25, 0.75], np.float32), flags=35, game_id=100 + g, ply=i))
+    base = thin_records(recs, "w001-1-00001.rfs", 7, 1.0, 0.5)
+    both = thin_records(recs, "w001-1-00001.rfs", 7, 1.0, 0.5, 4)
+    kept_games = {r.game_id for r in base}
+    assert 0 < len(kept_games) < 12
+    full = [r for r in both if r.pi.sum() > 0]
+    vo = [r for r in both if r.pi.sum() == 0]
+    assert [(r.game_id, r.ply) for r in full] == [(r.game_id, r.ply) for r in base]        # the kept games, untouched
+    assert {r.game_id for r in vo} == {100 + g for g in range(12)} - kept_games              # every dropped game gives rows
+    by = {}
+    for r in vo:
+        by.setdefault(r.game_id, []).append(r)
+        assert not (r.flags & FLAG_POLICY) and r.flags == 33 and r.z == float(r.game_id - 100)
+    sizes = {100 + g: n for g, n in enumerate([9, 3, 12, 7, 20, 5, 11, 2, 14, 6, 8, 10])}
+    assert all(len(v) == min(4, sizes[g]) for g, v in by.items())
+    assert [(r.game_id, r.ply) for r in both] == sorted((r.game_id, r.ply) for r in both)      # file order kept
+    assert all(r.pi.sum() > 0 for r in recs)                                                    # the originals are not changed
+    assert thin_records(recs, "w001-1-00001.rfs", 7, 1.0, 0.5, 4)[0].ply == both[0].ply         # reproducible
+
+
+def test_blitz_arms_file_and_harness(tmp_path, monkeypatch, capsys):
+    from riftzero import score
+    from riftzero.abtrain import load_arms, resolve_arm
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    af = ROOT / "config" / "ab-arms-s8-blitz.yaml"
+    arms = load_arms(af)
+    s8 = load_arms(ROOT / "config" / "ab-arms-s8.yaml")
+    for a in ("B1_half_positions", "B2_half_games"):                # S8's arms, repeated unchanged
+        assert {k: v for k, v in arms["arms"][a].items() if k != "note"} == {k: v for k, v in s8["arms"][a].items() if k != "note"}
+    assert resolve_arm(arms, "NH_blitz4", None)["reference_arm"] == "B2_half_games"
+    assert resolve_arm(arms, "NQ_blitz4", None)["reference_arm"] == "NQ_quarter_games"
+    for a in ("NQ_quarter_games", "NQ_quarter_positions", "NQ_blitz4", "NH_blitz4"):
+        assert arms["arms"][a]["train"] == {"policyLossValidRows": True}
+    b = E.make_bundle(tmp_path / "b", backfill=True)
+    score.main(["--bundle", str(b), "--ckpt", str(b / "live.pt"), "--name", "live", "--cpu", "--train-sample", "0"])
+    for a in ("baseline", "B1_half_positions", "B2_half_games"):
+        E._abtrain(b, ROOT / "config" / "ab-arms-s8.yaml", a, "--train-sample", "0")
+    for a in ("NQ_quarter_games", "NQ_blitz4", "NH_blitz4"):
+        E._abtrain(b, af, a, "--train-sample", "0")
+    info = {a: json.loads((b / "ab" / "arms" / f"{a}.json").read_text()) for a in ("B2_half_games", "NH_blitz4", "NQ_quarter_games", "NQ_blitz4")}
+    # the same full games as the reference, plus up to 4 rows from each of the others: more positions, more steps
+    assert info["NH_blitz4"]["thinned"]["valueOnlyRows"] == 4 and info["NH_blitz4"]["thinned"]["read"] == info["B2_half_games"]["thinned"]["read"]
+    assert info["B2_half_games"]["thinned"]["kept"] < info["NH_blitz4"]["thinned"]["kept"] < info["NH_blitz4"]["thinned"]["read"]
+    assert info["NQ_quarter_games"]["thinned"]["kept"] < info["NQ_blitz4"]["thinned"]["kept"]
+    assert info["NH_blitz4"]["steps"] > info["B2_half_games"]["steps"]
+    assert "4 value-only rows from each of the other games" in capsys.readouterr().out
+    res = score.run_summary(b / "ab", reps=200)
+    assert res["arms"]["NH_blitz4"]["ref"] == "B2_half_games" and res["arms"]["NH_blitz4"]["decision"]["rule"] == "S"
+    assert res["arms"]["NQ_blitz4"]["ref"] == "NQ_quarter_games"
+    # the key refuses what it cannot mean
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("defaults: {start: resume, sampling: stream}\narms:\n  baseline: {stage: 1}\n  x: {keepGames: 0.5, valueOnlyRows: 4}\n"
+                   "  y: {valueOnlyRows: 4, train: {policyLossValidRows: true}}\n")
+    with pytest.raises(SystemExit, match="policyLossValidRows"):
+        E._abtrain(b, bad, "x", "--no-score")
+    with pytest.raises(SystemExit, match="keepGames < 1"):
+        E._abtrain(b, bad, "y", "--no-score")

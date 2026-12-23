@@ -32,6 +32,12 @@ decisions, one in 40); "holds it" = measured directly (25,494 decisions, one in 
   with it is in play in 21.1 per 1,000 decisions (257 per 1,000 of Orianna's). A second one of the same kind is in the
   engine: `counters.replaced` on a replacement battlefield (`src/engine/context.ts:611`), not met in the pool. The fix
   is in the engine (a counter holds a count), not in the schema: branch `fix/counter-object-ids` (section 9).
+- **An option label with an object number in it.** The action rows hash an option's label words into 48 buckets; one
+  label in 5,641 decisions of 80 development games carried an object id ("Imperial Decree: kill the damaged unit (for
+  o115)", an order-triggers option), which hashes differently by seat. Rare; the fix is the label's wording in the
+  engine. Not fixed. (The other suspect, option ids that are not options and get hashed as they are, did not occur:
+  0 of 7,743 choose rows. Prompts carried no object id and no player name in 1,649 in-step prompts of 90 counted
+  games, so the v3 prompt buckets are seat-free on that sample.)
 - **`mightDelta` saturates** (clipped at 6) in 92.9 per 1,000: gear that became a unit has no printed Might, so the
   whole Might is "delta". Not fixed: `might` and the printed Might are both inputs.
 

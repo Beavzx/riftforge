@@ -60,7 +60,8 @@ export interface SearchEnv<S = GameState> {
 const BANNED = new Set(['concede', 'cancel']);
 
 /** The engine undid the action (events[0].type === 'rollback', state unchanged): the option is effectively illegal. */
-export class RollbackError extends Error { constructor(public key: string) { super(`action rolled back: ${key.slice(0, 120)}`); } }
+/** `reason`: the engine's own reason for undoing the action (events[0].reason), for the rollback log (game.ts onRollback) */
+export class RollbackError extends Error { constructor(public key: string, public reason?: string) { super(`action rolled back: ${key.slice(0, 120)}`); } }
 export function keyOfAction(a: Action): string { return JSON.stringify(a); }
 
 export class EngineEnv implements SearchEnv<GameState> {
@@ -75,7 +76,7 @@ export class EngineEnv implements SearchEnv<GameState> {
   }
   step(s: GameState, i: number, ch: Choices): GameState {
     const r = applyAction(s, ch.actions![i]);
-    if (r.events[0]?.type === 'rollback') throw new RollbackError(ch.keys[i]);
+    if (r.events[0]?.type === 'rollback') throw new RollbackError(ch.keys[i], String(r.events[0].reason ?? ''));
     return r.state;
   }
   restrict(ch: Choices, keep: number[]): Choices {
@@ -85,7 +86,7 @@ export class EngineEnv implements SearchEnv<GameState> {
   }
   applyAction(s: GameState, a: Action): GameState {
     const r = applyAction(s, a);
-    if (r.events[0]?.type === 'rollback') throw new RollbackError(keyOfAction(a));
+    if (r.events[0]?.type === 'rollback') throw new RollbackError(keyOfAction(a), String(r.events[0].reason ?? ''));
     return r.state;
   }
   determinize(s: GameState, p: PlayerId, r: () => number, opts?: DeterminizeOptions): GameState { return determinize(s, p, r, opts); }

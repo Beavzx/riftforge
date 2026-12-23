@@ -31,7 +31,7 @@ import { makeEnv } from './env.ts';
 import { InferenceClient } from './client.ts';
 import { UniformEvaluator, type Evaluator } from './evaluator.ts';
 import { DeckPicker, filterWarnings } from './decks.ts';
-import { Aborted } from './game.ts';
+import { Aborted, type RollbackNote } from './game.ts';
 import { drawOpponent, netResult, opponentMix, playTrainingGame } from './opponents.ts';
 import { gameIdOf, ShardWriter } from './shards.ts';
 import { BehaviourObserver } from './telemetry.ts';
@@ -95,6 +95,9 @@ async function main() {
   const logOpponent = (kind: string, seat: number, first: number, result: string, turns: number, ms: number) =>
     appendFileSync(oppPath, JSON.stringify({ t: Date.now() / 1000, opp: kind, seat, first, result, turns, ms: Math.round(ms) }) + '\n');
   const behaviourPath = join(statsDir, `w${String(id).padStart(3, '0')}-behaviour.jsonl`);
+  // every game with an undone pick: one line with what was asked and why the engine undid it (game.ts RollbackNote).
+  // Always on: it reads only, and a healthy engine writes nothing here
+  const rollbacksPath = join(statsDir, `w${String(id).padStart(3, '0')}-rollbacks.jsonl`);
   const behaviour = !!cfg.telemetry?.behaviour;
   const botRollbackFix = !!cfg.harness?.botRollbackFix;
   try {
@@ -119,12 +122,18 @@ async function main() {
       const { kind, netSeat } = drawOpponent(mix, rng);   // draws nothing in pure self-play (the default)
       const gameId = gameIdOf(id, st.nextGame++);
       const observer = behaviour ? new BehaviourObserver() : undefined;
+      const undone: RollbackNote[] = [];
       try {
         const { r, positions, sims } = await playTrainingGame({ env, ev, search: cfg.search, caps, rng, decks, seed, firstPlayer, kind, netSeat,
           pointsShaping: cfg.target.pointsShaping, searchAiOptions: mix.searchAiOptions, shouldStop: () => stopping,
           ...(observer ? { observer } : {}), ...(botRollbackFix ? { botRollbackFix } : {}), ...(recordAux ? { recordAux, gameId } : {}),
-          ...(recordHidden ? { recordHidden } : {}), ...(mix.bestFull ? { bestFull: true } : {}), ...(mix.bestValueTargets ? { bestValueTargets: true } : {}), captureErrorState: true });
+          ...(recordHidden ? { recordHidden } : {}), ...(mix.bestFull ? { bestFull: true } : {}), ...(mix.bestValueTargets ? { bestValueTargets: true } : {}), captureErrorState: true,
+          onRollback: n => { if (undone.length < 40) undone.push(n); } });
         st.rollbacks += r.rollbacks ?? 0; st.maxTurns = caps.maxTurns;
+        if (r.rollbacks) {
+          const who: [string, string] = netSeat === null ? ['nn', 'nn'] : netSeat === 0 ? ['nn', kind] : [kind, 'nn'];
+          try { appendFileSync(rollbacksPath, JSON.stringify({ t: Date.now() / 1000, opp: kind, netSeat, who, first: firstPlayer, decks: r.decks, status: r.status, turns: r.turns, rollbacks: r.rollbacks, notes: undone }) + '\n'); } catch { /* best effort */ }
+        }
         st.games++; st.decisions += r.decisions; st.sims += sims; st.turns += r.turns; st.lastGameMs = r.ms;
         if (netSeat !== null) { st.vsFixed++; logOpponent(kind, netSeat, firstPlayer, netResult(r, netSeat), r.turns, r.ms); }
         if (r.status === 'error') {

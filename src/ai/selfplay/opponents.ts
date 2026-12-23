@@ -24,7 +24,7 @@ import type { SearchEnv } from './env.ts';
 import type { Evaluator } from './evaluator.ts';
 import type { NamedDeck } from './decks.ts';
 import type { Position } from './shards.ts';
-import { assignAux, assignOutcome, EngineBotAgent, playGame, SearchAgent, type Agent, type GameObserver, type GameResult } from './game.ts';
+import { assignAux, assignOutcome, EngineBotAgent, playGame, SearchAgent, type Agent, type GameObserver, type GameResult, type RollbackNote } from './game.ts';
 
 export type { OpponentKind } from './config.ts';
 
@@ -97,6 +97,8 @@ export async function playTrainingGame(o: {
   recordHidden?: boolean;
   /** playGame captureErrorState: a stuck game's engine state on the result (the worker writes it to errors/) */
   captureErrorState?: boolean;
+  /** playGame onRollback: every undone pick of the game (the worker writes them to workers/wNNN-rollbacks.jsonl) */
+  onRollback?: (n: RollbackNote) => void;
 }): Promise<TrainingGame> {
   const net = new SearchAgent('nn', o.env, o.ev, o.search, o.caps, { record: true, noise: true, rng: o.rng, ...(o.recordHidden ? { recordHidden: true } : {}) });
   let agents: [Agent<any>, Agent<any>] = [net, net];
@@ -108,7 +110,8 @@ export async function playTrainingGame(o: {
   }
   const pointsByTurn = o.recordAux ? new Map<number, number[]>() : undefined;
   const r = await playGame({ env: o.env, agents, decks: o.decks, seed: o.seed, firstPlayer: o.firstPlayer, caps: o.caps, shouldStop: o.shouldStop,
-    observer: o.observer, botRollbackFix: o.botRollbackFix, ...(pointsByTurn ? { pointsByTurn } : {}), ...(o.captureErrorState ? { captureErrorState: true } : {}) });
+    observer: o.observer, botRollbackFix: o.botRollbackFix, ...(pointsByTurn ? { pointsByTurn } : {}), ...(o.captureErrorState ? { captureErrorState: true } : {}),
+    ...(o.onRollback ? { onRollback: o.onRollback } : {}) });
   // bestValueTargets: the opponent's value-only positions join the game's (z from their own seat in assignOutcome)
   const recorded = opp instanceof SearchAgent && opp.positions.length ? [...net.positions, ...opp.positions].sort((a, b) => (a.ply ?? 0) - (b.ply ?? 0)) : net.positions;
   const positions = assignOutcome(recorded, r, o.pointsShaping, o.caps.timeoutShaping);

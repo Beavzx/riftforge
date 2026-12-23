@@ -13,7 +13,7 @@ import type { GameState, PlayerId } from '../../../src/engine/types.ts';
 import { cardDb } from '../../../tools/sim-lib.ts';
 import { EngineEnv, type SearchEnv } from '../../../src/ai/selfplay/env.ts';
 import { FactoredEnv } from '../../../src/ai/selfplay/factored-env.ts';
-import { EngineBotAgent, playGame } from '../../../src/ai/selfplay/game.ts';
+import { EngineBotAgent, playGame, type RollbackNote } from '../../../src/ai/selfplay/game.ts';
 import { DEFAULT_CAPS } from '../../../src/ai/selfplay/config.ts';
 import { loadDeckFile, type NamedDeck } from '../../../src/ai/selfplay/decks.ts';
 
@@ -99,4 +99,28 @@ test('botRollbackFix: a bot that keeps repeating an undone action gets endTurn/p
   // the decision: one rollback reported to the bot, the repeat rolls back too, then the harness plays endTurn for it
   assert.equal(asked, 2);
   assert.equal(r.rollbacks, 2);
+});
+
+// The rollback log (playGame onRollback; the worker writes it to workers/wNNN-rollbacks.jsonl): one note per undone pick
+// with the card, the decision and the engine's reason, and the game is the same game with or without it.
+test('onRollback: every undone pick is reported with its card and the engine\'s reason, and the game does not change', async () => {
+  const decks = [deck('home-vex'), deck('home-rek-sai')] as [NamedDeck, NamedDeck];
+  const run = async (log?: RollbackNote[]) => {
+    const bot = new EngineBotAgent('bot', botOneBadPlan);
+    return playGame({ env: new FactoredEnv({}, { hideRuneActions: true }), agents: [bot, bot], decks, seed: 70, firstPlayer: 0, caps, botRollbackFix: true,
+      ...(log ? { onRollback: (n: RollbackNote) => { log.push(n); } } : {}) });
+  };
+  const notes: RollbackNote[] = [];
+  const { ms: _a, ...withLog } = await run(notes);
+  const { ms: _b, ...plain } = await run();
+  assert.deepEqual(withLog, plain, 'the same result, field for field');
+  assert.ok((plain.rollbacks ?? 0) > 0, 'the fixture makes an undone action');
+  assert.equal(notes.length, plain.rollbacks, 'one note per counted rollback');
+  const n = notes[0];
+  assert.equal(n.turn, BAD_TURN);
+  assert.equal(n.kind, 'mainAction');
+  assert.equal(n.deck, decks[n.actor as 0 | 1].name);
+  assert.ok(n.card && n.card.length > 1, 'the card played, by name');
+  assert.match(n.key ?? '', /"type":"playCard"/);
+  assert.ok(n.reason && n.reason.length > 3, `the engine's reason (${n.reason})`);
 });

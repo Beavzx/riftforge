@@ -81,6 +81,22 @@ export class EngineBotAgent implements Agent<any> {
   }
 }
 
+/** One undone pick of a game (GameResult.rollbacks counts them): what was asked, of whom, and why the engine undid it.
+ *  The worker writes these to workers/wNNN-rollbacks.jsonl; a listed option the engine undoes is an engine bug to find. */
+export interface RollbackNote {
+  turn: number; actor: PlayerId; deck: string;
+  /** the engine decision the pick answered */
+  kind: string; prompt: string;
+  /** the card the decision or the picked action belongs to, by name */
+  card?: string;
+  /** the picked option's key (an engine action as JSON, or the factored layer's key), cut to 200 characters */
+  key?: string;
+  /** the engine's reason (events[0].reason) */
+  reason?: string;
+  /** true: no option was left, the harness went back to an earlier choice of the same play */
+  backout?: boolean;
+}
+
 export interface GameResult {
   winner: PlayerId | null;
   status: 'ok' | 'timeout' | 'error';
@@ -140,6 +156,8 @@ export async function playGame<S>(o: {
   trackKnown?: boolean;
   /** attach the stuck engine state to the result (GameResult.errorState); reads only, the game is unchanged */
   captureErrorState?: boolean;
+  /** called for every undone pick the result counts in `rollbacks`; reads only, the game is unchanged */
+  onRollback?: (n: RollbackNote) => void;
 }): Promise<GameResult> {
   const t0 = performance.now();
   const names: [string, string] = [o.decks[0].name, o.decks[1].name];
@@ -166,6 +184,19 @@ export async function playGame<S>(o: {
   let trail: { s: S; ch: Choices; pick: number; mark?: number }[] = [];
   let backouts = 0;   // in the current engine decision: every 8th goes back to its first choice, so this stays short
   let decisions = 0, mainThisTurn = 0, lastTurn = -1, rollbacks = 0;
+  // the rollback log: reads the state, changes nothing, and an error in it never ends a game
+  const note = (gg: GameState, actor: PlayerId, pd: NonNullable<GameState['pending']>, key?: string, reason?: string, backout?: boolean): void => {
+    if (!o.onRollback) return;
+    try {
+      // the play in progress (the engine's replay unit starts with its playCard / activate), else the picked action's
+      // own object, else the decision's source
+      const top = (gg.ex.unit as { actions?: { obj?: string }[] } | undefined)?.actions?.[0];
+      const obj = top?.obj ?? key?.match(/"obj":"(o\d+)"/)?.[1] ?? pd.source;
+      const card = obj !== undefined && gg.objects[obj] ? gg.cards[gg.objects[obj].cardId]?.name : undefined;
+      o.onRollback({ turn: gg.turn, actor, deck: names[actor as 0 | 1], kind: pd.kind, prompt: pd.prompt, ...(card ? { card } : {}), ...(key !== undefined ? { key: key.slice(0, 200) } : {}),
+        ...(reason ? { reason } : {}), ...(backout ? { backout: true } : {}) });
+    } catch { /* ignore */ }
+  };
   const done = (status: GameResult['status'], error?: string, stuck = false): GameResult => {
     const gg = o.env.game(s);
     return { ...base, winner: gg.winner, status, turns: gg.turn, actions: gg.actionCount, decisions, rollbacks, points: gg.players.map(p => p.points), victoryScore: gg.victoryScore, error, ms: performance.now() - t0,
@@ -197,6 +228,7 @@ export async function playGame<S>(o: {
           if (!b) return done('error', `no legal options for ${pd.kind} (all rolled back)`, true);
           if (b.mark !== undefined) agent.rewind?.(b.mark);
           rollbacks++;
+          note(gg, actor, pd, undefined, undefined, true);
           s = b.s; ch = o.env.restrict(b.ch, [...Array(b.ch.n).keys()].filter(k => k !== b.pick));
           continue;
         }
@@ -223,6 +255,7 @@ export async function playGame<S>(o: {
         } catch (e) {
           if (!(e instanceof RollbackError)) throw e;
           agent.rolledBack?.(); rollbacks++;
+          note(gg, actor, pd, e.key, e.reason);
           if (o.botRollbackFix && typeof pick !== 'number') {
             const key = JSON.stringify(pick.action);
             undone ??= new Set();

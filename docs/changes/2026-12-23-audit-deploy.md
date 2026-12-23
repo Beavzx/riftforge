@@ -5,6 +5,12 @@ fixes, the section of 2026-12-22 above) and J1's `canPlayUnitTokenAt` patch merg
 fast-forwards from `main`. The gate's numbers, the tables and the restart-2 runbook are in
 `docs/reviews/engine-audit-deploy.md`.
 
+- **Also merged in, at the coordinator's request:** `fix/counter-object-ids` (J10, f5f9343: the `clockwork` and
+  `replaced` counters hold 1 and the reference is in `g.ex.memo`; its own fragment is
+  `2026-12-23-counter-object-ids.md`) and the two commits of restart 1b (`selfplay.evalCache`, 9f9fdc5 and 93b44c8).
+  One conflict each: Lady of Clockwork in `src/cards/scripts/batch-B8.ts` (the audit's "at once" timing kept, with
+  the counter fix's `clockworkBy` in place of the object number) and `python/tests/test_epyc3_launch.py` (`main`'s
+  version kept).
 - **Two engine fixes found by the gate, each with a test that fails without it.**
   - *An optional additional cost is offered only if it can be paid on top of the chosen targets' Deflect*
     (`src/engine/play.ts`, `offerAdditional`). Rampage's "you may pay [C]" was asked against the play's cost without

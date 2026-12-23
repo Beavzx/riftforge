@@ -4,7 +4,15 @@
 #
 #   tools/make-ab-bundle.sh runs/epyc-2 [--train-hours 5] [--pre-hours 2] [--live-step N] [--backfill-aux]
 #                           [--out ~/handoff] [--no-tar] [--compress] [--dry-run] [--start-margin-hours 2.5]
-#                           [--shards-dir DIR]
+#                           [--shards-dir DIR] [--link] [--frozen-apart]
+#
+# --link: hard-link the shard files into the bundle instead of copying them (same file system; a shard file is never
+# rewritten, the run only deletes old ones, so a link is as good as a copy and costs no disk or time). Falls back to a
+# copy where a link is refused.
+# --frozen-apart: the frozen held-out set goes to shards/frozen/ (manifest files.frozen) instead of into the test set,
+# so the test set is only the ledger's files: games of the same days as the training games (the frozen set is the
+# four-deck games of 2 December).
+# The manifest also records each file's modification time (mtime: when the game file arrived), which a copy loses.
 #
 # --shards-dir DIR: take the shard files from DIR instead of <run>/shards (same file names and modification times: a
 # hard-link archive of the run's shards, for a span longer than train.keepShardFiles keeps). Checkpoints, the trainer
@@ -33,12 +41,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 RUN=${1:?run dir}; shift
-TRAIN_H=5; PRE_H=2; LIVE=""; BACKFILL=""; OUT="$HOME/handoff"; TAR=1; ZST=""; DRY=""; MARGIN=2.5; SHARDS=""
+TRAIN_H=5; PRE_H=2; LIVE=""; BACKFILL=""; OUT="$HOME/handoff"; TAR=1; ZST=""; DRY=""; MARGIN=2.5; SHARDS=""; LINK=""; FZ_APART=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --train-hours) TRAIN_H=$2; shift 2;; --pre-hours) PRE_H=$2; shift 2;; --live-step) LIVE=$2; shift 2;;
     --backfill-aux) BACKFILL=1; shift;; --out) OUT=$2; shift 2;; --no-tar) TAR=""; shift;; --compress) ZST=1; shift;;
     --dry-run) DRY=1; shift;; --start-margin-hours) MARGIN=$2; shift 2;; --shards-dir) SHARDS=$2; shift 2;;
+    --link) LINK=1; shift;; --frozen-apart) FZ_APART=1; shift;;
     *) echo "unknown option $1"; exit 1;;
   esac
 done
@@ -98,6 +107,7 @@ def held(name, t):
     return not any(t < s + margin * 3600 for s in starts)
 files = sorted(((p.stat().st_mtime, p.name) for p in shards_dir.glob("*.rfs")))
 plan = {"train": [], "pre": [], "test": [], "frozen": []}
+mtime = {n: t for t, n in files}
 for t, n in files:
     if held(n, t):
         if t <= t_live:
@@ -115,7 +125,8 @@ if fz.exists():
             plan["frozen"].append(p.name)
 print(json.dumps({"live": live, "init": init, "t_live": t_live, "t_init": t_init, "starts": starts, "shards_dir": str(shards_dir),
                   "ledger": None if ledger is None else len(ledger),
-                  "test_from_ledger": sum(1 for n in plan["test"] if ledger is not None and n in ledger), **plan}))
+                  "test_from_ledger": sum(1 for n in plan["test"] if ledger is not None and n in ledger),
+                  "mtime": {k: [mtime[n] for n in plan[k]] for k in ("train", "pre", "test")}, **plan}))
 EOF
 read -r LIVE_STEP INIT_STEP NTR NPRE NTEST NFZ < <("$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["live"], d["init"], len(d["train"]), len(d["pre"]), len(d["test"]), len(d["frozen"]))' "$PLAN")
 BYTES=$("$PY" -c 'import json,os,sys; d=json.load(open(sys.argv[1])); r=sys.argv[2]; s=sys.argv[3]; print(sum(os.path.getsize(f"{s}/{n}") for k in ("train","pre","test") for n in d[k]) + sum(os.path.getsize(f"{r}/holdout/{n}") for n in d["frozen"]))' "$PLAN" "$RUN" "$SHARDS")
@@ -128,19 +139,32 @@ echo "  $LEDGER"
 B="$OUT/ab-$NAME-$LIVE_STEP"
 [ -e "$B" ] && { echo "$B exists"; exit 1; }
 mkdir -p "$B/shards/train" "$B/shards/pre" "$B/shards/test"
+[ -n "$FZ_APART" ] && mkdir -p "$B/shards/frozen"
 cp "$RUN/ckpt/step_$INIT_STEP.pt" "$B/init.pt"; cp "$RUN/ckpt/step_$LIVE_STEP.pt" "$B/live.pt"
 for f in config.json resolved.json schema.json card_index.json card_static.f32; do [ -e "$RUN/$f" ] && cp "$RUN/$f" "$B/"; done
 [ -e python/riftnet/schema-v2.json ] && [ -e python/riftnet/card_table-v2.f32 ] && {
   cp python/riftnet/schema-v2.json "$B/schema-v2.json"; cp python/riftnet/card_table-v2.f32 "$B/card_static-v2.f32"; }
-"$PY" - "$PLAN" "$RUN" "$B" "${BACKFILL:-}" <<'EOF'
+"$PY" - "$PLAN" "$RUN" "$B" "${BACKFILL:-}" "${LINK:-}" "${FZ_APART:-}" <<'EOF'
 import hashlib, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 plan, run, b, backfill = json.load(open(sys.argv[1])), Path(sys.argv[2]), Path(sys.argv[3]), bool(sys.argv[4])
-names = {"train": plan["train"], "pre": plan["pre"], "test": plan["test"] + [f"frozen-{n}" for n in plan["frozen"]]}
+link, fz_apart = bool(sys.argv[5]), bool(sys.argv[6])
+if fz_apart:
+    names = {"train": plan["train"], "pre": plan["pre"], "test": plan["test"], "frozen": [f"frozen-{n}" for n in plan["frozen"]]}
+else:
+    names = {"train": plan["train"], "pre": plan["pre"], "test": plan["test"] + [f"frozen-{n}" for n in plan["frozen"]]}
 src = lambda part, n: run / "holdout" / n[len("frozen-"):] if n.startswith("frozen-") else Path(plan["shards_dir"]) / n
+def put(a, z):
+    if link:
+        try:
+            os.link(a, z)
+            return
+        except OSError:
+            pass
+    shutil.copyfile(a, z)
 for part, ns in names.items():
     for n in ns:
-        shutil.copyfile(src(part, n), b / "shards" / part / n)
+        put(src(part, n), b / "shards" / part / n)
 if backfill:   # rewrite each part as shard v2 with approximate aux labels; game ids unique across the bundle
     gid = 0
     for part in ("pre", "train", "test"):
@@ -159,7 +183,7 @@ except OSError:
 man = {"run": run.name, "made": time.strftime("%Y-%m-%d %H:%M:%S"), "commit": commit, "live_step": plan["live"],
        "init_step": plan["init"], "t_live": plan["t_live"], "t_init": plan["t_init"], "trainer_starts": plan["starts"],
        "holdout_ledger": plan["ledger"], "test_from_ledger": plan["test_from_ledger"], "shards_dir": plan["shards_dir"],
-       "backfill_aux": backfill, "files": names, "sha256": {"init.pt": sha(b / "init.pt"), "live.pt": sha(b / "live.pt")}}
+       "backfill_aux": backfill, "files": names, "mtime": plan.get("mtime"), "linked": link, "sha256": {"init.pt": sha(b / "init.pt"), "live.pt": sha(b / "live.pt")}}
 (b / "manifest.json").write_text(json.dumps(man, indent=1))
 EOF
 echo "bundle: $B"

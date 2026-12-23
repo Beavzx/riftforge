@@ -57,14 +57,30 @@ instrument or a test, otherwise "all equal" says little about that remembered va
 
 ## Prediction
 
-Preliminary, from the branch's document only (sections 4, 5, 7 and 8), before reading the diff. The final prediction
-is committed before the first game is played on the branch; baselines on the unmodified trees may be recorded before
-that, because they do not depend on it.
+A first version of this section was committed (3ff9d59) from the branch's document alone, before the diff was read;
+only the baseline recording on `main` was started on it. This is the final version, written after reading
+`git diff d074c95...d176b22 -- src` (1,710 lines) and committed before any game was played on the branch.
 
-- No mismatch on the branch on fresh seeds: 93%.
+- No mismatch on the branch on fresh seeds: 95%.
 - No mismatch on the integration tree with the author's patch: 88%.
-- At least one remembered value with no test that makes it stale: 70%.
-- The commit most likely to be wrong: 4.4 (4a72e84, ability lists and the play-rule and cost-modifier notes per
-  read-only scope). It adds the most remembered state, its validity rests on a condition ("nothing on the board can
-  grant abilities") and on the scope's state not being written to, and the notes are taken on one query and served
-  to later ones.
+- At least one remembered value whose invalidation can be removed without a test failing: 70%.
+- **The commit most likely to be wrong: 4.4 (4a72e84), ability lists and the play-rule and cost-modifier notes per
+  read-only scope.** Reading it, I could not find a fault: `consider` returns at once for every ability the notes
+  leave out, and the cost-modifier notes are only taken while no static can grant an ability, which is what makes
+  `allAbilities` equal to the memoised list. It is still my pick, for three reasons. (1) It remembers the most:
+  the ability list of every object, the two note lists, `mayHaveGrantedAbilities`, and `getScript`'s answers for the
+  life of the process. (2) Its argument is the longest: it needs every scope to be read-only for these values, and
+  the scopes are not strictly read-only (`scanTriggers` advances `g.timestamp` and fills the trigger queue inside
+  one; `grantedRepeatCost` edits a chain item and puts it back). `main` remembered characteristics in the same
+  scopes, but it rebuilt ability lists on every call. (3) The notes repeat a condition that lives in another function
+  (`playGrants`' and `costMods`' `consider`): a later change to one and not the other, such as a merge with a branch
+  that touches them, would pass every textual check.
+- Second: 4.7 (b9a9999), the kept id list, for its breadth (17 files) and because it turns "nobody writes to
+  `g.objects` directly" from a habit into a requirement. Two guards exist (the source scan and the check mode).
+- For the integration tree: the audit's `canPlayUnitTokenAt` stand-in inside a read-only scope (a second stand-in
+  with the same id in one scope would be served the first one's memoised characteristics; that part is `main`'s
+  memo, not this branch's), and any audit change inside a function whose result this branch now remembers.
+- What I expect the planted faults to show: the identity instruments catch a kept id list that is never retired and a
+  cost-modifier note that is served across scopes; at least one planted fault in the rarer paths (the trigger pass-over
+  on a board that grants abilities, or the hidden-zone record after a cancel) is caught by no golden or identity game
+  and only by a unit test, or by none.

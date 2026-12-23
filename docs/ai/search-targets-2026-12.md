@@ -154,7 +154,13 @@ smoke test of the tools on four throw-away games, all `wide`: KL_2 0.41, KL extr
 - development set: flat reference, `plans/base.json`, `null.json`, `neg.json`, then the grid: `grid1.json`
   (`sameWorlds`, `spendBudget`, `qShrink` 1 / 2 / 4 / 8) and `grid2.json` (`cScale` 0.5 and 0.25, `cVisit` 10,
   `qRescale` with `cScale` 0.1, the three switches together with `qShrink` 2, `maxConsidered` 8, 192 simulations as a
-  scale for effect sizes, and three 24-simulation arms), each with noise and without, 4 repeats;
+  scale for effect sizes, and three 24-simulation arms), each with noise and without, 4 repeats; added 10:20 UTC,
+  still before any development number: `grid3.json` (`cScale` 0.1, `cScale` 0.25 with `sameWorlds`, today's search at
+  64 and 48 simulations, and `cScale` 0.25 and `qShrink` 4 at 64: since restart 1 the GPU is the run's limit, so "the
+  same value for fewer simulations" is worth as much as "more value for the same"). The coordinator relayed at 10:15
+  that another job's probe on the position suite (step 258,000, three seeds, no strength test) found `cScale` 0.25
+  at 79.0 of 84 dominated against 76.3 today; `cScale` 0.25 and 0.5 were already in `grid2.json`, and it is treated
+  here as one more arm of the grid, not as a result;
 - counted set: capture (seed 20261224), flat reference, `base.json`, `null.json`, `ref768.json`. These arms are fixed
   by this protocol and do not depend on which fix is chosen, so they may run before the amendment of step 2. **No
   counted file is read, by a script or by eye, before that amendment is committed**, and no fix runs on the counted

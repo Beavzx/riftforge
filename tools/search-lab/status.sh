@@ -7,7 +7,7 @@ echo "games: dev $(cat "$E"/games/dev-*.jsonl 2>/dev/null | wc -l)/60, counted $
 for d in dev cnt; do
   [ -d "$E/$d" ] || continue
   echo "== $d: positions $(cat "$E/$d/pos.jsonl" 2>/dev/null | wc -l)"
-  for k in flat base null neg grid1 grid2 ref768 fix; do
+  for k in flat base null neg grid1 grid2 grid3 ref768 fix; do
     n=$(cat "$E/$d/$k"-[0-9].jsonl 2>/dev/null | wc -l); [ "$n" -gt 0 ] && echo "   $k: $n rows"
   done
 done

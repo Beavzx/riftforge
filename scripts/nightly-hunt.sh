@@ -54,7 +54,7 @@ cd "$here"
 # ---- fuzz: FUZZ_OUT sends its repros and report to the night's folder; the repository's known repros are copied in
 # first so a signature that already has one is not minimised again
 fz="$night/fuzz"; mkdir -p "$fz/tests/fuzz-repros" "$fz/docs"
-find "$here/tests/fuzz-repros" -maxdepth 1 -name '*.json' ! -name '_*' -exec cp -n {} "$fz/tests/fuzz-repros/" \; 2>/dev/null
+find "$here/tests/fuzz-repros" -maxdepth 1 -name '*.json' ! -name '_*' -exec cp {} "$fz/tests/fuzz-repros/" \; 2>/dev/null
 rm -f "$fz/tests/fuzz-repros/_runs.json"
 FUZZ_OUT="$fz" timeout 45m nice -n 19 node --import tsx tools/fuzz.ts --games "$games" --seed "$seed" --workers "$procs" --minutes 40 > "$fz/fuzz.log" 2>&1
 frc=$?

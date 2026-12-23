@@ -104,7 +104,7 @@ cleanup() {
   rmdir "$(dirname "$tmp")" 2>/dev/null || true
 }
 trap cleanup EXIT
-trap 'echo "interrupted"; exit 130' INT TERM
+trap 'echo "interrupted"; [ -n "$child" ] && kill -TERM "$child" 2>/dev/null; exit 130' INT TERM
 
 tree() {   # tree <dir> <sha>: a detached worktree with the main checkout's node_modules and .venv
   [ -d "$1" ] && return 0
@@ -117,7 +117,15 @@ tree() {   # tree <dir> <sha>: a detached worktree with the main checkout's node
 base_tree() { tree "$base" "$ref_sha"; }   # the tree the branch is compared with: the merge base, or main with --merged
 PYBIN() { if [ -x "$tip/.venv/bin/python" ]; then echo "$tip/.venv/bin/python"; else echo python3; fi; }
 # run <name> <minutes> <dir> <command...>: the command at nice 19 with a time limit, output to $out/<name>.log
-run() { local name=$1 tmo=$2 dir=$3; shift 3; ( cd "$dir" && exec timeout "${tmo}m" nice -n 19 "$@" ) >> "$out/$name.log" 2>&1; }
+# It runs in the background and is waited for, so an interrupt of the gate is acted on at once: the trap ends the
+# check (timeout passes the signal to everything the check started) and the worktrees are removed.
+child=""
+run() {
+  local name=$1 tmo=$2 dir=$3 rc; shift 3
+  ( cd "$dir" && exec timeout "${tmo}m" nice -n 19 "$@" ) >> "$out/$name.log" 2>&1 &
+  child=$!; wait "$child"; rc=$?; child=""
+  return "$rc"
+}
 last() { grep -v '^\s*$' "$out/$1.log" 2>/dev/null | tail -n 1 | cut -c1-110; }
 heavy_ok() { local why; why=$(thermal_ok) || { record "$1" "NOT RUN" 0 "$why"; return 1; }; return 0; }
 changed_inputs() { ! git -C "$here" diff --quiet "$ref_sha" "$tested_sha" -- src data decks 'tools/*.ts' 'tools/*.mjs' 'tools/*.sh' tests/fixtures package.json tsconfig.json 2>/dev/null; }

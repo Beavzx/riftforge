@@ -450,9 +450,9 @@ change.
   a state no game reaches. Each family's row says which.
 - **Horizons are short**: one step, a passive play-on, four random playouts to the end of the turn. "Inert" is "no
   difference found"; the links row (1,205 inert) is the main case where a consequence may lie beyond it.
-- **GPU bf16 exactness, play-level exactness, the launcher path, ONNX export of a two-stage net and the browser
-  bundle** were not run. `python/riftzero/abtrain.py` names the stage-1 side layers in a list (`NEW_MODULES`) and was
-  not updated for stage 2.
+- **GPU bf16 exactness, play-level exactness, the launcher path and the browser bundle** were not run. ONNX export of
+  a two-stage net is tested on a synthetic tiny net only (`test_onnx_export_of_a_two_stage_net`), not on epyc-3's.
+  `python/riftzero/abtrain.py` names the stage-1 side layers in a list (`NEW_MODULES`) and was not updated for stage 2.
 - **Frame and RAM growth** are computed from the layout and the mean row count, not measured on a shard.
 - **Hash buckets**: 24 prompt buckets and 6 chain buckets were chosen by judgement; collisions were not counted.
 - **The full repo suite and the fuzzer**: see the report for what `scripts/premerge.sh` said.

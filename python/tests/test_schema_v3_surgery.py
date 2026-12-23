@@ -202,3 +202,32 @@ def test_level2_epyc3_checkpoint_to_schema_v3(tmp_path):
     print(f"[level 2, paired v2 / v3 frames of {len(f2)} golden positions] {lv}")
     assert nonzero > len(f2) // 2, "the v3 columns are hardly ever set in the paired frames"
     assert lv.equal and lv.max_value_diff == 0.0 and lv.max_logit_diff == 0.0, str(lv)
+
+
+def test_onnx_export_of_a_two_stage_net(tmp_path):
+    """The exported graph carries both stages of side layers (the browser and any ONNX consumer run a v3 net as is)."""
+    pytest.importorskip("onnx")
+    pytest.importorskip("onnxruntime")
+    from riftzero.export import NAMES, export_onnx, random_inputs
+    v1 = write_run(tmp_path / "v1", {"G": 30, "F": 20, "A": 25, "S": 16})
+    v2 = widen_run(tmp_path / "v1", tmp_path / "v2")
+    v3 = widen_run(tmp_path / "v2", tmp_path / "v3", extra=V3_EXTRA, shash=3333, seed=6)
+    ck2, _ = S.surgery(old_checkpoint(v1, size="tiny"), v1, v2, aux=6, hid=2, log=lambda *_: None)
+    _, m = S.surger_model(trained(ck2), v2, v3)
+    with torch.no_grad():   # non-zero second-stage weights, so the export really carries them
+        for layer in m.side_layers(2).values():
+            layer.weight.normal_(0, 0.05)
+    used, diffs = export_onnx(m, v3, tmp_path / "v3.onnx")
+    assert diffs is not None and diffs["value"] <= 1e-4 and diffs["logits"] <= 1e-4, diffs
+    import onnxruntime as ort
+    inp = random_inputs(m, v3, B=4, nE=9, nA=5, seed=3)
+    sess = ort.InferenceSession(str(tmp_path / "v3.onnx"), providers=["CPUExecutionProvider"])
+    names = {i.name for i in sess.get_inputs()}
+    v, lg = sess.run(["value", "logits"], {n: t.numpy() for n, t in zip(NAMES, inp) if n in names})
+    with torch.no_grad():
+        tv, tl = m(*inp)
+        m.glob_x2.weight.zero_()
+        tv0, _ = m(*inp)
+    fin = torch.isfinite(tl).numpy()
+    assert np.abs(v - tv.numpy()).max() <= 1e-4 and np.abs(lg[fin] - tl.numpy()[fin]).max() <= 1e-4
+    assert float((tv - tv0).abs().max()) > 0, "the second-stage global layer does not reach the value"

@@ -2733,5 +2733,124 @@
     ]
    }
   ]
+ },
+ {
+  "date": "2026-12-22T19:14:43.027Z",
+  "seed": 651207,
+  "games": 1063,
+  "workers": 4,
+  "seconds": 481,
+  "steps": 151633,
+  "turns": 20726,
+  "ended": 1053,
+  "newRepros": 0,
+  "stats": {
+   "probesIllegal": 527124,
+   "probesLegal": 21615,
+   "enumChecks": 10486,
+   "jsonChecks": 9175,
+   "viewChecks": 23805,
+   "rollbacks": 219
+  },
+  "signatures": [
+   {
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 10,
+    "cards": [
+     "Frozen Fortress",
+     "Loose Cannon",
+     "The Good Stuff"
+    ],
+    "seeds": [
+     651257,
+     651404,
+     651434,
+     651521,
+     651583
+    ]
+   }
+  ]
+ },
+ {
+  "date": "2026-12-22T19:56:02.925Z",
+  "seed": 701859,
+  "games": 1078,
+  "workers": 4,
+  "seconds": 488,
+  "steps": 156774,
+  "turns": 21342,
+  "ended": 1063,
+  "newRepros": 0,
+  "stats": {
+   "probesIllegal": 539500,
+   "probesLegal": 22351,
+   "enumChecks": 11208,
+   "jsonChecks": 9396,
+   "viewChecks": 24562,
+   "rollbacks": 212
+  },
+  "signatures": [
+   {
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 15,
+    "cards": [
+     "Frozen Fortress",
+     "Loose Cannon",
+     "Sprite"
+    ],
+    "seeds": [
+     701893,
+     702017,
+     702047,
+     702045,
+     702262
+    ]
+   }
+  ]
+ },
+ {
+  "date": "2026-12-23T00:50:25.142Z",
+  "seed": 881967,
+  "games": 985,
+  "workers": 4,
+  "seconds": 483,
+  "steps": 139934,
+  "turns": 19192,
+  "ended": 970,
+  "newRepros": 0,
+  "stats": {
+   "probesIllegal": 483132,
+   "probesLegal": 19919,
+   "enumChecks": 10088,
+   "jsonChecks": 8336,
+   "viewChecks": 21595,
+   "rollbacks": 195
+  },
+  "signatures": [
+   {
+    "hash": "79376ab89a",
+    "sig": "long-game|game exceeded N turns|",
+    "kind": "long-game",
+    "soft": true,
+    "games": 15,
+    "cards": [
+     "Frozen Fortress",
+     "Loose Cannon"
+    ],
+    "seeds": [
+     882028,
+     882055,
+     882071,
+     882109,
+     882137
+    ]
+   }
+  ]
  }
 ]

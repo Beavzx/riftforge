@@ -120,7 +120,7 @@ export function inStepActions(g: GameState, d: Decision): Action[] {
     for (let k = min; k <= max; k++) out.push({ type: 'choose', player: p, optionIds: opts.slice(0, k).map(o => o.id) });
     if (min <= 1 && max >= 1) for (const o of opts) out.push({ type: 'choose', player: p, optionIds: [o.id] });
     // MS-5 (META-AUDIT): "first k" mixes locations, which the sameLocation validator rejects; sample per location instead
-    if (d.data?.check === 'sameLocation') {
+    if (d.data?.check === 'sameLocation' || d.data?.inner === 'sameLocation') {
       const groups = new Map<string, ObjId[]>();
       for (const o of opts) { const l = locOf(g, o.id); const key = l === 'base' ? `b${g.objects[o.id]?.controller}` : String(l); groups.set(key, [...(groups.get(key) ?? []), o.id]); }
       for (const ids of groups.values()) {

@@ -4,7 +4,7 @@
 //   node --import tsx tools/perf-selfplay.ts --run <run dir> [--games 8] [--from 0] [--lanes 4] [--seed 1]
 //        [--backend server|hash|uniform] [--host 127.0.0.1] [--port 48010 | --ports 48011,48012] [--deep]
 //        [--out games.jsonl] [--step 300000] [--warmup 0] [--latency 0] [--window 0] [--cpuprofile out.cpuprofile]
-//        [--freeze]
+//        [--freeze] [--rollbacks undone.jsonl]
 //
 // Each game is src/ai/selfplay/opponents.ts playTrainingGame with exactly what worker.ts passes from the run's
 // resolved.json: env filters, search, caps (maxTurns at trainer step --step), opponent mix, aux and hidden-card labels,
@@ -59,7 +59,7 @@ import { DeckPicker } from '../src/ai/selfplay/decks.ts';
 import { drawOpponent, opponentMix, playTrainingGame } from '../src/ai/selfplay/opponents.ts';
 import { encodeRecord, gameIdOf } from '../src/ai/selfplay/shards.ts';
 import { BehaviourObserver } from '../src/ai/selfplay/telemetry.ts';
-import type { GameObserver } from '../src/ai/selfplay/game.ts';
+import type { GameObserver, RollbackNote } from '../src/ai/selfplay/game.ts';
 
 function arg(name: string, def?: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -126,6 +126,7 @@ async function main() {
   const backend = arg('backend', 'server')!;
   const deep = flag('deep');
   const out = arg('out');
+  const rollbacksFile = arg('rollbacks');
   if (backend === 'uniform' && lanes !== 1) throw new Error('--backend uniform is only repeatable with --lanes 1');
   const env = await makeEnv(cfg.env.kind, cfg.env);
   const freeze = flag('freeze');
@@ -178,10 +179,14 @@ async function main() {
         } }
       : beh;
     const t0 = performance.now();
+    const undone: RollbackNote[] = [];
     const { r, positions, sims } = await playTrainingGame({ env, ev, search: cfg.search, caps, rng, decks, seed, firstPlayer, kind, netSeat,
       pointsShaping: cfg.target.pointsShaping, searchAiOptions: mix.searchAiOptions,
       ...(observer ? { observer } : {}), ...(botRollbackFix ? { botRollbackFix } : {}), ...(recordAux ? { recordAux, gameId } : {}),
-      ...(recordHidden ? { recordHidden } : {}), ...(mix.bestFull ? { bestFull: true } : {}), ...(mix.bestValueTargets ? { bestValueTargets: true } : {}), captureErrorState: true });
+      ...(recordHidden ? { recordHidden } : {}), ...(mix.bestFull ? { bestFull: true } : {}), ...(mix.bestValueTargets ? { bestValueTargets: true } : {}), captureErrorState: true,
+      ...(rollbacksFile ? { onRollback: (n: RollbackNote) => { if (undone.length < 40) undone.push(n); } } : {}) });
+    // --rollbacks: the undone picks of the game, as the worker logs them (outside the hash: the log reads only)
+    if (rollbacksFile && r.rollbacks) appendFileSync(rollbacksFile, JSON.stringify({ i, decks: r.decks, kind, netSeat, status: r.status, turns: r.turns, rollbacks: r.rollbacks, notes: undone }) + '\n');
     const ms = performance.now() - t0;
     const { ms: _ms, error, errorState: _es, ...res } = r;
     h.update(canon({ ...res, error: error?.split('\n')[0], kind, netSeat }));

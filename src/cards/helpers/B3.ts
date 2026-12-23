@@ -41,14 +41,16 @@ export function isTokenNamed(ctx: Ctx, id: ObjId, name: TokenName): boolean {
   return ctx.exists(id) && ctx.isToken(id) && ctx.name(id) === name;
 }
 
-/** Where a player may put a unit token when the text gives no location (CR 440: base or a battlefield they control). */
-export function unitTokenLocations(ctx: Ctx, p: PlayerId = ctx.controller): Loc[] {
-  return ['base', ...ctx.controlledBattlefields(p)];
+/** Where a player may put a unit token when the text gives no location (CR 440: base or a battlefield they control). `token`
+ *  (its card id or name): leaves out a battlefield where that token would not be played at all — Rockfall Path's "Units can't be
+ *  played here" (RJ#10713). It was offered, and choosing it lost the token (engine audit 2026-12; CR 355.16). */
+export function unitTokenLocations(ctx: Ctx, p: PlayerId = ctx.controller, token?: string): Loc[] {
+  return ['base', ...ctx.controlledBattlefields(p, token)];
 }
 
 /** Ask player p where a unit token goes (auto-answered when only the base is possible). */
-export function chooseTokenLocation(ctx: Ctx, p: PlayerId = ctx.controller, prompt = 'Play the token to'): Loc | null {
-  const locs = unitTokenLocations(ctx, p);
+export function chooseTokenLocation(ctx: Ctx, p: PlayerId = ctx.controller, prompt = 'Play the token to', token?: string): Loc | null {
+  const locs = unitTokenLocations(ctx, p, token);
   // RJ#1553 / CR 811.1.d.5: a unit token played by a card played from facedown is played at the battlefield it was hidden at
   const hb = ctx.data.hiddenHere;
   // (if it can't be played there — e.g. Mageseeker Warden — it isn't played at all, RJ#3977)
@@ -73,11 +75,14 @@ export function playUnitTokens(ctx: Ctx, name: TokenName, count = 1, o: UnitToke
   const out: ObjId[] = [];
   for (let i = 0; i < count; i++) {
     let at: Loc | null;
-    if (o.at === undefined || o.at === 'choose') at = chooseTokenLocation(ctx, p, count > 1 ? `Play ${name} token ${i + 1} of ${count} to` : `Play the ${name} token to`);
+    if (o.at === undefined || o.at === 'choose') at = chooseTokenLocation(ctx, p, count > 1 ? `Play ${name} token ${i + 1} of ${count} to` : `Play the ${name} token to`, id);
     // "here" is read when the instruction executes: a source that left the board has no location → no token (CR 359.3.f,
     // DECISIONS principle 17; RJ#2323 Sprite Mother killed in response)
     else if (o.at === 'here') at = ctx.here();
     else at = o.at;
+    // a battlefield given by number that is not there (the source battlefield left play before this executed: its
+    // index is -1) is no location either — fuzz seed 927638, Emperor's Dais
+    if (typeof at === 'number' && !ctx.g.battlefields[at]) at = null;
     if (at === null) continue;
     out.push(...ctx.createToken(id, at, { count: 1, exhausted: o.ready ? false : undefined, controller: p, might: o.might }));
   }

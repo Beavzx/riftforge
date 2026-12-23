@@ -261,3 +261,24 @@ resolution-time choices (hidden or looked-at cards, other players' choices, cost
 Note: `Firelights' Hideout: the next unit you play this turn has Accelerate` (tests/cards/B8/battlefields-more.test.ts) started failing
 during the ENGINE agent's in-progress play.ts migration; it fails with or without this round's script change (verified by reverting
 it), so it is left for the engine agent.
+
+## Jonathon's rulings, 2026-12-22 (card audit of the training decks)
+
+Asked in `docs/engine-audit-2026-12.md` and answered by Jonathon on 2026-12-22. His words are quoted as given.
+
+| Card | Question | Jonathon | Engine now | Test | Commit |
+|---|---|---|---|---|---|
+| rad-145 Lady of Clockwork | When she chooses a new gear, does the gear chosen earlier stop being a unit at once (when the new one is chosen, before anyone can respond), or when the ability resolves? | "at once" | The earlier gear is a plain gear as the trigger goes on the chain (`onFinalize`); if the new gear is removed in response it stays a plain gear; at a battlefield it is recalled by the next cleanup. Was: on resolution | `tests/cards/audit/lady-of-clockwork.test.ts` | `bd761f2` |
+| unl-205 Abandoned Hall | Is the unit that gets +1 chosen when the trigger goes on the chain, or when it resolves? | "on the chain" | The unit is a target chosen by the spell's player as the trigger goes on the chain; choosing none removes the trigger; if the unit is gone on resolution there is no +1 and no second choice. Was: asked on resolution | `tests/cards/audit/abandoned-hall.test.ts` | `ce2bbfa` |
+| sfd-080 Bellows Breath, and every choice of several targets | May the engine refuse, as an invalid answer, a set of targets whose total (Deflect) can't be paid, instead of accepting it and undoing the play? | "yes refuse it" | A choice of several targets where some set can cost more than the play can pay carries the `payable` check: such a set is neither listed nor accepted, and the choice stays open. Was: accepted, then the whole play undone | `tests/cards/audit/unpayable-sets.test.ts` | `3723278` |
+| Quick-Draw (sfd-022 Long Sword, sfd-056 Sterak's Gage, sfd-064 Cloth Armor) | Is the unit it attaches to a target chosen as the trigger goes on the chain (so "When you choose me" sees it)? | "fix" | Yes: chosen as the trigger goes on the chain; Irelia, Fervent gets her +1; if the unit leaves in response the gear stays unattached. Was: picked on resolution, not chosen | `tests/cards/audit/quick-draw.test.ts` | `8003fa4` |
+| rad-166 Ruined Monastery | With an empty hand, does "you may discard 1 and channel 1 rune exhausted" still channel (the discard is not a cost)? | "fine" (keep the fix) | Channels with an empty hand (CR 204.3, 423.4, 359.3.e.14.b) | `tests/cards/audit/ruined-monastery.test.ts` | `44628ad` |
+| unl-179 Rift Herald | May the Deathknell's "Play a unit from your hand" be declined with a unit in hand (CR 128.6)? | "fine" (keep the fix) | The play can be declined | `tests/cards/audit/rift-herald.test.ts` | `de11a6a` |
+
+## Jonathon's ruling, 2026-12-23 (Blade Dancer)
+
+Relayed by the coordinating session on 2026-12-23; the words are the relay's.
+
+| Card | Question | Jonathon | Engine now | Test | Commit |
+|---|---|---|---|---|---|
+| sfd-195-221 Blade Dancer | "When you conquer, you may pay [1] to ready me": when the [1] is paid and "ready me" is on the chain, may Irelia respond with a spell on a friendly unit and use the legend's "exhaust me and pay [A] to ready it", and does the legend then come back ready? | "When Irelia pays [1] and 'ready me' goes on the chain, she may respond with a spell on a friendly unit plus the legend's [A], and the legend comes back ready." | Agrees, and did before the ruling (no engine change). The [1] is offered on every conquer, also with the legend ready; it is paid as the trigger goes on the chain (CR 403.2), before anyone can respond; the conquering player then has priority with "Ready me" on the chain; a spell that chooses a friendly unit triggers the first ability, which exhausts the legend and takes the [A]; the chain resolves last in, first out, so "Ready me" resolves last and readies the legend. The same sequence is reachable through the factored action layer with the self-play filters on (`autoPassOwnChain` is off) | `tests/cards/audit/blade-dancer.test.ts` | pinned on `deploy/audit-2026-12` |

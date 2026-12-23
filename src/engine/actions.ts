@@ -1,9 +1,9 @@
 // Game actions (CR 407-444). Every state change that cards can cause goes through here so that
 // replacement effects apply and events are emitted for triggers.
-import type { CardId, Domain, GameEvent, GameState, Modifier, ObjId, PlayerId } from './types.ts';
+import type { CardId, Domain, GameEvent, GameObject, GameState, Modifier, ObjId, PlayerId } from './types.ts';
 import { emit, abilityFromKey, type QueuedTrigger } from './events.ts';
 import { applyReplacements, hasReplacement } from './replace.ts';
-import { moveToZone, setLocation, locOf, reseat, type Loc, isBattlefieldCard, objectIds, dropObject } from './state.ts';
+import { moveToZone, setLocation, locOf, reseat, type Loc, isBattlefieldCard, objectIds, dropObject, withProbeObject } from './state.ts';
 import { chars, isUnit, might, attachedTo, onBoard, withCharsMemo, memoInScope } from './chars.ts';
 import { log, cardName, opponents, nextPlayer, teamOf, isOpponent, turnOrderFrom } from './util.ts';
 import { shuffle } from './rng.ts';
@@ -687,6 +687,23 @@ export function findTokenDef(g: GameState, nameOrId: string): CardId | null {
   }
   for (const id in g.cards) if (g.cards[id].name.toLowerCase() === lower) return id;
   return null;
+}
+
+/**
+ * Could player p play a unit token of this card at `loc`? "Units can't be played here" (Rockfall Path) stops played unit tokens:
+ * the instruction does nothing there (RJ#10713, `cantPlayToken`). For effects that let the player choose where a token goes: a
+ * location where it would not be played is not a choice (CR 355.16; engine audit 2026-12).
+ */
+export function canPlayUnitTokenAt(g: GameState, p: PlayerId, nameOrId: string, loc: Loc): boolean {
+  if (loc === 'base') return true;
+  const cardId = findTokenDef(g, nameOrId);
+  if (!cardId) return false;
+  // the rule reads the token as an object (is it a unit?): a probe that is never on the board and is removed again at once
+  const id = '__tokenProbe';
+  // (through withProbeObject, not by writing to g.objects: the kept id list of state.ts is retired when the probe is
+  // added and again when it is removed, so scans in between see it as a for-in loop would; docs/perf-2026-12.md 4.7)
+  const probe: GameObject = { id, cardId, owner: p, controller: p, zone: 'setAside', exhausted: false, faceDown: false, damage: 0, counters: {}, modifiers: [], enteredThisTurn: false, timestamp: g.timestamp, epoch: 0, isToken: true };
+  return withProbeObject(g, probe, () => !ruleApplies(g, 'cantPlayToken', id, p, loc));
 }
 
 export interface TokenOpts { exhausted?: boolean; might?: number; play?: boolean; controller?: PlayerId }

@@ -111,7 +111,7 @@ export class FactoredEnv implements SearchEnv<FState> {
   applyAction(s: FState, a: Action, key = JSON.stringify(a), validated = false): FState {
     const sim = s.sim === true;
     const r = applyAction(s.g, a, APPLY_OPTS[(validated ? 1 : 0) + (sim ? 2 : 0)]);
-    if (r.events[0]?.type === 'rollback') throw new RollbackError(key);
+    if (r.events[0]?.type === 'rollback') throw new RollbackError(key, String(r.events[0].reason ?? ''));
     return { g: r.state, node: null, path: [], sim };
   }
   determinize(s: FState, p: PlayerId, rng: () => number, opts?: DeterminizeOptions): FState {

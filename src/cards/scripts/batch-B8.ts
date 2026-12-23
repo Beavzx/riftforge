@@ -311,25 +311,36 @@ card('rad-143-167', "[Reaction][>] Banish a unit or gear from your trash, [T]: [
 ]);
 
 // Lady of Clockwork
-const clockworkMark = (ctx: Ctx) => Number(ctx.self.slice(1));
+// Which Lady of Clockwork animates a gear: the gear's `clockwork` counter says that one does (a counter holds a count,
+// never an object number: the net reads counters, and an object number differs by seat), and g.ex.memo says which.
+// Both are written together; the memory only counts while the counter is there (a gear that left play lost its counters).
+const clockworkBy = (ctx: Ctx, id: ObjId): boolean => ctx.obj(id)?.counters.clockwork !== undefined && ctx.g.ex.memo[`__clockworkBy:${id}`] === ctx.self;
+// "until you choose another gear with me": the gear chosen earlier stops being a unit
+const endClockwork = (ctx: Ctx) => {
+  for (const id in ctx.g.objects) {
+    const o = ctx.g.objects[id];
+    if (clockworkBy(ctx, id)) { delete o.counters.clockwork; ctx.stopBeingUnit(id); }
+  }
+};
 card('rad-145-167', "At the start of your Main Phase, you may pay [1] to choose a friendly gear. It becomes a unit gear with Might equal to its Energy cost until you choose another gear with me.", [
   // RULINGS: CR 383.3.b / 403.2 — "you may pay [1] to choose a friendly gear": the [1] is the base cost and the gear a target,
   // both handled as the trigger goes on the chain
   atStartOfMain(ctx => {
     const g = ctx.target(0);
     if (!g || !ctx.onBoard(g) || !ctx.isGear(g)) return;
-    for (const id in ctx.g.objects) {
-      const o = ctx.g.objects[id];
-      if (o.counters.clockwork === clockworkMark(ctx)) { delete o.counters.clockwork; ctx.stopBeingUnit(id); }
-    }
+    endClockwork(ctx);
     const m = ctx.energyCost(g);
     // FUZZ: units can never be attached — an attached gear that becomes a unit detaches (CR 143.5, 435.1.h)
     if (ctx.obj(g).attachedTo) ctx.detach(g);
     ctx.becomeUnit(g, m);
-    ctx.obj(g).counters.clockwork = clockworkMark(ctx);
+    ctx.obj(g).counters.clockwork = 1; ctx.g.ex.memo[`__clockworkBy:${g}`] = ctx.self;
   }, {
     optional: 'Lady of Clockwork: pay [1] to choose a friendly gear?', cost: cost('[1]'),
-    targets: [T.permanent(F.friendly, (c, id) => c.isGear(id) && c.obj(id).counters.clockwork !== clockworkMark(c), { prompt: 'Choose a friendly gear: it becomes a unit', hint: 'help' })],
+    // Jonathon, 2026-12-22 ("at once", docs/rulings.md): the earlier gear stops being a unit when the new one is chosen — as
+    // the trigger goes on the chain, before anyone can respond — not when the ability resolves. If the new gear is removed
+    // in response, the earlier one is a plain gear all the same.
+    onFinalize: endClockwork,
+    targets: [T.permanent(F.friendly, (c, id) => c.isGear(id) && !clockworkBy(c, id), { prompt: 'Choose a friendly gear: it becomes a unit', hint: 'help' })],
     text: 'Pay [1]: a friendly gear becomes a unit',
   }),
 ]);
@@ -908,8 +919,15 @@ card('rad-165-167', "For each player, the first time they play a unit or gear he
 ]);
 
 card('rad-166-167', "When you conquer here, you may discard 1 and channel 1 rune exhausted.", [
-  // principle 11 (CR 383.3.a-b): the leading "you may" (and its cost) is decided as the trigger is chained (ENGINE-6)
-  conquerHere(ctx => { if (ctx.discard(1).length) ctx.channel(1, true); }, undefined, { payer: evPlayer, optional: 'Discard 1 and channel 1 rune exhausted?', offerIf: ctx => ctx.as(evPlayer(ctx)).hand().length > 0, text: 'You may discard 1 and channel 1 rune exhausted' }),
+  // principle 11 (CR 383.3.a-b): the leading "you may" is decided as the trigger is chained (ENGINE-6).
+  // The discard is an instruction, not a cost: the text is "discard 1 and channel", not "[do X] to [do Y]" (CR 204.3), and the
+  // channel doesn't refer to the discard. With an empty hand the discard is negated and the rune is still channelled (CR 423.4
+  // "Discard 2, then draw 2", 359.3.e.14.b). Not offered only when neither half can do anything.
+  conquerHere(ctx => { ctx.discard(1); ctx.channel(1, true); }, undefined, {
+    payer: evPlayer, optional: 'Discard 1 and channel 1 rune exhausted?',
+    offerIf: ctx => { const p = evPlayer(ctx); return ctx.as(p).hand().length > 0 || ctx.g.players[p].runeDeck.length > 0; },
+    text: 'You may discard 1 and channel 1 rune exhausted',
+  }),
 ]);
 
 // Forge of the Fluft
@@ -939,8 +957,11 @@ card('sfd-211-221', "While you control this battlefield, friendly [Repeat] costs
 card('sfd-213-221', "While you control this battlefield, the first friendly non-token gear played each turn costs [1] less.", [
   costModDyn((ctx, id) => {
     const p = bfCtl(ctx);
-    if (p === null || payer(ctx) !== p || !isGearCard(ctx, id) || ctx.isToken(id)) return null;
-    const before = ctx.playedThisTurn(p).filter(x => x !== id && ctx.exists(x) && ctx.g.cards[ctx.obj(x).cardId]?.type === 'Gear' && !ctx.isToken(x));
+    // a Gear Unit (Patched Porobot, printed UNIT GEAR) is a gear: it gets the discount and uses it up (CR 178.3; RJ#11842,
+    // RJ#12166; engine audit 2026-12)
+    const gearCard = (x: ObjId) => { const d = ctx.g.cards[ctx.obj(x).cardId]; return d?.type === 'Gear' || !!d?.additionalTypes?.includes('Gear'); };
+    if (p === null || payer(ctx) !== p || !gearCard(id) || ctx.isToken(id)) return null;
+    const before = ctx.playedThisTurn(p).filter(x => x !== id && ctx.exists(x) && gearCard(x) && !ctx.isToken(x));
     return before.length === 0 ? { energy: -1 } : null;
   }, { text: 'The first friendly non-token gear each turn costs [1] less' }),
 ]);
@@ -971,11 +992,18 @@ card('sfd-219-221', "When you hold here, each player channels 1 rune exhausted."
 ]);
 
 card('unl-205-219', "When a player plays a spell, they may give a unit they control here +1 [S] this turn.", [
+  // Jonathon, 2026-12-22 ("on the chain", docs/rulings.md; CR 403.2, DECISIONS principle 11): the unit is a target, chosen by the
+  // spell's player as the trigger goes on the chain, so the opponent sees it before responding; choosing none removes the
+  // trigger; if the unit is gone, or no longer theirs or here, when it resolves, there is no +1 (no second choice). The filter
+  // names the spell's player (the event's), not "you": the battlefield's controller controls the trigger.
   when('play', (ev, ctx) => ev.cardType === 'Spell' && typeof ev.player === 'number' && ctx.unitsAt(ctx.bfIndex(), u => ctx.ctrl(u) === ev.player).length > 0, ctx => {
-    const c = ctx.as(evPlayer(ctx));
-    const u = c.choose(T.unit(F.youControl, F.here, { min: 0, max: 1, hint: 'help', prompt: 'You may give a unit you control here +1 [S] this turn' }))[0];
-    if (u) c.giveMight(u, 1);
-  }, { text: 'They may give a unit they control here +1 [S]' }),
+    const u = ctx.target(0);
+    if (u) ctx.as(evPlayer(ctx)).giveMight(u, 1);
+  }, {
+    payer: evPlayer, mayChoose: true,
+    targets: [T.upTo(1, T.unit((c, id) => c.ctrl(id) === evPlayer(c) && c.loc(id) === c.bfIndex(), { hint: 'help', prompt: 'You may give a unit you control here +1 [S] this turn' }))],
+    text: 'They may give a unit they control here +1 [S]',
+  }),
 ]);
 
 card('unl-206-219', "If a unit here would die during combat, its controller may pay [A][A][A] to heal it, exhaust it, and recall it instead.", [

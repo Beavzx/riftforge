@@ -143,6 +143,12 @@ export interface TriggeredAbility extends AbilityBase {
    */
   mayChoose?: boolean;
   /**
+   * Run when the trigger has been put on the chain: its choices are made and its cost is paid (CR 403.2), before anyone can
+   * respond. For text whose earlier effect ends when its choice is made again (Lady of Clockwork: "until you choose another
+   * gear with me" — Jonathon, 2026-12-22: "at once").
+   */
+  onFinalize?: (ctx: Ctx) => void;
+  /**
    * SF2-1: checked as the item is finalized, before any "you may" / targets / costs; false → it is removed (reflexive items whose
    * "do this" has become pointless or unpayable: Guards!'s Sand Soldier already ready, Death from Below's [A]).
    */

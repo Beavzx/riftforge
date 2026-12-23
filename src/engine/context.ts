@@ -102,7 +102,13 @@ export class Ctx {
   battlefields(): number[] { return this.g.battlefields.map((_, i) => i); }
   bfController(bf: number): PlayerId | null { return this.g.battlefields[bf]?.controller ?? null; }
   controls(bf: number, p: PlayerId = this.controller): boolean { return this.g.battlefields[bf]?.controller === p; }
-  controlledBattlefields(p: PlayerId = this.controller): number[] { return this.battlefields().filter(b => this.controls(b, p)); }
+  /** The battlefields p controls. `forToken` (a token's card id or name): only those where p could play that unit token — one
+   *  where played unit tokens aren't played (Rockfall Path) is left out. (An argument, not a method of its own: tools/card-effects.ts
+   *  must know every Ctx method, and its stub answers this one the same with or without it.) */
+  controlledBattlefields(p: PlayerId = this.controller, forToken?: string): number[] {
+    const bfs = this.battlefields().filter(b => this.controls(b, p));
+    return forToken ? bfs.filter(b => A.canPlayUnitTokenAt(this.g, p, forToken, b)) : bfs;
+  }
   bfCard(bf: number): ObjId { return this.g.battlefields[bf].objId; }
   facedownAt(bf: number): ObjId | null { return facedownAt(this.g, bf); }
   permanentsAt(bf: number): ObjId[] { return permanentsAt(this.g, bf); }
@@ -605,10 +611,12 @@ export class Ctx {
     if (oldObj?.isToken) {
       // UNL-FAQ "Brush a Brush" (DECISIONS #9356): a replaced battlefield token ceases to exist; the new token inherits what it
       // replaced, so a swap back can still return the original battlefield
-      if (oldObj.counters.replaced !== undefined) t.counters.replaced = oldObj.counters.replaced;
+      // (the `replaced` counter says "this stands in for a battlefield"; which one is in g.ex.memo: a counter holds a
+      // count, never an object number, which the net would read and which differs by seat)
+      if (oldObj.counters.replaced !== undefined) { t.counters.replaced = 1; this.g.ex.memo[`__replaced:${t.id}`] = this.g.ex.memo[`__replaced:${old}`]; }
       dropObject(this.g, old);
     } else {
-      t.counters.replaced = Number(old.slice(1));
+      t.counters.replaced = 1; this.g.ex.memo[`__replaced:${t.id}`] = old;
       import_moveToZone(this.g, old, 'banishment');
     }
     b.objId = t.id;
@@ -619,8 +627,8 @@ export class Ctx {
     const b = this.g.battlefields[bf];
     const t = this.g.objects[b.objId];
     if (!t || t.counters.replaced === undefined) return false;
-    const old = `o${t.counters.replaced}`;
-    if (!this.g.objects[old]) return false;
+    const old = this.g.ex.memo[`__replaced:${t.id}`] as ObjId | undefined;
+    if (!old || !this.g.objects[old]) return false;
     import_moveToZone(this.g, old, 'setAside');
     const o = this.g.objects[old];
     o.zone = 'battlefield'; o.battlefieldIndex = bf; this.g.players[o.owner].banishment = this.g.players[o.owner].banishment.filter(x => x !== old);

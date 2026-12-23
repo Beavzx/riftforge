@@ -147,8 +147,18 @@ class Data:
         self.rng = np.random.default_rng(seed)
 
     def thresholds(self, k: int):
+        """k - 1 cuts into bands of equal work (rows + 1 per position), as the workers cut (client.ts lengthThresholds)"""
         import numpy as np
-        return np.quantile(self.ne, [i / k for i in range(1, k)]).round().astype(int)
+        hist = np.bincount(np.minimum(self.ne, 255), minlength=256).astype(float) * (np.arange(256) + 1)
+        total, out, cum, n = hist.sum(), [], 0.0, 0
+        for j in range(1, k):
+            want = total * j / k
+            while n < 256 and cum + hist[n] <= want:
+                cum += hist[n]; n += 1
+            if n < 256 and cum + hist[n] - want < want - cum:
+                cum += hist[n]; n += 1
+            out.append(n)
+        return np.array(out, dtype=int)
 
     def batches(self, B: int, bands: int = 1, only: list[int] | None = None, cover: bool = False):
         """Index batches of B. bands = 1: random. bands = k: each batch inside one of k length bands (band i of `only`,

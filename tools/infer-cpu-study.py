@@ -47,8 +47,18 @@ def load_model(ckpt: Path, run: Path):
 
 
 def bands_of(ne: np.ndarray, k: int) -> np.ndarray:
-    """k - 1 thresholds at the quantiles of the entity count; band of n = number of thresholds <= n."""
-    return np.quantile(ne, [i / k for i in range(1, k)]).round().astype(int)
+    """k - 1 thresholds that cut the positions into k bands of equal work (rows + 1 per position), as
+    src/ai/selfplay/client.ts lengthThresholds does; band of n = number of thresholds <= n."""
+    hist = np.bincount(np.minimum(ne, 255), minlength=256).astype(float) * (np.arange(256) + 1)
+    total, out, cum, n = hist.sum(), [], 0.0, 0
+    for j in range(1, k):
+        want = total * j / k
+        while n < 256 and cum + hist[n] <= want:
+            cum += hist[n]; n += 1
+        if n < 256 and cum + hist[n] - want < want - cum:
+            cum += hist[n]; n += 1
+        out.append(n)
+    return np.array(out, dtype=int)
 
 
 def padded_rows(ne: np.ndarray, idx_batches) -> tuple[float, float]:
@@ -90,7 +100,7 @@ def cmd_padding(a):
             _, p = padded_rows(ne, batches) if batches else (0, float("nan")); cells.append(p); res[f"queue{k}_{B}"] = p
         print(f"{B:>6} | " + " | ".join(f"{c:6.1f} ({(c / ne.mean() - 1) * 100:4.0f}%)" for c in cells))
     th4 = bands_of(ne, 4)
-    print(f"\nfour-band thresholds (quartiles of the entity count): {th4.tolist()}  -> band shares "
+    print(f"\nfour-band thresholds (equal work: rows + 1 per position): {th4.tolist()}  -> shares of the requests "
           f"{[round(float((np.searchsorted(th4, ne, side='right') == j).mean()), 3) for j in range(4)]}")
     # option rows: padded to the batch's largest option count
     perm = rng.permutation(len(obs)); B = 116

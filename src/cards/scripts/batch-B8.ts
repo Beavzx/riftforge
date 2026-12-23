@@ -311,7 +311,10 @@ card('rad-143-167', "[Reaction][>] Banish a unit or gear from your trash, [T]: [
 ]);
 
 // Lady of Clockwork
-const clockworkMark = (ctx: Ctx) => Number(ctx.self.slice(1));
+// Which Lady of Clockwork animates a gear: the gear's `clockwork` counter says that one does (a counter holds a count,
+// never an object number: the net reads counters, and an object number differs by seat), and g.ex.memo says which.
+// Both are written together; the memory only counts while the counter is there (a gear that left play lost its counters).
+const clockworkBy = (ctx: Ctx, id: ObjId): boolean => ctx.obj(id)?.counters.clockwork !== undefined && ctx.g.ex.memo[`__clockworkBy:${id}`] === ctx.self;
 card('rad-145-167', "At the start of your Main Phase, you may pay [1] to choose a friendly gear. It becomes a unit gear with Might equal to its Energy cost until you choose another gear with me.", [
   // RULINGS: CR 383.3.b / 403.2 — "you may pay [1] to choose a friendly gear": the [1] is the base cost and the gear a target,
   // both handled as the trigger goes on the chain
@@ -320,16 +323,16 @@ card('rad-145-167', "At the start of your Main Phase, you may pay [1] to choose 
     if (!g || !ctx.onBoard(g) || !ctx.isGear(g)) return;
     for (const id in ctx.g.objects) {
       const o = ctx.g.objects[id];
-      if (o.counters.clockwork === clockworkMark(ctx)) { delete o.counters.clockwork; ctx.stopBeingUnit(id); }
+      if (clockworkBy(ctx, id)) { delete o.counters.clockwork; ctx.stopBeingUnit(id); }
     }
     const m = ctx.energyCost(g);
     // FUZZ: units can never be attached — an attached gear that becomes a unit detaches (CR 143.5, 435.1.h)
     if (ctx.obj(g).attachedTo) ctx.detach(g);
     ctx.becomeUnit(g, m);
-    ctx.obj(g).counters.clockwork = clockworkMark(ctx);
+    ctx.obj(g).counters.clockwork = 1; ctx.g.ex.memo[`__clockworkBy:${g}`] = ctx.self;
   }, {
     optional: 'Lady of Clockwork: pay [1] to choose a friendly gear?', cost: cost('[1]'),
-    targets: [T.permanent(F.friendly, (c, id) => c.isGear(id) && c.obj(id).counters.clockwork !== clockworkMark(c), { prompt: 'Choose a friendly gear: it becomes a unit', hint: 'help' })],
+    targets: [T.permanent(F.friendly, (c, id) => c.isGear(id) && !clockworkBy(c, id), { prompt: 'Choose a friendly gear: it becomes a unit', hint: 'help' })],
     text: 'Pay [1]: a friendly gear becomes a unit',
   }),
 ]);

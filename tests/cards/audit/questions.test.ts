@@ -2,31 +2,10 @@
 // a situation where a ruling source disagrees with it and the audit did not change the engine. If the answer to the question is
 // "change it", the test is rewritten with the fix.
 import { test } from 'node:test';
-import { assert, game as b8game, setLegend, put as b8put, endTurn, resolveAll, yes, expectPending } from '../B8/b8-util.ts';
-import { chars } from '../../../src/engine/chars.ts';
+import { assert } from '../B8/b8-util.ts';
 import { game, exactMana, handCard, put, setBattlefield, setController, play, choose, pass, M } from './util.ts';
 
-const LADY = 'rad-145-167', ABANDONED_HALL = 'unl-205-219', DISCIPLINE = 'ogn-058-298';
-
-test('Q1 Lady of Clockwork: the gear chosen earlier is still a unit while the new choice is on the chain (it stops on resolution)', () => {
-  let g = b8game();
-  setLegend(g, 0, LADY);
-  const first = b8put(g, 0, 'b8-gear', 'base');
-  g = endTurn(g); g = endTurn(g); g = resolveAll(g);
-  g = resolveAll(yes(g));
-  assert.equal(chars(g, first).type, 'Unit');
-  const second = b8put(g, 0, 'b8-gear7', 'base');
-  g = endTurn(g); g = endTurn(g); g = resolveAll(g);
-  expectPending(g, 'optional', /Lady of Clockwork/);
-  g = yes(g);                                   // [1] paid, the other gear chosen: the trigger is on the chain
-  assert.equal(g.chain.length, 1);
-  assert.deepEqual(g.chain[0].targets, [[second]]);
-  // riftboundfaq.com (Lady of Clockwork, ruling 6): the first gear stops being a unit now, "before the new ability resolves"
-  assert.equal(chars(g, first).type, 'Unit', 'engine today: still a unit in the response window');
-  g = resolveAll(g);
-  assert.equal(chars(g, first).type, 'Gear');
-  assert.equal(chars(g, second).type, 'Unit');
-});
+const ABANDONED_HALL = 'unl-205-219', DISCIPLINE = 'ogn-058-298';
 
 test('Q2 Abandoned Hall: the unit that gets +1 is chosen when the trigger resolves, not when it goes on the chain', () => {
   let g = game();

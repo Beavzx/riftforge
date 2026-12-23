@@ -396,6 +396,8 @@ export interface TrigOpts extends Common {
   mayChoose?: boolean;
   /** SF2-1: checked as the item is finalized (before "you may"); false → removed */
   offerIf?: (ctx: Ctx) => boolean;
+  /** run once the trigger is on the chain (choices made, cost paid), before anyone can respond */
+  onFinalize?: (ctx: Ctx) => void;
 }
 
 /** Generic triggered ability: when(event(s), match, effect, opts). match(ev, ctx) -> boolean. */

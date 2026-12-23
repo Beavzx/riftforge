@@ -312,16 +312,20 @@ card('rad-143-167', "[Reaction][>] Banish a unit or gear from your trash, [T]: [
 
 // Lady of Clockwork
 const clockworkMark = (ctx: Ctx) => Number(ctx.self.slice(1));
+// "until you choose another gear with me": the gear chosen earlier stops being a unit
+const endClockwork = (ctx: Ctx) => {
+  for (const id in ctx.g.objects) {
+    const o = ctx.g.objects[id];
+    if (o.counters.clockwork === clockworkMark(ctx)) { delete o.counters.clockwork; ctx.stopBeingUnit(id); }
+  }
+};
 card('rad-145-167', "At the start of your Main Phase, you may pay [1] to choose a friendly gear. It becomes a unit gear with Might equal to its Energy cost until you choose another gear with me.", [
   // RULINGS: CR 383.3.b / 403.2 — "you may pay [1] to choose a friendly gear": the [1] is the base cost and the gear a target,
   // both handled as the trigger goes on the chain
   atStartOfMain(ctx => {
     const g = ctx.target(0);
     if (!g || !ctx.onBoard(g) || !ctx.isGear(g)) return;
-    for (const id in ctx.g.objects) {
-      const o = ctx.g.objects[id];
-      if (o.counters.clockwork === clockworkMark(ctx)) { delete o.counters.clockwork; ctx.stopBeingUnit(id); }
-    }
+    endClockwork(ctx);
     const m = ctx.energyCost(g);
     // FUZZ: units can never be attached — an attached gear that becomes a unit detaches (CR 143.5, 435.1.h)
     if (ctx.obj(g).attachedTo) ctx.detach(g);
@@ -329,6 +333,10 @@ card('rad-145-167', "At the start of your Main Phase, you may pay [1] to choose 
     ctx.obj(g).counters.clockwork = clockworkMark(ctx);
   }, {
     optional: 'Lady of Clockwork: pay [1] to choose a friendly gear?', cost: cost('[1]'),
+    // Jonathon, 2026-12-22 ("at once", docs/rulings.md): the earlier gear stops being a unit when the new one is chosen — as
+    // the trigger goes on the chain, before anyone can respond — not when the ability resolves. If the new gear is removed
+    // in response, the earlier one is a plain gear all the same.
+    onFinalize: endClockwork,
     targets: [T.permanent(F.friendly, (c, id) => c.isGear(id) && c.obj(id).counters.clockwork !== clockworkMark(c), { prompt: 'Choose a friendly gear: it becomes a unit', hint: 'help' })],
     text: 'Pay [1]: a friendly gear becomes a unit',
   }),

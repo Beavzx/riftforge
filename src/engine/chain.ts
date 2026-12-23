@@ -228,6 +228,7 @@ function placeTrigger(g: GameState, t: QueuedTrigger): boolean {
   }
   for (const id of chosenIds) if (g.objects[id]) emitTargeted(g, id, dec, src);
   item.pending = false;
+  ab.onFinalize?.(ctx);
   if (ab.isAdd) {
     resolveItemEffect(g, item);
     return false;

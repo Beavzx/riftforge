@@ -246,10 +246,13 @@ answers but runs no network; 30 connections with 6 requests in flight each, arch
 ## 4. What is built (all off by default)
 
 Tests: `python/tests/test_infer_golden.py`, `test_infer_options.py`, `test_gpu_bench_guard.py`;
-`tests/ai/selfplay/client-golden.test.ts`, `length-route.test.ts`. Full suites on the branch: TypeScript 9,634 of
-9,637 pass (the three are two TODO tests and `tests/ui/art.test.ts`, which needs the `sharp` module that this
-machine's `node_modules` does not have; none is in this branch's files); Python 323 passed, 3 skipped. `tsc` is clean
-but for the same missing `sharp`.
+`tests/ai/selfplay/client-golden.test.ts`, `length-route.test.ts`; all pass at the branch tip, and `tsc` is clean
+but for the `sharp` module that this machine's `node_modules` does not have. The full suites were run once on the
+branch, four commits before the tip (before the bands were cut from the servers' counts and before the hold):
+TypeScript 9,634 of 9,637 (the three are two TODO tests and `tests/ui/art.test.ts`, which needs `sharp`; none is in
+this branch's files), Python 323 passed, 3 skipped. The merge gate (`scripts/premerge.sh feat/inference-throughput`)
+was started on commit b10d5cf at 13:01 UTC; its table is
+`~/riftforge-evidence/2026-12-23/premerge-feat-inference-throughput/summary.md` and is not read in this document.
 
 **Off is off.** The golden records were written on main before any option existed: which requests share a forward
 pass and the bytes the server writes (300 requests on slots 0, 2 and 4), the `resolved.json` of four configs, and the

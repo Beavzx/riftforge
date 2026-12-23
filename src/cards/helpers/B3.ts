@@ -80,6 +80,9 @@ export function playUnitTokens(ctx: Ctx, name: TokenName, count = 1, o: UnitToke
     // DECISIONS principle 17; RJ#2323 Sprite Mother killed in response)
     else if (o.at === 'here') at = ctx.here();
     else at = o.at;
+    // a battlefield given by number that is not there (the source battlefield left play before this executed: its
+    // index is -1) is no location either — fuzz seed 927638, Emperor's Dais
+    if (typeof at === 'number' && !ctx.g.battlefields[at]) at = null;
     if (at === null) continue;
     out.push(...ctx.createToken(id, at, { count: 1, exhausted: o.ready ? false : undefined, controller: p, might: o.might }));
   }

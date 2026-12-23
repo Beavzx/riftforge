@@ -250,8 +250,11 @@ async function main() {
   const recs = files.flatMap(f => readJsonl<GameRec>(f)).filter(r => r.result?.status !== 'error');
   let nCand = 0, nGames = 0, nDec = 0, steps = 0;
   const t00 = performance.now();
+  // --skip N: leave out the first N games of this shard (to resume a shard that was stopped; use with --append)
+  let skip = Number(arg('skip', '0'));
   for (let gi = 0; gi < recs.length; gi++) {
     if (gi % sn !== sk) continue;
+    if (skip-- > 0) continue;
     const rec = recs[gi];
     const extra = hasExtraPoints(rec.decks[0]) || hasExtraPoints(rec.decks[1]);
     const picks = (rec.picks ?? []).filter(p => !p.dead && p.n >= 2 && p.n <= opts.maxOptions);

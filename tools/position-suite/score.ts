@@ -42,7 +42,9 @@ export interface ScoreFile {
   rows: ScoreRow[];
 }
 
-export interface ScoreSetup { env: FactoredEnv; fopts: FactorOptions; ev: Evaluator; search: SearchConfig; caps: CapsConfig; sims: number[]; slot: number; seed: number }
+export interface ScoreSetup { env: FactoredEnv; fopts: FactorOptions; ev: Evaluator; search: SearchConfig; caps: CapsConfig; sims: number[]; slot: number; seed: number;
+  /** the env is not the one the suite was verified under (a filter under test): the fingerprint is then not compared */
+  otherEnv?: boolean }
 
 /** One search per position and simulation count (0 = the policy's top option), no noise, from a seed fixed by the
  *  position's id, the simulation count and `seed`. One request is in flight at a time. */
@@ -56,7 +58,7 @@ export async function scorePositions(suite: Suite, positions: SuitePosition[], o
     const s = fstateWith(g, p.path, fopts);
     const actor = g.pending!.player as PlayerId;
     const ch = env.choices(s, actor) as FChoices;
-    const same = positionPrint(g, actor, ch.keys) === p.print;
+    const same = o.otherEnv || positionPrint(g, actor, ch.keys) === p.print;
     const good = new Set(p.good.map(i => p.keys[i])), bad = new Set(p.bad.map(i => p.keys[i]));
     for (const n of sims) {
       const t1 = performance.now();

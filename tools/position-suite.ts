@@ -64,7 +64,8 @@ async function score() {
   }
   const env = new FactoredEnv({}, env0);
   const fopts = env0.legendPayment ? { payment: 'addSaving' as const } : {};
-  const setup: ScoreSetup = { env, fopts, ev, search, caps, sims, slot, seed };
+  const canonEnv = (e: EnvFilters) => JSON.stringify(Object.entries(e).filter(([, v]) => v).map(([k]) => k).sort());
+  const setup: ScoreSetup = { env, fopts, ev, search, caps, sims, slot, seed, otherEnv: canonEnv(env0) !== canonEnv(suite.env) };
   const mine = pick(suite).filter((_, i) => i % sn === sk);
   const t0 = performance.now();
   const rows = await scorePositions(suite, mine, setup, done => { if (done % 20 === 0) console.error(`[suite ${sk}/${sn}] ${done}/${mine.length} positions, ${((performance.now() - t0) / 1000).toFixed(0)}s`); });

@@ -262,7 +262,8 @@ function hiddenOptions(ctx: SolveCtx, s: FState, who: PlayerId, publicKeys: Set<
   let fdTargets: [ObjId, string][] = Ff.flatMap(f => poolCards.filter(c => isHideable(g, c) && c !== g.objects[f].cardId).map(c => [f, c] as [ObjId, string]));
   const out = new Map<string, { s: FState; ch: FChoices; i: number }>();
   const collect = (w: FState): boolean => {
-    ctx.stats.worlds++;
+    // listing a world's options costs about what a step costs: it counts against the same budget
+    ctx.stats.worlds++; ctx.nodes--;
     let ch: FChoices;
     try { ch = ctx.envFull.choices(w, who) as FChoices; } catch { abort(ctx, 'engine-error'); return false; }
     const hidW = hiddenIdsFor(w.g, me);
@@ -285,6 +286,7 @@ function hiddenOptions(ctx: SolveCtx, s: FState, who: PlayerId, publicKeys: Set<
   };
   if (!collect(s)) return null;
   for (let round = 0; round < 64 && (handTargets.length || fdTargets.length); round++) {
+    if (ctx.nodes <= 0) { abort(ctx, 'budget'); return null; }
     const card = new Map<ObjId, string>(pool.map(id => [id, g.objects[id].cardId]));
     const locked = new Set<ObjId>();
     const swap = (a: ObjId, b: ObjId) => { const x = card.get(a)!; card.set(a, card.get(b)!); card.set(b, x); };

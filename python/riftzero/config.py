@@ -123,7 +123,11 @@ DEFAULTS: dict = {
     # behaviour: workers append per-game behaviour counts to workers/wNNN-behaviour.jsonl (src/ai/selfplay/telemetry.ts)
     "telemetry": {"behaviour": False},
     # botRollbackFix: an engine bot's rolled-back action is reported to the bot instead of masking an arbitrary option
-    "harness": {"botRollbackFix": False},
+    # tsLoader: how the launcher's Node children (workers, evals, schema export) load the TypeScript sources.
+    #   "tsx" (default): node --import tsx. "fast": node --import tools/ts-fast.mjs, the same esbuild transform without
+    #   tsx's keepNames wrapper around every function (about 7% of a worker's CPU time, docs/perf-2026-12.md); the
+    #   games are identical (tests/ai/selfplay/ts-fast.test.ts). Needs Node 22.15 or newer.
+    "harness": {"botRollbackFix": False, "tsLoader": "tsx"},
 }
 
 
@@ -234,6 +238,17 @@ def check_eval_opponents(ev: dict) -> None:
         missing = [o for o in (listed or []) if o not in names]
         if missing:
             raise ValueError(f"eval.panel.opponents: {', '.join(missing)} not in eval.opponents")
+
+
+TS_LOADERS = ("tsx", "fast")
+
+
+def ts_loader(cfg: dict) -> str:
+    """harness.tsLoader ("tsx" or "fast"; absent = "tsx"): see DEFAULTS."""
+    v = (cfg.get("harness") or {}).get("tsLoader", "tsx")
+    if v not in TS_LOADERS:
+        raise ValueError(f"harness.tsLoader must be one of {', '.join(TS_LOADERS)} (got {v!r})")
+    return v
 
 
 def encoder_schema(cfg: dict) -> int:

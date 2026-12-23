@@ -10,8 +10,14 @@ const grants = new Map<string, Ability>();
 export type DelayedDef = Ability;
 const delayed = new Map<string, DelayedDef>();
 
+// PERF 2026-12: getScript's answer per id, null = no script. The engine asks tens of millions of times an hour, mostly
+// for cards without a script (runes, vanilla units), which cost two map lookups each. Cleared whenever a script or an
+// alias is registered or removed.
+const resolved = new Map<CardId, CardScript | null>();
+
 export function registerScript(s: CardScript): void {
   scripts.set(s.id, s);
+  resolved.clear();
 }
 
 export function registerScripts(list: CardScript[]): void {
@@ -20,10 +26,15 @@ export function registerScripts(list: CardScript[]): void {
 
 export function aliasPrinting(printed: CardId, canonical: CardId): void {
   if (printed !== canonical) aliases.set(printed, canonical);
+  resolved.clear();
 }
 
 export function getScript(id: CardId): CardScript | undefined {
-  return scripts.get(id) ?? (aliases.has(id) ? scripts.get(aliases.get(id)!) : undefined);
+  const hit = resolved.get(id);
+  if (hit !== undefined) return hit === null ? undefined : hit;
+  const s = scripts.get(id) ?? (aliases.has(id) ? scripts.get(aliases.get(id)!) : undefined);
+  resolved.set(id, s ?? null);
+  return s;
 }
 
 export function hasScript(id: CardId): boolean {
@@ -60,4 +71,5 @@ export function getDelayed(key: string): DelayedDef | undefined {
 /** Test helper: remove all scripts registered for ids with a prefix. */
 export function unregisterPrefix(prefix: string): void {
   for (const k of [...scripts.keys()]) if (k.startsWith(prefix)) scripts.delete(k);
+  resolved.clear();
 }

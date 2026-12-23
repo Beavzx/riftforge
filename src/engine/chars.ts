@@ -206,13 +206,18 @@ function staticApplies(g: GameState, s: ActiveStatic, target: ObjId): StaticMods
 let memo: Map<ObjId, Chars> | null = null;
 let memoOwner: GameState | null = null;
 let staticsMemo: ActiveStatic[] | null = null;
+// (PERF 2026-12: the maps below are created when a scope first writes to them; most scopes are one rule check)
 let grantsMemo: Map<ObjId, Pick<Chars, 'grants' | 'extraRefs'>> | null = null;
 let scopeMemo: Map<string, unknown> | null = null;
+/** PERF 2026-12: activeAbilities(g, id) in its default form, per object (see activeAbilities) */
+let abilitiesMemo: Map<ObjId, AbilityRef[]> | null = null;
+/** PERF 2026-12: mayHaveGrantedAbilities(g) of the scope's state (it reads no characteristics: plain state only) */
+let mayGrantMemo: boolean | null = null;
 export function withCharsMemo<T>(g: GameState, f: () => T): T {
   if (memo && memoOwner === g) return f();        // already inside a read-only scope of this state
-  const prev = memo, prevOwner = memoOwner, prevStatics = staticsMemo, prevGrants = grantsMemo, prevScope = scopeMemo;
-  memo = new Map(); memoOwner = g; staticsMemo = null; grantsMemo = new Map(); scopeMemo = new Map();
-  try { return f(); } finally { memo = prev; memoOwner = prevOwner; staticsMemo = prevStatics; grantsMemo = prevGrants; scopeMemo = prevScope; }
+  const prev = memo, prevOwner = memoOwner, prevStatics = staticsMemo, prevGrants = grantsMemo, prevScope = scopeMemo, prevAbilities = abilitiesMemo, prevMayGrant = mayGrantMemo;
+  memo = new Map(); memoOwner = g; staticsMemo = null; grantsMemo = null; scopeMemo = null; abilitiesMemo = null; mayGrantMemo = null;
+  try { return f(); } finally { memo = prev; memoOwner = prevOwner; staticsMemo = prevStatics; grantsMemo = prevGrants; scopeMemo = prevScope; abilitiesMemo = prevAbilities; mayGrantMemo = prevMayGrant; }
 }
 
 /** PERF: memoise a pure read of `g` for the rest of the current read-only scope (withCharsMemo), under the same
@@ -221,10 +226,20 @@ export function withCharsMemo<T>(g: GameState, f: () => T): T {
  *  every input besides g. Callers must not mutate the returned value (copy arrays before handing them out). */
 export function memoInScope<T>(g: GameState, key: string, f: () => T): T {
   if (!memo || memoOwner !== g || computing.size || evaluating.size) return f();
-  if (scopeMemo!.has(key)) return scopeMemo!.get(key) as T;
+  if (scopeMemo !== null) { const hit = scopeMemo.get(key); if (hit !== undefined || scopeMemo.has(key)) return hit as T; }
   const v = f();
-  if (!computing.size && !evaluating.size) scopeMemo!.set(key, v);
+  if (!computing.size && !evaluating.size) (scopeMemo ??= new Map()).set(key, v);
   return v;
+}
+
+/** PERF 2026-12: a note another module keeps for the rest of the current read-only scope of `g` (the board part of a
+ *  scan it would otherwise repeat). Read and written only under memoInScope's conditions; undefined otherwise. */
+export function scopeNote<T>(g: GameState, key: string): T | undefined {
+  if (!memo || memoOwner !== g || computing.size || evaluating.size || scopeMemo === null) return undefined;
+  return scopeMemo.get(key) as T | undefined;
+}
+export function setScopeNote(g: GameState, key: string, v: unknown): void {
+  if (memo && memoOwner === g && !computing.size && !evaluating.size) (scopeMemo ??= new Map()).set(key, v);
 }
 
 /** PERF: would memoInScope(g, …) cache right now (inside a read-only scope of `g`, nothing being computed)? Callers that
@@ -441,6 +456,7 @@ export function isPermanent(g: GameState, id: ObjId): boolean {
  * B3-3 / B8-16 / B7-5: keywords (and keyword costs) a card has while it is being played or sits in a non-board zone,
  * granted by play rules (incl. delayed ones) and by modifiers with addKeywordCosts.
  */
+interface BoardPlayRule { src: ObjId; ab: Ability; controller: PlayerId }
 export function playGrants(g: GameState, id: ObjId): { keywords: string[]; costs: Record<string, CostSpec>; delayedIds: string[] } {
   const out = { keywords: [] as string[], costs: {} as Record<string, CostSpec>, delayedIds: [] as string[] };
   const o = g.objects[id];
@@ -456,10 +472,26 @@ export function playGrants(g: GameState, id: ObjId): { keywords: string[]; costs
     for (const [k, v] of Object.entries(ab.keywordCosts ?? {})) { if (v) { out.costs[k] = typeof v === 'function' ? v(ctx, id) : v; any = true; } }
     if (any && delayedId) out.delayedIds.push(delayedId);
   };
-  for (const src of abilitySources(g)) {
-    const so = g.objects[src];
-    if (!getScript(so.cardId) && !so.modifiers.some(m => m.grants?.length)) continue;
-    for (const r of activeAbilities(g, src)) consider(r.viaHost ?? src, r.ability, abilityController(g, r.viaHost ?? src));
+  // PERF 2026-12: the board part. Every characteristic of a card that is not on the board comes through here (each hand
+  // card, each rune, each Flow card in a trash), and each time every ability of every source was walked to find the
+  // play rules that grant a keyword or a keyword cost: usually none. The first call of a read-only scope still does
+  // that walk, in the same order as before, and notes those play rules; later calls of the scope go through the notes.
+  // The walk reads the scope's memoised ability lists (activeAbilities), so the notes are what a second walk would find.
+  const clean = inCleanScope(g);
+  const noted = clean ? scopeNote<BoardPlayRule[]>(g, 'playGrants:board') : undefined;
+  if (noted !== undefined) for (const e of noted) consider(e.src, e.ab, e.controller);
+  else {
+    const notes: BoardPlayRule[] | null = clean ? [] : null;
+    for (const src of abilitySources(g)) {
+      const so = g.objects[src];
+      if (!getScript(so.cardId) && !so.modifiers.some(m => m.grants?.length)) continue;
+      for (const r of activeAbilities(g, src)) {
+        const self = r.viaHost ?? src, ab = r.ability, controller = abilityController(g, self);
+        if (notes !== null && ab.kind === 'playRule' && (ab.grantKeywords || ab.keywordCosts)) notes.push({ src: self, ab, controller });
+        consider(self, ab, controller);
+      }
+    }
+    if (notes !== null) setScopeNote(g, 'playGrants:board', notes);
   }
   for (const d of g.ex.delayed) { const ab = getDelayed(d.key); if (ab) consider(d.source, ab, d.controller, d.data, d.id); }
   for (const m of o.modifiers) for (const [k, v] of Object.entries(m.addKeywordCosts ?? {})) out.costs[k] = { energy: v.energy ?? 0, power: (v.power ?? []) as CostSpec['power'] };
@@ -498,6 +530,13 @@ export function keywordCost(g: GameState, id: ObjId, kw: 'Equip' | 'Repeat' | 'F
 export function activeAbilities(g: GameState, id: ObjId, forStatics = false, includeInactive = false): AbilityRef[] {
   const o = g.objects[id];
   if (!o) return [];
+  // PERF 2026-12: within a read-only scope the list of an object is built once (the default form; under the chars
+  // memo's own conditions). Legal enumeration asked for the same object's abilities dozens of times: every cost check
+  // walks every source (costMods), every characteristic of a card off the board does (playGrants). A second evaluation
+  // in the same scope reads the same state and the same memoised characteristics, so it built the same list.
+  // The memoised array is shared: callers only read it (allAbilities copies before adding to it).
+  const cacheable = !includeInactive && !!memo && memoOwner === g && !computing.size && !evaluating.size;
+  if (cacheable && abilitiesMemo !== null) { const hit = abilitiesMemo.get(id); if (hit !== undefined) return hit; }
   const out: AbilityRef[] = [];
   const d = effectiveDef(g, id);
   const script = getScript(d.id);
@@ -521,6 +560,7 @@ export function activeAbilities(g: GameState, id: ObjId, forStatics = false, inc
       gi++;
     }
   }
+  if (cacheable && !computing.size && !evaluating.size) (abilitiesMemo ??= new Map()).set(id, out);
   return out;
 }
 
@@ -538,6 +578,11 @@ function scriptMayGrant(s: { abilities: Ability[] }): boolean {
   return v;
 }
 export function mayHaveGrantedAbilities(g: GameState): boolean {
+  // PERF 2026-12: once per read-only scope of this state (grantsOf and every rule check asked again)
+  if (memo && memoOwner === g) return mayGrantMemo ??= mayHaveGrantedAbilitiesNow(g);
+  return mayHaveGrantedAbilitiesNow(g);
+}
+function mayHaveGrantedAbilitiesNow(g: GameState): boolean {
   for (const d of g.ex.delayed) { const ab = getDelayed(d.key); if (ab?.kind === 'static' && (mayGrant(ab) || ab.refs)) return true; }
   for (const src of abilitySources(g)) {
     const o = g.objects[src];
@@ -553,13 +598,13 @@ export function mayHaveGrantedAbilities(g: GameState): boolean {
  */
 function grantsOf(g: GameState, id: ObjId): Pick<Chars, 'grants' | 'extraRefs'> {
   const memoOk = !!memo && memoOwner === g;
-  if (memoOk) { const hit = memo!.get(id) ?? grantsMemo!.get(id); if (hit) return hit; }
+  if (memoOk) { const hit = memo!.get(id) ?? grantsMemo?.get(id); if (hit) return hit; }
   const o = g.objects[id];
   const out: Pick<Chars, 'grants' | 'extraRefs'> = { grants: [], extraRefs: [] };
   const cache = memoOk && !computing.size && !evaluating.size;
   for (const m of o.modifiers) if (m.grants) out.grants.push(...m.grants);
   if (staticDepth > 5) return out;
-  if (!mayHaveGrantedAbilities(g)) { if (cache) grantsMemo!.set(id, out); return out; }   // PERF: no static can add any
+  if (!mayHaveGrantedAbilities(g)) { if (cache) (grantsMemo ??= new Map()).set(id, out); return out; }   // PERF: no static can add any
   const hits: { ts: number; m: StaticMods }[] = [];
   computing.add(id);
   staticDepth++;
@@ -581,22 +626,26 @@ function grantsOf(g: GameState, id: ObjId): Pick<Chars, 'grants' | 'extraRefs'> 
     if (m.grantRefs) out.extraRefs.push(...m.grantRefs);
     if (m.copyAbilitiesOf) out.extraRefs.push({ cardId: g.objects[m.copyAbilitiesOf] ? effectiveDef(g, m.copyAbilitiesOf).id : m.copyAbilitiesOf });
   }
-  if (cache) grantsMemo!.set(id, out);
+  if (cache) (grantsMemo ??= new Map()).set(id, out);
   return out;
 }
 
 /** Abilities including those granted by statics (needs chars()). Use for triggers/activations. */
 export function allAbilities(g: GameState, id: ObjId): AbilityRef[] {
-  const out = activeAbilities(g, id);
+  const base = activeAbilities(g, id);
   const o = g.objects[id];
-  if (!o || !(o.zone === 'base' || o.zone === 'battlefield' || o.zone === 'legendZone')) return out;
+  if (!o || !(o.zone === 'base' || o.zone === 'battlefield' || o.zone === 'legendZone')) return base;
   const c = grantsOf(g, id);
+  // (PERF 2026-12: `base` may be the scope's memoised list, so it is copied before the first addition. Nothing is added
+  // for most objects: no reference grants, and every granted key is a modifier's own, already in `base`.)
+  let out = base, own = false;
   let ri = 3000;
   for (const ref of c.extraRefs) {
     const s = getScript(ref.cardId);
     (s?.abilities ?? []).forEach((ab, index) => {
       if (ref.index !== undefined && ref.index !== index) return;
       if ((ab.section ?? 'rules') !== 'rules') return;
+      if (!own) { out = base.slice(); own = true; }
       out.push({ obj: id, index: ri++, ability: ab, granted: true, key: `card:${ref.cardId}:${index}` });
     });
   }
@@ -604,7 +653,7 @@ export function allAbilities(g: GameState, id: ObjId): AbilityRef[] {
   for (const k of c.grants) {
     if (o.modifiers.some(m => m.grants?.includes(k))) { gi++; continue; }
     const ab = getGrant(k);
-    if (ab && dependenciesMet(g, id, ab)) out.push({ obj: id, index: gi, ability: ab, granted: true });
+    if (ab && dependenciesMet(g, id, ab)) { if (!own) { out = base.slice(); own = true; } out.push({ obj: id, index: gi, ability: ab, granted: true }); }
     gi++;
   }
   return out;
@@ -614,6 +663,11 @@ export function abilityByIndex(g: GameState, id: ObjId, index: number): AbilityR
   return allAbilities(g, id).find(r => r.index === index) ?? keywordAbilities(g, id).find(r => r.index === index);
 }
 
+// PERF 2026-12: the two rune abilities are the same for every rune: one object each (they were rebuilt, closures and
+// all, for every rune on every legal enumeration). Like script abilities, nothing writes to them.
+const RUNE_EXHAUST: Ability = { kind: 'activated', cost: { exhaustSelf: true }, isAdd: true, timing: 'reaction', label: 'Exhaust: Add [1]', text: '[E]: Add [1]', effect: () => {} };
+const RUNE_RECYCLE: Ability = { kind: 'activated', cost: { extra: [{ label: 'Recycle this', canPay: () => true, pay: () => true }] }, isAdd: true, timing: 'reaction', label: 'Recycle: Add [C]', text: 'Recycle this: Add [C]', effect: () => {} };
+
 /** Engine-defined activated abilities derived from keywords (Equip = 900, Empower = 901). */
 export function keywordAbilities(g: GameState, id: ObjId): AbilityRef[] {
   const out: AbilityRef[] = [];
@@ -621,8 +675,8 @@ export function keywordAbilities(g: GameState, id: ObjId): AbilityRef[] {
   if (!o) return out;
   if (o.zone === 'runePool') {
     // CR 164.2 basic rune abilities: [E]: Add [1]  /  Recycle this: Add [C]
-    out.push({ obj: id, index: 950, ability: { kind: 'activated', cost: { exhaustSelf: true }, isAdd: true, timing: 'reaction', label: 'Exhaust: Add [1]', text: '[E]: Add [1]', effect: () => {} } });
-    out.push({ obj: id, index: 951, ability: { kind: 'activated', cost: { extra: [{ label: 'Recycle this', canPay: () => true, pay: () => true }] }, isAdd: true, timing: 'reaction', label: 'Recycle: Add [C]', text: 'Recycle this: Add [C]', effect: () => {} } });
+    out.push({ obj: id, index: 950, ability: RUNE_EXHAUST });
+    out.push({ obj: id, index: 951, ability: RUNE_RECYCLE });
     return out;
   }
   const c = chars(g, id);

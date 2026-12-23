@@ -255,7 +255,16 @@ function snapshotBase(s: GameState): GameState {
 function cloneState(s: GameState): GameState {
   const { cards, ex, log: lg, ...rest } = s;
   const { unit, lastEvents, ...exRest } = ex;
+  // PERF 2026-12: ex.hid (view-alias record) and ex.known (seen-card memory) are carried over, not copied. Both are
+  // rebuilt as new objects at the checkpoint after every step (hidden-ids.ts trackHidden, known.ts trackKnown) and never
+  // edited in place, and nothing reads them while a step runs. Their keys keep their place in `ex` (the copy is made
+  // with the key present and empty, then filled in).
+  const hid = exRest.hid, known = exRest.known;
+  if (hid !== undefined) exRest.hid = undefined;
+  if (known !== undefined) exRest.known = undefined;
   const c = clone({ ...rest, ex: exRest }) as GameState;
+  if (hid !== undefined) c.ex.hid = hid;
+  if (known !== undefined) c.ex.known = known;
   c.cards = cards;               // card defs are immutable
   c.log = lg.slice();            // log entries are never mutated after creation
   c.ex.unit = unit;              // bases are immutable snapshots: share them
@@ -278,19 +287,29 @@ export function validateAction(state: GameState, action: Action): string | null 
   return validate(state, action);
 }
 
-export function applyAction(state: GameState, action: Action): { state: GameState; events: GameEvent[] } {
-  const r = applyActionInner(state, action);
+/** `opts.validated` (PERF 2026-12): the caller has just called validateAction(state, action) on this very state and got
+ *  null (the factored layer does, for every action it builds: src/ai/env/factored.ts finish), so the same check is not
+ *  run a second time. Validation only reads the state, so the result is the same with or without it.
+ *  `opts.noViewRecord` (PERF 2026-12): the caller will never make a view (getView) of the result or of any state that
+ *  comes from it: a search simulation. The HIDDEN-IDS checkpoint is then left out, so the result's ex.hid is not brought
+ *  up to date (it is a record carried over from an earlier state). Nothing else differs: ex.hid is read only to build a
+ *  view's aliases (hidden-ids.ts aliasView) and by the next checkpoint. Never for a state a player will be shown. */
+export interface ApplyOptions { validated?: boolean; noViewRecord?: boolean }
+export function applyAction(state: GameState, action: Action, opts?: ApplyOptions): { state: GameState; events: GameEvent[] } {
+  const r = applyActionInner(state, action, opts?.validated === true);
   // HIDDEN-IDS: re-alias hidden zones whose members changed (hidden-ids.ts). A cancel returns the exact pre-play state,
   // alias record included: nothing hidden from anyone moved or was shown during a cancelable play (cancel.ts).
-  if (action.type !== 'cancel') trackHidden(state, r.state, r.events);
+  if (action.type !== 'cancel' && opts?.noViewRecord !== true) trackHidden(state, r.state, r.events);
   // KNOWN-CARDS (known.ts; only when the record exists): a rollback / cancel keeps the record of the state before the play
   if (state.ex.known && action.type !== 'cancel' && r.events[0]?.type !== 'rollback') trackKnown(state, r.state, r.events);
   return r;
 }
 
-function applyActionInner(state: GameState, action: Action): { state: GameState; events: GameEvent[] } {
-  const err = validate(state, action);
-  if (err) throw new EngineError(err);
+function applyActionInner(state: GameState, action: Action, validated: boolean): { state: GameState; events: GameEvent[] } {
+  if (!validated) {
+    const err = validate(state, action);
+    if (err) throw new EngineError(err);
+  }
   if (action.type === 'concede') return concede(state, action.player);
   if (action.type === 'cancel') return cancelPlay(state, action.player);
   let res: RunResult;

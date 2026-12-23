@@ -3,11 +3,11 @@
 // and an illegal play throws Rollback which restores the pre-play state (CR 358).
 import type { Action, ChainItem, GameEvent, GameState, ObjId, PlayerId, PaymentPlan, Domain } from './types.ts';
 import type { CardScript, Ability, ActivatedAbility, CostModAbility, Destination, Mode, PlayRuleAbility, SpellAbility, TargetSpec, PlayPermissionAbility, AsPlayAbility } from './abilities.ts';
-import { chars, isUnit, isGear, abilitySources, allAbilities, keywordAbilities, abilityByIndex, keywordCost, keywordCosts, playGrants, onBoard, hasKw, dependenciesMet, abilityController, memoInScope } from './chars.ts';
+import { chars, isUnit, isGear, abilitySources, allAbilities, keywordAbilities, abilityByIndex, keywordCost, keywordCosts, playGrants, onBoard, hasKw, dependenciesMet, abilityController, memoInScope, inCleanScope, scopeNote, setScopeNote, mayHaveGrantedAbilities } from './chars.ts';
 import { getScript, getDelayed } from '../cards/registry.ts';
 import { makeCtx, Ctx, PENDING_EXTRA } from './context.ts';
 import { ask, chooseOptions, chooseOne, chooseNumber, askYesNo, Rollback, registerValidator } from './ask.ts';
-import { moveToZone, setLocation, facedownAt, locOf, isBattlefieldCard, type Loc } from './state.ts';
+import { moveToZone, setLocation, facedownAt, locOf, isBattlefieldCard, objectIds, type Loc } from './state.ts';
 import { emit, abilityKey, oncePerTurnOk, markUsed } from './events.ts';
 import { candidatesFor, deflectCost, emitTargeted, legalTarget, chooseGroup } from './targets.ts';
 import { resolveCost, hardestPowerIndex, addCosts, autoPay, canAfford, validatePlan, executePayment, choosePayment, canPayNonResource, payNonResource, costLabel, abilityPurpose, type ResolvedCost, type Purpose } from './payment.ts';
@@ -116,8 +116,9 @@ export function playOptions(g: GameState, p: PlayerId): PlayOption[] {
   const out: PlayOption[] = [];
   for (const id of pl.hand) { out.push({ obj: id, via: 'hand' }); for (const perm of permissionsFor(g, p, id)) out.push({ obj: id, via: 'permission', permission: perm }); }
   for (const id of pl.championZone) out.push({ obj: id, via: 'champion' });
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     if (o.zone === 'facedown' && o.controller === p && o.hiddenTurn !== undefined && o.hiddenTurn < g.turn) out.push({ obj: id, via: 'hidden' });
   }
   for (const id of pl.trash) {
@@ -223,6 +224,7 @@ type CostScope = NonNullable<CostModAbility['scope']>;
 /** ref/src: which ability on which object produced it (transient, to recognise a hit when the costs are recomputed) */
 interface ModHit { e: number; pw: number; min?: number; delayedId?: string; either?: { energy?: number; power?: number }[]; optional?: string; choice?: number; declined?: boolean; ref?: unknown; src?: ObjId | null }
 
+interface BoardCostMod { src: ObjId; ab: CostModAbility; controller: PlayerId }
 /** Cost modifications that apply to object `id` (being played / whose ability is used) for a scope. */
 export function costMods(g: GameState, p: PlayerId, id: ObjId, scope: CostScope = 'play', item?: ChainItem, info: { dest?: Destination; from?: string } = {}): ModHit[] {
   const out: ModHit[] = [];
@@ -237,10 +239,25 @@ export function costMods(g: GameState, p: PlayerId, id: ObjId, scope: CostScope 
     ctx.data.from = info.from ?? item?.choices.from ?? g.objects[id]?.zone;
     if (ab.applies(ctx, id)) out.push({ e: ab.energy ?? 0, pw: ab.power ?? 0, min: ab.minEnergy, delayedId, either: ab.either, optional: ab.optional, ref: ab, src });
   };
-  for (const src of abilitySources(g)) {
-    const so = g.objects[src];
-    if (!getScript(so.cardId) && !so.modifiers.some(m => m.grants?.length)) continue;
-    for (const r of allAbilities(g, src)) if (r.ability.kind === 'costMod' && !r.ability.selfOnly) consider(r.viaHost ?? src, r.ability, abilityController(g, r.viaHost ?? src));
+  // PERF 2026-12: the board part. Every cost check of a legal enumeration (each card, each ability, each rune) walked
+  // every ability of every source to find the cost modifiers: a handful at most. In a read-only scope whose board
+  // grants no abilities (then a source's abilities are exactly its memoised list, chars.ts activeAbilities) the first
+  // call does that walk as before and notes them; later calls of the scope go through the notes, in the same order.
+  const noting = inCleanScope(g) && !mayHaveGrantedAbilities(g);
+  const noted = noting ? scopeNote<BoardCostMod[]>(g, 'costMods:board') : undefined;
+  if (noted !== undefined) for (const e of noted) consider(e.src, e.ab, e.controller);
+  else {
+    const notes: BoardCostMod[] | null = noting ? [] : null;
+    for (const src of abilitySources(g)) {
+      const so = g.objects[src];
+      if (!getScript(so.cardId) && !so.modifiers.some(m => m.grants?.length)) continue;
+      for (const r of allAbilities(g, src)) if (r.ability.kind === 'costMod' && !r.ability.selfOnly) {
+        const self = r.viaHost ?? src, controller = abilityController(g, self);
+        if (notes !== null) notes.push({ src: self, ab: r.ability, controller });
+        consider(self, r.ability, controller);
+      }
+    }
+    if (notes !== null) setScopeNote(g, 'costMods:board', notes);
   }
   const s = getScript(g.objects[id].cardId);
   for (const ab of s?.abilities ?? []) if (ab.kind === 'costMod' && ab.selfOnly && dependenciesMet(g, id, ab)) consider(id, ab, p);
@@ -1284,8 +1301,9 @@ export function activatableAbilities(g: GameState, p: PlayerId): ActOption[] {
   const out: ActOption[] = [];
   const w = currentWindow(g, p);
   if (!w) return out;
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     const isBf = isBattlefieldCard(g, id);
     if (o.zone === 'runePool') {
       if (o.controller !== p) continue;
@@ -1507,7 +1525,8 @@ import { abilityFromKey as abilityFromKeyLocal } from './events.ts';
 export function hideTargets(g: GameState, p: PlayerId): number[] {
   return g.battlefields.map((b, i) => i).filter(i => {
     if (g.battlefields[i].controller !== p) return false;
-    const n = Object.values(g.objects).filter(o => o.zone === 'facedown' && o.battlefieldIndex === i).length;
+    let n = 0;
+    for (const id of objectIds(g)) { const o = g.objects[id]; if (o !== undefined && o.zone === 'facedown' && o.battlefieldIndex === i) n++; }
     return n < 1 + ruleSum(g, 'extraHide', p, i);
   });
 }

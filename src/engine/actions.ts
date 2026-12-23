@@ -3,7 +3,7 @@
 import type { CardId, Domain, GameEvent, GameState, Modifier, ObjId, PlayerId } from './types.ts';
 import { emit, abilityFromKey, type QueuedTrigger } from './events.ts';
 import { applyReplacements, hasReplacement } from './replace.ts';
-import { moveToZone, setLocation, locOf, reseat, type Loc, isBattlefieldCard } from './state.ts';
+import { moveToZone, setLocation, locOf, reseat, type Loc, isBattlefieldCard, objectIds, dropObject } from './state.ts';
 import { chars, isUnit, might, attachedTo, onBoard, withCharsMemo, memoInScope } from './chars.ts';
 import { log, cardName, opponents, nextPlayer, teamOf, isOpponent, turnOrderFrom } from './util.ts';
 import { shuffle } from './rng.ts';
@@ -35,8 +35,9 @@ export function unitsAtLoc(g: GameState, loc: Loc, basePlayer?: PlayerId): ObjId
 }
 function unitsAtLocNow(g: GameState, loc: Loc, basePlayer?: PlayerId): ObjId[] {
   const out: ObjId[] = [];
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     if (loc === 'base') { if (o.zone === 'base' && (basePlayer === undefined || o.controller === basePlayer) && isUnit(g, id)) out.push(id); }
     else if (o.zone === 'battlefield' && o.battlefieldIndex === loc && !isBattlefieldCard(g, id) && isUnit(g, id)) out.push(id);
   }
@@ -48,8 +49,9 @@ export function allUnits(g: GameState): ObjId[] {
 }
 function allUnitsNow(g: GameState): ObjId[] {
   const out: ObjId[] = [];
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     if ((o.zone === 'base' || o.zone === 'battlefield') && !isBattlefieldCard(g, id) && isUnit(g, id)) out.push(id);
   }
   return out;
@@ -735,7 +737,7 @@ function createTokenRaw(g: GameState, p: PlayerId, nameOrId: string, loc: Loc, o
   const o = (newObjectFn as (g: GameState, c: CardId, p: PlayerId, z: 'base' | 'battlefield', e: object) => import('./types.ts').GameObject)(g, cardId, p, zone, { isToken: true });
   // RJ#10713 / #6500: a played unit token is a played unit — "Units can't be played here" (Rockfall Path) stops it (nothing happens)
   if (unitLike && opts.play !== false && typeof where === 'number' && ruleApplies(g, 'cantPlayToken', o.id, p, where)) {
-    delete g.objects[o.id]; g.timestamp++;          // (timestamp: drop read-only scan caches that saw it)
+    dropObject(g, o.id); g.timestamp++;             // (timestamp: drop read-only scan caches that saw it)
     log(g, p, `${d.name} token can't be played at ${cardName(g, g.battlefields[where].objId)}`);
     return null;
   }

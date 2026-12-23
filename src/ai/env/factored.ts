@@ -20,7 +20,7 @@ import type { Action, Decision, DecisionKind, DecisionOption, GameState, ObjId, 
 import { getLegalActions, validateAction } from '../../engine/index.ts';
 import { canMoveUnit, canStandardMove } from '../../engine/legal.ts';
 import { chars } from '../../engine/chars.ts';
-import { locOf, type Loc } from '../../engine/state.ts';
+import { locOf, objectIds, type Loc } from '../../engine/state.ts';
 import { binom, cardName } from '../../engine/util.ts';
 import { validateAssignment, type AssignTarget } from '../../engine/showdown.ts';
 import type { PowerReq } from '../../engine/payment.ts';
@@ -201,7 +201,7 @@ function topLevel(g: GameState, d: Decision, o: Required<FactorOptions>): FNode 
     const dests: Loc[] = ['base', ...g.battlefields.map((_, i) => i)];
     for (const to of dests) {
       let n = 0;
-      for (const id in g.objects) if (canMoveUnit(g, p, id, to)) n++;
+      for (const id of objectIds(g)) if (canMoveUnit(g, p, id, to)) n++;
       if (n > o.maxFlatMoveUnits) big.push(to);
     }
   }
@@ -224,7 +224,7 @@ function topLevel(g: GameState, d: Decision, o: Required<FactorOptions>): FNode 
 function moveNode(g: GameState, d: Decision, to: Loc, picked: ObjId[], step: number): FNode {
   const p = d.player;
   const cands: ObjId[] = [];
-  for (const id in g.objects) if (!picked.includes(id) && canMoveUnit(g, p, id, to)) cands.push(id);
+  for (const id of objectIds(g)) if (!picked.includes(id) && canMoveUnit(g, p, id, to)) cands.push(id);
   cands.sort();
   const options: SubOption[] = [];
   // move costs are non-negative and additive: a set that can't be paid has no payable superset

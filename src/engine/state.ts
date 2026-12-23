@@ -4,6 +4,69 @@ import { EngineError } from './util.ts';
 
 export type Loc = 'base' | number;
 
+// ---------------------------------------------------------------- the object ids, in order (PERF 2026-12)
+//
+// g.objects holds 110 to 200 objects, which makes it a dictionary object for V8: every `for (const id in g.objects)`
+// first collects and sorts all its keys (about 5 µs), and the engine scans the objects hundreds of times per action
+// (units at a location, permanents at a battlefield, trigger sources, hidden objects, …): 8% of a self-play worker's
+// time went into starting those loops. objectIds(g) is the same list of keys in the same order, read once per objects
+// map and kept until an object is added or removed:
+//   - added: only newObject() adds a key, and it advances g.nextObj, which the kept list is checked against;
+//   - removed: the engine removes a key only through dropObject() (a token that ceases to exist), which retires every
+//     kept list. Code outside the engine that deletes a key directly (tests editing a state by hand) is covered by the
+//     rule for loops below;
+//   - a stand-in that exists for the length of one check goes through withProbeObject(), which retires the lists when
+//     it adds the stand-in and again when it removes it.
+// Loops over objectIds(g) must skip an id whose object is gone (`if (o === undefined) continue`): a for-in loop does not
+// visit a key deleted before it gets there either, and that also covers a list kept from before a direct delete.
+// Like for-in, such a loop does not visit objects created while it runs (it holds the list it started with).
+// RIFTFORGE_CHECK_OBJECT_IDS=1 checks every kept list against the real keys on each use (tests, fuzz).
+const idLists = new WeakMap<object, { next: number; dels: number; ids: ObjId[] }>();
+let deletions = 0;
+const CHECK_OBJECT_IDS = typeof process !== 'undefined' && process.env?.RIFTFORGE_CHECK_OBJECT_IDS === '1';
+
+/** The keys of g.objects in order (see above). Do not change the returned array. */
+export function objectIds(g: GameState): readonly ObjId[] {
+  const m = g.objects;
+  const c = idLists.get(m);
+  if (c !== undefined && c.next === g.nextObj && c.dels === deletions) {
+    if (CHECK_OBJECT_IDS) checkObjectIds(m, c.ids);
+    return c.ids;
+  }
+  const ids = Object.keys(m);
+  idLists.set(m, { next: g.nextObj, dels: deletions, ids });
+  return ids;
+}
+/** Test mode: a kept list must be the real keys, apart from keys deleted behind the engine's back (which loops skip). */
+function checkObjectIds(m: Record<ObjId, GameObject>, kept: ObjId[]): void {
+  const real = Object.keys(m);
+  let k = 0;
+  for (const id of kept) { if (!(id in m)) continue; if (real[k] !== id) break; k++; }
+  if (k !== real.length) throw new EngineError(`objectIds: the kept list (${kept.length} ids) does not match g.objects (${real.length} keys): an object was added without newObject()`);
+}
+/** The objects of the state in the order of g.objects, as a new array (what Object.values(g.objects) gives, without
+ *  collecting the keys again). */
+export function objectList(g: GameState): GameObject[] {
+  const m = g.objects, ids = objectIds(g), out: GameObject[] = [];
+  for (let i = 0; i < ids.length; i++) { const o = m[ids[i]]; if (o !== undefined) out.push(o); }
+  return out;
+}
+/** An object ceases to exist: the engine's one way of removing a key of g.objects. */
+export function dropObject(g: GameState, id: ObjId): void {
+  delete g.objects[id];
+  deletions++;
+}
+/** A stand-in object that exists only while `f` runs: for a rule that has to read an object that has not been made yet
+ *  ("could a unit token of this card be played here?"). It is added and removed here, and not by writing to g.objects,
+ *  so that the kept lists are retired on both sides: scans made while `f` runs see the stand-in, as a for-in loop
+ *  would, and scans afterwards do not. g.nextObj and g.timestamp are untouched (no id is used up). */
+export function withProbeObject<T>(g: GameState, o: GameObject, f: () => T): T {
+  if (g.objects[o.id] !== undefined) throw new EngineError(`withProbeObject: ${o.id} exists`);
+  g.objects[o.id] = o;
+  deletions++;                     // (the counter retires every kept list: an add counts as well)
+  try { return f(); } finally { dropObject(g, o.id); }
+}
+
 export function newObject(g: GameState, cardId: CardId, owner: PlayerId, zone: ZoneKind, extra: Partial<GameObject> = {}): GameObject {
   const id = `o${g.nextObj++}`;
   const o: GameObject = {
@@ -70,7 +133,7 @@ export function moveToZone(g: GameState, id: ObjId, zone: ZoneKind, opts: MoveOp
   const newObj = !(isBoardZone(from) && isBoardZone(zone)) && !(from === 'chain' && isBoardZone(zone) && opts.keepState);
   if (o.isToken && !isBoardZone(zone) && zone !== 'chain') {
     // detach anything attached to it first (caller handles), then delete
-    delete g.objects[id];
+    dropObject(g, id);
     g.timestamp++;
     return false;
   }
@@ -154,16 +217,18 @@ export function bfIndexOfCard(g: GameState, id: ObjId): number {
 export function permanentsAt(g: GameState, bf: number): ObjId[] {
   const out: ObjId[] = [];
   const bfObj = g.battlefields[bf]?.objId;
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     if (o.zone === 'battlefield' && o.battlefieldIndex === bf && id !== bfObj) out.push(id);
   }
   return out;
 }
 
 export function facedownAt(g: GameState, bf: number): ObjId | null {
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     if (o.zone === 'facedown' && o.battlefieldIndex === bf) return id;
   }
   return null;
@@ -171,8 +236,9 @@ export function facedownAt(g: GameState, bf: number): ObjId | null {
 
 export function boardPermanents(g: GameState): ObjId[] {
   const out: ObjId[] = [];
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     if ((o.zone === 'base') || (o.zone === 'battlefield' && !isBattlefieldCard(g, id))) out.push(id);
   }
   return out;

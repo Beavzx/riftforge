@@ -108,3 +108,31 @@ def test_exploit_2_config():
     o1 = {k: v for k, v in c1["selfplay"]["opponents"].items() if k != "bestValueTargets"}
     o2 = {k: v for k, v in c2["selfplay"]["opponents"].items() if k != "bestValueTargets"}
     assert o1 == o2 and c2["run"]["name"] == "exploit-2"
+
+
+def test_ts_loader_switch_changes_only_the_node_command():
+    """harness.tsLoader (2026-12 perf pass): "tsx" by default, "fast" = tools/ts-fast.mjs; never part of resolved.json
+    (the Node side does not read it), and an unknown value is refused."""
+    import pytest
+
+    from riftzero.config import ts_loader
+    from riftzero.launch import Launcher
+
+    base = load_config(ROOT / "config" / "train.yaml")
+    assert ts_loader(base) == "tsx"
+    fast = load_config(ROOT / "config" / "train.yaml", {"harness": {"tsLoader": "fast"}})
+    assert ts_loader(fast) == "fast"
+    assert resolve(fast) == resolve(base)
+    with pytest.raises(ValueError):
+        ts_loader(load_config(ROOT / "config" / "train.yaml", {"harness": {"tsLoader": "bun"}}))
+
+    def cmd(loader):
+        launcher = Launcher.__new__(Launcher)       # node_cmd only reads these two
+        launcher.node, launcher.ts_loader = "node", loader
+        return launcher.node_cmd("src/ai/selfplay/worker.ts", "--id", 3)
+
+    assert cmd("tsx")[:3] == ["node", "--import", "tsx"]
+    c = cmd("fast")
+    assert c[1] == "--import" and c[2].startswith("file://") and c[2].endswith("/tools/ts-fast.mjs")
+    assert c[3:] == cmd("tsx")[3:] and c[-2:] == ["--id", "3"]
+    assert (ROOT / "tools" / "ts-fast.mjs").is_file()

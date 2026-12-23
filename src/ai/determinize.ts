@@ -25,6 +25,7 @@
 import type { GameState, ObjId, PlayerId } from '../engine/types.ts';
 import type { KnownEntry } from '../engine/known.ts';
 import { zoneInstance } from '../engine/hidden-ids.ts';
+import { objectIds, objectList } from '../engine/state.ts';
 import { seedToState } from '../engine/rng.ts';
 import { clone } from '../engine/util.ts';
 
@@ -61,18 +62,31 @@ function shuffled<T>(xs: T[], r: () => number): T[] {
   return a;
 }
 
+/** The deep copy of a state's own data (engine/game.ts cloneState does the same). PERF 2026-12: ex.hid and ex.known are
+ *  carried over by reference, as there: both are only ever replaced as a whole (trackHidden, trackKnown, syncKnown
+ *  below), never edited in place. Their keys keep their place in `ex`. */
+function copyOwn(rest: object, exRest: Partial<GameState['ex']>): GameState {
+  const hid = exRest.hid, known = exRest.known;
+  if (hid !== undefined) exRest.hid = undefined;
+  if (known !== undefined) exRest.known = undefined;
+  const g = cloneDeep({ ...rest, ex: exRest }) as GameState;
+  if (hid !== undefined) g.ex.hid = hid;
+  if (known !== undefined) g.ex.known = known;
+  return g;
+}
+
 export function determinize(real: GameState, p: PlayerId, r: () => number, opts: DeterminizeOptions = {}): GameState {
   // shallow-share immutable parts the same way the engine's own clone does
   const { cards, log, ex, ...rest } = real;
   const { unit, lastEvents, ...exRest } = ex;
-  const g = cloneDeep({ ...rest, ex: exRest }) as GameState;
+  const g = copyOwn(rest, exRest);
   g.cards = cards; g.log = log.slice(); g.ex.lastEvents = [];
   void lastEvents;
   let base: GameState | null = null;
   if (unit) {
     const { cards: c2, log: l2, ex: ex2, ...rest2 } = unit.base;
     const { unit: u2, lastEvents: le2, ...exRest2 } = ex2;
-    base = cloneDeep({ ...rest2, ex: exRest2 }) as GameState;
+    base = copyOwn(rest2, exRest2);
     base.cards = c2; base.log = l2.slice(); base.ex.lastEvents = []; base.ex.unit = u2 ?? null;
     void le2;
     g.ex.unit = { base, actions: unit.actions };
@@ -91,7 +105,7 @@ export function determinize(real: GameState, p: PlayerId, r: () => number, opts:
       const cids = shuffled(ids.map(id => real.objects[id].cardId), r);
       ids.forEach((id, i) => perm.set(id, cids[i]));
     } else {
-      const facedown = Object.values(real.objects).filter(o => o.zone === 'facedown' && o.controller === pl.id && o.owner === pl.id && !revealed.has(o.id)).map(o => o.id);
+      const facedown = objectList(real).filter(o => o.zone === 'facedown' && o.controller === pl.id && o.owner === pl.id && !revealed.has(o.id)).map(o => o.id);
       const hidden = [...pl.hand, ...pl.mainDeck].filter(id => !revealed.has(id));
       // facedown cards are re-dealt only among themselves and hidden cards that could also have been hidden
       const pool = [...hidden, ...facedown];
@@ -236,7 +250,7 @@ function weightedDeal(real: GameState, pool: string[], fd: ObjId[], hand: ObjId[
 /** The weighted deal of opponent `q` without opts.known: the same objects as the uniform path. */
 function dealWeighted(real: GameState, q: PlayerId, revealed: Set<ObjId>, H: HidDeal, perm: Map<ObjId, string>, r: () => number): void {
   const pl = real.players[q];
-  const facedown = Object.values(real.objects).filter(o => o.zone === 'facedown' && o.controller === q && o.owner === q && !revealed.has(o.id)).map(o => o.id);
+  const facedown = objectList(real).filter(o => o.zone === 'facedown' && o.controller === q && o.owner === q && !revealed.has(o.id)).map(o => o.id);
   const hand = pl.hand.filter(id => !revealed.has(id));
   const deck = pl.mainDeck.filter(id => !revealed.has(id));
   const pool = [...hand, ...deck, ...facedown].map(id => real.objects[id].cardId);
@@ -262,7 +276,7 @@ function dealKnown(real: GameState, p: PlayerId, q: PlayerId, revealed: Set<ObjI
   const pl = real.players[q];
   const deck = pl.mainDeck.filter(id => !revealed.has(id));
   const hand = q === p ? [] : pl.hand.filter(id => !revealed.has(id));
-  const facedown = q === p ? [] : Object.values(real.objects).filter(o => o.zone === 'facedown' && o.controller === q && o.owner === q && !revealed.has(o.id)).map(o => o.id);
+  const facedown = q === p ? [] : objectList(real).filter(o => o.zone === 'facedown' && o.controller === q && o.owner === q && !revealed.has(o.id)).map(o => o.id);
   const cid = (id: ObjId) => real.objects[id].cardId;
   const fixed = new Set<ObjId>();
   const groups = new Map<number, { members: ObjId[]; cards: string[] }>();
@@ -380,7 +394,7 @@ function reanchor(by: Record<ObjId, KnownEntry>, s: GameState, valid: Map<ObjId,
   const rev = shownTo(s, p);
   for (const b of buckets.values()) {
     // an unordered zone's candidates: its members that determinize dealt (hidden; a revealed card keeps its own row)
-    const cands = b.grp ? b.ids : Object.keys(s.objects).filter(id => !rev.has(id) && zoneInstance(s.objects[id]) === b.zone);
+    const cands = b.grp ? b.ids : objectIds(s).filter(id => s.objects[id] !== undefined && !rev.has(id) && zoneInstance(s.objects[id]) === b.zone);
     for (const c of b.cards) {
       const ok = (id: ObjId) => !taken.has(id) && s.objects[id]?.cardId === c;
       const pick = cands.find(id => ok(id) && by[id]?.[0] === c) ?? cands.find(ok);

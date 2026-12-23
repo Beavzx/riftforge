@@ -132,63 +132,99 @@ or on the command line: `scripts/start.sh --set selfplay.opponents.weights.bot=0
 scripts/status.sh --watch
 scripts/dashboard.sh             # live web dashboard: open http://localhost:8050 (also from Windows when run in WSL)
 ```
-The dashboard shows, top to bottom: "How are we doing?" (three plain-language lines with a green / amber / red dot,
-below); tiles (win rate vs the rules bot, value loss on new games, Elo vs SearchAI, trainer step, next eval, games per
-hour, positions, workers, thermal health); Elo against the fixed eval opponents (bot, SearchAI); the training games vs
-SearchAI and the bot over time (4-hour bins); behaviour telemetry over time (only with `telemetry.behaviour`); the
-training games vs fixed opponents; whether each eval beats the previous checkpoint; value/policy loss
-and entropy (raw + smoothed, with the held-out line); self-play throughput; the latest eval by deck; the logged
-changes; the eval history; and, collapsed under "Details", the self-play deck win rates and matchup matrix. Each
-chart has a one-line "how to read this". It refreshes every 30 s.
+The dashboard answers three questions, in this order, each chapter opening with its finding as the title:
+is the AI getting stronger (the eval scores), is training healthy (one status, the trainer's figures, the losses, the
+machine), and which decks win (self-play win rates by deck and by matchup). The figures refresh every 30 s, the charts
+and deck tables every 5 minutes; a tab in the background stops asking.
 It only reads files, so starting or stopping it never affects training. For a remote box, forward the
 port instead of exposing it: `ssh -L 8050:localhost:8050 <host>`, then open http://localhost:8050 locally.
+It is light on the box (measured on epyc-3, 2026-12-23): the 30-second answer costs the server about 3 ms of CPU
+and under 2 KB on the wire, the 5-minute one about 75 ms and 52 KB. The one slow thing is the first read of the
+workers' behaviour files after it starts (about 40 s of one core for a three-week run, in the background; the deck
+chapter says how far it has got).
 What to look at:
-- **How are we doing?** **Strength**: the latest eval vs SearchAI (win %, Elo; also `searchai:strong` / `searchai:4x`
-  when evaluated), compared deal by deal with the previous eval and the best of the current eval series (the same
-  deals, so only deals whose result changed count, with an exact two-sided sign test: "noise" when p ≥ 0.05). The
-  series starts at the newest change marker whose label names "eval series", "dealSeed" or "rngPerGame". Amber = the
-  latest eval is really worse than the previous one, red = really worse than the best. **Trend**: the training games
-  vs SearchAI over the last 4 h and 24 h, and a logistic fit of win ~ time (decisive games, as `tools/opp-trend.py`)
-  in Elo/hour with its z, since the newest change marker (its first 15 minutes left out) and over the whole run:
-  "improving (confident)" z ≥ 2, "probably improving" 1–2, "flat" |z| < 1, "falling" ≤ −1; the dot follows the
-  since-the-change fit. **Health**: engine errors (red if any in the last 6 h), workers alive, the trainer's newest
-  checkpoint (red when older than 45 min while running), DDR5 and the thermal guard. The workers' opponent and
-  behaviour files are read incrementally (only new bytes on each refresh), so page loads stay fast.
-- **Behaviour** (`workers/wNNN-behaviour.jsonl`, `telemetry.behaviour`): for the net's seats, per 4-hour bin, attacks
-  into an opposing facedown card per game and the share that conquer (SearchAI's seats dashed), Azir's runes at its
-  8th turn vs the other decks, Mordekaiser's standalone Adds per game and the unspent share, and Vex's Gloomist accept
-  rate. Each chart says what good looks like. `tools/behaviour-trend.py` prints the full table.
-- **Win rate vs the rules bot** (the big tile) is the near-term yardstick: the training games against the bot over
-  the last 24 h (hundreds a day, with a 95% range) next to the latest 40-game eval. It should climb past 50%.
-  **Elo vs SearchAI** is the longer-term one; the net starts far below it (a random network loses nearly every game).
-- **Eval scores: rolling average and drift alarm** (one small chart per opponent of the newest eval). The faint line
-  is each eval, the bold line the average of the last 17 evals (about 25,000 steps). The alarm asks one question: are
-  the evals since the newest change marker in `events.jsonl` running below the 17 evals before it? Each eval adds
-  (level before − its score) / (noise of one eval) − 0.5 to a running total that cannot go below 0; the alarm is on
-  while the total is above 5. The noise of one eval is estimated from the differences between successive evals before
-  the marker, scaled by the games per eval. A series needs 8 evals before a change marker to have a level, and every
-  new change marker starts the count again from the level reached by then, so log a marker for every change. On
-  epyc-3's own evals against frozen epyc-2 it comes on at step 122,000, after the pool grew to eight decks at step
-  102,276, and again at step 222,500 after the practice weights (190,910), and under no other marker. It is a prompt to
-  look: simulated at 120 games an eval, it comes on with no real change in about 7% of 20-eval stretches and 27% of
-  100-eval stretches; a real drop of 5 points turns it on within 20 evals 93% of the time, a drop of 2.5 points 47%.
-  The line under each chart gives the same comparison as one number (points and standard errors). In a run with a
-  deck panel the "How are we doing?" strength line uses these averages instead of the deal-by-deal sign test, which
-  needs the same deals at every eval.
-- **Pool panel by deck** (only with `eval.panel`): eval games only, by the deck the net played against the frozen
-  panel net, for the last 48 h, the 48 h before, their difference, the last 7 days with a 95% range, and the whole
-  series; the first row is the pool. Self-play win shares cannot show a deck's piloting improving (both seats are the
-  same net); this table can. A deck gets about 60 games a day, so read the week column for one deck.
-- **Beats previous checkpoint?** plots each eval's score against "best" (the checkpoint evaluated before it) as a win %
-  with its 95% range. The opponent moves with every eval, so it is a sanity check, not a progress curve, and it is
-  not drawn as Elo.
-- **Value loss, unseen games** (`held_v_mse` in metrics.jsonl, logged at each checkpoint on positions from held-out
+- **The status at the top** is one of "All good", "Needs attention" (with one sentence per fault under it) or "Run
+  stopped". Red, act now: the launcher stopped with an error or its status file is over 2 minutes old; an engine error
+  in the last 6 h; no trainer log row for 30 minutes; a temperature at its limit; the thermal guard not running, or
+  its own LIMIT line. Amber, worth a look: an engine error in the last 24 h; workers or inference servers down; a
+  temperature within 5 °C of its limit; stale sensor readings; a drift alarm on a line of the eval line-up; no eval
+  result for three times the usual gap between evals (and over 6 h). Errors older than a day are only counted, further
+  down. A stopped run is not checked for the things that need a live one.
+- **Is the AI getting stronger?** The opponents of the newest eval (the line-up), the leading one first: the deck
+  panel if the run has one, then the frozen nets, then SearchAI and the rules bot; `best` leads only in a run where
+  it never moves (an exploiter run). The title is the leading line's level in Elo ("+32 Elo on all 20 decks since
+  step 199,500"), or "level, within noise" while its 95% range still includes 50%. For each opponent: the average of
+  its last 17 evals (fewer while the series is young) with the games behind it and its 95% range (a Wilson interval on
+  the pooled games; paired deals make the true range a little narrower), the same in Elo, and the newest eval alone
+  with its wins, losses and range. Under each figure the two are drawn on one scale: bar and dot for the average,
+  thin line and ring for the newest eval. A fixed-deal line that now plays fewer games (epyc-3's four-deck line: 80
+  games, then the first 40 of them) is scored on the games every eval has.
+  - **The chart** has one line per opponent (the average of the last 17 evals) and a dot per eval; the leading line's
+    dots carry their 95% range. Buttons choose the steps shown: since the leading series began, the last 100,000
+    steps, the whole run; the loss charts follow the same choice. Change markers are numbered flags on the chart
+    (markers that fall close together share one flag) and are listed under it.
+  - **Trend**: a straight line through the leading series' last 60 evals (it needs 8), weighted by games, given in Elo
+    per 10,000 steps with its 95% range: "climbing" from 2 standard errors, "probably climbing" from 1, "no clear
+    trend" within 1 either way. The standard error takes every game as independent.
+  - **Next eval**: the eval in progress (games played, time left from the measured cost per opponent), or the step of
+    the next one and when the trainer gets there.
+- **The drift alarm** asks one question of each line: are the evals since the newest change marker in `events.jsonl`
+  running below the 17 evals before it? Each eval adds (level before − its score) / (noise of one eval) − 0.5 to a
+  running total that cannot go below 0; the alarm is on while the total is above 5. The noise of one eval is
+  estimated from the differences between successive evals before the marker, scaled by the games per eval. A series
+  needs 8 evals before a change marker to have a level, and every new change marker starts the count again from the
+  level reached by then, so log a marker for every change. On epyc-3's own evals against frozen epyc-2 it comes on at
+  step 122,000, after the pool grew to eight decks at step 102,276, and again at step 222,500 after the practice
+  weights (190,910), and under no other marker. It is a prompt to look: simulated at 120 games an eval, it comes on
+  with no real change in about 7% of 20-eval stretches and 27% of 100-eval stretches; a real drop of 5 points turns it
+  on within 20 evals 93% of the time, a drop of 2.5 points 47%. On the page: an alarm is an amber item in the status,
+  a sentence under that opponent's figure, and "drift alarm on" in the chart's tooltip; the line under the chart says
+  which lines are quiet and which have no level to compare with yet.
+- **Is training healthy?** The trainer's step (with steps per hour and how far the learning-rate schedule has run),
+  games per hour (the last full clock hour, with the last 48 hours as a small line; from the behaviour telemetry, or
+  the launcher's one-minute rate without it), positions trained on, and the learning rate. Then the losses, the
+  machine and the workers, below.
+- **Value loss and policy loss** each show three numbers, named as the trainer's log names them: **training
+  positions** (the trainer's own batches, smoothed over its last 40 log rows), **unseen held-out games** (`held_*`)
+  and **new positions before training** (`fresh_*`), the last two averaged over the last 8 checkpoints, so all three
+  cover about the same 2,000 steps. The charts draw the same three lines over the steps chosen above.
+- **Machine and workers**: DIMM, CPU and M.2 temperatures as bars that fill towards the guard's limits (DDR5 80, CPU
+  90, M.2 78 °C; amber within 5 °C, red at the limit), each with the highest reading of the last 24 hours marked;
+  whether the thermal guard is alive; workers alive and restarts; inference servers answering and the GPU memory
+  left; engine errors since this launch and in the whole run; rollbacks and timeouts since this launch. The readings
+  come from the newest lines of `~/thermal-guard.log` (written every minute by `~/thermal-guard.sh`; another path
+  with `scripts/dashboard.sh --thermal-log <path>`). The guard counts as alive while its newest line is under
+  3 minutes old, the sensors as stale when their reading is over 5 minutes old. No log file: the page says so and
+  nothing else changes (the home PC has no guard).
+- **Which decks win?** From this run's own games only: the workers' behaviour telemetry
+  (`workers/wNNN-behaviour.jsonl`, `telemetry.behaviour`) for self-play, the eval files for the panel. Nothing on the
+  page reads the collected replays (docs/data-sources.md: no win-rate or matchup table may be built from those).
+  - **The window**: the last 24 hours, the last 7 days, since the newest change marker, or the whole run, counted in
+    whole clock hours (so "24 hours" is 23 to 24, and "since the last change" starts at the first full hour after
+    it). A stopped run opens on the first window that has games.
+  - **Each deck**: its win rate in self-play, both seats the same net, over its games against the other decks
+    (mirrors are left out; a draw or timeout is half a win; errored games don't count), with its 95% range and its
+    games; the same going first and going second, for the games that record who went first (since 2026-12-22); and,
+    in a run with `eval.panel`, the net's score with that deck against the frozen panel net over the last 7 days of
+    evals. The two columns answer different questions: self-play says which deck wins when the same net plays both
+    sides, the eval column says whether the net has got better with that deck (50% = no better than the frozen net).
+  - **Every matchup**: the row deck's win rate against the column deck, gold where it wins more and blue where it
+    loses more, decks ordered by win rate. Hover or tap a cell for its games, its range and how often the row deck
+    went first. Choosing a deck (its row, a cell, or the list) lists its matchups from best to worst with their ranges.
+  - **Greyed out**: a deck, a matchup or a first/second split with fewer than 50 games in the window gets no rate.
+  - A run without behaviour telemetry shows the whole run only, from the workers' stats files
+    (`scripts/status.sh --matchups` prints the same pairings).
+- **No longer on the page** (2026-12-23): the rules-bot and default-SearchAI lines of older line-ups (their rows are
+  still in `elo.csv`), the deal-by-deal sign test, "beats previous checkpoint", the training games against fixed
+  opponents (`scripts/status.sh`, `tools/opp-trend.py`), the behaviour charts (`tools/behaviour-trend.py --run
+  runs/<name>`), policy entropy and the throughput chart (both in `metrics.jsonl` and TensorBoard).
+- **Unseen held-out games** (`held_v_mse` in metrics.jsonl, logged at each checkpoint on positions from held-out
   games, see `train.holdoutEvery`) is the honest value number. Outcome randomness alone leaves about 0.67; around
   1.0 means the value head has learnt nothing. The training `loss_value` sits far lower because the net partly
   remembers games it trained on, and with `train.valueTargetQ` > 0 it is measured against the blended target
   (1 − q) z + q · search value, so it drops at that change and can't be compared across it. The held-out loss is
   always scored against z. With a frozen set (`train.holdoutFreeze`) its policy targets come from old nets, so
-  `held_pi_ce` shows no policy progress; use `fresh_pi_ce` for that.
+  `held_pi_ce` rises as the net outgrows them and shows no policy progress; use `fresh_pi_ce` for that.
 - **Which files are unseen (the hold-out ledger).** One shard file in `train.holdoutEvery` is picked by a hash of its
   name and held out of training, once `train.holdoutAfterPositions` new positions have arrived after a trainer start
   (files before that train, whatever their hash). A picked file stays out for good: after a restart the trainer does
@@ -199,8 +235,8 @@ What to look at:
   Until this fix (2026-12-21) every restart pushed the held-out files on disk back into training, so for older
   stretches only files written after the last trainer start (plus about 2.5 h) were never trained on;
   `tools/make-ab-bundle.sh` applies exactly that rule and prints how many of its test files the ledger vouches for.
-- **New positions before training** (`fresh_*` in metrics.jsonl, only with `train.freshCheck: true`; the "new games"
-  lines on the loss charts, and the value-loss tile's number when present): a random `train.freshCheckFrac` of each batch of new positions (at most
+- **New positions before training** (`fresh_*` in metrics.jsonl, only with `train.freshCheck: true`; the line of
+  that name on the loss charts): a random `train.freshCheckFrac` of each batch of new positions (at most
   `train.freshCheckMaxPerRefresh` per 10 s refresh) is scored by the published net before it trains on them, and the
   numbers are logged at each checkpoint (`fresh_pi_ce`, `fresh_v_mse`, `fresh_v_corr`, by game stage, and `fresh_n`
   positions). The policy targets are current, so `fresh_pi_ce` shows policy progress the frozen set can't. The check
@@ -225,39 +261,37 @@ What to look at:
   `model_raw` = the trained weights, `ema` = `{decay, updates}`. The held-out and fresh numbers are for the published
   average, with `held_raw_*` / `fresh_raw_*` for the raw weights. Turning it on at a restart starts the average from
   the current weights; turning it off resumes the raw weights.
-- **policy entropy** should fall slowly. If it drops to about 0 in the first hours, the run has collapsed: lower
-  `train.lr`.
+- **policy entropy** (`policy_entropy` in metrics.jsonl; not on the page) should fall slowly. If it drops to about 0
+  in the first hours, the run has collapsed: lower `train.lr`.
 - **reuse** sits near `train.maxSampleReuse` (4) when the trainer is waiting for self-play, which is normal.
 - **timeouts** are a high share of games early (the caps are 60 turns, annealing to 40) and should fall as play
   becomes purposeful.
-- **Training games vs fixed opponents** (only with `selfplay.opponents`, see section 3): for each fixed opponent, the
-  net's win rate over the last 6 hours and the last 24 hours with its 95% range (Wilson), wins-losses-draws, games,
-  timeouts and turns per game. Draws and timeouts count as half a win, like the eval score; errored games are left
-  out. Thousands of games a day, so it reacts far sooner than the 40-game evals: a falling rate against the bot or
-  SearchAI is the forgetting this is meant to stop. `scripts/status.sh` prints the same numbers.
+- **Training games vs fixed opponents** (only with `selfplay.opponents`, see section 3; printed by
+  `scripts/status.sh`, not on the page): for each fixed opponent, the net's win rate over the last 6 hours and the
+  last 24 hours with its 95% range (Wilson), wins-losses-draws, games, timeouts and turns per game. Draws and
+  timeouts count as half a win, like the eval score; errored games are left out. Thousands of games a day, so it
+  reacts far sooner than the 40-game evals: a falling rate against the bot or SearchAI is the forgetting this is
+  meant to stop.
 - **skipped_steps** (in metrics.jsonl) counts training steps skipped for a non-finite loss or gradient. A few are
   harmless. 10 in a row stop the trainer **without** publishing those weights (the last good `latest.pt` stays).
 
-- **Deck win %** (self-play, both sides the same net, under "Details") shows which lists the AI rates. Early on it only
-  says which deck wins when both sides play badly. `scripts/status.sh --matchups` lists every pairing. Evals also
-  break results down by the net's deck.
-- **Health (thermal guard)** reads the newest line of `~/thermal-guard.log` (written every minute by
-  `~/thermal-guard.sh`; another path with `scripts/dashboard.sh --thermal-log <path>`). It shows DDR5 / CPU / NVMe
-  °C, coloured against the guard's limits (DDR5 80, CPU 90, M.2 78 °C; amber within 5 °C), and "guard running" while
-  the newest line is under 3 minutes old. If the line is older, or the sensor reading is more than 5 minutes old,
-  the tile and the banner say the guard isn't running or the sensors are stale. No log file: the tile says so and
-  nothing else changes (the home PC has no guard).
 
 **Change markers (`runs/<name>/events.jsonl`).** When you change a running run's setup (config, code, restart) or
-something goes wrong, append one JSON line to the run's `events.jsonl`. The dashboard draws each one as a numbered,
-dashed vertical line on the step charts (Elo, beats-previous, losses, entropy) and lists it in the "Changes" table,
-so a later jump in a curve can be matched to its cause:
+something goes wrong, append one JSON line to the run's `events.jsonl`. The dashboard draws each one as a numbered
+flag on the strength chart, lists it under the chart, and keeps the full text in "Every change to the run" at the
+foot of the page, so a later jump in a curve can be matched to its cause:
 ```
 {"t": 1795889820, "step": 45875, "label": "15% fixed opponents, value target 0.75z+0.25q", "kind": "change"}
 ```
 - `t`: Unix seconds. `step`: the trainer step it applies from (the newest `step` in metrics.jsonl, or the step a
-  restart resumed at). `label`: a short description; the charts cut it to fit, and the table shows it in full.
+  restart resumed at). `label`: what changed, in full; the table shows it as written.
+- `short` (optional): the few words the chart and the list under it show. Without it the page takes the label's first
+  clause (up to " (", ": " or ";") and cuts it at 44 characters, so start a label with the change's name:
+  "Even practice (decks.weights removed, ...)" shows as "Even practice".
 - `kind`: `change` (grey marker) or `incident` (red, for crashes and outages). Anything else counts as a change.
+- The newest marker of either kind is where the deck tables' "since the last change" window starts; the drift alarm
+  compares the evals before and after the newest `change` marker. So a restart that changes nothing still wants its
+  line.
 - When you turn on or change `train.valueTargetQ`, put "value target" in the label: the dashboard takes the step
   of the newest such line as the point where the training value loss stops being comparable.
 - One way to append the current step:
@@ -495,7 +529,8 @@ Jonathon picks the time. About 30 minutes of work plus waiting for epyc-2's eval
 
 **2. Let epyc-2's current eval finish**
 - [ ] `S=$(cat runs/epyc-2/ckpt/eval_step.txt); tail -1 runs/epyc-2/eval/progress-$S.jsonl` ends with `"done": true`
-      and `runs/epyc-2/eval/step-$S.json` exists (or the dashboard shows "Next eval", not "Eval running"). Stopping
+      and `runs/epyc-2/eval/step-$S.json` exists (or the dashboard says "Next eval at step ...", not "The eval of
+      step ... is running"). Stopping
       mid-eval loses that eval.
 
 **3. Stop epyc-2**

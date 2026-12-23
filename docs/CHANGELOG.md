@@ -2924,3 +2924,95 @@ a move, a filter, a reward or the encoder (schema hash 3747784266 as before).
   (626 process-seconds for a net-against-net game, 402 against `searchai:strong`); the old line-up took 2.8 h on 8,
   longer than the 2.4 h between evals. Not measured for 20-deck games.
 - The runbook (what to check after the start, the predictions and the rollback) is in the commit message.
+
+## 2026-12-23: the training dashboard rebuilt around three questions (branch `feat/dashboard-redesign`; not merged, the live dashboard untouched)
+
+Jonathon, 2026-12-22: "tidy up the dashboard theres so much outdated information on there since inception ... make it
+clean and really pinpoint the information thats valuable to me and make it clear and exciting to look at, dont forget
+to add matchup winrates and each deck winrates". `python/riftzero/dashboard.{py,html}` are rewritten; the launcher
+(`scripts/dashboard.sh`, every option) is unchanged, so deploying is a merge and a restart of the `dashboard` window.
+
+- **The page, top to bottom.** One status ("All good" / "Needs attention" with a sentence per fault / "Run stopped").
+  **Is the AI getting stronger?** Its title is the finding ("+32 Elo on all 20 decks since step 199,500" on epyc-3 at
+  step 273,750: 54.5% of 1,080 panel games in the last 9 evals, 95% range 51.5% to 57.5%). Then one figure per
+  opponent of the newest eval (the average of its last 17 evals with games and 95% range, the newest eval alone with
+  wins, losses and range, both drawn on one scale), the eval in progress or the next one, and one chart of every
+  line over trainer steps with the change markers as numbered flags. **Is training healthy?** Step, games an hour,
+  positions, learning rate; value and policy loss on training positions, on unseen held-out games and on new
+  positions before training, named exactly so; temperatures against the guard's limits with the day's peak, the
+  guard, workers, inference servers, engine errors, rollbacks. **Which decks win?** Each deck's self-play win rate
+  and the 20 by 20 matchup grid, over a chosen window. What each part reads and how to read it: TRAINING.md section 4.
+- **Kept:** the rolling 17-eval average, the drift alarm (`drift_series`, `drift_summary`, unchanged; an alarm is now
+  an amber item in the status, a sentence under that opponent's figure and a note in the chart's tooltip), the
+  fixed-deal line scored on the games every eval has, the eval panel's score by deck (`panel_summary`, now the deck
+  table's last column: last 7 days), the eval-in-progress estimate (`eval_schedule`), change markers, the thermal
+  readings, the run picker (now at the foot of the page), the code the run and the newest eval ran (now a line at the
+  foot, no longer a banner: any commit to the checkout sets it off).
+- **Reworked:** the three "How are we doing?" lines and the tiles became the status and the three chapters. Value and
+  policy loss show the three readings side by side over the same 2,000 steps (the trainer's last 40 log rows; the last
+  8 checkpoint readings of the two unseen sets, because the value loss on new positions moves by a median of 0.027
+  from one checkpoint to the next, over epyc-3's last 100 checkpoints; on the held-out games by 0.0005). Health no longer goes amber for good because the run once had an engine error: errors
+  count for the status for 24 hours (red for 6), then only as a number. The thermal guard not running while the run is
+  running is now red (CLAUDE.md: never at full load without it); it was amber. A trainer that has logged nothing for
+  30 minutes replaces "no checkpoint for 45 minutes". New: inference servers not reporting, and no eval result for
+  three times the usual gap. Games an hour is the last full clock hour from the telemetry, with 48 hours as a small
+  line (the launcher's figure is a one-minute sample and dips during evals: 2,804 against 3,479 at the time).
+- **Dropped from the page:** the rules-bot tile and the rules-bot and default-SearchAI Elo lines (those evals ended at
+  step 260,250), the deal-by-deal sign test (`strength_glance`, `deal_flips`, `sign_test`), "beats previous
+  checkpoint", the training games against fixed opponents over time and their logistic trend (`opponent_trend`,
+  `logistic_trend`; `scripts/status.sh` and `tools/opp-trend.py` still print them), the six behaviour charts
+  (facedown attacks, Azir's runes, Mordekaiser's Adds, Gloomist; `tools/behaviour-trend.py` prints them), policy
+  entropy, the positions-per-hour chart, the value-loss floor from epyc-1, the whole-run self-play matrix from the
+  workers' stats files (replaced, below). Their server code and tests went with them. Nothing is dropped from the run
+  directory: every file the old page read is still written.
+- **New: deck and matchup win rates with a window** (`DeckGames`, `deck_tables`, `deck_windows`). Source: the
+  workers' behaviour telemetry (`workers/wNNN-behaviour.jsonl`), games where both seats are the net only; a draw or
+  timeout is half a win, errored games don't count, mirrors are left out of a deck's rate and shown as the first
+  player's score. Windows: last 24 hours, last 7 days, since the newest change marker, whole run, in whole clock
+  hours. Per deck: rate with 95% range and games, the rate going first and going second (who went first is in the
+  telemetry since the restart of 2026-12-22 02:09 UTC), and the panel eval score beside it. A deck, a matchup or a first/second split
+  with fewer than 50 games in the window is greyed and gets no rate (`GAMES_MIN`). Deck names and domains come from
+  the deck files and `data/cards.json` ("Rek'Sai", Fury and Order). On epyc-3, the 24 hours to 2026-12-23 00:53 UTC
+  (74,106 self-play games): Master Yi 64.1% of 7,157 games, Ezreal 23.4% of 7,045; the first player wins 62.3% of the
+  70,689 games that record it. A run without the telemetry shows the whole run from the stats files.
+  **These tables come from this run's own self-play and eval games. Nothing in the dashboard reads the collected
+  replays** (docs/data-sources.md); a test fails if either file ever names them.
+- **New: a trend for the leading line** (`eval_trend`): a straight line through its last 60 evals (needs 8), weighted
+  by games, in Elo per 10,000 steps with a 95% range, every game taken as independent (checked by simulation: over
+  400 flat series of 30 evals, slope / standard error has a spread of 0.99 and is beyond 1.96 in 5.5%). On epyc-3's panel, 9 evals: +19 Elo per 10,000 steps, range -34 to +73, "no clear
+  trend"; against epyc-2, 60 evals from step 185,000: +5.3, range -0.2 to +10.8.
+- **Change markers:** an optional `"short"` in an `events.jsonl` line is what the chart shows; without it the label's
+  first clause, cut at 44 characters (`short_label`). The run's 17 existing lines read acceptably that way; none was
+  edited.
+- **Cost on the box** (epyc-3, the dashboard at nice 19 beside the run, load average about 178 of 256 threads). The
+  old page asked for everything every 30 s: about 700 ms of CPU and 2.07 MB per refresh (the whole of
+  `metrics.jsonl`, every progress file and every stats file read again each time); the live instance has used 17 h of
+  CPU in 13 days. Now the page asks every 30 s for a light document (status, figures, temperatures): 3 ms of process
+  CPU and 1.8 KB on the wire, and every 5 minutes for the chart series and the deck tables: 75 ms and 52 KB (217 KB
+  before gzip). Per 5 minutes with one tab open: about 0.1 s of CPU against 7 s, 68 KB against 20.7 MB. How:
+  `metrics.jsonl` and the behaviour files are read by their new bytes (`_Appended`), small files once per version
+  (`_cached`), the strength figures only when `elo.csv` or `events.jsonl` changes, a window that began hours ago as
+  the total minus a cached sum of the hours before it. A hidden tab stops asking. Unchanged: the first read of the
+  behaviour files after a start takes about 40 s of one core (1.5 GB); it now runs in the background and the page
+  shows the rest at once. Memory 113 MB (the live one: 162 MB).
+- **Look:** night-blue ground, antique gold for the AI's own line, teal and rune-blue for the other lines and the
+  controls, green / orange / red for status only; Marcellus for titles, Source Sans 3 for text (Google Fonts, loaded
+  without holding the page, system faces when offline). The three line colours pass the colour-blind and contrast
+  checks of the chart palette validator on every surface in both themes (dark `#bf9840 #3baca6 #707ed4`, light
+  `#976b03 #008e82 #474fb6`). Light and dark follow the device.
+- **Checked:** `python/tests/test_dashboard.py`, `test_dashboard_decks.py` (new), `test_dashboard_panel.py`: 49
+  tests; the whole Python suite passes except `test_holdout_ledger.py::test_bundle_trusts_the_ledger_and_only_a_valid_one`,
+  which fails the same way on an untouched copy of `main` (d074c95). In a headless browser against the live run
+  (read-only, a second instance on 127.0.0.1:8061): no script errors and no sideways scroll at 1440 and 400 px, light
+  and dark; the range buttons, the window buttons, the deck picker, a click on a grid row and the two kinds of
+  tooltip each do what they say; the other four runs in `runs/` open without errors, as do a run with only a status
+  file and a small run whose deck names and marker labels carry markup (shown as text). `scripts/dashboard.sh`
+  (unchanged) started the new server with `--run` and `--thermal-log`, with `--config`, and with `--runs-root`.
+  Looked at once at both widths, fixed once (figure baselines, the 50% label, markers that sat on top of each other
+  on a phone, the deck table's columns), looked again to confirm.
+- **Not checked:** a real phone and a real touch screen (only the 400 px headless view); the page with the fonts
+  blocked; the status going amber or red on a live fault (covered by `test_attention_*` on made-up states only); a
+  run directory mid-restart.
+- **To deploy** (after merging into `main`): in tmux session `train`, window `dashboard`, Ctrl-C, then the same
+  command as before, `scripts/dashboard.sh --host 100.70.185.38 --port 8050`. The deck chapter fills in after about
+  40 s. Nothing else needs restarting.

@@ -5051,6 +5051,9 @@ test('RJ#8591 Defiant Dance with only my Irelia and the enemy Irelia (Deflect): 
     setRunes(g, P0, runes, 'calm');
     const m = put(g, P0, 'Irelia, Fervent', 'base'), e = put(g, P1, 'Irelia, Fervent', 'base');
     const dd = hand(g, P0, 'Defiant Dance');
+    // engine audit 2026-12 (CR 355.16): with no way to pay the second target's Deflect the play isn't legal at all (it used to be
+    // listed and then undone by a rollback)
+    if (!canPlayNow(g, P0, dd)) return { played: false, inHand: zone(g, dd) === 'hand' };
     g = act(g, { type: 'playCard', player: P0, obj: dd });
     for (let i = 0; i < 8 && pend(g).inStep; i++) { const o = optionIds(g); g = choose(g, o.includes(m) ? m : o.includes(e) ? e : o[0]); }
     return { played: g.chain.some(c => c.source === dd), inHand: zone(g, dd) === 'hand' };

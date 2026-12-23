@@ -102,7 +102,13 @@ export class Ctx {
   battlefields(): number[] { return this.g.battlefields.map((_, i) => i); }
   bfController(bf: number): PlayerId | null { return this.g.battlefields[bf]?.controller ?? null; }
   controls(bf: number, p: PlayerId = this.controller): boolean { return this.g.battlefields[bf]?.controller === p; }
-  controlledBattlefields(p: PlayerId = this.controller): number[] { return this.battlefields().filter(b => this.controls(b, p)); }
+  /** The battlefields p controls. `forToken` (a token's card id or name): only those where p could play that unit token — one
+   *  where played unit tokens aren't played (Rockfall Path) is left out. (An argument, not a method of its own: tools/card-effects.ts
+   *  must know every Ctx method, and its stub answers this one the same with or without it.) */
+  controlledBattlefields(p: PlayerId = this.controller, forToken?: string): number[] {
+    const bfs = this.battlefields().filter(b => this.controls(b, p));
+    return forToken ? bfs.filter(b => A.canPlayUnitTokenAt(this.g, p, forToken, b)) : bfs;
+  }
   bfCard(bf: number): ObjId { return this.g.battlefields[bf].objId; }
   facedownAt(bf: number): ObjId | null { return facedownAt(this.g, bf); }
   permanentsAt(bf: number): ObjId[] { return permanentsAt(this.g, bf); }

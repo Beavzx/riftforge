@@ -2992,3 +2992,112 @@ Documents and one read-only tool. No engine, encoder, trainer or config file cha
   table plus the eval since (589-491, 236-124, 331-29); no other run directory was tried. The "website" line reads a
   branch, not the page: an upload is not visible from the box. The ledger's rows were copied from their sources and
   not rechecked against the code.
+
+## 2026-12-22: engine audit of the training decks' cards (branch `audit/engine-cards-2026-12`, not merged, nothing restarted)
+
+Every distinct card of epyc-3's 20 decks (246) checked against its text and the rulings. The card-by-card list, the
+method and the questions are in `docs/engine-audit-2026-12.md`. 210 ok, 29 changed by 10 fixes, 6 with a question,
+1 left open. (The 6 and the 1 were settled by Jonathon's answers: 36 changed by 14 fixes and nothing open, see the two
+entries below.)
+
+- **Fixes, each its own commit with a test in `tests/cards/audit/` that fails without it.** "Games changed" is the
+  number of 3,000 games between pool decks (rules bot and random play, same seeds) whose course differs between the
+  commit before the fix and the fix:
+  - `a836aa4` Patched Porobot is a gear (CR 178.3): Ornn's Forge discounts it and counts it, Ornn and Aspiring
+    Engineer can take it. 67 games, all with the Ornn list (22% of its games).
+  - `de11a6a` Rift Herald's Deathknell "Play a unit from your hand" can be declined (CR 128.6). 10 games.
+  - `879c172` a play or ability is listed only if all its targets can be paid for: Deflect on a later target (Falling
+    Star, Defiant Dance, Void Assault, Star-Crossed, Rampage), pairs (Switcheroo at Sandswept Tomb) and legend
+    abilities (Heart of the Tempest, Voidreaver) were listed and then undone. 9 games.
+  - `9578f19`, `d923f62` Rockfall Path is not offered as the place for a played unit token or for Thrill of the
+    Hunt's unit (the token was lost, the unit stayed banished). 8 and 2 games.
+  - `44628ad` Ruined Monastery: with an empty hand the conqueror still channels; "discard 1 and channel" is not a cost
+    (CR 204.3, 423.4, 359.3.e.14.b). 5 bot games; the live net is asked the Monastery's question 0.9 times a game
+    with the Rek'Sai and Mordekaiser lists. Rests on a reading of the card: drop the commit if Jonathon plays it the
+    other way.
+  - `6bc2adf` Baron Nashor at Hunters' Circle costs [9] (DECISIONS #12853): it was listed at [9], charged [10] and
+    undone with exactly 9 runes. 2 games.
+  - `3856fd4` a spell given Flow by Kennen, Storm of Shuriken costs its own cost, not its dearer printed Flow;
+    `f03de12` Hold 'Em keeps its [2] less after the unit moved or died; `52017cc` Frigid Jewel counts every card drawn
+    this turn. 0 games each (the Jewel case cannot happen with today's lists).
+- **Not fixed at this point:** Bellows Breath with two enemy Deflect units and Power for one still undoes the play when
+  both are picked (4 of 6,000 games; self-play backs out of it, entry of 2026-12-11). Refusing the set would change
+  what the decision accepts, so it was a question for Jonathon (answered: fixed in the last entry below).
+- **Questions for Jonathon:** when Lady of Clockwork's earlier gear stops being a unit; when Abandoned Hall's unit is
+  chosen; the Bellows Breath change; and Quick-Draw, whose unit should be a target chosen as the trigger goes on the
+  chain (so Irelia, Fervent gets +1 from Cloth Armor). All four were answered on 2026-12-22 and are done: see the two
+  entries below.
+- **Tools:** `tools/audit-rollbacks.ts` (plays pool games and tries every listed play, ability and hide on the side;
+  `--trace` counts the games a change alters; `--seeds` plays given games) and `tools/audit-effects.ts` (what every
+  resolved ability did). `tests/cards/audit/listed-actions.test.ts` runs the first on 8 games.
+- **Recorded data:** the Monastery fix adds a question where there was none, so the encoder exactness fixture
+  (`tests/ai/encode/fixtures`, 48 recorded games) no longer replayed. Re-recorded (`c860067`): 44 games are unchanged,
+  `src/ai` is untouched. Baselines of `tools/perf-golden.sh` recorded before this branch no longer match
+  either: 21 of 600 engine hashes and 3 of 64 self-play hashes differ from d074c95, as expected.
+- **Effect on self-play:** no encoder change, same schema hash, `data/card-effect-features.json` byte for byte the
+  same. Behaviour changes only where a fix applies. Engine time: no measurable change (base and branch side by side
+  on the golden games whose course did not change: between 0.2% less and 1.9% more over three runs; a control pair
+  of equivalent engines differed by 0.6% and 1.2%).
+- **Checks:** `npx tsc -p .` (the 3 known `sharp` errors); engine suites 9,285 tests, 9,284 pass, 1 todo (RJ#906); AI,
+  fuzz and smoke suites 309 of 309; `tests/ui` 17 of 18 (`art.test.ts` needs `sharp`); fuzzer 1,063 games, 0 new
+  repros (1 soft long-game signature); `tools/audit-rollbacks.ts` on the fixed engine, 6,000 pool games, 924,357 listed
+  actions walked: none undone at once, none impossible to complete, the only dead end is Bellows Breath (4 games).
+  Python tests not run (nothing they read changed).
+
+## 2026-12-22: Quick-Draw's unit is a target (branch `audit/engine-cards-2026-12`, not merged)
+
+Question Q4 of `docs/engine-audit-2026-12.md`. It was first kept on a branch of its own (`audit/quick-draw-target`)
+because of its reach; Jonathon's answer on 2026-12-22 was "fix", and its commits are part of the audit branch.
+
+- **What:** "When you play this, attach it to a unit you control" (Long Sword, Sterak's Gage, Cloth Armor) names the
+  unit, so it is a target: chosen as the trigger goes on the chain, and choosing it counts for "When you choose me"
+  (CR 819.1.d, 355.10; `docs/keywords.md`; the todo in `docs/rulings-queue.md`). The engine picked the unit on
+  resolution without choosing it. Commit `8003fa4`, tests in `tests/cards/audit/quick-draw.test.ts`.
+- **What it corrects:** Irelia, Fervent gets her +1 from a Quick-Draw attach (23 of 3,000 bot games, all with the
+  Orianna list); the opponent sees the unit before responding; if the unit leaves in response, the gear stays
+  unattached instead of going to another unit.
+- **Reach:** the prompt comes earlier in every Quick-Draw play with two or more units: 666 of 3,000 bot games change
+  course. The net meets that choice in a new place (a `chooseTargets` decision, was a `chooseCards` on resolution).
+- **Recorded data:** records with such a play no longer replay. The exactness fixture was re-recorded (19 of its 48
+  games changed) and 8 rows of `tests/ai/selfplay/fixtures/determinize-golden.json` updated; the encoder and the
+  determiniser are untouched. Against d074c95, 40 of 600 engine and 14 of 64 self-play golden hashes differ.
+- **Checks:** engine suites 9,287 tests, 9,286 pass, 1 todo (RJ#906); AI, fuzz and smoke suites 309 of 309; fuzzer
+  1,078 games, 0 new repros (1 soft long-game signature); `tools/audit-rollbacks.ts`, 6,000 pool games on an engine
+  with the same rules as this branch: nothing listed undone at once or impossible, the only dead end is Bellows Breath.
+
+## 2026-12-22: Jonathon's answers to the card audit, applied (branch `audit/engine-cards-2026-12`, not merged)
+
+Jonathon answered the audit's questions on 2026-12-22. His words and the commits are in `docs/rulings.md`; the audit
+document is updated (`docs/engine-audit-2026-12.md`: 246 cards, 210 ok, 36 changed by 14 fixes, nothing open).
+
+- **Quick-Draw ("fix"):** the two commits of `audit/quick-draw-target` are on this branch now (entry above); that
+  branch name is gone.
+- **Lady of Clockwork ("at once"), `bd761f2`:** the gear chosen earlier stops being a unit when the new one is chosen,
+  as the trigger goes on the chain, not when the ability resolves. Triggered abilities get an `onFinalize` step for
+  it. 62 of 3,000 bot games change course, all with the Orianna list.
+- **Abandoned Hall ("on the chain"), `ce2bbfa`:** the unit that gets +1 is a target chosen by the spell's player as the
+  trigger goes on the chain; choosing none removes the trigger. The chain item records who chose, so on resolution
+  the target is judged as that player's choice. 269 of 3,000 bot games change course (the question comes earlier), all
+  with the Orianna, Lillia or Irelia list.
+- **A set of targets that can't be paid for ("yes refuse it"), `3723278`:** in a choice of several targets (Bellows
+  Breath, Switcheroo, a Repeat choosing again) a set whose Deflect adds up to more than the play can pay is refused
+  as an answer; it was accepted and the whole play undone. Where some set can be dearer than its members the decision
+  carries the `payable` check: the answer is tried on a copy of the play in progress, so such a set is not listed by
+  `getLegalActions`, not offered by the factored layer and not accepted by `applyAction` (it throws, the choice stays
+  open). Other choices are asked as before. A checked choice takes 2 to 4 ms per answer; about 1 state in 50,000 in
+  bot play.
+- **Rollbacks:** `tools/audit-rollbacks.ts` on the final engine, 12,000 pool games, 1.85 million listed actions tried: no
+  listed action is undone at once, none is impossible to complete, no offered choice undoes a play, and the policy
+  picked **0** actions that were undone. On the first 6,000 of those games d074c95 had 28 undone picks; on the other
+  6,000 the branch had 2 before these three commits.
+- **Recorded test data:** unchanged by these three commits (the exactness fixture still replays all 48 games; the
+  determiniser and search goldens pass). Against d074c95, 46 of 600 engine and 14 of 64 self-play golden hashes
+  differ, by design; no game fails.
+- **Effect on self-play:** no encoder change, same schema hash, `data/card-effect-features.json` byte for byte the
+  same. Engine time: inside the spread of the measurement (base and final branch side by side on 554 golden fuzz
+  games whose course did not change: 1.3% more; earlier runs between 0.2% less and 1.9% more, a control pair of
+  equivalent engines 0.6% and 1.2% apart).
+- **Checks:** `npx tsc -p .` (the 3 known `sharp` errors); engine suites 9,297 tests, 9,296 pass, 1 todo (RJ#906); AI,
+  fuzz and smoke suites 309 of 309; `tests/ui` 17 of 18 (`art.test.ts` needs `sharp`); `tests/cards/audit` 41 tests;
+  fuzzer 985 games, 0 new repros (1 soft long-game signature; the open Atakhan repro `2b3f08cc25` still fails, it is
+  outside the pool). Python tests not run (nothing they read changed).

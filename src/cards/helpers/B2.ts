@@ -111,23 +111,14 @@ export function friendlyPermanentDiedThisTurn(ctx: Ctx, p: PlayerId = ctx.contro
 }
 
 /**
- * Ordinal of a 'draw' event among the cards player p drew this turn (1 = first card).
- * Uses an engine counter if present; otherwise keeps its own list in g.ex.turnFacts, seeded from
- * the log ("<name> draws N" entries) the first time it is consulted in a turn.
+ * Ordinal of a 'draw' event among the cards player p drew this turn (1 = first card): the engine's own count, stamped on every
+ * draw event (actions.ts draw / drawCard, `draws:<p>`; reset each turn). It counts every card drawn this turn, also those drawn
+ * before the asking permanent was on the board and specific-card draws ("reveal ... and draw it") — engine audit 2026-12: the
+ * list this helper kept before missed both, so Frigid Jewel played after two draws fired on the third.
  */
 export function drawOrdinal(ctx: Ctx, p: PlayerId, ev: GameEvent): number {
-  const key = `B2:draws:${p}`;
-  let list = ctx.g.ex.turnFacts[key] as string[] | undefined;
-  if (!list) {
-    let seed = 0;
-    for (const e of ctx.g.log) if (e.turn === ctx.g.turn && e.player === p) { const m = / draws (\d+)$/.exec(e.text); if (m) seed += Number(m[1]); }
-    list = new Array(seed).fill('?');
-  }
-  const o = ctx.obj(ev.obj as ObjId);
-  const tag = `${ev.obj}#${o?.epoch ?? 0}`;
-  if (!list.includes(tag)) list = [...list, tag];
-  ctx.g.ex.turnFacts[key] = list;
-  return list.indexOf(tag) + 1;
+  if (typeof ev.ordinal === 'number') return ev.ordinal;
+  return ctx.g.ex.counts[`draws:${p}`] ?? 0;
 }
 
 /**

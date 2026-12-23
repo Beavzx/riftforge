@@ -134,6 +134,7 @@ function placeTrigger(g: GameState, t: QueuedTrigger): boolean {
   // the player the text gives them to ("When a player plays a unit here, they may pay [1] …" — `payer`; RJ#12403, #12439)
   const dec = ab.payer ? ab.payer(ctx) : t.controller;
   const dctx = dec === t.controller ? ctx : ctx.as(dec);
+  if (dec !== t.controller) item.choices.chooser = dec;      // its targets stay that player's choices on resolution (ctxForItem)
   if (ab.cost) {
     // RJ#12813 (CR 124.1, 383.3.b): a "me" cost (banish / kill / recycle / exhaust me) can't be paid once the object that triggered
     // has become a new object (died in the cleanup before this finalizes: Ravenbloom Prefect vs Wages of Pain)
@@ -228,6 +229,7 @@ function placeTrigger(g: GameState, t: QueuedTrigger): boolean {
   }
   for (const id of chosenIds) if (g.objects[id]) emitTargeted(g, id, dec, src);
   item.pending = false;
+  ab.onFinalize?.(ctx);
   if (ab.isAdd) {
     resolveItemEffect(g, item);
     return false;

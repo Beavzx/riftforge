@@ -989,11 +989,18 @@ card('sfd-219-221', "When you hold here, each player channels 1 rune exhausted."
 ]);
 
 card('unl-205-219', "When a player plays a spell, they may give a unit they control here +1 [S] this turn.", [
+  // Jonathon, 2026-12-22 ("on the chain", docs/rulings.md; CR 403.2, DECISIONS principle 11): the unit is a target, chosen by the
+  // spell's player as the trigger goes on the chain, so the opponent sees it before responding; choosing none removes the
+  // trigger; if the unit is gone, or no longer theirs or here, when it resolves, there is no +1 (no second choice). The filter
+  // names the spell's player (the event's), not "you": the battlefield's controller controls the trigger.
   when('play', (ev, ctx) => ev.cardType === 'Spell' && typeof ev.player === 'number' && ctx.unitsAt(ctx.bfIndex(), u => ctx.ctrl(u) === ev.player).length > 0, ctx => {
-    const c = ctx.as(evPlayer(ctx));
-    const u = c.choose(T.unit(F.youControl, F.here, { min: 0, max: 1, hint: 'help', prompt: 'You may give a unit you control here +1 [S] this turn' }))[0];
-    if (u) c.giveMight(u, 1);
-  }, { text: 'They may give a unit they control here +1 [S]' }),
+    const u = ctx.target(0);
+    if (u) ctx.as(evPlayer(ctx)).giveMight(u, 1);
+  }, {
+    payer: evPlayer, mayChoose: true,
+    targets: [T.upTo(1, T.unit((c, id) => c.ctrl(id) === evPlayer(c) && c.loc(id) === c.bfIndex(), { hint: 'help', prompt: 'You may give a unit you control here +1 [S] this turn' }))],
+    text: 'They may give a unit they control here +1 [S]',
+  }),
 ]);
 
 card('unl-206-219', "If a unit here would die during combat, its controller may pay [A][A][A] to heal it, exhaust it, and recall it instead.", [

@@ -1449,16 +1449,20 @@ export function ctxForItem(g: GameState, item: ChainItem, specs: (TargetSpec | u
   // R-14: group i is re-validated seeing the (validated) earlier groups only, as when it was chosen
   const out: ObjId[][] = [];
   ctx.targets = out;
+  // a trigger whose choices another player made ("they may give a unit they control here ...", `payer`): its targets are
+  // judged as that player's choices (their own unit that "can't be chosen by enemy spells and abilities" stays chosen)
+  const chooser = item.choices.chooser as PlayerId | undefined;
+  const lctx = chooser !== undefined && chooser !== item.controller ? ctx.as(chooser) : ctx;
   item.targets.forEach((grp, i) => {
     out.push(grp.filter((t, k) => {
       if (g.chain.some(c => c.id === t)) return true;
-      if (specs[i]?.kind === 'destination') return legalTarget(g, ctx, specs[i]!, t);   // R-2
+      if (specs[i]?.kind === 'destination') return legalTarget(g, lctx, specs[i]!, t);   // R-2
       const o = g.objects[t];
       if (!o) return false;
       if ((item.targetEpochs?.[i]?.[k] ?? o.epoch ?? 0) !== (o.epoch ?? 0)) return false;   // became a new object
       const spec = specs[i];
       if (!spec) return true;
-      return legalTarget(g, ctx, spec, t);
+      return legalTarget(g, lctx, spec, t);
     }));
   });
   ctx.targets = out;

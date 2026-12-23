@@ -77,8 +77,8 @@ trips none; the drift case replays epyc-3's evals to step 122,000.
 ## 2. The pre-merge gate
 
 ```bash
-scripts/premerge.sh feat/my-branch                 # about 25 minutes on 4 processes
 scripts/premerge.sh feat/my-branch --detach        # in the background; the table lands in summary.md
+scripts/premerge.sh feat/my-branch                 # in the foreground
 scripts/premerge.sh feat/engine-fix --engine-change   # the branch changes engine behaviour on purpose
 ```
 
@@ -90,22 +90,33 @@ never touches `~/riftforge`. The table and one log per check go to
 | Check | Passes when |
 |---|---|
 | `merge` | `git merge-tree` finds no conflict with `main` (nothing is merged) |
-| `tsc` | `npx tsc -p .` is clean |
-| `suite-1` to `suite-4` | The same test files as `npm test`, in four parts. A failing part is rerun file by file at the merge base: `FAIL(base)` means every failing file also fails there |
+| `tsc` | `npx tsc -p .` is clean. On errors it is run at the merge base too: `FAIL(base)` means every error is there as well |
+| `suite-1` to `suite-4` | The same test files as `npm test`, in four parts. The failing files of a part are rerun at the merge base: `FAIL(base)` means every one of them fails there too |
 | `pytest` | `python -m pytest python/tests` |
 | `fuzz` | 900 games on a fresh seed: no hard failure signature, no new repro |
-| `perf-golden` | Every engine and self-play game hash is the same as at the merge base. `--engine-change` reports the count of changed hashes instead of failing |
+| `perf-golden` | Every engine and self-play game hash is the same as at the merge base. `--engine-change` reports the count of changed hashes instead of failing. The recording of a commit is kept in `~/riftforge-evidence/premerge-baselines/` and used again |
 | `identity` | Every `*identity*` / `*golden*` test and every test that reads a golden fixture; `tools/perf-identity.sh` when both trees have it |
 | `leak` | `tests/ai/encode/leak.test.ts` |
 | `schema` | Regenerating the schema changes no committed file, and both schema hashes are the merge base's. `--schema-change` accepts a new hash |
 | `changelog` | A note only: whether the branch adds a fragment |
 
-Exit code 0: every check passed. 1: a check failed. 3: nothing failed, but a check was left out (`--only`, `--skip`)
-or could not run (the thermal guard missing or DDR5 at 74 °C or more).
+Exit code 0: every check passed. 1: a check failed because of the branch. 2: the only failures are `FAIL(base)`,
+ones the merge base has too, which need fixing on `main`. 3: nothing failed, but a check was left out (`--only`,
+`--skip`) or could not run (the thermal guard missing or DDR5 at 74 °C or more).
+
+**`main` fails two checks today, so the best any branch can get is exit code 2.** `tests/ui/art.test.ts`,
+`tools/bundle.ts` and `tools/fake-images.ts` import `sharp`, which is in neither `package.json` nor `node_modules`
+on the EPYC: `tsc` reports three errors and `suite-4` one failing file. The gate shows both as `FAIL(base)`.
 
 `perf-golden` and the schema regeneration are answered "same inputs" without running when the branch changes no file
-under `src/`, `data/`, `decks/`, `tools/`, `tests/fixtures/`, nor `package.json` or `tsconfig.json`: those are all
-the files the two tools read, so the hashes cannot differ. `--full` runs them anyway.
+under `src/`, `data/`, `decks/` or `tests/fixtures/`, no `.ts` or `.sh` under `tools/`, nor `package.json` or
+`tsconfig.json`: those are all the files the two tools read, so the hashes cannot differ. `--full` runs them anyway.
+
+**Time, on 4 processes at nice 19 beside the live run (2026-12-23):** `tsc` 25 s; `perf-golden` 13 minutes for each
+of its two passes (64 self-play and 600 engine games), so 26 minutes when the baseline has to be recorded and 13
+with a kept one; identity 67 s; leak 16 s; the rest is in the table of the gate's own run on this branch
+(`~/riftforge-evidence/2026-12-23/premerge-feat-process-kit-scripts/summary.md`). The script is one shell function,
+so editing `scripts/premerge.sh` while a gate runs does not change that run.
 
 By default the branch tip is tested, and `perf-golden` compares it with the merge base, as the brief asks. When
 `main` has moved since the branch was cut, the merge result is another tree: `--merged` tests that one (main with the

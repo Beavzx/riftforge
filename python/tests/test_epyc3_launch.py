@@ -143,8 +143,12 @@ def test_epyc3_configs():
     assert cfg["model"]["hid"] == 2 and tr["hidWeight"] == 0.2
     # everything else as epyc-2
     e2 = resolve(load_config(ROOT / "config" / "train-epyc-2.yaml"))
+    # restart 1 (2026-12-23, the engine speed pass): six games in flight per worker, was four as epyc-2
+    assert r["workers"]["concurrentGames"] == 6 and e2["workers"]["concurrentGames"] == 4
     for k in ("caps", "workers", "servers", "env", "target", "telemetry", "harness"):
-        assert r[k] == e2[k], k
+        a, b = dict(r[k]), dict(e2[k])
+        if k == "workers": a.pop("concurrentGames"); b.pop("concurrentGames")
+        assert a == b, k
     # opponent mix (Jonathon, 2026-12-21): no rules bot, no recent copy
     w = r["opponents"]["weights"]
     assert w["self"] == 0.95 and w["searchai"] == 0.05 and not w.get("best") and not w.get("bot")

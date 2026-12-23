@@ -270,13 +270,17 @@ export function validateAction(state: GameState, action: Action): string | null 
 
 /** `opts.validated` (PERF 2026-12): the caller has just called validateAction(state, action) on this very state and got
  *  null (the factored layer does, for every action it builds: src/ai/env/factored.ts finish), so the same check is not
- *  run a second time. Validation only reads the state, so the result is the same with or without it. */
-export interface ApplyOptions { validated?: boolean }
+ *  run a second time. Validation only reads the state, so the result is the same with or without it.
+ *  `opts.noViewRecord` (PERF 2026-12): the caller will never make a view (getView) of the result or of any state that
+ *  comes from it: a search simulation. The HIDDEN-IDS checkpoint is then left out, so the result's ex.hid is not brought
+ *  up to date (it is a record carried over from an earlier state). Nothing else differs: ex.hid is read only to build a
+ *  view's aliases (hidden-ids.ts aliasView) and by the next checkpoint. Never for a state a player will be shown. */
+export interface ApplyOptions { validated?: boolean; noViewRecord?: boolean }
 export function applyAction(state: GameState, action: Action, opts?: ApplyOptions): { state: GameState; events: GameEvent[] } {
   const r = applyActionInner(state, action, opts?.validated === true);
   // HIDDEN-IDS: re-alias hidden zones whose members changed (hidden-ids.ts). A cancel returns the exact pre-play state,
   // alias record included: nothing hidden from anyone moved or was shown during a cancelable play (cancel.ts).
-  if (action.type !== 'cancel') trackHidden(state, r.state, r.events);
+  if (action.type !== 'cancel' && opts?.noViewRecord !== true) trackHidden(state, r.state, r.events);
   // KNOWN-CARDS (known.ts; only when the record exists): a rollback / cancel keeps the record of the state before the play
   if (state.ex.known && action.type !== 'cancel' && r.events[0]?.type !== 'rollback') trackKnown(state, r.state, r.events);
   return r;

@@ -158,9 +158,10 @@ Before restart 1 (`eval-cost.py`: shard creation times against the eval windows 
   | 11:56 to 12:32, new eval busy, evalCache on | 388 | 5,969 | 91.8% | 65.0 |
 
   With an eval's net-against-net games running, the card serves a tenth to a seventh fewer requests for the same
-  busy time. The second and third windows are ten minutes apart, on either side of the restart. The loss does not grow
-  with the eval's request rate, which fits a cost per extra forward pass and not per request. Not controlled: the
-  third window's games are younger (shorter observations, which should make it *more* productive, not less).
+  busy time (9% fewer at 247 eval requests a second, 14% fewer at 388). The eval's requests are 4 to 6% of the
+  requests, so each costs the card about as much as three self-play requests. Not controlled: evalCache came on
+  between the second and third windows (it removes repeated requests, which should not change what a request
+  costs), and the box's other load changed.
 - Why an eval request could cost more than one self-play request: a server runs one forward pass per model slot of a
   batch (`infer_server.py`, `by_slot`), so during an eval every batch of every server carries two or three extra
   passes of a few requests each. The benchmark measures that (`evalmix`, and two rows of `multi`).
@@ -286,7 +287,8 @@ identical answer frames per connection, in another order). For two servers that 
 
 `tools/train-eval.ts` `evalPorts`: the eval's 16 processes connect to the first N servers only. With 1, three servers
 never see another slot, and the eval's requests share passes of about 12 instead of about 3. With length routing,
-server 0 is the short band's, the lightest one.
+server 0 is the short band's, the lightest one. The eval itself may take a little longer (its requests wait for a
+busier server); its wall time was 2 h 08 to 2 h 15 today, and is in `launch.log`.
 
 ### 4.4 `inference.cpuAutocast: true`
 

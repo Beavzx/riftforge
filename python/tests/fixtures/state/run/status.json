@@ -1,0 +1,24 @@
+{
+ "state": "running",
+ "reason": "",
+ "updated": 1799582395.0,
+ "started": 1799541000.0,
+ "uptimeSec": 41395.0,
+ "run": "fix-1",
+ "backend": "mock",
+ "workersAlive": 7,
+ "workers": 8,
+ "workerRestarts": 1,
+ "gamesPerSec": 0.5,
+ "selfplay": {
+  "games": 20000,
+  "ok": 19990,
+  "timeouts": 10,
+  "errors": 1,
+  "positions": 600000,
+  "rollbacks": 3
+ },
+ "latestStep": 4150,
+ "evalRunning": false,
+ "lastEvalStep": 4000
+}

@@ -1,0 +1,32 @@
+{
+ "run": {
+  "name": "fix-1"
+ },
+ "decks": {
+  "mode": "pool",
+  "pool": [
+   "decks/deck-a.json",
+   "decks/deck-b.json",
+   "decks/deck-c.json",
+   "decks/deck-d.json",
+   "decks/deck-e.json",
+   "decks/deck-f.json"
+  ]
+ },
+ "model": {
+  "size": "small"
+ },
+ "encoder": {
+  "schema": 2
+ },
+ "train": {
+  "batchSize": 64,
+  "schedule": "cosine",
+  "totalSteps": 10000,
+  "maxSampleReuse": 1.5,
+  "replayPositions": 50000,
+  "emaDecay": 0.999,
+  "valueTargetQ": 0.25,
+  "hidWeight": 0.2
+ }
+}

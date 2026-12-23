@@ -643,9 +643,7 @@ def main():
             x = arm(f"noise_{k}", lambda: answers(path_of(k), data, r1))
             row(f"{paths[k]().name if k not in made else made[k].name} vs fp32 strict", f"{k}_vs_fp32", x, ref)
 
-    for k in list(made):   # free the copies before other processes share the card
-        if k != "live":
-            del made[k]
+    made.clear()   # free the copies before other processes share the card (`live` itself goes in the multi section)
     if a.device == "cuda":
         torch.cuda.empty_cache()
 

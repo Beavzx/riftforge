@@ -268,8 +268,12 @@ export function validateAction(state: GameState, action: Action): string | null 
   return validate(state, action);
 }
 
-export function applyAction(state: GameState, action: Action): { state: GameState; events: GameEvent[] } {
-  const r = applyActionInner(state, action);
+/** `opts.validated` (PERF 2026-12): the caller has just called validateAction(state, action) on this very state and got
+ *  null (the factored layer does, for every action it builds: src/ai/env/factored.ts finish), so the same check is not
+ *  run a second time. Validation only reads the state, so the result is the same with or without it. */
+export interface ApplyOptions { validated?: boolean }
+export function applyAction(state: GameState, action: Action, opts?: ApplyOptions): { state: GameState; events: GameEvent[] } {
+  const r = applyActionInner(state, action, opts?.validated === true);
   // HIDDEN-IDS: re-alias hidden zones whose members changed (hidden-ids.ts). A cancel returns the exact pre-play state,
   // alias record included: nothing hidden from anyone moved or was shown during a cancelable play (cancel.ts).
   if (action.type !== 'cancel') trackHidden(state, r.state, r.events);
@@ -278,9 +282,11 @@ export function applyAction(state: GameState, action: Action): { state: GameStat
   return r;
 }
 
-function applyActionInner(state: GameState, action: Action): { state: GameState; events: GameEvent[] } {
-  const err = validate(state, action);
-  if (err) throw new EngineError(err);
+function applyActionInner(state: GameState, action: Action, validated: boolean): { state: GameState; events: GameEvent[] } {
+  if (!validated) {
+    const err = validate(state, action);
+    if (err) throw new EngineError(err);
+  }
   if (action.type === 'concede') return concede(state, action.player);
   if (action.type === 'cancel') return cancelPlay(state, action.player);
   let res: RunResult;

@@ -35,6 +35,8 @@ export interface EnvFilters {
   equipGuard?: boolean;
 }
 
+const VALIDATED = { validated: true } as const;
+
 export const isRuneAction = (a: Action | undefined): boolean => !!a && a.type === 'activate' && (a.abilityIndex === 950 || a.abilityIndex === 951);
 
 interface FChoices extends Choices { node: FNode; map: number[] }
@@ -91,7 +93,9 @@ export class FactoredEnv implements SearchEnv<FState> {
     const oi = fc.map[i];
     const id = fc.node.choice.options[oi].id;
     const r = fc.node.pick(oi);
-    if (isAction(r)) return this.applyAction(s, r, ch.keys[i]);
+    // (PERF 2026-12: pick() has just validated the action it built against this state (factored.ts finish), so the
+    // engine is told not to validate it again; only when the options really are this state's own)
+    if (isAction(r)) return this.applyAction(s, r, ch.keys[i], fc.node === s.node);
     return { g: s.g, node: r, path: [...s.path, id] };
   }
   restrict(ch: Choices, keep: number[]): Choices {
@@ -100,8 +104,8 @@ export class FactoredEnv implements SearchEnv<FState> {
       map: keep.map(i => fc.map[i]), encode: (obs) => sliceEncoded(fc.encode(obs), keep) } as FChoices;
   }
   /** apply a whole engine action (bots, or the end of a factored decision) */
-  applyAction(s: FState, a: Action, key = JSON.stringify(a)): FState {
-    const r = applyAction(s.g, a);
+  applyAction(s: FState, a: Action, key = JSON.stringify(a), validated = false): FState {
+    const r = applyAction(s.g, a, validated ? VALIDATED : undefined);
     if (r.events[0]?.type === 'rollback') throw new RollbackError(key);
     return { g: r.state, node: null, path: [] };
   }

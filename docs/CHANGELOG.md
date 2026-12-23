@@ -3008,11 +3008,15 @@ to add matchup winrates and each deck winrates". `python/riftzero/dashboard.{py,
   tooltip each do what they say; the other four runs in `runs/` open without errors, as do a run with only a status
   file and a small run whose deck names and marker labels carry markup (shown as text). `scripts/dashboard.sh`
   (unchanged) started the new server with `--run` and `--thermal-log`, with `--config`, and with `--runs-root`.
+  With the page's data requests blocked and unblocked: a first request that fails ("Not connected", then it fills in),
+  the server away for 100 s (the last data kept, its time named) and back, the run picker to epyc-2 and back. With
+  the web fonts blocked: the page shows within half a second in the fallback faces, no sideways scroll at 1440 or
+  400 px.
   Looked at once at both widths, fixed once (figure baselines, the 50% label, markers that sat on top of each other
   on a phone, the deck table's columns), looked again to confirm.
-- **Not checked:** a real phone and a real touch screen (only the 400 px headless view); the page with the fonts
-  blocked; the status going amber or red on a live fault (covered by `test_attention_*` on made-up states only); a
-  run directory mid-restart.
+- **Not checked:** a real phone and a real touch screen (only the 400 px headless view); the fallback faces of a
+  phone or a Windows PC (only this box's); the status going amber or red on a live fault (covered by
+  `test_attention_*` on made-up states only); a run directory mid-restart.
 - **To deploy** (after merging into `main`): in tmux session `train`, window `dashboard`, Ctrl-C, then the same
   command as before, `scripts/dashboard.sh --host 100.70.185.38 --port 8050`. The deck chapter fills in after about
   40 s. Nothing else needs restarting.

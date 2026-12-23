@@ -146,3 +146,19 @@ smoke test of the tools on four throw-away games, all `wide`: KL_2 0.41, KL extr
 2. Amend section 4 with the arms that will be counted (at most four fixes) and commit, with the code frozen.
 3. Counted set: reference, `ref768`, base arms, null, the counted fixes. The suite gate for the counted fixes.
 4. Section 5b (the match protocol) and the match, if section 3 calls for one.
+
+**As launched (2026-12-23 09:40 UTC, before any development or counted number existed).** One detached script
+(`~/riftforge-evidence/2026-12-23/j11-search/pipeline-1.sh`, three worker / server pairs: 6 processes, under
+`tools/search-lab/guarded.sh`) runs steps 1 and 3 back to back, without the fixes on the counted set:
+
+- development set: flat reference, `plans/base.json`, `null.json`, `neg.json`, then the grid: `grid1.json`
+  (`sameWorlds`, `spendBudget`, `qShrink` 1 / 2 / 4 / 8) and `grid2.json` (`cScale` 0.5 and 0.25, `cVisit` 10,
+  `qRescale` with `cScale` 0.1, the three switches together with `qShrink` 2, `maxConsidered` 8, 192 simulations as a
+  scale for effect sizes, and three 24-simulation arms), each with noise and without, 4 repeats;
+- counted set: capture (seed 20261224), flat reference, `base.json`, `null.json`, `ref768.json`. These arms are fixed
+  by this protocol and do not depend on which fix is chosen, so they may run before the amendment of step 2. **No
+  counted file is read, by a script or by eye, before that amendment is committed**, and no fix runs on the counted
+  set before it.
+
+Also measured on the way, outside the protocol's question: how many network requests of a self-play game repeat a
+request the game already made (`tools/search-lab/eval-dups.ts`, six games on deals 42000 to 42005; section 9).

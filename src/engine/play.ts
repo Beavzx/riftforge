@@ -567,6 +567,10 @@ function chooseTargetsFor(g: GameState, ctx: Ctx, p: PlayerId, specs: TargetSpec
   ctx.targets = targets;           // earlier groups are visible to later filters (ctx.target(0) while choosing group 1)
   (specs ?? []).forEach((spec, i) => {
     let cands = candidatesFor(g, ctx, spec);
+    // for a group that takes several picks: is this set of picks one the play can be paid for with (judged as one candidate is
+    // below), and can some set of them cost more than any single one (`dear`)? See the answer check after chooseGroup.
+    let setOk: ((s: ObjId[]) => boolean) | null = null;
+    let dear = false;
     // CR 355.16: don't offer choices that make the play impossible to pay for (Deflect, target-dependent cost changes)
     if (costFn && !spec.pick && spec.kind !== 'destination') {
       const all = specs ?? [];
@@ -592,11 +596,27 @@ function chooseTargetsFor(g: GameState, ctx: Ctx, p: PlayerId, specs: TargetSpec
       // friendly unit there is payable, the enemy unit chosen next gives no discount) or sink it (Falling Star's second target:
       // one Deflect is payable, the same unit twice is not — engine audit 2026-12)
       const laterMandatory = all.slice(i + 1).some(s => !s.pick && s.kind !== 'destination' && (s.min ?? 1) > 0);
+      const payable = (t: ObjId[][]) => canAfford(g, p, costOf(t), purpose);
+      let narrowed = false;
       if (cands.length && (!baseOk || several || laterMandatory) && opts.noLaterDiscount?.()) {
-        const payable = (t: ObjId[][]) => canAfford(g, p, costOf(t), purpose);
         const ok = cands.filter(id => picksWith(id).some(s => payableChoices(g, ctx, all, i + 1, [...already, s], payable, !!opts.rollbackIfEmpty)));
         ctx.targets = targets;
-        if (ok.length) cands = ok;
+        if (ok.length) { cands = ok; narrowed = true; }
+      }
+      if ((spec.max ?? 1) > 1 && cands.length > 1) {
+        setOk = s => {
+          const tc = costOf([...already, s]);
+          if (!canAfford(g, p, tc, purpose) && !(!baseOk && tc.energy <= base.energy && tc.power.length <= base.power.length)) return false;
+          if (!narrowed) return true;
+          const r = payableChoices(g, ctx, all, i + 1, [...already, s], payable, !!opts.rollbackIfEmpty);
+          ctx.targets = targets;
+          return r;
+        };
+        // Only Deflect makes a set dearer than its members (the target-dependent cost changes are all discounts). No set can
+        // be unpayable when the play is payable before any pick, the largest Deflect bill of a full set is payable on top, and
+        // no later group depends on the picks: then the choice is asked as before, with no answer check.
+        const bill = cands.map(id => deflectCost(g, p, [id])).sort((x, y) => y - x).slice(0, spec.max ?? 1).reduce((x, y) => x + y, 0);
+        dear = !(baseOk && i + 1 >= all.length && (bill === 0 || canAfford(g, p, addCosts(base, { energy: 0, power: new Array(bill).fill('any') }), purpose)));
       }
     }
     // CR 355.16: don't offer a pick after which the later required groups can't be filled (F-3a)
@@ -619,9 +639,16 @@ function chooseTargetsFor(g: GameState, ctx: Ctx, p: PlayerId, specs: TargetSpec
     let ids: ObjId[] = [];
     if (cands.length > 0 && max > 0) {
       const check = spec.sameLocation ? 'sameLocation' : spec.maxTotalMight !== undefined || spec.sameController ? 'groupRules' : undefined;
+      // Jonathon, 2026-12-22 ("yes refuse it", docs/rulings.md): a set of picks the play can't be paid for is not a valid answer.
+      // The decision carries the 'payable' check (game.ts tries the answer on a copy; the group's own check runs as `inner`),
+      // so the set is neither listed nor accepted — it was accepted, and the whole play undone (Bellows Breath on two units
+      // with Deflect and Power for one). Asked only where a set can be dearer than its members (`dear`).
+      const checked = !!setOk && dear && max > 1;
       ids = chooseGroup(g, p, spec, spec.prompt ?? (spec.kind === 'destination' ? 'Choose a destination' : `Choose target${max > 1 ? 's' : ''}`),
         cands, id => ctx.labelOf(id), min, max,
-        { source: ctx.self, hint: spec.hint, data: check ? { check, maxTotalMight: spec.maxTotalMight, sameController: spec.sameController } : undefined });
+        { source: ctx.self, hint: spec.hint, data: checked ? { check: 'payable', inner: check, maxTotalMight: spec.maxTotalMight, sameController: spec.sameController }
+          : check ? { check, maxTotalMight: spec.maxTotalMight, sameController: spec.sameController } : undefined });
+      if (checked && !setOk!(ids)) throw new Rollback('the chosen targets cannot be paid for');
     }
     targets.push(ids);
     void prefix;

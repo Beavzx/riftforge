@@ -2,7 +2,7 @@
 import type { Action, CardDef, CardId, Decision, Domain, GameEvent, GameSetup, GameState, PlayerId, PlayerView, ObjId } from './types.ts';
 import { seedToState, shuffle } from './rng.ts';
 import { newObject } from './state.ts';
-import { beginRun, Suspend, Rollback } from './ask.ts';
+import { beginRun, Suspend, Rollback, registerValidator, checkWith, keepRun } from './ask.ts';
 import { cancelableFor, cancelBase } from './cancel.ts';
 import { orderTriggers, finalizeTriggers, resolveTop, passPriority, allPassed } from './chain.ts';
 import { hasQueuedTriggers, hasUnorderedTriggers } from './events.ts';
@@ -219,6 +219,25 @@ function run(base: GameState, actions: Action[], top: boolean, eventsFrom = 0, p
   g.ex.unit = null;
   return { state: g, events: g.ex.lastEvents.slice(eventsFrom) };
 }
+
+/**
+ * The 'payable' check of a choice of several targets (play.ts chooseTargetsFor marks the decision when some set of its
+ * options can't be paid for; Jonathon, 2026-12-22: "yes refuse it"). The answer is tried on a copy of the play in progress:
+ * one that makes the engine undo the play is not a valid answer, so it is neither listed (legal.ts filters with this) nor
+ * accepted. The group's own check (same location, group rules) is carried as `inner` and runs first.
+ */
+registerValidator('payable', (g, d, a) => {
+  const inner = d.data?.inner as string | undefined;
+  const e = inner ? checkWith(inner, g, d, a) : null;
+  if (e) return e;
+  const u = g.ex.unit;
+  if (!u) return null;
+  let res: RunResult;
+  // (an answer that makes the engine throw is left to applyAction, which throws the same error)
+  try { res = keepRun(() => run(u.base, [...u.actions, a], !!(u.base.pending && !u.base.pending.inStep))); } catch { return null; }
+  const ev = res.events[0];
+  return ev?.type === 'rollback' ? `the play can't be completed with that choice (${String(ev.reason)})` : null;
+});
 
 /** PERF: the replay base of a new top-level action, i.e. cloneState(s) with ex.unit = null, but sharing s's contents
  *  instead of deep-copying them. Safe because applyAction never mutates its input (ARCHITECTURE.md), run() deep-copies

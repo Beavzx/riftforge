@@ -91,7 +91,9 @@ class Ref:
         """the reference's own best option, without the winner's curse: picked on one half, valued on the other"""
         return 0.5 * (self.b[int(np.argmax(self.a))] + self.a[int(np.argmax(self.b))])
 
+BRIEF = False
 def groups(pos):
+    if BRIEF: return {'all (sample)': lambda p: True, '9+ options': lambda p: p['n'] >= 9, '2-8 options': lambda p: p['n'] < 9}
     g = {'all (sample)': lambda p: True, 'wide': lambda p: p['stratum'] == 'wide', 'other': lambda p: p['stratum'] == 'other',
          '9+ options': lambda p: p['n'] >= 9, '2-8 options': lambda p: p['n'] < 9, '2 options': lambda p: p['n'] == 2}
     return g
@@ -166,8 +168,12 @@ def value(pos, ref, arms, names, out):
         table(f"3. VALUE under the flat reference, minus the raw policy's own mix, arm '{name}'", pos, per,
               ['prior top', 'move played', 'target top', 'target', 'reference best'], out)
 
-def versus(pos, ref, arms, base, names, out, q768=None):
-    rows = []
+def versus(pos, ref, arms, base, names, out, what):
+    """One line per arm: the arm minus the base arm, position by position (mean over the repeats both have)."""
+    key = 'target' if what == 'target' else 'move'
+    print(f"\n4. ARMS minus '{base}': reference value of the {'target' if key == 'target' else 'move played'} (mean ± SE over positions; * = beyond 2 SE)")
+    print(f"{'arm':<10}{'9+ options':>20}{'2-8 options':>20}{'all (sample)':>20}{'natural mix':>20}{'differ':>8}{'same top':>9}{'evals':>7}")
+    res = {}
     for name in names:
         if name == base: continue
         per = {}
@@ -175,11 +181,23 @@ def versus(pos, ref, arms, base, names, out, q768=None):
             if pid not in ref or pid not in arms[base]: continue
             R = Ref(ref[pid]); bs = arms[base][pid]; k = min(len(rs), len(bs))
             if k == 0: continue
-            per[pid] = {'move': float(np.mean([R.q[rs[j]['c']] - R.q[bs[j]['c']] for j in range(k)])),
-                        'target': float(np.mean([np.sum((rs[j]['pol'] - bs[j]['pol']) * R.q) for j in range(k)])),
-                        'moves differ': float(np.mean([rs[j]['c'] != bs[j]['c'] for j in range(k)])),
-                        'evals': float(np.mean([r['ev'] for r in rs[:k]]) - np.mean([r['ev'] for r in bs[:k]]))}
-        table(f"4. ARM '{name}' minus '{base}': reference value of the move played and of the target", pos, per, ['move', 'target', 'moves differ', 'evals'], out)
+            tops = [int(np.argmax(r['pol'])) for r in rs] if key == 'target' else [r['c'] for r in rs]
+            n = len(tops)
+            per[pid] = {'d': float(np.mean([np.sum((rs[j]['pol'] - bs[j]['pol']) * R.q) for j in range(k)])) if key == 'target' else float(np.mean([R.q[rs[j]['c']] - R.q[bs[j]['c']] for j in range(k)])),
+                        'differ': float(np.mean([rs[j]['c'] != bs[j]['c'] for j in range(k)])),
+                        'same': float(np.mean([tops[a] == tops[b] for a in range(n) for b in range(a + 1, n)])) if n > 1 else float('nan'),
+                        'evals': float(np.mean([r['ev'] for r in rs[:k]]) / max(1e-9, np.mean([r['ev'] for r in bs[:k]])))}
+        cells = []; res[name] = {}
+        for label, fn in (('9+', lambda p: p['n'] >= 9), ('2-8', lambda p: p['n'] < 9), ('all', lambda p: True), ('natural', None)):
+            ids = [i for i in per if fn is None or fn(pos[i])]
+            m, se = mean_se([per[i]['d'] for i in ids], [pos[i]['w'] for i in ids] if fn is None else None)
+            res[name][label] = [m, se, len(ids)]
+            cells.append(f"{fmt(m, se)}{'*' if se == se and abs(m) > 2 * se else ' '}")
+        res[name]['differ'] = float(np.mean([v['differ'] for v in per.values()])) if per else None
+        res[name]['same'] = float(np.nanmean([v['same'] for v in per.values()])) if per else None
+        res[name]['evals'] = float(np.mean([v['evals'] for v in per.values()])) if per else None
+        print(f"{name:<10}" + ''.join(f"{c:>20}" for c in cells) + f"{res[name]['differ']:>8.3f}{res[name]['same']:>9.3f}{res[name]['evals']:>7.2f}")
+    out[f'versus {base} ({key})'] = res
 
 OFFLINE = [('base (recomputed)', {}), ('cScale 0.5', {'cScale': 0.5}), ('cScale 0.25', {'cScale': 0.25}), ('cScale 0.1', {'cScale': 0.1}),
            ('cVisit 20', {'cVisit': 20}), ('cVisit 0', {'cVisit': 0}), ('qShrink 1', {'kappa': 1}), ('qShrink 2', {'kappa': 2}), ('qShrink 4', {'kappa': 4}),
@@ -239,8 +257,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--positions', required=True); ap.add_argument('--flat'); ap.add_argument('--rows', required=True)
     ap.add_argument('--base', default='base'); ap.add_argument('--base-eval', default='base-e'); ap.add_argument('--ref768', default='')
-    ap.add_argument('--json'); ap.add_argument('--offline', action='store_true')
+    ap.add_argument('--json'); ap.add_argument('--offline', action='store_true'); ap.add_argument('--brief', action='store_true')
     args = ap.parse_args()
+    global BRIEF; BRIEF = args.brief
     pos, ref, arms = load(args)
     out = {}
     print(f"{len(pos)} positions, {len(ref)} with a flat reference; arms: " + ', '.join(f"{a} ({sum(len(v) for v in arms[a].values())})" for a in sorted(arms)))
@@ -250,8 +269,10 @@ def main():
     plain = sorted(a for a in arms if arms[a] and not next(iter(arms[a].values()))[0]['noise'] and a != args.ref768)
     if ref:
         value(pos, ref, arms, [a for a in (args.base, args.base_eval) if a in arms] + [a for a in arms if a.startswith('base') and a not in (args.base, args.base_eval)], out)
-        if args.base in arms: versus(pos, ref, arms, args.base, [a for a in noise if not a.startswith('base')], out)
-        if args.base_eval in arms: versus(pos, ref, arms, args.base_eval, [a for a in plain if not a.startswith('base')], out)
+        if args.base in arms:
+            versus(pos, ref, arms, args.base, [a for a in noise if not a.startswith('base')], out, 'target')
+            versus(pos, ref, arms, args.base, [a for a in noise if not a.startswith('base')], out, 'move')
+        if args.base_eval in arms: versus(pos, ref, arms, args.base_eval, [a for a in plain if not a.startswith('base')], out, 'move')
         if args.offline and args.base in arms: offline(pos, ref, arms, args.base, out)
     if args.json: json.dump(out, open(args.json, 'w'), indent=1)
 

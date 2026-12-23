@@ -6,6 +6,7 @@ import type { CostSpec, PowerSym, ActivatedAbility } from './abilities.ts';
 import { chars, allAbilities, onBoard, isUnit, memoInScope, inCleanScope } from './chars.ts';
 import { exhaust, recycle, addResources } from './actions.ts';
 import { makeCtx } from './context.ts';
+import { objectIds } from './state.ts';
 import { emit } from './events.ts';
 import { log, cardName } from './util.ts';
 import { ask } from './ask.ts';
@@ -125,8 +126,9 @@ function domainKeepScoreNow(g: GameState, p: PlayerId): Partial<Record<string, n
   }
   // (ENGINE-9, ENGINE-8 OPEN 2) [C] / domain power in the costs of activated abilities of my objects on the board (units, gear,
   // legend): "[2][C]: …", "[C], [T]: …". Add abilities and the rune abilities don't count; [A] fits any domain, so it doesn't either.
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     if (o.controller !== p || !(o.zone === 'base' || o.zone === 'battlefield' || o.zone === 'legendZone')) continue;
     if (pl.runesInPlay.includes(id)) continue;
     let doms: Domain[] | null = null;
@@ -153,8 +155,9 @@ export function addSources(g: GameState, p: PlayerId, exclude?: ObjId): AddSourc
 }
 function addSourcesNow(g: GameState, p: PlayerId, exclude?: ObjId): AddSource[] {
   const out: AddSource[] = [];
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     if (o.controller !== p || id === exclude) continue;
     if (!(o.zone === 'base' || o.zone === 'battlefield' || o.zone === 'legendZone')) continue;
     for (const r of allAbilities(g, id)) {
@@ -251,8 +254,9 @@ export function autoPay(g: GameState, p: PlayerId, cost: ResolvedCost, purpose: 
 /** Ready converter Adds of the player (abilities with `convert`, cost [T] only): Ancient Henge. */
 function converters(g: GameState, p: PlayerId, exclude?: ObjId): { key: string; obj: ObjId; ab: ActivatedAbility }[] {
   const out: { key: string; obj: ObjId; ab: ActivatedAbility }[] = [];
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     if (o.controller !== p || id === exclude || o.exhausted) continue;
     if (!(o.zone === 'base' || o.zone === 'battlefield' || o.zone === 'legendZone')) continue;
     for (const r of allAbilities(g, id)) {

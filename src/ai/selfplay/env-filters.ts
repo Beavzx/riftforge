@@ -12,6 +12,7 @@ import type { Action, GameState, ObjId, PlayerId } from '../../engine/types.ts';
 import type { ActivatedAbility } from '../../engine/abilities.ts';
 import { abilityByIndex, allAbilities, chars } from '../../engine/chars.ts';
 import { hiddenIdsFor } from '../../engine/hidden-ids.ts';
+import { objectIds } from '../../engine/state.ts';
 import { equipCostFor } from '../../engine/play.ts';
 import type { SubChoice } from '../env/factored.ts';
 
@@ -48,8 +49,9 @@ export function freeAcceptIndex(g: GameState, actor: PlayerId, c: SubChoice): nu
   if (g.players[actor].mainDeck.length < MIN_DECK_FOR_FREE_DRAW) return -1;
   // exhausting the source must not cost another use of it (e.g. a legend granted "[T]: ..." by Heartening Soul)
   if (allAbilities(g, src.id).some(r => r.ability.kind === 'activated')) return -1;
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     if (o.controller === actor && ON_BOARD.has(o.zone) && !o.faceDown && DRAW_SENSITIVE_CARDS[o.cardId]) return -1;
   }
   return c.options.findIndex(o => o.action?.type === 'choose' && o.action.optionIds.length === 1 && o.action.optionIds[0] === 'yes');
@@ -99,8 +101,9 @@ export function idleAddFilter(g: GameState, actor: PlayerId, c: SubChoice, map: 
   const adds = new Map<number, ActivatedAbility>();
   for (const i of map) { const ab = addAbility(g, c.options[i].action); if (ab) adds.set(i, ab); }
   if (!adds.size || adds.size >= 4) return map;
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     if (!ADD_SIDE_EFFECT_CARDS[o.cardId]) continue;
     const visible = (ON_BOARD.has(o.zone) && !o.faceDown) || o.controller === actor && (o.zone === 'hand' || o.zone === 'championZone' || o.zone === 'facedown');
     if (visible) return map;
@@ -160,7 +163,7 @@ function objectSignature(g: GameState, id: ObjId): string {
   const c = chars(g, id);
   const { mightSources: _ms, ...cr } = c;
   const children: string[] = [];
-  for (const k in g.objects) if (g.objects[k].attachedTo === id) children.push(k);
+  for (const k of objectIds(g)) if (g.objects[k]?.attachedTo === id) children.push(k);
   return sortedJson({ rest, mods, chars: cr, children: children.sort() });
 }
 
@@ -205,7 +208,7 @@ function referenceFingerprints(g: GameState, actor: PlayerId, group: ObjId[], hi
   // the actor's own earlier answers in the play in progress (Falling Star's second target must see the first)
   (g.ex.unit?.actions ?? []).forEach((a, i) => { if (a.player === actor) walk(a, `unit.${i}`); });
   g.players.forEach((pl, i) => { for (const k of Object.keys(pl)) if (!ZONE_ARRAYS.has(k)) walk((pl as unknown as Record<string, unknown>)[k], `players.${i}.${k}`); });
-  for (const id in g.objects) if (!set.has(id) && !hidden.has(id)) walk(g.objects[id], `objects.${id}`);
+  for (const id of objectIds(g)) if (!set.has(id) && !hidden.has(id) && g.objects[id] !== undefined) walk(g.objects[id], `objects.${id}`);
   const out = new Map<ObjId, string>();
   for (const [x, r] of refs) out.set(x, r.sort().join('\n'));
   return out;

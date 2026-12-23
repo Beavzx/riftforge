@@ -36,6 +36,7 @@
 import type { GameEvent, GameState, ObjId, PlayerId } from './types.ts';
 import { zoneInstance } from './hidden-ids.ts';
 import { ruleApplies } from './rules.ts';
+import { objectIds } from './state.ts';
 
 /** [card id (null: an unidentified member of a recycle group), zone instance when recorded, group (0 = exact)] */
 export type KnownEntry = [string | null, string, number];
@@ -186,8 +187,9 @@ function candidates(sp: GameState, g: GameState, info: StepInfo): ObjId[] {
   const shown = new Set(sp.ex.revealed);
   if (sp.pending) { for (const o of sp.pending.options ?? []) for (const id of o.objIds ?? []) shown.add(id); if (sp.pending.source) shown.add(sp.pending.source); }
   const out: ObjId[] = [];
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     if (!TRACKED.has(o.zone)) continue;
     const so = sp.objects[id];
     if (so && so.zone === o.zone && so.owner === o.owner && so.controller === o.controller && !shown.has(id)
@@ -305,7 +307,7 @@ function membersOf(s: GameState, Z: string): ObjId[] {
   const [z, a] = Z.split(':');
   if (z === 'hand') return s.players[Number(a)]?.hand ?? [];
   const out: ObjId[] = [];
-  for (const id in s.objects) { const o = s.objects[id]; if (o.zone === z && zoneInstance(o) === Z) out.push(id); }
+  for (const id of objectIds(s)) { const o = s.objects[id]; if (o === undefined) continue; if (o.zone === z && zoneInstance(o) === Z) out.push(id); }
   return out;
 }
 

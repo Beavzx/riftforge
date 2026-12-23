@@ -6,6 +6,7 @@ import type { Ability, AbilityRef, StaticAbility, StaticMods, CostSpec } from '.
 import { getScript, getGrant, getDelayed } from '../cards/registry.ts';
 import { parseKeywords, splitKeyword, SUMMING, keywordCostFromText, parseCost } from './keywords.ts';
 import { makeCtx } from './context.ts';
+import { objectIds } from './state.ts';
 
 export interface Chars {
   name: string;
@@ -85,8 +86,9 @@ export function abilitySources(g: GameState): ObjId[] {
   const c = srcCache.get(g);
   if (c && c.ts === g.timestamp && c.n === g.nextObj) return c.list;
   const out: ObjId[] = [];
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     if (o.zone === 'base' || o.zone === 'battlefield' || o.zone === 'legendZone') out.push(id);
   }
   srcCache.set(g, { ts: g.timestamp, n: g.nextObj, list: out });
@@ -397,20 +399,30 @@ function computeChars(g: GameState, id: ObjId): Chars {
 // attachCount, so (timestamp, attachCount, nextObj) identifies the attachment layout of one state object.
 const attachIdx = new WeakMap<GameState, { ts: number; n: number; next: number; map: Map<ObjId, ObjId[]> }>();
 const NO_ATTACH: ObjId[] = [];
-export function attachedTo(g: GameState, host: ObjId): ObjId[] {
-  if (!g.ex.attachCount) return [];
+function attachIndex(g: GameState): Map<ObjId, ObjId[]> {
   let c = attachIdx.get(g);
   if (!c || c.ts !== g.timestamp || c.n !== g.ex.attachCount || c.next !== g.nextObj) {
     const map = new Map<ObjId, ObjId[]>();
-    for (const id in g.objects) {
-      const h = g.objects[id].attachedTo;
+    for (const id of objectIds(g)) {
+      const o = g.objects[id];
+      if (o === undefined) continue;
+      const h = o.attachedTo;
       if (h) { const l = map.get(h); if (l) l.push(id); else map.set(h, [id]); }
     }
     c = { ts: g.timestamp, n: g.ex.attachCount, next: g.nextObj, map };
     attachIdx.set(g, c);
   }
-  const l = c.map.get(host);
+  return c.map;
+}
+export function attachedTo(g: GameState, host: ObjId): ObjId[] {
+  if (!g.ex.attachCount) return [];
+  const l = attachIndex(g).get(host);
   return l ? [...l] : NO_ATTACH.slice();
+}
+/** attachedTo() without the copy, for callers in this file that only read the list. */
+function attachedList(g: GameState, host: ObjId): readonly ObjId[] {
+  if (!g.ex.attachCount) return NO_ATTACH;
+  return attachIndex(g).get(host) ?? NO_ATTACH;
 }
 
 export function might(g: GameState, id: ObjId): number | null {

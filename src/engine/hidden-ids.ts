@@ -26,6 +26,7 @@
 // hidden objects after the visible ones, also in alias order (no creation order).
 import type { GameEvent, GameObject, GameState, ObjId, PlayerId } from './types.ts';
 import { ruleApplies } from './rules.ts';
+import { objectIds } from './state.ts';
 
 // ---------------------------------------------------------------- SHA-256 (pure, sync; small inputs)
 
@@ -105,8 +106,9 @@ export function hiddenIdsFor(g: GameState, viewer: PlayerId): Set<ObjId> {
   }
   const over = g.winner !== null || g.phase === 'gameOver';
   const out = new Set<ObjId>();
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     let hidden = false;
     if (o.zone === 'mainDeck' || o.zone === 'runeDeck' || o.zone === 'setAside') hidden = true;
     else if (o.zone === 'hand') hidden = o.owner !== viewer;

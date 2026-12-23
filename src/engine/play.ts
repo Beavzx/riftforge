@@ -7,7 +7,7 @@ import { chars, isUnit, isGear, abilitySources, allAbilities, keywordAbilities, 
 import { getScript, getDelayed } from '../cards/registry.ts';
 import { makeCtx, Ctx, PENDING_EXTRA } from './context.ts';
 import { ask, chooseOptions, chooseOne, chooseNumber, askYesNo, Rollback, registerValidator } from './ask.ts';
-import { moveToZone, setLocation, facedownAt, locOf, isBattlefieldCard, type Loc } from './state.ts';
+import { moveToZone, setLocation, facedownAt, locOf, isBattlefieldCard, objectIds, type Loc } from './state.ts';
 import { emit, abilityKey, oncePerTurnOk, markUsed } from './events.ts';
 import { candidatesFor, deflectCost, emitTargeted, legalTarget, chooseGroup } from './targets.ts';
 import { resolveCost, hardestPowerIndex, addCosts, autoPay, canAfford, validatePlan, executePayment, choosePayment, canPayNonResource, payNonResource, costLabel, abilityPurpose, type ResolvedCost, type Purpose } from './payment.ts';
@@ -116,8 +116,9 @@ export function playOptions(g: GameState, p: PlayerId): PlayOption[] {
   const out: PlayOption[] = [];
   for (const id of pl.hand) { out.push({ obj: id, via: 'hand' }); for (const perm of permissionsFor(g, p, id)) out.push({ obj: id, via: 'permission', permission: perm }); }
   for (const id of pl.championZone) out.push({ obj: id, via: 'champion' });
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     if (o.zone === 'facedown' && o.controller === p && o.hiddenTurn !== undefined && o.hiddenTurn < g.turn) out.push({ obj: id, via: 'hidden' });
   }
   for (const id of pl.trash) {
@@ -1190,8 +1191,9 @@ export function activatableAbilities(g: GameState, p: PlayerId): ActOption[] {
   const out: ActOption[] = [];
   const w = currentWindow(g, p);
   if (!w) return out;
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     const isBf = isBattlefieldCard(g, id);
     if (o.zone === 'runePool') {
       if (o.controller !== p) continue;
@@ -1395,7 +1397,8 @@ import { abilityFromKey as abilityFromKeyLocal } from './events.ts';
 export function hideTargets(g: GameState, p: PlayerId): number[] {
   return g.battlefields.map((b, i) => i).filter(i => {
     if (g.battlefields[i].controller !== p) return false;
-    const n = Object.values(g.objects).filter(o => o.zone === 'facedown' && o.battlefieldIndex === i).length;
+    let n = 0;
+    for (const id of objectIds(g)) { const o = g.objects[id]; if (o !== undefined && o.zone === 'facedown' && o.battlefieldIndex === i) n++; }
     return n < 1 + ruleSum(g, 'extraHide', p, i);
   });
 }

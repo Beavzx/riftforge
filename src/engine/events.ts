@@ -7,7 +7,7 @@ import { getScript, getGrant, getDelayed } from '../cards/registry.ts';
 import { makeCtx } from './context.ts';
 import { builtinAbility } from './builtin.ts';
 import { ruleApplies, ruleSum, extraTriggerCount } from './rules.ts';
-import { setLeaveBoardHook } from './state.ts';
+import { setLeaveBoardHook, objectIds } from './state.ts';
 import { askYesNo as askYesNoFn } from './ask.ts';
 
 setLeaveBoardHook((g, id, to) => emit(g, { type: 'leaveBoard', obj: id, to, controller: g.objects[id].controller, cardId: g.objects[id].cardId }));
@@ -124,8 +124,9 @@ function triggerSources(g: GameState): ObjId[] {
   // (a copy: abilitySources returns its cached list — pushing into it duplicated zone-specific sources on every later scan with the
   // same timestamp, so a trash trigger such as Super Mega Death Rocket!'s fired twice; ENGINE-7)
   const out = [...abilitySources(g)];
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     if (o.zone === 'hand' || o.zone === 'trash' || o.zone === 'facedown' || o.zone === 'championZone' || o.zone === 'banishment' || (o.zone === 'mainDeck' && g.ex.revealed.includes(id))) {
       const s = getScript(o.cardId);
       // (a triggered ability with `activeIn` naming this zone, or 'any')

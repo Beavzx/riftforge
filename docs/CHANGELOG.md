@@ -2933,7 +2933,7 @@ Documents and one read-only tool. No engine, encoder, trainer or config file cha
   hand and was wrong in six places by 21 December; and findings had no owner once the session that made them ended
   (the hold-out leak half fixed for three weeks, the replay collector never scheduled, the trainer arms of 30 November
   never run).
-- **`tools/state.py` writes `docs/STATE.md`** (99 lines today, capped at 150) from the run's own files and from git:
+- **`tools/state.py` writes `docs/STATE.md`** (100 lines today, capped at 150) from the run's own files and from git:
   - *the live run:* state and how old status.json is, step, steps an hour over the last 24 h, learning rate and when
     the schedule ends at that pace, games, timeouts, errors and rollbacks since the last start, workers, the code the
     run started from (the `start` line of events.jsonl) against the code the newest eval ran (its `code` block), model,
@@ -2982,11 +2982,13 @@ Documents and one read-only tool. No engine, encoder, trainer or config file cha
   150-line cap with 60 branches, 40 markers and 45 evidence folders; the git part on a throwaway repository (ahead and
   behind, write-up choice, ancestor, locked worktree, newest site branch, old and merged branches); that
   `docs/STATE.md` is ignored; and that the real ledger parses, with ids in order and a date and an owner on every
-  open row. Seven planted faults (draw scoring, the window's cut by step and by time, the overdue test, the 14-day
-  rule, the write-up choice, the rate window, who went first, readings per log line) each fail a test.
+  open row. Nine planted faults (draw scoring, the window's cut by step, its cut by time, the overdue test, the
+  14-day rule, the write-up choice, the rate window, who went first, readings per log line) each fail a test; the
+  first two passed at first, and the fixture got draws and the window rule its time cases because of it.
+  `python/tests/fixtures/state/make_fixture.py` rewrites the fixture (no clock, a fixed seed).
 - **Not verified:** the full TypeScript and Python suites were not run (no file they cover changed; the new test file
   runs alone in half a second, under pytest from the venv and under the system python3). The page was generated
-  against the live run three times in 25 minutes and its panel, epyc-2 and `searchai:strong` totals match the plan's
+  against the live run several times in half an hour and its panel, epyc-2 and `searchai:strong` totals match the plan's
   table plus the eval since (589-491, 236-124, 331-29); no other run directory was tried. The "website" line reads a
   branch, not the page: an upload is not visible from the box. The ledger's rows were copied from their sources and
   not rechecked against the code.

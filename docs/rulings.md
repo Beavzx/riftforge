@@ -274,3 +274,11 @@ Asked in `docs/engine-audit-2026-12.md` and answered by Jonathon on 2026-12-22. 
 | Quick-Draw (sfd-022 Long Sword, sfd-056 Sterak's Gage, sfd-064 Cloth Armor) | Is the unit it attaches to a target chosen as the trigger goes on the chain (so "When you choose me" sees it)? | "fix" | Yes: chosen as the trigger goes on the chain; Irelia, Fervent gets her +1; if the unit leaves in response the gear stays unattached. Was: picked on resolution, not chosen | `tests/cards/audit/quick-draw.test.ts` | `8003fa4` |
 | rad-166 Ruined Monastery | With an empty hand, does "you may discard 1 and channel 1 rune exhausted" still channel (the discard is not a cost)? | "fine" (keep the fix) | Channels with an empty hand (CR 204.3, 423.4, 359.3.e.14.b) | `tests/cards/audit/ruined-monastery.test.ts` | `44628ad` |
 | unl-179 Rift Herald | May the Deathknell's "Play a unit from your hand" be declined with a unit in hand (CR 128.6)? | "fine" (keep the fix) | The play can be declined | `tests/cards/audit/rift-herald.test.ts` | `de11a6a` |
+
+## Jonathon's ruling, 2026-12-23 (Blade Dancer)
+
+Relayed by the coordinating session on 2026-12-23; the words are the relay's.
+
+| Card | Question | Jonathon | Engine now | Test | Commit |
+|---|---|---|---|---|---|
+| sfd-195-221 Blade Dancer | "When you conquer, you may pay [1] to ready me": when the [1] is paid and "ready me" is on the chain, may Irelia respond with a spell on a friendly unit and use the legend's "exhaust me and pay [A] to ready it", and does the legend then come back ready? | "When Irelia pays [1] and 'ready me' goes on the chain, she may respond with a spell on a friendly unit plus the legend's [A], and the legend comes back ready." | Agrees, and did before the ruling (no engine change). The [1] is offered on every conquer, also with the legend ready; it is paid as the trigger goes on the chain (CR 403.2), before anyone can respond; the conquering player then has priority with "Ready me" on the chain; a spell that chooses a friendly unit triggers the first ability, which exhausts the legend and takes the [A]; the chain resolves last in, first out, so "Ready me" resolves last and readies the legend. The same sequence is reachable through the factored action layer with the self-play filters on (`autoPassOwnChain` is off) | `tests/cards/audit/blade-dancer.test.ts` | pinned on `deploy/audit-2026-12` |

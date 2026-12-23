@@ -227,6 +227,12 @@ export function memoInScope<T>(g: GameState, key: string, f: () => T): T {
   return v;
 }
 
+/** PERF: would memoInScope(g, …) cache right now (inside a read-only scope of `g`, nothing being computed)? Callers that
+ *  skip a pure computation use it to keep asking for the memoised parts in the same order as before. */
+export function inCleanScope(g: GameState): boolean {
+  return !!memo && memoOwner === g && !computing.size && !evaluating.size;
+}
+
 export function chars(g: GameState, id: ObjId): Chars {
   if (memo && memoOwner === g) {
     const hit = memo.get(id);

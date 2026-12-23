@@ -3,7 +3,7 @@
 // (exhaust first, then recycle), so energy and power choices never conflict.
 import type { Domain, GameState, ObjId, PlayerId, PaymentPlan, RestrictedResource } from './types.ts';
 import type { CostSpec, PowerSym, ActivatedAbility } from './abilities.ts';
-import { chars, allAbilities, onBoard, isUnit, memoInScope } from './chars.ts';
+import { chars, allAbilities, onBoard, isUnit, memoInScope, inCleanScope } from './chars.ts';
 import { exhaust, recycle, addResources } from './actions.ts';
 import { makeCtx } from './context.ts';
 import { emit } from './events.ts';
@@ -100,9 +100,10 @@ function matchPower(reqs: PowerReq[], units: PowerUnit[]): number[] | null {
  * cards in hand and in the champion zone (a multi-domain card's [C] counts for each of its domains in equal parts), minus the runes
  * of that domain in play; also [C]/domain power in keyword costs and in activated-ability costs on the board (ENGINE-9). Lower = recycled first. Only orders runes the Pareto rules leave open (same readiness).
  */
-function domainKeepScore(g: GameState, p: PlayerId): Partial<Record<string, number>> {
-  // PERF: independent of the cost being planned; memoised within a read-only scope (legal enumeration tries many plans)
-  return { ...memoInScope(g, `keep|${p}`, () => domainKeepScoreNow(g, p)) };
+function domainKeepScore(g: GameState, p: PlayerId): Readonly<Partial<Record<string, number>>> {
+  // PERF: independent of the cost being planned; memoised within a read-only scope (legal enumeration tries many plans).
+  // The memoised object itself is returned: planWith only reads it.
+  return memoInScope(g, `keep|${p}`, () => domainKeepScoreNow(g, p));
 }
 function domainKeepScoreNow(g: GameState, p: PlayerId): Partial<Record<string, number>> {
   const pl = g.players[p];
@@ -190,15 +191,29 @@ function planWith(g: GameState, p: PlayerId, cost: ResolvedCost, purpose: Purpos
   for (const a of adds) if (!a.only || restrictionOk({ kind: 'power', amount: 1, only: a.only }, purpose)) a.power.forEach((d, i) => units.push({ domain: d, src: `add:${a.key}`, doms: a.powerDoms[i] ?? undefined }));
   const poolCount = units.length;
   const runes = pl.runesInPlay.filter(r => !excludeRunes.has(r));
-  const runeDomain = (r: ObjId): Domain | 'any' => { const d = g.cards[g.objects[r].cardId].domains[0]; return d && d !== 'Colorless' ? d : 'any'; };
   // recycle preference: exhausted runes first (#19); then (rules-decisions #66 tie-break, a UX default) the domain the cards in
   // hand need least relative to the runes of it in play, so the domain the hand needs most is kept
   const keep = domainKeepScore(g, p);
-  const runeCount = (d: Domain | 'any') => runes.filter(r => runeDomain(r) === d).length;
-  const expendable = (a: ObjId, b: ObjId) => (keep[runeDomain(a)] ?? 0) - (keep[runeDomain(b)] ?? 0)
-    || runeCount(runeDomain(b)) - runeCount(runeDomain(a));       // equal need: keep the last rune of a domain
-  const runeOrder = [...runes].sort((a, b) => Number(g.objects[b].exhausted) - Number(g.objects[a].exhausted) || expendable(a, b));
-  for (const r of runeOrder) units.push({ domain: runeDomain(r), src: 'r:' + r });
+  // PERF: each rune's domain, exhausted flag, keep score and the number of runes of its domain, once per plan. The sort
+  // comparators below asked for all of them again on every comparison (a rune count per comparison is a pass over the
+  // runes). The runes are sorted as indices into `runes` with the same comparisons, so the order is the same.
+  const nR = runes.length;
+  const rDom: (Domain | 'any')[] = new Array(nR), rExh: number[] = new Array(nR), rNotExh: boolean[] = new Array(nR), rKeep: number[] = new Array(nR), rCount: number[] = new Array(nR);
+  const perDomain = new Map<Domain | 'any', number>();
+  for (let i = 0; i < nR; i++) {
+    const o = g.objects[runes[i]];
+    const d0 = g.cards[o.cardId].domains[0];
+    const d: Domain | 'any' = d0 && d0 !== 'Colorless' ? d0 : 'any';
+    rDom[i] = d; rExh[i] = Number(o.exhausted); rNotExh[i] = !o.exhausted; rKeep[i] = keep[d] ?? 0;
+    perDomain.set(d, (perDomain.get(d) ?? 0) + 1);
+  }
+  for (let i = 0; i < nR; i++) rCount[i] = perDomain.get(rDom[i])!;
+  // (a, b: indices into runes) equal need: keep the last rune of a domain
+  const expendable = (a: number, b: number) => rKeep[a] - rKeep[b] || rCount[b] - rCount[a];
+  const all: number[] = new Array(nR);
+  for (let i = 0; i < nR; i++) all[i] = i;
+  const runeOrder = all.slice().sort((a, b) => rExh[b] - rExh[a] || expendable(a, b));
+  for (const i of runeOrder) units.push({ domain: rDom[i], src: 'r:' + runes[i] });
   const m = matchPower(cost.power, units);
   if (!m) return null;
   // minimise recycles: matchPower tries units in order, pool first, so runes are only used when needed
@@ -212,11 +227,15 @@ function planWith(g: GameState, p: PlayerId, cost: ResolvedCost, purpose: Purpos
   for (const a of adds) if (!a.only || restrictionOk({ kind: 'energy', amount: 1, only: a.only }, purpose)) energyAvail += a.energy;
   let need = Math.max(0, cost.energy - energyAvail);
   const exhaustIds: ObjId[] = [];
-  const ready = runes.filter(r => !g.objects[r].exhausted);
   // runes exhausted for energy: the recycled ones first, then the most expendable domain (a later [A] recycles exhausted runes
   // first, #19 — so the domain the hand needs stays ready and in play)
-  const readyPref = [...ready].sort((a, b) => Number(recycleIds.includes(b)) - Number(recycleIds.includes(a)) || expendable(a, b));
-  for (const r of readyPref) { if (need <= 0) break; exhaustIds.push(r); need--; }
+  if (need > 0) {
+    // (PERF: only when energy is still needed; the loop below took nothing otherwise, and the order is not used elsewhere)
+    const rRec: number[] = new Array(nR);
+    for (let i = 0; i < nR; i++) rRec[i] = Number(recycleIds.includes(runes[i]));
+    const readyPref = all.filter(i => rNotExh[i]).sort((a, b) => rRec[b] - rRec[a] || expendable(a, b));
+    for (const i of readyPref) { if (need <= 0) break; exhaustIds.push(runes[i]); need--; }
+  }
   if (need > 0) return null;
   // a ready rune the plan recycles is exhausted first: its [1] goes to the pool (which lasts through the phase, CR 316.1) instead
   // of being lost with the rune — never worse, since the rune leaves play anyway (rules-decisions #65). Manual plans unchanged.
@@ -289,6 +308,15 @@ function withConverter(g: GameState, p: PlayerId, cost: ResolvedCost, purpose: P
 
 function autoPayPlain(g: GameState, p: PlayerId, cost: ResolvedCost, purpose: Purpose, opts: { exclude?: ObjId; excludeRunes?: ObjId[] } = {}): PlanResult | null {
   payingState = g;
+  if (cost.energy === 0 && cost.power.length === 0 && g.players[p].pool.energy >= 0) {
+    // PERF: nothing to pay (every [T]-only ability, the two abilities of every rune: half the canAfford calls of a legal
+    // enumeration). planWith's answer for it is always this plan: no power to match, no energy needed (the pool is never
+    // negative; the test above only keeps the equivalence exact), no Add source.
+    // The keep score is still asked for where its answer is memoised, so the read-only scope's caches fill in the same
+    // order as before (chars.ts memoInScope: a later value can depend on what an earlier read cached).
+    if (inCleanScope(g)) domainKeepScore(g, p);
+    return { plan: { exhaust: [], recycle: [], other: undefined }, recycles: 0, exhausts: 0 };
+  }
   const ex = new Set(opts.excludeRunes ?? []);
   const base = planWith(g, p, cost, purpose, [], ex);
   if (base && base.recycles === 0) return base;

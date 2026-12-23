@@ -2925,6 +2925,74 @@ a move, a filter, a reward or the encoder (schema hash 3747784266 as before).
   longer than the 2.4 h between evals. Not measured for 20-deck games.
 - The runbook (what to check after the start, the predictions and the rollback) is in the commit message.
 
+## 2026-12-23: a generated state file and an open-findings ledger (job J6a; branch `feat/j6a-state-file`)
+
+Documents and one read-only tool. No engine, encoder, trainer or config file changed; nothing was restarted.
+
+- **Why:** two failures named in the plan of 2026-12-22 (section 2.2). The status block of `CLAUDE.md` is written by
+  hand and was wrong in six places by 21 December; and findings had no owner once the session that made them ended
+  (the hold-out leak half fixed for three weeks, the replay collector never scheduled, the trainer arms of 30 November
+  never run).
+- **`tools/state.py` writes `docs/STATE.md`** (100 lines today, capped at 150) from the run's own files and from git:
+  - *the live run:* state and how old status.json is, step, steps an hour over the last 24 h, learning rate and when
+    the schedule ends at that pace, games, timeouts, errors and rollbacks since the last start, workers, the code the
+    run started from (the `start` line of events.jsonl) against the code the newest eval ran (its `code` block), model,
+    pool, training opponents, search switches, move filters, trainer settings, the thermal guard's last line, and the
+    last five change markers;
+  - *the rulers:* each eval opponent of the newest eval as W-L-D, score and a Wilson 95% range, with its window (first
+    and last step, number of evals, times). A window starts at the newest line of events.jsonl that has an eval after
+    it, by step and at the same step by time; with fewer than four evals in it the window before is given too. The
+    panel by the net's deck (three lowest, three highest, with the games per deck) and by who went first. The trainer
+    readings (`fresh_v_mse`, `fresh_pi_ce`, `fresh_v_bias_t0_4`, `held_v_mse`, `loss_value`, `loss_policy`) with newest,
+    mean, range and the number of readings, each labelled with the games it is measured on (new positions, the frozen
+    hold-out set, or training batches);
+  - *deployed:* `main`'s tip, the run's start commit and config, the newest `site-next-*` branch with the step its
+    `assets/ai/riftnet.json` names;
+  - *unmerged branches* with a tip in the last 14 days: tip, commits ahead and behind, the write-up the branch adds
+    (the `.md` under `docs/` it added and touched last), "contained in" when its tip is an ancestor of another listed
+    branch, and the worktree that has it (a locked one has a live agent); older ones by name;
+  - *evidence:* the job folders under `~/riftforge-evidence/<date>/`, the checkpoint and shard archives and the replay
+    folder by file count;
+  - *open findings* by owner, and the ids past their next-look date.
+  It draws no conclusions: counts and windows only. Standard library only, about one second, reads only. From a linked
+  worktree it finds the run in the main checkout (`git worktree list`). Every git command is ref-based and runs in the
+  checkout the script is in; it never touches another worktree's files.
+- **`docs/STATE.md` is in `.gitignore`, on purpose.** The run records whether tracked files of its checkout differ from
+  the commit (`python/riftzero/version.py`), so a tracked file rewritten on each refresh would mark every record
+  "dirty"; and a committed copy would be stale at the next eval. A session regenerates it; a cron line can.
+- **`docs/open-findings.md`:** id, date, the finding in one line, its source, the job that owns it, the next date to
+  look, what would close it. Seeded with 65 open rows and 11 closed ones from sections 2.5 and 3.5 of the review of
+  2026-12-21, section 2.2 of the plan, and the "not verified", "not fixed", "not covered" and "candidates" sections of
+  the write-ups in the plan's appendix A. Recorded, not judged: 15 rows have the owner `none`. Its header says how a
+  row is added, closed and passed over weekly.
+- **`docs/proposals/claude-md-status-block.patch`:** a proposed replacement for the status block of `CLAUDE.md`, not
+  applied (agents do not edit that file). "Where things stand" becomes a pointer to the two files above, the table of
+  areas, and the facts about the live run that hold whatever the step is; "Machines" says where runs happen today;
+  the throughput line points at `docs/STATE.md`. "Commands" and "Rules that matter" are untouched. `git apply --check`
+  passes against `main` d074c95.
+- **Seen while generating it** (in the ledger as F-026): the run's start line says code 2963a4f and the evals from
+  step 266,250 on ran d074c95. The difference is one line of `CLAUDE.md`, so no eval changed; it shows the page's
+  check working, and that the run still follows the working tree.
+- **Tests:** `python/tests/test_state.py` (15). The page is regenerated from a fixture run
+  (`python/tests/fixtures/state/`: status, config, metrics, events with a torn last line, five eval files, a thermal
+  log, an evidence folder, a ledger, a canned git answer) and compared with `STATE.expected.md`
+  (`STATE_FIXTURE_UPDATE=1` rewrites it). Beside the pinned page: every ruler row recomputed from the raw eval files;
+  the window rule on hand-made cases; a draw counted as half a win; readings counted per checkpoint, not per log line;
+  steps an hour; the "not the start line's code", stale-status and thermal flags; missing and broken files; the
+  150-line cap with 60 branches, 40 markers and 45 evidence folders; the git part on a throwaway repository (ahead and
+  behind, write-up choice, ancestor, locked worktree, newest site branch, old and merged branches); that
+  `docs/STATE.md` is ignored; and that the real ledger parses, with ids in order and a date and an owner on every
+  open row. Nine planted faults (draw scoring, the window's cut by step, its cut by time, the overdue test, the
+  14-day rule, the write-up choice, the rate window, who went first, readings per log line) each fail a test; the
+  first two passed at first, and the fixture got draws and the window rule its time cases because of it.
+  `python/tests/fixtures/state/make_fixture.py` rewrites the fixture (no clock, a fixed seed).
+- **Not verified:** the full TypeScript and Python suites were not run (no file they cover changed; the new test file
+  runs alone in half a second, under pytest from the venv and under the system python3). The page was generated
+  against the live run several times in half an hour and its panel, epyc-2 and `searchai:strong` totals match the plan's
+  table plus the eval since (589-491, 236-124, 331-29); no other run directory was tried. The "website" line reads a
+  branch, not the page: an upload is not visible from the box. The ledger's rows were copied from their sources and
+  not rechecked against the code.
+
 ## 2026-12-23: the training dashboard rebuilt around three questions (branch `feat/dashboard-redesign`; not merged, the live dashboard untouched)
 
 Jonathon, 2026-12-22: "tidy up the dashboard theres so much outdated information on there since inception ... make it

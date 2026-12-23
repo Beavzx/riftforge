@@ -1,0 +1,6 @@
+{"t": 1799433000.0, "step": 0, "label": "fix-1 start", "kind": "change"}
+{"t": 1799469000.0, "step": 1000, "label": "pool grows to six decks | with a pipe in the label", "kind": "change"}
+{"t": 1799505000.0, "step": 2000, "label": "restart after a worker crash", "kind": "incident"}
+{"t": 1799541000.0, "step": 3000, "kind": "start", "label": "start: code aaaaaaa (main)", "code": {"commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "branch": "main", "dirty": false}, "config": "config/fixture.yaml", "backend": "mock"}
+{"t": 1799541060.0, "step": 3000, "label": "panel on: six decks against the frozen step-2,000 net", "kind": "change"}
+{"t": 1, "step": 4100, "label": "a line still being wr

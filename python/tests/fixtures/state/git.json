@@ -1,0 +1,70 @@
+{
+ "main": {
+  "name": "main",
+  "commit": "aaaaaaa",
+  "t": 1799540640.0,
+  "subject": "the commit the run started from"
+ },
+ "branches": [
+  {
+   "name": "feat/instruments",
+   "commit": "1111111",
+   "t": 1799575200.0,
+   "subject": "x",
+   "ahead": 12,
+   "behind": 0,
+   "worktree": "agent-123, locked",
+   "inside": null,
+   "writeup": "docs/ai/instruments.md",
+   "writeups": 1
+  },
+  {
+   "name": "backup/instruments-wip",
+   "commit": "2222222",
+   "t": 1799564400.0,
+   "subject": "x",
+   "ahead": 9,
+   "behind": 0,
+   "worktree": "",
+   "inside": "feat/instruments",
+   "writeup": "docs/ai/instruments.md",
+   "writeups": 1
+  },
+  {
+   "name": "feat/review|pipe",
+   "commit": "3333333",
+   "t": 1799474400.0,
+   "subject": "x",
+   "ahead": 3,
+   "behind": 4,
+   "worktree": "",
+   "inside": null,
+   "writeup": null,
+   "writeups": 0
+  },
+  {
+   "name": "site-next-0105",
+   "commit": "4444444",
+   "t": 1799222400.0,
+   "subject": "x",
+   "ahead": 20,
+   "behind": 7,
+   "worktree": "riftforge-site",
+   "inside": null,
+   "writeup": "docs/DECISIONS.md",
+   "writeups": 3
+  }
+ ],
+ "older": [
+  "feat/old-one",
+  "site-next-1201"
+ ],
+ "site": {
+  "branch": "site-next-0105",
+  "commit": "4444444",
+  "t": 1799222400.0,
+  "subject": "Website: step 3,000",
+  "step": 3000,
+  "checkpoint": "fix-1/ckpt/step_3000.pt"
+ }
+}

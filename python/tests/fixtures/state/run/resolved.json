@@ -1,0 +1,34 @@
+{
+ "env": {
+  "kind": "factored",
+  "hideRuneActions": true,
+  "dedupOptions": true,
+  "equipGuard": false
+ },
+ "search": {
+  "algorithm": "gumbel",
+  "fullSims": 96,
+  "fastSims": 24,
+  "fullProb": 0.25,
+  "knownCards": true,
+  "obsKeys": false
+ },
+ "opponents": {
+  "weights": {
+   "self": 0.95,
+   "best": 0.0,
+   "searchai": 0.05
+  }
+ },
+ "encoder": {
+  "schema": 2
+ },
+ "eval": {
+  "decks": {
+   "pool": [
+    "decks/deck-a.json",
+    "decks/deck-b.json"
+   ]
+  }
+ }
+}

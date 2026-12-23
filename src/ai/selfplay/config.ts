@@ -53,6 +53,21 @@ export interface SearchConfig {
   /** obsKeys: how many visits of the pooled twin node an information-state node's option value is shrunk with (κ in
    *  mcts.ts selectKeyObs). Absent = 1 */
   obsBackoff?: number;
+  /** Gumbel root only: within each halving phase every candidate is simulated in the same dealt worlds (simulation k of
+   *  each candidate starts from the same determinisation), instead of every simulation dealing its own. The candidates'
+   *  Q values are then compared on equal deals, so two options whose results differ little are not told apart by which
+   *  hidden cards their simulations happened to get. A phase of `per` simulations per candidate draws `per` numbers
+   *  from the search rng, whatever the number of candidates. Absent / false = off (the search before 2026-12-22) */
+  sameWorlds?: boolean;
+  /** Gumbel root only: κ >= 0. An option's Q counts as its N visits plus κ visits at the root's mixed value (v_mix, what
+   *  an unvisited option gets): q' = (N·q + κ·v_mix) / (N + κ), used in the halving, the final choice and the training
+   *  target. With 16 options at 96 simulations the first phase gives each candidate one simulation: one network value
+   *  in one dealt world, which sigma multiplies by about 25 per unit of value; κ 2 divides that by 3 and leaves a Q
+   *  from 22 visits almost as it is. Absent / 0 = off (the search before 2026-12-23). docs/ai/search-targets-2026-12.md */
+  qShrink?: number;
+  /** Gumbel root only: the last halving phase also runs the simulations the earlier phases' rounding left over (96
+   *  simulations and 16 options: 88 are run today). Absent / false = off (the search before 2026-12-23) */
+  spendBudget?: boolean;
   /** weighted deal λ in [0, 1] (src/ai/selfplay/hid-deal.ts, src/ai/determinize.ts opts.hid): determinisations deal the
    *  opponent's hidden hand / facedown cards weighted by the hidden-card head's predictions on the root observation
    *  (asked for once per search), blended with plain odds: w = (1 − λ)·plain + λ·predicted. Needs a server whose model

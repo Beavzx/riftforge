@@ -300,6 +300,16 @@ def resolve(cfg: dict) -> dict:
         # rescale_values); use with cScale 0.1. src/ai/selfplay/config.ts SearchConfig.qRescale
         if not isinstance(sc.get("qRescale", False), bool):
             raise ValueError(f"{name}.qRescale must be true or false (got {sc.get('qRescale')!r})")
+        # sameWorlds, spendBudget, qShrink (default absent = off, 2026-12-23; Gumbel root only): the candidates of a halving
+        # phase share their dealt worlds; the last phase runs the simulations the rounding left over; an option's Q counts
+        # as its visits plus qShrink visits at the root's mixed value. src/ai/selfplay/config.ts SearchConfig,
+        # docs/ai/search-targets-2026-12.md. Absent from resolved.json unless set
+        for key in ("sameWorlds", "spendBudget"):
+            if not isinstance(sc.get(key, False), bool):
+                raise ValueError(f"{name}.{key} must be true or false (got {sc.get(key)!r})")
+        qs = sc.get("qShrink", 0.0)
+        if isinstance(qs, bool) or not isinstance(qs, (int, float)) or not math.isfinite(qs) or qs < 0:
+            raise ValueError(f"{name}.qShrink must be a number >= 0 (got {qs!r})")
         if not isinstance(sc.get("obsKeys", False), bool):
             raise ValueError(f"{name}.obsKeys must be true or false (got {sc.get('obsKeys')!r})")
         hd = sc.get("hidDeal", 0.0)

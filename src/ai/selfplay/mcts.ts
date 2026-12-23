@@ -28,11 +28,20 @@
 // depend on what was seen. A twin tree keyed without the observations sets the depth and pools statistics, so a branch
 // that shows many different cards is not searched shallower than one that shows none.
 //
+// search.sameWorlds (default off; Gumbel root): within a halving phase, simulation k of every candidate starts from the
+// same determinisation, so candidates are compared on the same deals. Below the root nothing changes.
+// search.qShrink κ (default 0 = off; Gumbel root): an option's Q counts as N real visits plus κ visits at the root's mixed
+// value: q' = (N·q + κ·v_mix) / (N + κ), in the halving, the final choice and the training target. A candidate seen once
+// is one network evaluation in one dealt world; without this its Q moves its logit as much as a Q from many visits.
+// search.spendBudget (default off; Gumbel root): the last halving phase gets every simulation the earlier phases'
+// rounding left over (today 8 of 96 with 16 options are never run).
+//
 // search.hidDeal λ > 0 (default 0 = off; hid-deal.ts, determinize.ts opts.hid): the root evaluation also asks for the
 // hidden-card head's logits on the root observation (once per search, never per simulation), and every determinisation
 // of this search deals the opponent's hidden hand / facedown cards weighted by them, blended with plain odds. A server or
 // model without the head returns none, and the search deals uniformly as before.
 import type { GameState, PlayerId } from '../../engine/types.ts';
+import { makeRng } from '../../engine/rng.ts';
 import { encodeObservation, type EncodedActions, type Observation } from '../encode/index.ts';
 import { RollbackError, type Choices, type SearchEnv } from './env.ts';
 import type { Evaluator } from './evaluator.ts';
@@ -458,6 +467,29 @@ export class Mcts<S> {
     return true;
   }
 
+  /** INSTRUMENT (tools/search-lab.ts, docs/ai/search-targets-2026-12.md); never called in play, self-play or evals.
+   *  A reference for one decision that favours no option: every root option gets `per` simulations (PUCT below the
+   *  root, exactly as in search()), and simulation k of every option starts from the same dealt world. Returns the value
+   *  of each simulation for the actor, per option (NaN: the simulation was dropped; a rolled-back option is all NaN). */
+  async flat(real: S, actor: PlayerId, ch: Choices, o: { per: number; rng: () => number; slot?: number }): Promise<{ vals: Float32Array[]; rootValue: number; logits: Float32Array; evals: number }> {
+    const slot = o.slot ?? 0, evals0 = this.evals;
+    const rootEval = await this.evaluate(real, actor, ch, slot);
+    const root = new Node();
+    const keyer = this.cfg.obsKeys ? new ObsKeyer(this.env.game(real), actor, this.det)
+      : this.cfg.edgeKeys === 'card' ? new CardKeyer(this.env.game(real), actor, this.det) : null;
+    root.expand(ch.keys, softmax(rootEval.logits), actor, rootEval.value);
+    const vals = ch.keys.map(() => new Float32Array(o.per).fill(NaN));
+    for (let k = 0; k < o.per; k++) {
+      const world = Math.floor(o.rng() * 0x100000000) >>> 0;
+      for (let i = 0; i < ch.n; i++) {
+        if (root.banned.has(ch.keys[i])) continue;
+        const w0 = root.edges.get(ch.keys[i])?.W ?? 0;
+        if (await this.simulate(root, real, actor, ch.keys[i], makeRng(world), slot, keyer, this.det)) vals[i][k] = (root.edges.get(ch.keys[i])?.W ?? 0) - w0;
+      }
+    }
+    return { vals, rootValue: rootEval.value, logits: Float32Array.from(rootEval.logits), evals: this.evals - evals0 };
+  }
+
   /** Search one decision. `ch` must be the actor's choices in `real` (n >= 2). */
   async search(real: S, actor: PlayerId, ch: Choices, o: SearchOpts): Promise<SearchResult> {
     const slot = o.slot ?? 0;
@@ -501,26 +533,43 @@ export class Mcts<S> {
         for (let i = 0; i < n; i++) { const N = visitsOf(i); sumN += N; if (N > 0) { pv += priors[i]; pq += priors[i] * qOf(i); } }
         return sumN > 0 && pv > 0 ? (rootEval.value + (sumN / pv) * pq) / (1 + sumN) : rootEval.value;
       };
+      // search.qShrink κ: q' = (N·q + κ·v_mix) / (N + κ) wherever an option's Q is ranked or turned into a target
+      // (κ 0 / absent: the plain mean, the search before 2026-12-23). `mu` is refreshed with to01.
+      const kappa = this.cfg.qShrink ?? 0;
+      let mu = kappa > 0 ? mixValue() : 0;
+      const qUse = kappa > 0
+        ? (i: number) => { const q = qOf(i); if (Number.isNaN(q)) return q; const N = visitsOf(i); return (N * q + kappa * mu) / (N + kappa); }
+        : qOf;
       const q01Of = (): ((q: number) => number) => {
         if (!this.cfg.qRescale) return q => (q + 1) / 2;
         const vm = mixValue();
         let lo = Infinity, hi = -Infinity;
-        for (let i = 0; i < n; i++) { const q = qOf(i), c = Number.isNaN(q) ? vm : q; if (c < lo) lo = c; if (c > hi) hi = c; }
+        for (let i = 0; i < n; i++) { const q = qUse(i), c = Number.isNaN(q) ? vm : q; if (c < lo) lo = c; if (c > hi) hi = c; }
         const span = Math.max(hi - lo, 1e-8);
         return q => (q - lo) / span;
       };
       let to01 = q01Of();
-      const score = (i: number) => { const q = qOf(i); return g[i] + logits[i] + (Number.isNaN(q) ? 0 : sigma(to01(q))); };
+      const score = (i: number) => { const q = qUse(i); return g[i] + logits[i] + (Number.isNaN(q) ? 0 : sigma(to01(q))); };
       const phases = Math.max(1, Math.ceil(Math.log2(m)));
       let budget = o.sims;
       for (let ph = 0; ph < phases && budget > 0 && cand.length > 0; ph++) {
-        const per = Math.max(1, Math.floor(o.sims / (phases * cand.length)));
-        for (const i of cand) for (let k = 0; k < per && budget > 0; k++, budget--) {
-          if (await this.simulate(root, real, actor, ch.keys[i], o.rng, slot, keyer, det)) sims++;
+        let per = Math.max(1, Math.floor(o.sims / (phases * cand.length)));
+        // search.spendBudget: the last phase takes what the rounding of the earlier ones left (`extra` candidates, the
+        // best-ranked first, get one simulation more when it does not divide)
+        let extra = 0;
+        if (this.cfg.spendBudget && ph === phases - 1 && budget > per * cand.length) { per = Math.floor(budget / cand.length); extra = budget - per * cand.length; }
+        // search.sameWorlds: simulation k of every candidate of this phase is dealt from the same seed, so the candidates
+        // are compared in the same worlds (off: every simulation draws its own deal from the search rng, as before)
+        const worlds = this.cfg.sameWorlds ? Array.from({ length: per + (extra ? 1 : 0) }, () => Math.floor(o.rng() * 0x100000000) >>> 0) : null;
+        for (let c = 0; c < cand.length; c++) {
+          const i = cand[c], mine = per + (c < extra ? 1 : 0);
+          for (let k = 0; k < mine && budget > 0; k++, budget--) {
+            if (await this.simulate(root, real, actor, ch.keys[i], worlds ? makeRng(worlds[k]) : o.rng, slot, keyer, det)) sims++;
+          }
         }
-        if (cand.length > 1) { to01 = q01Of(); cand = cand.sort((a, b) => score(b) - score(a)).slice(0, Math.ceil(cand.length / 2)); }
+        if (cand.length > 1) { to01 = q01Of(); if (kappa > 0) mu = mixValue(); cand = cand.sort((a, b) => score(b) - score(a)).slice(0, Math.ceil(cand.length / 2)); }
       }
-      to01 = q01Of();
+      to01 = q01Of(); if (kappa > 0) mu = mixValue();
       const alive = cand.filter(okRoot);
       choice = (alive.length ? alive : cand).sort((a, b) => score(b) - score(a))[0];
       // completed Q (unvisited options get v_mix) → improved policy target
@@ -528,7 +577,7 @@ export class Mcts<S> {
       for (let i = 0; i < n; i++) { const N = visitsOf(i); sumN += N; if (N > 0) { pv += priors[i]; pq += priors[i] * qOf(i); } }
       const vmix = sumN > 0 && pv > 0 ? (rootEval.value + (sumN / pv) * pq) / (1 + sumN) : rootEval.value;
       const completed = new Float32Array(n);
-      for (let i = 0; i < n; i++) { const q = qOf(i); completed[i] = logits[i] + sigma(to01(Number.isNaN(q) ? vmix : q)); }
+      for (let i = 0; i < n; i++) { const q = qUse(i); completed[i] = logits[i] + sigma(to01(Number.isNaN(q) ? vmix : q)); }
       policy = softmax(completed);
       value = vmix;
     } else {

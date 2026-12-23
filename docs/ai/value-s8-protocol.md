@@ -102,10 +102,9 @@ short of", and no pass rule for C1 and C2.
 
 Added here, before any number:
 
-- **One fix to how games are counted, decided on the bundle before any score** (section 9 records the count): the
-  tool keys a game by its game id alone, and ids repeat after a worker restart, so two games can be resampled as one.
-  The point estimates do not depend on it. The probe scorer keys a game by file and id, and its table T1 gives every
-  arm's difference with that key; the tool's summary is reported as it prints.
+- **How games are counted.** The tool keys a game by its game id alone; the probe scorer keys it by file and id (ids
+  could repeat after a worker restart). Section 9 records whether any id repeats in this test set. The tool's summary
+  is reported as it prints; the probe's table T1 gives every arm's difference with its own key as a cross-check.
 - **The instrument cannot answer** when the by-game interval of an arm's value-error difference is wider than ±0.010
   (the bar of rule S is then inside the noise), or when validity fails. Say so and stop; do not read the arms.
 - **The `late` set** is a second reading, not a second chance: if an arm meets rule S on the test set and its
@@ -225,4 +224,24 @@ follow, the gap was recall, and the lever is more games, not a different loss.
 
 ## 9. Bundle facts
 
-Filled in at the cut, before the first score.
+Cut on 2026-12-23 at 10:11 UTC, as soon as the live checkpoint's ledger vouched for 2,000 test games (the brief's floor;
+the plan hoped for 3,000 a day later, and the `late` set makes up the difference afterwards). Counts only; nothing was
+scored to write this section. Bundle: `~/ab-bundles/s8-282000/ab-epyc-3-282000`.
+
+- Cut 2026-12-23 10:11:05 local from commit 35d126b; `init.pt` = step 266000 (2026-12-22 09:50 UTC), `live.pt` = step 282000 (2026-12-23 10:08 UTC): 16000 live steps between them.
+- Files: train 10573, pre 8171, test 250 (all 250 from the hold-out ledger of 250 names), frozen 71 (apart). Hard links: True.
+- Test set: 2000 games, 64677 positions, written 2026-12-22 03:55 to 2026-12-23 10:06 UTC; 816 games in the last 12 h. Positions by opponent kind: {3: 1747, 0: 62930}.
+- Game ids that occur in two test files (the tool's by-game bootstrap counts each such pair as one game): 0 of 2000 ids.
+- train: about 2.75M positions (260 a file over a sample of 40 files); so about 16093 steps for a full arm (1.5 x positions / 256).
+- pre: about 2.08M positions (254 a file over a sample of 40 files); the window holds 2.0M.
+- Training files written after restart 1 (07:18 on 23 December): 1528 of 10573.
+- Snapshots every 661 training files; live checkpoints linked: 66.
+- The bundle's own settings (what the baseline arm runs): maxSampleReuse 1.5, valueWeight 1, valueSampleFrac 1,
+  valueTargetQ 0.25, hidWeight 0.2, cosine from 3e-4 to step 400,000 (about 8.9e-5 falling to 8.2e-5 over these steps),
+  window 2,000,000, weight average 0.999, bfSwapProb 0.5, valueSelfPlayOnly false (R2 is not deployed).
+- Time: 0.36 training steps a second on 12 idle-priority threads beside the live run (measured on 120 steps, and the
+  same per thread at 6 and 8 threads). A full arm is about 12.4 hours, B1 and B2 about 6.2 each, D1 about 25. Stage 1
+  is two lines of about 25 hours; stage 2, if nothing is trimmed, two lines of about 37 hours.
+- **Correction to section 4, made before any score:** I expected game ids to repeat across test files after a worker
+  restart. They do not in this test set (0 of 2,000), so the tool's by-game bootstrap counts every game once here and
+  no fix is needed. The probe's key (file and id) stays; it gives the same games.

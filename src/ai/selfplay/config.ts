@@ -148,7 +148,10 @@ export interface ResolvedConfig {
   selfplay?: { recordAux?: boolean;
     /** selfplay.recordHidden (needs recordAux): trailer version 2 with the opponent's hidden hand / facedown cards per
      *  record (hidden-labels.ts), a training target for the hidden-card head only. Absent = off */
-    recordHidden?: boolean };
+    recordHidden?: boolean;
+    /** selfplay.evalCache N: each worker remembers the answers to its last N distinct network requests and does not ask
+     *  again for a repeat (evaluator.ts CachingEvaluator). Self-play workers only. Absent / 0 = off */
+    evalCache?: number };
   /** fixed opponents mixed into self-play; absent in runs started before it existed (= pure self-play) */
   opponents?: OpponentsConfig;
 }

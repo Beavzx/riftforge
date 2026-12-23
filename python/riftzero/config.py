@@ -274,6 +274,11 @@ def resolve(cfg: dict) -> dict:
     """The JSON the Node side reads (src/ai/selfplay/config.ts ResolvedConfig)."""
     sp, inf = cfg["selfplay"], cfg["inference"]
     check_eval_opponents(cfg["eval"])
+    # selfplay.evalCache N (default absent / 0 = off, 2026-12-23): each worker remembers its last N network answers and
+    # does not ask again for a repeated request (src/ai/selfplay/evaluator.ts CachingEvaluator)
+    ec = sp.get("evalCache", 0)
+    if isinstance(ec, bool) or not isinstance(ec, int) or ec < 0:
+        raise ValueError(f"selfplay.evalCache must be a whole number >= 0 (got {ec!r})")
     if sp.get("recordHidden") and not sp.get("recordAux"):
         raise ValueError("selfplay.recordHidden needs selfplay.recordAux (the labels live in the shard v2 trailer)")
     schema = encoder_schema(cfg)
@@ -360,8 +365,10 @@ def resolve(cfg: dict) -> dict:
         # off (the default) leaves resolved.json as it was; the Node side reads an absent key as off
         **({"telemetry": {"behaviour": True}} if (cfg.get("telemetry") or {}).get("behaviour") else {}),
         **({"harness": {"botRollbackFix": True}} if (cfg.get("harness") or {}).get("botRollbackFix") else {}),
-        **({"selfplay": {"recordAux": True, **({"recordHidden": True} if sp.get("recordHidden") else {})}}
-           if sp.get("recordAux") else {}),
+        **({"selfplay": {**({"recordAux": True} if sp.get("recordAux") else {}),
+                         **({"recordHidden": True} if sp.get("recordAux") and sp.get("recordHidden") else {}),
+                         **({"evalCache": int(sp["evalCache"])} if sp.get("evalCache") else {})}}
+           if sp.get("recordAux") or sp.get("evalCache") else {}),
         # schema 1 (the default) leaves resolved.json as it was; tools/train-eval.ts checks it against RIFTFORGE_SCHEMA
         **({"encoder": {"schema": schema}} if schema != 1 else {}),
         "opponents": {"weights": opponent_weights(opp.get("weights")), "searchAiOptions": opp.get("searchAiOptions") or {},

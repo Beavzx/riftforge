@@ -125,6 +125,7 @@ def test_deck_tables_rates_ranges_and_who_went_first():
     av, va = t["grid"][0][1], t["grid"][1][0]
     assert (av["n"], av["w"], av["l"], av["rate"]) == (100, 56, 42, 0.57) and (va["n"], va["w"], va["l"], va["rate"]) == (100, 42, 56, 0.43)
     assert av["firstShare"] == pytest.approx(50 / 90, abs=1e-4) and va["firstShare"] == pytest.approx(40 / 90, abs=1e-4)
+    assert av["known"] == va["known"] == 90                                                              # of its 100 games, 90 say who went first
     assert av["lo"] == pytest.approx(1 - va["hi"], abs=2e-4) and av["hi"] == pytest.approx(1 - va["lo"], abs=2e-4)
     assert t["grid"][1][2] is None and t["grid"][2][1] is None and t["grid"][0][0] is None                 # never met; a mirror is not a matchup
     # the mirror: the first player's score, over the games that say who went first
@@ -144,7 +145,7 @@ def test_too_few_games_are_greyed_out_and_carry_no_rate():
              ("c", "c"): [5, 4, 0, 0, 0, 0, 0, 0, 0]}
     t = deck_tables(pairs, ["a", "b", "c", "d"])
     ab, ac, bc = t["grid"][0][1], t["grid"][0][2], t["grid"][1][2]
-    assert ab == {"n": 49, "rate": None, "lo": None, "hi": None, "grey": True, "w": 30, "l": 19, "firstShare": None}
+    assert ab == {"n": 49, "rate": None, "lo": None, "hi": None, "grey": True, "w": 30, "l": 19, "known": 0, "firstShare": None}
     assert ac["grey"] is False and ac["rate"] == 0.6 and ac["lo"] < 0.5 < 0.6 < ac["hi"] and t["grid"][2][0]["rate"] == 0.4
     assert bc["grey"] and t["grid"][2][1]["grey"] and t["grid"][2][1]["l"] == 1
     a, b, c, d = t["decks"]
@@ -253,6 +254,31 @@ def test_since_equals_a_plain_count_for_any_window_and_reuses_its_sums(tmp_path)
     games.append(late)
     assert g.prefix == {} and g.since(first + 50) == _brute(games, first + 50) and g.total == _brute(games, None)
     assert g.throughput(now=(last + 3) * H + 5, hours=4) == [[h * H, sum(1 for x in games if x[0] // H == h)] for h in range(last - 1, last + 3)]
+
+
+def test_hourly_requests_keep_their_sums(tmp_path):
+    """The 24-hour cut moves every clock hour. The sums used last are the ones kept, so the 7-day and since-the-change
+    windows are not added up from the run's first hour again on every request (they were, once six newer 24-hour
+    sums had pushed them out)."""
+    rng = random.Random(3)
+    hours = 400
+    games = [(BASE + rng.uniform(0, hours) * H, rng.choice("abcd"), rng.choice("abcd"), rng.choice([0, 1]), rng.choice([0, 1])) for _ in range(6000)]
+    d = games_dir(tmp_path, {"w000-behaviour.jsonl": [line(*x) for x in sorted(games)]})
+    g = loaded(d)
+    events = [{"t": BASE + 200 * H + 5, "step": 5, "label": "a change", "short": "a change", "kind": "change"}]
+    walked = []
+    for k in range(30):                                   # a request in each of 30 consecutive clock hours
+        now = BASE + (hours - 30 + k) * H + 1800
+        before = g.summed
+        ws = deck_windows(g, events, list("abcd"), now=now)
+        walked.append(g.summed - before)
+        cuts = {"24h": hour_after(now - 24 * H), "7d": hour_after(now - 168 * H), "change": hour_after(events[0]["t"])}
+        for w in ws:
+            if w["key"] in cuts:
+                assert w["games"] == sum(1 for x in games if x[0] // H >= cuts[w["key"]]), (k, w["key"])
+        assert len(g.prefix) <= dash.PREFIX_KEEP
+    assert max(walked[1:]) <= 2, walked                   # after the first request: the one hour each moving window moved by
+    assert DeckGames(tmp_path / "void").summed == 0
 
 
 # ---------------------------------------------------------------------------------------------------------------------

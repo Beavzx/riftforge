@@ -139,35 +139,42 @@ and deck tables every 5 minutes; a tab in the background stops asking.
 It only reads files, so starting or stopping it never affects training. For a remote box, forward the
 port instead of exposing it: `ssh -L 8050:localhost:8050 <host>`, then open http://localhost:8050 locally.
 It is light on the box (measured on epyc-3, 2026-12-23): the 30-second answer costs the server about 3 ms of CPU
-and under 2 KB on the wire, the 5-minute one about 75 ms and 52 KB. The one slow thing is the first read of the
+and under 2 KB on the wire, the 5-minute one about 55 ms and 56 KB. The one slow thing is the first read of the
 workers' behaviour files after it starts (about 40 s of one core for a three-week run, in the background; the deck
 chapter says how far it has got).
 What to look at:
 - **The status at the top** is one of "All good", "Needs attention" (with one sentence per fault under it) or "Run
-  stopped". Red, act now: the launcher stopped with an error or its status file is over 2 minutes old; an engine error
-  in the last 6 h; no trainer log row for 30 minutes; a temperature at its limit; the thermal guard not running, or
-  its own LIMIT line. Amber, worth a look: an engine error in the last 24 h; workers or inference servers down; a
-  temperature within 5 °C of its limit; stale sensor readings; a drift alarm on a line of the eval line-up; no eval
-  result for three times the usual gap between evals (and over 6 h). Errors older than a day are only counted, further
-  down. A stopped run is not checked for the things that need a live one.
+  stopped". Red, act now: the launcher stopped the run itself (the status file's reason starts "ABORT": the trainer
+  exited, a worker kept crashing, the servers passed their restart limit; the reason is shown); its status file is
+  over 2 minutes old; an engine error in the last 6 h; no trainer log row for 30 minutes; a temperature at its limit;
+  the thermal guard not running, or its own LIMIT line. Amber, worth a look: an engine error in the last 24 h;
+  workers or inference servers down; a temperature within 5 °C of its limit; stale sensor readings; a drift alarm on
+  a line of the eval line-up; no eval result for three times the usual gap between evals (and over 6 h). Errors older
+  than a day are only counted, further down. A run that is not running reads "Run stopped", with the launcher's
+  reason in the health chapter's title ("STOP file", "trainer finished"): its old errors, its drift alarm and its idle
+  workers are history, and its last rates are not shown as current. It is red only if the launcher stopped it itself
+  or a temperature is at its limit now. If the page stops getting answers it says so and names the time of the data
+  it still shows; if only the 5-minute parts fail, it says that the charts and deck tables are old.
 - **Is the AI getting stronger?** The opponents of the newest eval (the line-up), the leading one first: the deck
   panel if the run has one, then the frozen nets, then SearchAI and the rules bot; `best` leads only in a run where
   it never moves (an exploiter run). The title is the leading line's level in Elo ("+32 Elo on all 20 decks since
   step 199,500"), or "level, within noise" while its 95% range still includes 50%. For each opponent: the average of
   its last 17 evals (fewer while the series is young) with the games behind it and its 95% range (a Wilson interval on
-  the pooled games; paired deals make the true range a little narrower), the same in Elo, and the newest eval alone
+  the pooled games; paired deals make the true range a little narrower), both also in Elo, and the newest eval alone
   with its wins, losses and range. Under each figure the two are drawn on one scale: bar and dot for the average,
   thin line and ring for the newest eval. A fixed-deal line that now plays fewer games (epyc-3's four-deck line: 80
   games, then the first 40 of them) is scored on the games every eval has.
   - **The chart** has one line per opponent (the average of the last 17 evals) and a dot per eval; the leading line's
     dots carry their 95% range. Buttons choose the steps shown: since the leading series began, the last 100,000
-    steps, the whole run; the loss charts follow the same choice. Change markers are numbered flags on the chart
+    steps, the whole run (from its first step or marker; a line begins where its comparable series begins, so an
+    opponent whose deals changed has no dots before the change); the loss charts follow the same choice. Change markers are numbered flags on the chart
     (markers that fall close together share one flag) and are listed under it.
   - **Trend**: a straight line through the leading series' last 60 evals (it needs 8), weighted by games, given in Elo
     per 10,000 steps with its 95% range: "climbing" from 2 standard errors, "probably climbing" from 1, "no clear
     trend" within 1 either way. The standard error takes every game as independent.
   - **Next eval**: the eval in progress (games played, time left from the measured cost per opponent), or the step of
-    the next one and when the trainer gets there.
+    the next one and when the trainer gets there. An eval counts as in progress only while the run is running and the
+    launcher's status says one is (an eval cut short leaves an unfinished progress file behind).
 - **The drift alarm** asks one question of each line: are the evals since the newest change marker in `events.jsonl`
   running below the 17 evals before it? Each eval adds (level before − its score) / (noise of one eval) − 0.5 to a
   running total that cannot go below 0; the alarm is on while the total is above 5. The noise of one eval is
@@ -185,9 +192,9 @@ What to look at:
   the launcher's one-minute rate without it), positions trained on, and the learning rate. Then the losses, the
   machine and the workers, below.
 - **Value loss and policy loss** each show three numbers, named as the trainer's log names them: **training
-  positions** (the trainer's own batches, smoothed over its last 40 log rows), **unseen held-out games** (`held_*`)
-  and **new positions before training** (`fresh_*`), the last two averaged over the last 8 checkpoints, so all three
-  cover about the same 2,000 steps. The charts draw the same three lines over the steps chosen above.
+  positions** (the trainer's own batches, the mean of its last 40 log rows), **unseen held-out games** (`held_*`)
+  and **new positions before training** (`fresh_*`), the last two the mean of the last 8 checkpoints, so all three
+  cover the same 2,000 steps. The charts draw the same three lines over the steps chosen above.
 - **Machine and workers**: DIMM, CPU and M.2 temperatures as bars that fill towards the guard's limits (DDR5 80, CPU
   90, M.2 78 °C; amber within 5 °C, red at the limit), each with the highest reading of the last 24 hours marked;
   whether the thermal guard is alive; workers alive and restarts; inference servers answering and the GPU memory
@@ -210,7 +217,8 @@ What to look at:
     sides, the eval column says whether the net has got better with that deck (50% = no better than the frozen net).
   - **Every matchup**: the row deck's win rate against the column deck, gold where it wins more and blue where it
     loses more, decks ordered by win rate. Hover or tap a cell for its games, its range and how often the row deck
-    went first. Choosing a deck (its row, a cell, or the list) lists its matchups from best to worst with their ranges.
+    went first (of the games that record it). The outlined squares on the diagonal are the mirrors: hover for the
+    first player's score. Choosing a deck (its row, a cell, or the list) lists its matchups from best to worst with their ranges.
   - **Greyed out**: a deck, a matchup or a first/second split with fewer than 50 games in the window gets no rate.
   - A run without behaviour telemetry shows the whole run only, from the workers' stats files
     (`scripts/status.sh --matchups` prints the same pairings).
@@ -292,8 +300,9 @@ foot of the page, so a later jump in a curve can be matched to its cause:
 - The newest marker of either kind is where the deck tables' "since the last change" window starts; the drift alarm
   compares the evals before and after the newest `change` marker. So a restart that changes nothing still wants its
   line.
-- When you turn on or change `train.valueTargetQ`, put "value target" in the label: the dashboard takes the step
-  of the newest such line as the point where the training value loss stops being comparable.
+- When you turn on or change `train.valueTargetQ`, put "value target" in the label: the note under the value-loss
+  chart names the step of the newest such line as the point from which the training loss is scored against the
+  blended target (it can't be compared across that step).
 - One way to append the current step:
   ```bash
   R=runs/epyc-1; S=$(tail -1 $R/metrics.jsonl | python3 -c 'import json,sys; print(json.load(sys.stdin)["step"])')

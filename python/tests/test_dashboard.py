@@ -140,6 +140,24 @@ def test_metrics_rows_grow_with_the_file(tmp_path):
     assert [r["step"] for r in m.read()] == [100]
 
 
+def test_a_number_that_is_not_finite_never_reaches_the_page(tmp_path):
+    """JSON has no NaN: a diverged loss in metrics.jsonl must not make the whole answer unreadable for the browser."""
+    assert dash._r(float("nan")) is None and dash._r(float("inf")) is None and dash._r(None) is None and dash._r(0.123456) == 0.1235
+    p = tmp_path / "metrics.jsonl"
+    p.write_text('{"step": 50, "loss_value": NaN, "loss_policy": 0.7, "lr": Infinity}\n{"step": 100, "loss_value": 0.5, "loss_policy": 0.7, "lr": 1e-4}\n')
+    rows = dash._Metrics(p).read()
+    assert rows[0]["loss_value"] is None and rows[0]["lr"] is None and rows[1]["loss_value"] == 0.5
+    assert dash.loss_summary(rows)["training"]["value"] == 0.5 and dash.loss_series(rows)["vTrain"] == [None, 0.5]
+    body = dash.dumps({"a": float("nan"), "b": [1.5, float("-inf"), {"c": float("inf")}], "d": "NaN", "e": None})
+    assert json.loads(body) == {"a": None, "b": [1.5, None, {"c": None}], "d": "NaN", "e": None} and b"NaN," not in body
+    assert dash.dumps({"x": 1.25}) == b'{"x":1.25}'
+    rd = fake_run(tmp_path / "home-1")
+    with open(rd / "metrics.jsonl", "a") as f:
+        f.write(' x}\n{"t": 5.0, "step": 60, "loss_value": NaN, "loss_policy": NaN, "lr": NaN, "positions_seen": 2000}\n')
+    doc = json.loads(dash.dumps(collect(rd, tmp_path / "no-guard.log", wait=True)))       # parses: no bare NaN in it
+    assert doc["training"]["step"] == 60 and doc["training"]["lr"] is None
+
+
 def test_steps_per_hour():
     rows = [{"t": 1000.0 + 240 * i, "step": 50 * i} for i in range(40)]
     assert dash.steps_per_hour(rows) == pytest.approx(750)             # 50 steps every 240 s, over the last hour of rows
@@ -249,6 +267,9 @@ def test_eval_schedule_running_eta_weighted_by_measured_opponent_cost(tmp_path):
     for step in range(500, 5000, 500):
         (rd / "eval" / f"progress-{step}.jsonl").write_text(json.dumps({"t": now - 60, "start": True, "games": 2, "opponents": ["bot"]}) + "\n")
     assert eval_schedule(rd, cfg, [], metrics)["running"]["step"] == 12000
+    # a run that is stopped, or whose launcher says no eval is running (its process died), has no eval "running",
+    # whatever the unfinished progress file says
+    assert "running" not in eval_schedule(rd, cfg, [], metrics, live=False) and eval_schedule(rd, cfg, [], metrics, live=True)["running"]["step"] == 12000
     # the eval finished: no running eval, the next one is due
     with open(rd / "eval" / "progress-12000.jsonl", "a") as f:
         f.write(json.dumps({"t": now, "done": True}) + "\n")
@@ -406,6 +427,12 @@ def test_loss_summary_training_held_out_and_new_positions():
     assert f["value"] == pytest.approx(0.58) and f["latest"]["value"] == 0.6 and f["latest"]["positions"] == 10011    # the noisy line averages out
     # fewer checkpoints than 8: all of them
     assert loss_summary(rows[:12])["heldOut"]["checks"] == 3 and loss_summary(rows[:1])["heldOut"] is None
+    # the training figure is the plain mean of the last 40 rows: the same 2,000 steps as the eight checkpoint readings
+    ramp = [{"step": 50 * i, "loss_value": float(i), "loss_policy": 2.0 * i} for i in range(100)]
+    assert loss_summary(ramp)["training"] == {"step": 4950, "value": 79.5, "policy": 159.0}
+    # a run whose log has no such readings is not walked to its start on every request: the last 2,000 rows are looked at
+    old = [{"step": 0, "loss_value": 0.5, "held_v_mse": 0.7, "held_pi_ce": 1.0}] + [{"step": 50 * i, "loss_value": 0.5} for i in range(1, dash.LOSS_SCAN + 5)]
+    assert loss_summary(old)["heldOut"] is None and loss_summary(old[:dash.LOSS_SCAN])["heldOut"]["value"] == 0.7
     # train.valueTargetQ: the training loss is against an easier target; the step it started comes from the newest marker naming it
     events = [{"step": 30, "label": "value target 0.9z+0.1q"}, {"step": 45, "label": "Value target 0.75 z + 0.25 q"}, {"step": 48, "label": "lr change"}]
     assert loss_summary(rows, 0.25, events)["qSinceStep"] == 45 and loss_summary(rows, 0.25, events)["valueTargetQ"] == 0.25
@@ -526,6 +553,9 @@ def test_opponent_names():
     assert opponent_name("best", None, {0}) == "the frozen target net"                   # frozen, but the run's records don't say which step
     assert opponent_name("best", None, {1500, 3000}) == "the previous checkpoint" and opponent_name("best", None, {None}) == "the previous checkpoint"
     assert opponent_name("mystery") == "mystery"
+    from riftzero.dashboard import opponent_short
+    assert opponent_short("panel") == "frozen self" and opponent_short("epyc2") == "epyc-2" and opponent_short("mystery") == "mystery"
+    assert opponent_short("best", {95258}) == "frozen target" and opponent_short("best", {1500, 3000}) == "previous checkpoint"
 
 
 def test_line_up_order_a_frozen_best_leads_a_moving_one_trails(tmp_path):
@@ -543,6 +573,7 @@ def test_line_up_order_a_frozen_best_leads_a_moving_one_trails(tmp_path):
     write_elo(ex, [elo_row(s, o, 5, 5, t=s, best=95258) for s in (1500, 3000) for o in ("best", "searchai", "bot")])
     summary, _ = strength_summary(read_evals(ex), [], [])
     assert summary["lineup"] == ["best", "searchai", "bot"] and summary["series"]["best"]["name"] == "the frozen step-95,258 net"
+    assert summary["series"]["best"]["short"] == "frozen target"
 
 
 def test_strength_is_worked_out_again_only_when_the_eval_records_change(tmp_path, monkeypatch):
@@ -585,11 +616,28 @@ def _attention(**over):
 
 def test_attention_all_good_and_stopped():
     assert _attention() == {"level": "ok", "items": []}            # old engine errors (9 days ago) are not attention
-    stopped = _attention(running=False, status={"state": "stopped", "updated": NOW - 86400})
+    stopped = _attention(running=False, status={"state": "stopped", "reason": "STOP file", "updated": NOW - 86400})
     assert stopped == {"level": "stopped", "items": []}             # a stopped run's stale files and idle workers are not faults
     assert _attention(running=False, status=None)["level"] == "stopped"
-    err = _attention(running=False, status={"state": "error", "reason": "trainer exited (code 1)", "updated": NOW - 60})
-    assert err["level"] == "crit" and err["items"] == [{"level": "crit", "text": "The launcher stopped with an error: trainer exited (code 1)."}]
+    assert _attention(running=False, status={"state": "stopped", "reason": "trainer finished"})["level"] == "stopped"
+    # the launcher stopping the run itself is what it writes as state "stopped" with a reason that starts "ABORT" (launch.py abort())
+    err = _attention(running=False, status={"state": "stopped", "reason": "ABORT: trainer exited with code 1", "updated": NOW - 60})
+    assert err == {"level": "crit", "items": [{"level": "crit", "text": "The launcher stopped the run itself: trainer exited with code 1."}]}
+    assert _attention(running=False, status={"state": "error", "reason": ""})["items"][0]["text"] == "The launcher stopped the run itself."
+    # a stopped run's records are history: its drift alarm, its last engine errors and its missing eval are not faults now
+    drift = {"state": "alarm", "marker": 190910, "label": "x", "refMean": 0.635, "refEvals": 17, "sinceEvals": 21, "sinceMean": 0.588,
+             "diff": -0.047, "z": -3.1, "alarmStep": 222500, "cusum": 6.2, "limit": 5.0}
+    old = _attention(running=False, status={"state": "stopped", "reason": "STOP file"}, errors={"total": 3, "last6h": 2, "last24h": 3, "newestT": NOW - 60},
+                     training={"stepT": NOW - 9000, "workers": 120, "workersAlive": 0}, servers={"count": 4, "alive": 0},
+                     strength={"lineup": ["epyc2"], "evalGapH": 2.4, "latestT": NOW - 9 * 86400, "series": {"epyc2": {"name": "epyc-2's final net", "drift": drift}}})
+    assert old == {"level": "stopped", "items": []}
+    # the machine's temperatures are about now, whichever run is shown: at a limit is red, near one is listed
+    hot = {"exists": True, "running": True, "sensorsStale": False, "guardAge": 30.0, "sensorsAge": 80.0, "alert": None,
+           "temps": {"ddr5": {"c": 80, "limit": 80, "level": "crit"}, "cpu": {"c": 86, "limit": 90, "level": "warn"}}}
+    a = _attention(running=False, status={"state": "stopped", "reason": "STOP file"}, health=hot)
+    assert a["level"] == "crit" and [it["level"] for it in a["items"]] == ["crit", "warn"]
+    near = _attention(running=False, status={"state": "stopped", "reason": "STOP file"}, health={**hot, "temps": {"cpu": hot["temps"]["cpu"]}})
+    assert near["level"] == "stopped" and near["items"][0]["text"] == "CPU temperature 86 °C is within 5 °C of its 90 °C limit."
 
 
 def test_attention_act_now():
@@ -611,7 +659,7 @@ def test_attention_act_now():
     dead = {**health, "running": False, "guardAge": 900.0, "alert": None, "temps": {}}
     a = one(health=dead)
     assert a["level"] == "crit" and a["items"][0]["text"].startswith("The thermal guard has not written for 15 min.")
-    assert _attention(health=dead, running=False, status={"state": "stopped"})["level"] == "stopped"
+    assert _attention(health=dead, running=False, status={"state": "stopped"}) == {"level": "stopped", "items": []}
     assert one(health={"exists": False, "path": "x", "limits": {}})["level"] == "ok"                      # no guard on this machine (the home PC)
 
 

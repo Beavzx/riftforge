@@ -170,8 +170,31 @@ def _listed(d: Path, prefix: str, suffix: str) -> list[Path]:
 
 
 def _r(x, digits: int = 4):
-    """Round for the page's JSON (None stays None)."""
-    return None if x is None else round(float(x), digits)
+    """Round for the page's JSON. None stays None; a number that is not finite becomes None (JSON has no NaN)."""
+    if x is None:
+        return None
+    x = float(x)
+    return round(x, digits) if math.isfinite(x) else None
+
+
+def _clean(x):
+    """A copy of a document with every non-finite number replaced by None."""
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
+    if isinstance(x, dict):
+        return {k: _clean(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_clean(v) for v in x]
+    return x
+
+
+def dumps(doc: dict) -> bytes:
+    """The document as JSON a browser can parse: a NaN or infinity anywhere in it (a diverged loss in metrics.jsonl,
+    say) goes out as null instead of breaking the whole answer."""
+    try:
+        return json.dumps(doc, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except ValueError:
+        return json.dumps(_clean(doc), separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
 # ---------- change markers (events.jsonl) and the thermal guard
@@ -366,9 +389,11 @@ def steps_per_hour(metrics: list[dict], window: float = 3600) -> float | None:
     return (last["step"] - first["step"]) / max(1.0, last["t"] - first["t"]) * 3600 if first is not last else None
 
 
-def eval_schedule(rd: Path, cfg: dict, evals: list[dict], metrics: list[dict]) -> dict:
+def eval_schedule(rd: Path, cfg: dict, evals: list[dict], metrics: list[dict], live: bool | None = None) -> dict:
     """The eval in progress (games done, ETA from the measured pace weighted by each opponent's measured cost per
-    game) or, if none, which step is evaluated next and when the trainer gets there."""
+    game) or, if none, which step is evaluated next and when the trainer gets there.
+    live: False when the run is not running or the launcher's status says no eval is (an eval cut short by a stop, or
+    one whose process died, leaves an unfinished progress file behind); None = not known, go by the file."""
     now = time.time()
     d = rd / "eval"
     every = int((cfg.get("train") or {}).get("ckptEverySteps") or 500) * int((cfg.get("eval") or {}).get("everyCheckpoints") or 3)
@@ -383,7 +408,7 @@ def eval_schedule(rd: Path, cfg: dict, evals: list[dict], metrics: list[dict]) -
         pass
     recent = [(s, _cached(p, _progress)) for s, p in progs]
     finished = [(s, g) for s, g in recent if g and g["doneT"] is not None]
-    for step, g in recent[-1:]:              # the launcher runs one eval at a time: only the newest file can be in progress
+    for step, g in recent[-1:] if live is not False else []:      # one eval at a time: only the newest file can be in progress
         if not g or g["doneT"] is not None or (d / f"step-{step}.json").exists():
             continue
         if now - g["lastT"] > 3 * 3600:      # no game finished for 3 h: killed or hung, not running
@@ -723,6 +748,11 @@ OPPONENT_SHORT = {"panel": "frozen self", "epyc2": "epyc-2", "anchor": "anchor n
                   "searchai:strong": "strong SearchAI", "searchai": "SearchAI", "bot": "rules bot"}   # line ends, table heads
 
 
+def opponent_short(opp: str, best_steps: set | None = None) -> str:
+    """The few words the charts have room for; a `best` that never moved is the frozen target, as in opponent_name."""
+    return "frozen target" if opp == "best" and best_is_frozen(best_steps) else OPPONENT_SHORT.get(opp, opp)
+
+
 def best_is_frozen(best_steps: set | None) -> bool:
     """`best` was the same checkpoint at every eval: a fixed target (an exploiter run), not the previous checkpoint."""
     return bool(best_steps) and len(best_steps) == 1 and None not in best_steps
@@ -824,7 +854,7 @@ def strength_summary(evals: list[dict], events: list[dict], files: list[dict], p
         sched = (in_file.get((last["step"], opp)) or {}).get("schedule") or "fixed"
         summary["series"][opp] = {
             "name": opponent_name(opp, (summary["panel"] or {}).get("netStep"), best_steps),
-            "short": OPPONENT_SHORT.get(opp, opp), "schedule": sched, "decks": len(panel.get("decks") or []) if panel and sched == "panel" else eval_decks or pool_decks,
+            "short": opponent_short(opp, best_steps), "schedule": sched, "decks": len(panel.get("decks") or []) if panel and sched == "panel" else eval_decks or pool_decks,
             "from": s["from"], "common": s["common"], "window": s["window"],
             "avg": {"evals": last["rollN"], "games": games, "rate": _r(last["roll"]), "lo": _r(lo), "hi": _r(hi),
                     "elo": _r(elo_from_score(last["roll"], games), 1), "eloLo": _r(elo_lo, 1), "eloHi": _r(elo_hi, 1),
@@ -850,8 +880,9 @@ def strength_summary(evals: list[dict], events: list[dict], files: list[dict], p
 METRIC_KEYS = ("t", "step", "loss_value", "loss_policy", "lr", "positions_seen", "samples_per_s", "reuse", "buffer",
                "held_v_mse", "held_v_corr", "held_pi_ce", "held_n", "fresh_v_mse", "fresh_v_corr", "fresh_pi_ce", "fresh_n")
 LOSS_POINTS = 280           # points per line of the loss charts, over the whole run
-LOSS_ROWS = 40              # the training loss is smoothed over the trainer's last 40 log rows (2,000 steps) ...
-LOSS_CHECKS = 8             # ... and the unseen-position readings averaged over the last 8 checkpoints (the same steps)
+LOSS_ROWS = 40              # the training loss is the mean of the trainer's last 40 log rows (2,000 steps) ...
+LOSS_CHECKS = 8             # ... and the unseen-position readings the mean of the last 8 checkpoints (the same steps)
+LOSS_SCAN = 2000            # how far back (log rows) a reading is looked for: a run without them is not scanned whole
 ERROR_RECENT_S = 6 * 3600   # engine errors in the last 6 h: needs attention now
 ERROR_DAY_S = 24 * 3600     # ... in the last 24 h: worth a look
 STATUS_STALE_S = 120        # the launcher rewrites status.json every few seconds
@@ -877,16 +908,13 @@ class _Metrics:
                 except ValueError:
                     continue
                 if isinstance(m, dict):
-                    self.rows.append({k: m.get(k) for k in METRIC_KEYS})
+                    self.rows.append({k: (None if isinstance(v, float) and not math.isfinite(v) else v)
+                                      for k, v in ((k, m.get(k)) for k in METRIC_KEYS)})
             return self.rows
 
 
-def _ema_last(vals: list[float], w: float = 0.9) -> float | None:
-    """Last value of a debiased exponential smoothing."""
-    acc = wsum = 0.0
-    for v in vals:
-        acc, wsum = acc * w + (1 - w) * v, wsum * w + (1 - w)
-    return acc / wsum if wsum else None
+def _mean(vals: list[float]) -> float | None:
+    return sum(vals) / len(vals) if vals else None
 
 
 def _measured(rows: list[dict], prefix: str, last: int = LOSS_CHECKS) -> dict | None:
@@ -895,8 +923,8 @@ def _measured(rows: list[dict], prefix: str, last: int = LOSS_CHECKS) -> dict | 
     reading alone (`latest`: value, corr, policy, positions, and the step it was first logged at)."""
     k = f"{prefix}_v_mse"
     seen: list[tuple] = []        # (row index of the reading's first row, row), newest first
-    i = len(rows) - 1
-    while i >= 0 and len(seen) < last:
+    i, floor = len(rows) - 1, max(0, len(rows) - LOSS_SCAN)
+    while i >= floor and len(seen) < last:
         if rows[i].get(k) is None:
             i -= 1
             continue
@@ -918,7 +946,7 @@ def _measured(rows: list[dict], prefix: str, last: int = LOSS_CHECKS) -> dict | 
 def loss_summary(rows: list[dict], value_target_q: float = 0.0, events: list[dict] | None = None) -> dict:
     """The three losses the page puts side by side, each for value (mean squared error) and policy (cross-entropy),
     all over about the last 2,000 steps:
-    `training`: the trainer's batches, smoothed over its last LOSS_ROWS rows (positions it has trained on; with
+    `training`: the trainer's batches, the mean of its last LOSS_ROWS log rows (positions it has trained on; with
     train.valueTargetQ > 0 scored against (1 - q) z + q * search value, an easier target than the result);
     `heldOut`: the frozen held-out games, never trained on, scored against the game result (_measured);
     `fresh`: new positions scored before the trainer saw them (_measured).
@@ -927,7 +955,7 @@ def loss_summary(rows: list[dict], value_target_q: float = 0.0, events: list[dic
     tv = [r["loss_value"] for r in tail if r.get("loss_value") is not None]
     tp = [r["loss_policy"] for r in tail if r.get("loss_policy") is not None]
     q_events = [e for e in events or [] if e.get("step") is not None and _Q_EVENT.search(e.get("label", ""))]
-    return {"training": {"step": rows[-1].get("step"), "value": _r(_ema_last(tv)), "policy": _r(_ema_last(tp))} if rows else None,
+    return {"training": {"step": rows[-1].get("step"), "value": _r(_mean(tv)), "policy": _r(_mean(tp))} if rows else None,
             "heldOut": _measured(rows, "held"), "fresh": _measured(rows, "fresh"), "valueTargetQ": value_target_q,
             "qSinceStep": q_events[-1]["step"] if value_target_q and q_events else None}
 
@@ -1029,26 +1057,33 @@ def attention(*, run: str, status: dict | None, running: bool, now: float, healt
     """The one status at the top of the page: {"level": ok | warn | crit | stopped, "items": [{"level", "text"}]}.
     Each item is one sentence about one thing that is wrong, the most urgent first.
 
-    crit (act now): the launcher stopped with an error or its status file is stale; engine errors in the last 6 h; the
-    trainer has logged nothing for 30 minutes; a temperature at its limit; the thermal guard not running, or its own
-    LIMIT line. warn (worth a look): engine errors in the last 24 h; workers or inference servers down; a temperature
+    crit (act now): the launcher stopped the run itself (python/riftzero/launch.py abort(): the status file then says
+    "stopped" with a reason that starts "ABORT"); its status file is stale; engine errors in the last 6 h; the trainer
+    has logged nothing for 30 minutes; a temperature at its limit; the thermal guard not running, or its own LIMIT
+    line. warn (worth a look): engine errors in the last 24 h; workers or inference servers down; a temperature
     within 5 °C of its limit; stale sensors; a drift alarm on a line of the eval line-up; no eval result for three
-    times the usual gap. The checks that need a live run are skipped for a stopped one ("stopped")."""
+    times the usual gap.
+
+    A run that is not running is "stopped" whatever its records say: its old errors, its drift alarm and its idle
+    workers are history. It is red only when the launcher stopped it itself or the machine is at a temperature
+    limit now; a temperature near its limit is still listed."""
     st = status or {}
+    reason = str(st.get("reason") or "")
     items: list[tuple[str, str]] = []
     add = lambda level, text: items.append((level, text))   # noqa: E731
-    if st.get("state") == "error":
-        add("crit", f"The launcher stopped with an error{': ' + str(st['reason']) if st.get('reason') else ''}.")
+    if reason.startswith("ABORT") or st.get("state") == "error":
+        why = reason.removeprefix("ABORT:").strip()
+        add("crit", f"The launcher stopped the run itself{': ' + why if why else ''}.")
     if running:
         age = now - st["updated"] if isinstance(st.get("updated"), (int, float)) else None
         if age is not None and age > STATUS_STALE_S:
             add("crit", f"The run's status file is {_mins(age)} old: the launcher may have stopped or hung. Check the tmux session.")
         if training.get("stepT") and now - training["stepT"] > TRAINER_STALE_S:
             add("crit", f"The trainer has not logged a step for {_mins(now - training['stepT'])}.")
-    if errors["last6h"]:
-        add("crit", f"{errors['last6h']} self-play game{'s' if errors['last6h'] != 1 else ''} hit an engine error in the last 6 hours (runs/{run}/errors/).")
-    elif errors["last24h"]:
-        add("warn", f"{errors['last24h']} self-play game{'s' if errors['last24h'] != 1 else ''} hit an engine error in the last 24 hours (runs/{run}/errors/).")
+        if errors["last6h"]:
+            add("crit", f"{errors['last6h']} self-play game{'s' if errors['last6h'] != 1 else ''} hit an engine error in the last 6 hours (runs/{run}/errors/).")
+        elif errors["last24h"]:
+            add("warn", f"{errors['last24h']} self-play game{'s' if errors['last24h'] != 1 else ''} hit an engine error in the last 24 hours (runs/{run}/errors/).")
     temps = health.get("temps") or {}
     for key, t in temps.items():
         if t["level"] == "crit":
@@ -1071,16 +1106,17 @@ def attention(*, run: str, status: dict | None, running: bool, now: float, healt
         if servers["count"] and servers["alive"] < servers["count"]:
             down = servers["count"] - servers["alive"]
             add("warn", f"{down} of {servers['count']} inference servers {'has' if down == 1 else 'have'} not reported for {SERVER_STALE_S // 60} minutes.")
-    for opp in strength.get("lineup") or []:
-        d = strength["series"][opp]["drift"]
-        if d["state"] == "alarm":
-            add("warn", f"Drift alarm on the evals against {strength['series'][opp]['name']}: the {d['sinceEvals']} since the change at step {d['marker']:,} average "
-                        f"{100 * d['sinceMean']:.1f}%, against {100 * d['refMean']:.1f}% in the {d['refEvals']} before it.")
-    gap, last_t = strength.get("evalGapH"), strength.get("latestT")
-    if running and gap and last_t and now - last_t > max(EVAL_OVERDUE * gap * 3600, EVAL_OVERDUE_MIN_S):
-        add("warn", f"No eval result for {_mins(now - last_t)}; they usually arrive every {gap:.1f} hours.")
+        for opp in strength.get("lineup") or []:
+            d = strength["series"][opp]["drift"]
+            if d["state"] == "alarm":
+                add("warn", f"Drift alarm on the evals against {strength['series'][opp]['name']}: the {d['sinceEvals']} since the change at step {d['marker']:,} average "
+                            f"{100 * d['sinceMean']:.1f}%, against {100 * d['refMean']:.1f}% in the {d['refEvals']} before it.")
+        gap, last_t = strength.get("evalGapH"), strength.get("latestT")
+        if gap and last_t and now - last_t > max(EVAL_OVERDUE * gap * 3600, EVAL_OVERDUE_MIN_S):
+            add("warn", f"No eval result for {_mins(now - last_t)}; they usually arrive every {gap:.1f} hours.")
     items.sort(key=lambda it: it[0] != "crit")
-    level = "crit" if any(lv == "crit" for lv, _ in items) else "warn" if items else "ok" if running else "stopped"
+    crit = any(lv == "crit" for lv, _ in items)
+    level = "crit" if crit else "stopped" if not running else "warn" if items else "ok"
     return {"level": level, "items": [{"level": lv, "text": text} for lv, text in items]}
 
 
@@ -1088,7 +1124,7 @@ def attention(*, run: str, status: dict | None, running: bool, now: float, healt
 
 GAMES_MIN = 50              # a deck, a matchup or a first/second split with fewer games in the window is greyed out
 BEHAVIOUR_FILES = ("w", "-behaviour.jsonl")     # workers/wNNN-behaviour.jsonl
-PREFIX_KEEP = 6             # cached sums of "every game before hour h" (one per window in use, plus the hour before)
+PREFIX_KEEP = 6             # cached sums of "every game before hour h": the ones used last (three windows, and the hour before)
 _ZERO = [0] * 9
 
 
@@ -1121,6 +1157,7 @@ class DeckGames:
         self.hours: dict[int, int] = {}
         self.prefix: dict[int, dict] = {}                 # hour h -> the sum of the bins before h
         self.keys: dict[tuple, tuple] = {}                # a pairing -> the one tuple every row uses for it
+        self.summed = 0                                   # hours added up by since() so far (a test watches it)
 
     def fold(self, r: dict) -> None:
         t, status = r.get("t"), r.get("status")
@@ -1208,23 +1245,25 @@ class DeckGames:
         if cut >= newest - 1:      # only hours that can still grow: add them up directly
             out: dict[tuple, list] = {}
             for h in range(cut, newest + 1):
+                self.summed += 1
                 for k, v in (self.bins.get(h) or {}).items():
                     acc = out.get(k) or out.setdefault(k, [0] * 9)
                     for i in range(9):
                         acc[i] += v[i]
             return out
-        pre = self.prefix.get(cut)
+        pre = self.prefix.pop(cut, None)
         if pre is None:
             base = max((c for c in self.prefix if c < cut), default=None)
             pre = {k: v[:] for k, v in self.prefix[base].items()} if base is not None else {}
             for h in range(base if base is not None else min(self.bins), cut):
+                self.summed += 1
                 for k, v in (self.bins.get(h) or {}).items():
                     acc = pre.get(k) or pre.setdefault(k, [0] * 9)
                     for i in range(9):
                         acc[i] += v[i]
-            self.prefix[cut] = pre
-            for old in sorted(self.prefix)[:-PREFIX_KEEP]:
-                del self.prefix[old]
+        self.prefix[cut] = pre                    # the sum used last goes to the end; the one used longest ago is dropped
+        while len(self.prefix) > PREFIX_KEEP:
+            del self.prefix[next(iter(self.prefix))]
         out = {}
         for k, v in self.total.items():
             p = pre.get(k, _ZERO)
@@ -1261,8 +1300,9 @@ def deck_tables(pairs: dict, order: list[str], min_games: int = GAMES_MIN) -> di
     decks[i]: deck i over its games against the other decks (mirrors left out): {deck, n, w, l, d, rate, lo, hi, grey,
     first, second, firstShare}. first / second are its _score going first / second, over the games that say who went
     first; firstShare is the share of those games in which it went first.
-    grid[i][j] (i != j): deck i against deck j, from deck i's side: {n, w, l, rate, lo, hi, grey, firstShare}, or None
-    when they never met. mirrors[i]: {n, known, rate, lo, hi, grey}: the first player's score in deck i's mirror.
+    grid[i][j] (i != j): deck i against deck j, from deck i's side: {n, w, l, rate, lo, hi, grey, known, firstShare}
+    (known: its games that say who went first; firstShare: the share of those in which deck i did), or None when they
+    never met. mirrors[i]: {n, known, rate, lo, hi, grey}: the first player's score in deck i's mirror.
     games / mirrorGames: self-play games in the window, and how many of them were mirrors. first: the first player's
     score over every game that says who went first.
     A row, cell or split with fewer than `min_games` games is grey and carries no rate."""
@@ -1276,7 +1316,7 @@ def deck_tables(pairs: dict, order: list[str], min_games: int = GAMES_MIN) -> di
     games = mirror_games = f_known = f_wins = f_draws = 0
 
     def cell(g: int, w: int, l: int, went_first: int, known: int) -> dict:
-        return {**_score(g, w, g - w - l, min_games), "w": w, "l": l, "firstShare": _r(went_first / known) if known else None}
+        return {**_score(g, w, g - w - l, min_games), "w": w, "l": l, "known": known, "firstShare": _r(went_first / known) if known else None}
     for (x, y), c in pairs.items():
         g = sum(c)
         if not g:
@@ -1402,7 +1442,7 @@ def decks_summary(rd: Path, games: DeckGames, events: list[dict], resolved: dict
         with games.lock:     # the background reader writes without the lock, so only read while the state is "ready"
             out["state"] = "ready" if games.state == "ready" else "loading"
             if out["state"] == "ready":
-                out["windows"] = deck_windows(games, events, order, now)
+                out["windows"], out["throughput"] = deck_windows(games, events, order, now), games.throughput(now)
         if out["state"] != "ready":
             out["progress"] = {"read": games.files_read, "files": games.files}
     else:
@@ -1449,10 +1489,14 @@ def _run(rd: Path) -> _Run:
         return _RUNS[key]
 
 
-def _strength(run: _Run, rd: Path, evals: list[dict], events: list[dict], resolved: dict) -> tuple[dict, dict]:
+def _strength_key(rd: Path) -> tuple:
+    return _sig(rd / "elo.csv"), _sig(rd / "events.jsonl"), _sig(rd / "resolved.json")
+
+
+def _strength(run: _Run, rd: Path, key: tuple, evals: list[dict], events: list[dict], resolved: dict) -> tuple[dict, dict]:
     """strength_summary, worked out again only when elo.csv or events.jsonl changes (an eval's file is complete before
-    its rows are added to elo.csv)."""
-    key = (_sig(rd / "elo.csv"), _sig(rd / "events.jsonl"), _sig(rd / "resolved.json"))
+    its rows are added to elo.csv). `key` is _strength_key taken before `evals` and `events` were read: a row that
+    lands in between is then worked out again at the next request, never kept out until the next eval."""
     if run.strength is None or run.strength[0] != key:
         pool = len((resolved.get("decks") or {}).get("pool") or [])
         ev = len(((resolved.get("eval") or {}).get("decks") or {}).get("pool") or [])
@@ -1472,10 +1516,11 @@ def collect(rd: Path, thermal_log: Path | None = None, slow: bool = True, wait: 
     status = _json(rd / "status.json")
     st = status or {}
     rows = run.metrics.read()
+    skey = _strength_key(rd)
     evals, events = read_evals(rd), read_events(rd)
     running = (rd / "run.pid").exists() and st.get("state") == "running"
     health = read_health(thermal_log, now)
-    strength, series = _strength(run, rd, evals, events, resolved)
+    strength, series = _strength(run, rd, skey, evals, events, resolved)
     training = training_summary(status, rows, cfg, events)
     errors, servers = errors_summary(rd, now), servers_summary(rd, now)
     doc = {
@@ -1483,7 +1528,7 @@ def collect(rd: Path, thermal_log: Path | None = None, slow: bool = True, wait: 
         "status": {k: st.get(k) for k in ("state", "reason", "updated", "started", "uptimeSec")} if status else None,
         "attention": attention(run=rd.name, status=status, running=running, now=now, health=health, training=training,
                                errors=errors, servers=servers, strength=strength),
-        "strength": strength, "evalSchedule": eval_schedule(rd, cfg, evals, rows),
+        "strength": strength, "evalSchedule": eval_schedule(rd, cfg, evals, rows, live=running and st.get("evalRunning") is not False),
         "training": training, "errors": errors, "servers": servers, "health": health,
     }
     if slow:
@@ -1493,7 +1538,7 @@ def collect(rd: Path, thermal_log: Path | None = None, slow: bool = True, wait: 
         decks = decks_summary(rd, run.games, events, resolved, files, now)
         doc.update({
             "history": {"latestStep": strength["latestStep"], "series": series, "events": events, "loss": loss_series(rows),
-                        "throughput": run.games.throughput(now) if decks["state"] == "ready" and decks["source"] == "behaviour" else []},
+                        "throughput": decks.pop("throughput", [])},
             "decks": decks, "code": code_summary(rd, files),
             "config": {"modelSize": (cfg.get("model") or {}).get("size"), "decks": len((resolved.get("decks") or {}).get("pool") or []),
                        "evalEverySteps": doc["evalSchedule"]["every"],
@@ -1547,7 +1592,7 @@ def make_handler(rd: Path | None, thermal_log: Path | None = None, runs_root: Pa
                     target = runs_root / name
                 try:
                     doc = collect(target, thermal_log, slow=q.get("fast", ["0"])[0] != "1")
-                    body = json.dumps({**doc, "runs": runs, "fixed": rd is not None}, separators=(",", ":")).encode("utf-8")
+                    body = dumps({**doc, "runs": runs, "fixed": rd is not None})
                 except Exception as e:      # noqa: BLE001  (a file caught half-written, say: the page keeps its last data and asks again)
                     traceback.print_exc()
                     self.send_error(500, f"{type(e).__name__}: {e}")

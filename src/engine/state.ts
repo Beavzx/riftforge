@@ -14,7 +14,9 @@ export type Loc = 'base' | number;
 //   - added: only newObject() adds a key, and it advances g.nextObj, which the kept list is checked against;
 //   - removed: the engine removes a key only through dropObject() (a token that ceases to exist), which retires every
 //     kept list. Code outside the engine that deletes a key directly (tests editing a state by hand) is covered by the
-//     rule for loops below.
+//     rule for loops below;
+//   - a stand-in that exists for the length of one check goes through withProbeObject(), which retires the lists when
+//     it adds the stand-in and again when it removes it.
 // Loops over objectIds(g) must skip an id whose object is gone (`if (o === undefined) continue`): a for-in loop does not
 // visit a key deleted before it gets there either, and that also covers a list kept from before a direct delete.
 // Like for-in, such a loop does not visit objects created while it runs (it holds the list it started with).
@@ -53,6 +55,16 @@ export function objectList(g: GameState): GameObject[] {
 export function dropObject(g: GameState, id: ObjId): void {
   delete g.objects[id];
   deletions++;
+}
+/** A stand-in object that exists only while `f` runs: for a rule that has to read an object that has not been made yet
+ *  ("could a unit token of this card be played here?"). It is added and removed here, and not by writing to g.objects,
+ *  so that the kept lists are retired on both sides: scans made while `f` runs see the stand-in, as a for-in loop
+ *  would, and scans afterwards do not. g.nextObj and g.timestamp are untouched (no id is used up). */
+export function withProbeObject<T>(g: GameState, o: GameObject, f: () => T): T {
+  if (g.objects[o.id] !== undefined) throw new EngineError(`withProbeObject: ${o.id} exists`);
+  g.objects[o.id] = o;
+  deletions++;                     // (the counter retires every kept list: an add counts as well)
+  try { return f(); } finally { dropObject(g, o.id); }
 }
 
 export function newObject(g: GameState, cardId: CardId, owner: PlayerId, zone: ZoneKind, extra: Partial<GameObject> = {}): GameObject {

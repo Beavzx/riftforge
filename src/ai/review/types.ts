@@ -19,7 +19,8 @@ export interface ReviewInput {
 export interface ReviewOptions {
   /** simulations of the search run from your seat at each of your decisions inside a listed swing (0 = none) */
   sims?: number;
-  /** at most this many of your decisions are searched per swing (the ones the policy rated lowest first) */
+  /** at most this many of your decisions are searched per swing, the ones the policy rated lowest first (the policy is
+   *  a poor screen for cost, docs/ai/page-review.md section 3, so the cap is set to cover most stretches whole) */
   searchPerSwing?: number;
   /** engine steps one proof may take, and all proofs of the game together (0 = no proofs) */
   proofSteps?: number; proofTotal?: number;
@@ -31,7 +32,7 @@ export interface ReviewOptions {
   swings?: number;
   seed?: number;
 }
-export const REVIEW_DEFAULTS: Required<ReviewOptions> = { sims: 96, searchPerSwing: 6, proofSteps: 400, proofTotal: 12000, proofMs: 2500, proofTotalMs: 15000, proofTurns: 3, swings: 3, seed: 1 };
+export const REVIEW_DEFAULTS: Required<ReviewOptions> = { sims: 96, searchPerSwing: 10, proofSteps: 400, proofTotal: 12000, proofMs: 2500, proofTotalMs: 15000, proofTurns: 3, swings: 3, seed: 1 };
 /** the options with the defaults filled in (an undefined field does not override a default) */
 export function reviewOptions(o: ReviewOptions = {}): Required<ReviewOptions> {
   const out = { ...REVIEW_DEFAULTS } as Record<string, number>;
@@ -40,12 +41,19 @@ export function reviewOptions(o: ReviewOptions = {}): Required<ReviewOptions> {
 }
 
 /** How far the bot's estimate moves between two of its decisions when the other seat decided nothing in between
- *  (measured: docs/ai/page-review.md section 3; 431 such stretches of the 10 study games, 96 simulations): the 90th
+ *  (measured: docs/ai/page-review.md section 3; 346 such stretches of the 10 study games, both ends searched at 96
+ *  simulations): the 90th
  *  percentile of the absolute change, as a share of 1. A listed swing no larger than this is marked as such. */
-export const OWN_MOVE = { p90: 0.071, median: 0.009, stretches: 431, games: 10 };
+export const OWN_MOVE = { p90: 0.061, median: 0.007, stretches: 346, games: 10 };
 
 /** A point of the graph: your chance of winning by the bot's estimate (1 − its own), or the result. */
-export interface GraphPoint { at: number; turn: number; you: number; kind: 'estimate' | 'result' }
+export interface GraphPoint {
+  at: number; turn: number; you: number; kind: 'estimate' | 'result';
+  /** false: an estimate the bot made without a search (the network's value alone: a decision inside a play whose replay
+   *  it could not rebuild, or before the first turn). It moves about twice as far on its own (docs/ai/page-review.md
+   *  section 3), so the line and the swings use the searched estimates only; these are drawn beside the line */
+  searched: boolean;
+}
 export interface TurnMark { turn: number; at: number; active: PlayerId }
 
 /** One of your decisions (an engine action of yours that was a real choice). */
@@ -90,7 +98,7 @@ export interface Timeline {
   actions: number;
   points: GraphPoint[];
   turns: TurnMark[];
-  /** every stretch between consecutive graph points */
+  /** every stretch between consecutive searched graph points (the result counts as one) */
   segments: Segment[];
   /** every real decision of yours, in game order */
   decisions: YourDecision[];

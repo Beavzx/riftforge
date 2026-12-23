@@ -153,7 +153,7 @@ function compare() {
   const files = process.argv.slice(3).filter(f => !f.startsWith('--'));
   const cards = cardDb();
   const topN = +(arg('top', '3')!);
-  let hit = 0, total = 0, hitDrops = 0, chance = 0;
+  let hit = 0, total = 0, hitDrops = 0, hitAll = 0, chance = 0, covered = 0, decIn = 0, decAll = 0, sumCost = 0, foundCost = 0, top1 = 0, top1hit = 0;
   const rows: string[] = [];
   for (const f of files) {
     const game = JSON.parse(readFileSync(f, 'utf8')) as StudyGame;
@@ -161,23 +161,32 @@ function compare() {
     for (const rf of [f.replace(/\.json$/, '.ref.json'), ...[0, 1, 2, 3].map(k => f.replace(/\.json$/, `.ref${k}.json`))]) if (existsSync(rf)) refs.push(...(JSON.parse(readFileSync(rf, 'utf8')).decisions as RefDecision[]));
     if (!refs.length) { rows.push(`${f}: no reference review`); continue; }
     const { timeline } = buildTimeline({ record: game.record, you: game.weak, estimates: game.estimates }, cards, { swings: topN });
+    // the first definition (every estimate, searched or not), for the record
+    const all = buildTimeline({ record: game.record, you: game.weak, estimates: game.estimates.map(e => ({ ...e, mode: 'search' as const })) }, cards, { swings: topN }).timeline;
     const costly = refs.filter(d => (d.cost ?? 0) > 0).sort((a, b) => b.cost! - a.cost! || a.at - b.at).slice(0, topN);
     const inSwing = (list: number[]) => { const s = new Set<number>(); for (const si of list) for (const di of timeline.segments[si].decisions) s.add(timeline.decisions[di].at); return s; };
     const abs = inSwing(timeline.swings);
     const withDec = timeline.segments.map((s, i) => ({ s, i })).filter(x => x.s.decisions.length > 0);
     const drops = inSwing(withDec.slice().sort((x, y) => x.s.delta - y.s.delta || x.i - y.i).slice(0, topN).map(x => x.i));
     const h = costly.filter(d => abs.has(d.at)).length, hd = costly.filter(d => drops.has(d.at)).length;
-    hit += h; hitDrops += hd; total += costly.length;
+    const allSet = new Set<number>(); for (const si of all.swings) for (const di of all.segments[si].decisions) allSet.add(all.decisions[di].at);
+    const ha = costly.filter(d => allSet.has(d.at)).length;
+    hit += h; hitDrops += hd; hitAll += ha; total += costly.length;
+    sumCost += costly.reduce((a, d) => a + d.cost!, 0); foundCost += costly.filter(d => abs.has(d.at)).reduce((a, d) => a + d.cost!, 0);
+    if (costly[0]) { top1++; if (abs.has(costly[0].at)) top1hit++; }
     // what three stretches picked at random would contain, on average: the share of decisions in three of the stretches
     const nDec = timeline.decisions.length, per = withDec.map(x => x.s.decisions.length / nDec);
     const mean = per.reduce((a, b) => a + b, 0) / Math.max(1, per.length);
     chance += costly.length * Math.min(1, topN * mean);
+    // what a decision picked at random would do: the share of all the seat's decisions that lie in the listed stretches
+    const cover = abs.size / Math.max(1, nDec); covered += costly.length * cover; decIn += abs.size; decAll += nDec;
     rows.push(`seed ${game.seed} ${game.decks.join(' vs ')} (weak ${game.weak}, winner ${game.result.winner}, turn ${game.result.turn}): ${timeline.decisions.length} decisions in ${withDec.length} stretches; `
       + `swings ${timeline.swings.map(i => { const s = timeline.segments[i]; return `T${s.turnFrom}${s.turnTo !== s.turnFrom ? `-${s.turnTo}` : ''} ${(100 * s.delta).toFixed(0)} (${s.decisions.length} dec)`; }).join(', ')}; `
-      + `costliest ${costly.map(d => `T${d.turn}@${d.at} ${(100 * d.cost!).toFixed(0)}${abs.has(d.at) ? '*' : ''}`).join(', ')}; overlap ${h}/${costly.length} (drops only ${hd}/${costly.length})`);
+      + `costliest ${costly.map(d => `T${d.turn}@${d.at} ${(100 * d.cost!).toFixed(0)}${abs.has(d.at) ? '*' : ''}`).join(', ')}; the listed stretches hold ${abs.size} of the ${nDec} decisions; overlap ${h}/${costly.length} (drops only ${hd}/${costly.length}; every estimate ${ha}/${costly.length})`);
   }
   console.log(rows.join('\n'));
-  console.log(`\noverlap, largest swings either way: ${hit}/${total} = ${(100 * hit / Math.max(1, total)).toFixed(0)}%   largest drops only: ${hitDrops}/${total} = ${(100 * hitDrops / Math.max(1, total)).toFixed(0)}%   three stretches at random: ${(100 * chance / Math.max(1, total)).toFixed(0)}%`);
+  console.log(`\nthe costliest decision of each game found: ${top1hit}/${top1}; share of the three costliest decisions' cost that lies in the listed swings: ${(100 * foundCost / Math.max(1e-9, sumCost)).toFixed(0)}%; first definition (every estimate): ${hitAll}/${total}`);
+  console.log(`\noverlap, largest swings either way: ${hit}/${total} = ${(100 * hit / Math.max(1, total)).toFixed(0)}%   largest drops only: ${hitDrops}/${total} = ${(100 * hitDrops / Math.max(1, total)).toFixed(0)}%   three stretches at random: ${(100 * chance / Math.max(1, total)).toFixed(0)}%   a decision at random (the listed stretches hold ${decIn} of ${decAll} decisions): ${(100 * covered / Math.max(1, total)).toFixed(0)}%`);
 }
 
 async function text() {

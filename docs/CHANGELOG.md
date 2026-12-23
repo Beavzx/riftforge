@@ -3209,3 +3209,53 @@ neural bot), `site-build` (site-port + the built `dist/`). From now on this repo
   ~/ckpt-archive> --which step_258000`: ONNX vs PyTorch on 200 positions, max |value diff| 4.8e-6, same argmax 200/200.
   Same 20-deck pool. `npm run bundle` changed only dist/ai/riftnet.{0,1}.b64.txt and riftnet.json; those three were
   uploaded to the artifact. tests/ui/neural-bot.test.ts + bot-decks.test.ts: 5/5 (RIFTFORGE_SCHEMA=2).
+
+## 2026-12-23 Website: a review after every game against the trained net (branch `feat/site-review`, idea N3)
+
+Not deployed: the branch is from `site-next-1217` (0fbbd89) and the coordinator releases. Design, the stop check and what
+was not verified: `docs/ai/page-review.md`. Evidence: `~/riftforge-evidence/2026-12-23/n3-site-review/`.
+
+- **What a player sees.** After a game against the Hard bot the game-over panel has "Review this game" (also in the game
+  menu; "Review of your last game" on the home screen). The panel shows:
+  - a graph of the player's chance by the bot's own estimate, one point for each bot decision (the "% to win" numbers
+    of the log, which nothing read before), with the result as the last point;
+  - the three largest swings of that estimate among the stretches that hold a decision of the player, each with the
+    cards drawn in between, the log lines, and for every decision inside it the policy's weight on the move played and
+    on its top option, and a 96-simulation search from the player's seat (its choice and the two win estimates);
+  - what the engine proves about the last three turns ("a certain win this turn was available at this decision", "from
+    this decision the bot wins whatever you play", "a way to survive for certain was available"), with the proof's line;
+  - "Play it again from here" on every swing, decision and proof: the same deal up to that decision, against a new bot;
+  - "Copy for Claude": a compact text of the game and the review (seats are "Player" and "Bot", no typed name).
+  Numbers and proofs only: no sentence says a move was wrong or states a rule of play.
+- **The stop check** (brief: do the three largest swings contain at least half of the three costliest decisions of a
+  400-simulation review?). Ten games on CPU through the page's code path, one seat at 24 simulations with noise, the bot
+  at 96; 698 decisions reviewed at 400 simulations. **15 of 30 (50%)**, exactly on the line; a decision picked at random
+  would be inside a listed stretch 24% of the time. The costliest decision of a game was found in 5 games of 10, and the
+  stretch around a costly decision went down for that seat only 45% of the time: a swing is where the estimate moved,
+  not where value was lost. Written first: 13 or 14 of 30.
+- **Found on the way.** About one bot estimate in ten is made without a search (a decision inside a play whose replay
+  the bot could not rebuild from its view, or before turn 1) and moves about twice as far on its own (14.5 points at the
+  90th percentile against 6.1). The line and the swings use the searched estimates only; the others are small circles.
+  The game log keeps fewer "% to win" lines than the bot makes estimates (a line added during a play is dropped when the
+  engine replays that play); the review reads the session's own list.
+- **Proofs.** `src/ai/review/solve.ts` is `tools/position-suite/solve.ts` of main (0b1e972) with a time limit added;
+  main's hand-built positions give the same verdicts here. Budget 400 steps / 2.5 s a proof, 12,000 steps / 15 s a game.
+  On the ten games a fact was proved in 7 (predicted 5); 27 proofs did not finish against 52 decisions checked; no
+  certificate was contradicted by a plain search of the real deal.
+- **The bot gets nothing new.** The review starts when the game has a winner and takes over that game's AI worker
+  (`LocalSession.releaseAi`, message `review` in `src/ai/host.ts`, handled apart from every seat's AI). A game started
+  from a reviewed position has a new worker and bot, sent its own seat's view only; it is not uploaded to the game-log
+  database and its record carries `resumed: { at }`.
+- **Code.** `src/net/session.ts` (`estimates`, `resume`, `releaseAi`), `src/net/record.ts` (`resumed`),
+  `src/ai/review/` (timeline, facts, solve, index, text, state, types), `src/ai/host.ts`, `src/ai/worker-entry.ts`,
+  `src/net/ai-client.ts` (`review`), `src/ui/review.ts`, `src/ui/main.ts`, `src/ui/board.ts`, `src/ui/styles.css`.
+  Tools: `tools/review-study.ts` (play / ref / compare / text), `tools/review-shots.ts`.
+- **Tests.** New: `tests/ai/review` (17), `tests/ui/review-session.test.ts` (1), `tests/ui/review-panel.test.ts` (3,
+  Playwright, real worker and network). The `tests/ui` folder: 98 tests, 90 pass, 2 fail (both in
+  `interactions.test.ts`, which plays from a random seed; both also fail on the unchanged branch: 2 and 7 of 10 runs),
+  4 skipped, 2 todo. `tests/fixtures/serve.ts`: `RIFTFORGE_TEST_PORTS=lo-hi` keeps test servers inside a port range.
+- **Build.** Against the deployed build (`~/riftforge-site/dist`, 68 files) `npm run bundle` changes two files:
+  `dist/app.js` (1,844,653 → 1,903,681 bytes) and `dist/ai-worker.js` (1,450,746 → 1,494,620 bytes). The other 66
+  (index.html, the network, the ONNX runtime, cards.json, the image manifest, the atlases) are byte-identical.
+- **Not verified:** no person has used it; speed on the home PC; the Hard bot above 96 simulations; the whole repository
+  suite (engine and cards are untouched).

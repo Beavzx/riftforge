@@ -3,8 +3,9 @@
 //
 // A graph point is one decision of the bot: your chance is 1 − the win estimate its search gave (the number the game
 // log shows beside each of its moves). The last point is the result. A segment is the stretch between two consecutive
-// points; a swing is a segment that holds at least one real decision of yours, and the list takes the largest changes
-// in either direction. A change is not a verdict: it also holds the cards drawn in between and the search's own noise.
+// searched points (an estimate made without a search is a different, noisier number: it is kept as a point and left
+// out of the line); a swing is a segment that holds at least one real decision of yours, and the list takes the largest
+// changes in either direction. A change is not a verdict: it also holds the cards drawn in between and the search's own noise.
 import type { Action, CardDef, CardId, GameEvent, GameState, PlayerId } from '../../engine/types.ts';
 import { applyAction, createGame, getView } from '../../engine/index.ts';
 import { startKnownTracking } from '../../engine/known.ts';
@@ -149,9 +150,11 @@ export function buildTimeline(input: ReviewInput, cards: Record<CardId, CardDef>
   for (const e of input.estimates) {
     if (e.seat !== bot || !(e.at >= 0 && e.at < steps.length) || !Number.isFinite(e.winProb)) continue;
     if (points.length && points[points.length - 1].at >= e.at) continue;
-    points.push({ at: e.at, turn: e.turn, you: 1 - e.winProb, kind: 'estimate' });
+    points.push({ at: e.at, turn: e.turn, you: 1 - e.winProb, kind: 'estimate', searched: e.mode === 'search' });
   }
-  if (final.winner !== null && steps.length === record.actions.length) points.push({ at: steps.length, turn: final.turn, you: final.winner === you ? 1 : 0, kind: 'result' });
+  if (final.winner !== null && steps.length === record.actions.length) points.push({ at: steps.length, turn: final.turn, you: final.winner === you ? 1 : 0, kind: 'result', searched: true });
+  // with no searched estimate at all (a bot set to its policy alone) the line is what there is
+  if (points.filter(p => p.kind === 'estimate' && p.searched).length < 2) for (const p of points) p.searched = true;
 
   const turns: TurnMark[] = [];
   let lastTurn = -1;
@@ -175,9 +178,10 @@ export function buildTimeline(input: ReviewInput, cards: Record<CardId, CardDef>
   }
 
   const segments: Segment[] = [];
-  for (let k = 0; k + 1 < points.length; k++) {
-    const A = points[k], B = points[k + 1];
-    const seg: Segment = { from: k, to: k + 1, before: A.you, after: B.you, delta: B.you - A.you, turnFrom: A.turn, turnTo: B.turn, fromAt: A.at, toAt: B.at,
+  const line = points.map((p, i) => ({ p, i })).filter(x => x.p.searched);
+  for (let k = 0; k + 1 < line.length; k++) {
+    const A = line[k].p, B = line[k + 1].p;
+    const seg: Segment = { from: line[k].i, to: line[k + 1].i, before: A.you, after: B.you, delta: B.you - A.you, turnFrom: A.turn, turnTo: B.turn, fromAt: A.at, toAt: B.at,
       decisions: [], drew: [], botDrew: 0, happenings: [] };
     for (let i = A.at; i < B.at && i < steps.length; i++) {
       const st = steps[i];
@@ -196,7 +200,14 @@ export function buildTimeline(input: ReviewInput, cards: Record<CardId, CardDef>
   const swings = segments.map((s, i) => ({ s, i })).filter(x => x.s.decisions.length > 0)
     .sort((x, y) => Math.abs(y.s.delta) - Math.abs(x.s.delta) || x.i - y.i).slice(0, o.swings ?? 3).map(x => x.i);
 
-  const legend = (p: PlayerId) => { const id = record.setup.players[p]?.deck?.legend; const c = id ? cards[id] : undefined; return c ? (c.tags?.[0] ? `${c.tags[0]}, ${c.name}` : c.name) : '?'; };
+  // "Kennen, Heart of the Tempest": the legend's tag that names its champion (a legend's first tag can be a region or a kind)
+  const legend = (p: PlayerId) => {
+    const d = record.setup.players[p]?.deck; const c = d ? cards[d.legend] : undefined;
+    if (!c) return '?';
+    const champ = (cards[d!.champion]?.name ?? '').split(',')[0].trim();
+    const tag = (c.tags ?? []).find(t => t === champ) ?? c.tags?.[0];
+    return tag ? `${tag}, ${c.name}` : c.name;
+  };
   const e0 = input.estimates.find(e => e.seat === bot);
   const timeline: Timeline = {
     you, bot, names: { you: 'You', bot: 'Bot' }, decks: { you: legend(you), bot: legend(bot) },

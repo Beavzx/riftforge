@@ -967,6 +967,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .rv-area { fill: var(--you); opacity: .1; stroke: none; }
 .rv-swing { stroke: var(--text); stroke-width: 4; stroke-linecap: round; }
 .rv-dot { fill: var(--you); stroke: var(--bg2); stroke-width: 2; }
+.rv-raw { fill: var(--bg2); stroke: var(--muted); stroke-width: 1.2; }
 .rv-hov { pointer-events: none; }
 .rv-cross { stroke: var(--muted); stroke-width: 1; pointer-events: none; }
 .rv-badge { cursor: pointer; }

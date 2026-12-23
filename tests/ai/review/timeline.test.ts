@@ -51,7 +51,11 @@ for (const [name, G] of [['won game', WON], ['lost game', LOST]] as const) {
     assert.equal(last.you, G.result.winner === G.weak ? 1 : 0);
     assert.equal(last.at, G.record.actions.length);
     for (let i = 1; i < tl.points.length; i++) assert.ok(tl.points[i].at > tl.points[i - 1].at);
-    assert.equal(tl.segments.length, tl.points.length - 1);
+    // the line and its stretches use the searched estimates; one made without a search is a point beside the line
+    pts.forEach((p, i) => assert.equal(p.searched, est[i].mode === 'search'));
+    assert.ok(pts.some(p => !p.searched) && last.searched);
+    assert.equal(tl.segments.length, tl.points.filter(p => p.searched).length - 1);
+    for (const s of tl.segments) assert.ok(tl.points[s.from].searched && tl.points[s.to].searched);
     assert.ok(tl.turns.length >= G.result.turn - 1);
     assert.equal(tl.sims, 96);
   });
@@ -69,17 +73,18 @@ for (const [name, G] of [['won game', WON], ['lost game', LOST]] as const) {
       assert.ok(sameAction(st.action, G.record.actions[d.at]));
       assert.ok(d.played.length > 0 && d.prompt.length > 0);
     }
-    // every decision lies in exactly one stretch (or before the bot's first estimate)
+    // every decision lies in exactly one stretch (or before the bot's first searched estimate)
     const seen = new Map<number, number>();
     tl.segments.forEach(s => s.decisions.forEach(di => seen.set(di, (seen.get(di) ?? 0) + 1)));
     assert.ok([...seen.values()].every(n => n === 1));
-    tl.decisions.forEach((d, i) => { if (d.at >= tl.points[0].at) assert.equal(seen.get(i), 1, `decision at ${d.at}`); });
+    const firstOnLine = tl.points.find(p => p.searched)!.at;
+    tl.decisions.forEach((d, i) => { if (d.at >= firstOnLine) assert.equal(seen.get(i), 1, `decision at ${d.at}`); });
   });
 
   test(`${name}: the swings listed are the three largest changes among the stretches that hold a decision of yours`, () => {
     const { timeline: tl } = buildTimeline(inputOf(G), CARDS);
     // recomputed from the raw numbers: your chance at each bot decision, the result last
-    const you = [...G.estimates.filter(e => e.seat === G.strong).map(e => ({ at: e.at, v: 1 - e.winProb })), { at: G.record.actions.length, v: G.result.winner === G.weak ? 1 : 0 }];
+    const you = [...G.estimates.filter(e => e.seat === G.strong && e.mode === 'search').map(e => ({ at: e.at, v: 1 - e.winProb })), { at: G.record.actions.length, v: G.result.winner === G.weak ? 1 : 0 }];
     const mine = new Set(tl.decisions.map(d => d.at));
     const rows = you.slice(1).map((b, k) => ({ k, delta: b.v - you[k].v, has: [...mine].some(at => at >= you[k].at && at < b.at) }));
     const want = rows.filter(r => r.has).sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta) || x.k - y.k).slice(0, 3).map(r => r.k);

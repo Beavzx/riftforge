@@ -40,8 +40,10 @@ export function solveCtx(g: GameState, me: PlayerId, envMine: FactoredEnv, envFu
   return { me, envMine, optsMine: LIVE_FACTOR, envFull, optsFull: FULL_FACTOR, nodes, stats, pointBound: !extra && minDeck >= 6 };
 }
 
-/** the proof's line in words (the action layer's own labels; its two built-in abilities named) */
-const lineText = (line: string[], max = 8) => line.slice(0, max).map(l => l.replace(' (ability 900)', ' (Equip)').replace(' (ability 901)', ' (Empower)')).join(' → ') + (line.length > max ? ' → …' : '');
+/** the proof's line in words: the action layer's own labels, with its two built-in abilities named and battlefields
+ *  numbered from 1 as everywhere else in the review */
+const lineText = (line: string[], max = 8) => line.slice(0, max).map(l => l.replace(' (ability 900)', ' (Equip)').replace(' (ability 901)', ' (Empower)')
+  .replace(/\(battlefield (\d+)\)/g, (_m, n) => `(Battlefield ${Number(n) + 1})`)).join(' → ') + (line.length > max ? ` → … (${line.length - max} more)` : '');
 
 /** The proofs for one finished game. `pause` is awaited between decisions (the worker stays responsive to a cancel). */
 export async function provenFacts(rep: Replay, tl: Timeline, o: ReviewOptions = {},
@@ -79,6 +81,8 @@ export async function provenFacts(rep: Replay, tl: Timeline, o: ReviewOptions = 
   };
   const stepsOf = (r: ProofResult) => (r as ProofResult & { steps?: number }).steps ?? 0;
   const gOf = (x: { d: { at: number } }) => rep.steps[x.d.at].before;
+  /** which decision: the turn, the points (yours first) and what the engine asked */
+  const where = (x: (typeof mine)[number]) => `Turn ${x.d.turn} (points ${x.d.score[0]}-${x.d.score[1]}), "${x.d.prompt}"`;
 
   // ---- a certain loss (only a game the bot won can hold one; looked for first: these proofs are short)
   if (rep.final.winner === bot && !cancelled()) {
@@ -97,7 +101,7 @@ export async function provenFacts(rep: Replay, tl: Timeline, o: ReviewOptions = 
     if (firstLost && lostLine && agrees(gOf(firstLost), { prover: bot, goal: 'win', stop: stopAfterHold(gOf(firstLost), you), turn0: gOf(firstLost).turn }, 2 * opt.proofSteps)) {
       const g = gOf(firstLost);
       report.facts.push({ decision: firstLost.i, at: firstLost.d.at, turn: firstLost.d.turn, kind: 'lost-from-here', line: lostLine.line.slice(0, 12), steps: stepsOf(lostLine),
-        text: `Turn ${firstLost.d.turn}: from this decision the engine proves the bot wins by ${horizon(g)}, whatever you play, using no card you cannot see.` });
+        text: `${where(firstLost)}: from this decision the engine proves the bot wins by ${horizon(g)}, whatever you play, using no card you cannot see.` });
       const k = mine.indexOf(firstLost);
       // (only when both decisions have the same horizon: then the two proofs speak about the same stretch of the game)
       if (k > 0 && left() > 0 && gOf(mine[k - 1]).turn === g.turn && gOf(mine[k - 1]).activePlayer === g.activePlayer) {
@@ -106,7 +110,7 @@ export async function provenFacts(rep: Replay, tl: Timeline, o: ReviewOptions = 
         const s = run(gp, { prover: you, goal: 'survive', stop: stopAfterHold(gp, you), turn0: gp.turn }, 2 * opt.proofSteps);
         if (s.verdict === 'yes' && s.line.length && agrees(gp, { prover: you, goal: 'survive', stop: stopAfterHold(gp, you), turn0: gp.turn }, 2 * opt.proofSteps)) {
           report.facts.push({ decision: prev.i, at: prev.d.at, turn: prev.d.turn, kind: 'safe-move-available', line: s.line.slice(0, 12), steps: stepsOf(s),
-            text: `Turn ${prev.d.turn}, your decision before that one: a way to survive for certain to ${horizon(gp)} was available. The proof's line: ${lineText(s.line)}. You played "${prev.d.played}"; from your next decision every option lost for certain.` });
+            text: `${where(prev)}, your decision before that one: a way to survive for certain to ${horizon(gp)} was available. The proof's line, your moves in order: ${lineText(s.line)}. You played "${prev.d.played}"; from your next decision every option lost for certain.` });
         }
       }
     }
@@ -120,7 +124,7 @@ export async function provenFacts(rep: Replay, tl: Timeline, o: ReviewOptions = 
     const r = W.get(first.i)!;
     if (!agrees(gOf(first), PW(gOf(first)), opt.proofSteps)) return;
     report.facts.push({ decision: first.i, at: first.d.at, turn, kind: 'win-available', outcome, line: r.line.slice(0, 12), steps: stepsOf(r),
-      text: `Turn ${turn}: a certain win this turn was available at this decision, against every reply and every card the bot could hold. The proof's line: ${lineText(r.line)}. ${after}` });
+      text: `${where(first)}: a certain win this turn was available at this decision (the proof covers every reply of the bot and each card it could hold). The proof's line, your moves in order: ${lineText(r.line)}. ${after}` });
   };
   for (const turn of turns) {
     const ds = mine.filter(x => x.d.turn === turn);
@@ -164,9 +168,9 @@ export async function provenFacts(rep: Replay, tl: Timeline, o: ReviewOptions = 
     }
     const lost = later.find(x => W.get(x.i)?.verdict !== 'yes');
     const outcome: ProvenFact['outcome'] = !lost ? 'turn-ended' : W.get(lost.i)?.verdict === 'no' ? 'gone-proved' : 'gone';
-    winFact(first, turn, outcome, outcome === 'turn-ended' ? `You played "${first.d.played}"; the turn ended without the win.`
-      : outcome === 'gone-proved' ? `You played "${first.d.played}"; at a later decision of the turn ("${lost!.d.prompt}", where you played "${lost!.d.played}") the engine proves no certain win this turn was left.`
-      : `You played "${first.d.played}". The game did not end that turn; whether the win was still there at your later decisions was not settled inside the budget.`);
+    winFact(first, turn, outcome, outcome === 'turn-ended' ? 'The turn ended without the win.'
+      : outcome === 'gone-proved' ? `At a later decision of the turn ("${lost!.d.prompt}", where you played "${lost!.d.played}") the engine proves no certain win this turn was left.`
+      : 'The game did not end that turn. At your later decisions of the turn a certain win was not proved again inside the budget, which says nothing either way.');
   }
 
   report.facts.sort((a, b) => a.at - b.at);

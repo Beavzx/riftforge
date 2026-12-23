@@ -7,7 +7,7 @@ import { toast } from './overlay';
 import { saveOrShow } from './save-file';
 import type { CardDef, CardId } from '../engine/types';
 import type { ProvenFact, ReviewState, Segment, Timeline, YourDecision } from '../ai/review/types';
-import { WHAT_THE_NUMBERS_ARE, drawSentence, pct, policySentence, reviewText, searchSentence, signed, smallSwingSentence, swingSentence } from '../ai/review/text';
+import { WHAT_THE_NUMBERS_ARE, drawSentence, nothingProved, pct, policySentence, reviewText, searchSentence, shownDelta, signed, smallSwingSentence, swingSentence } from '../ai/review/text';
 
 export interface ReviewHooks {
   /** restart the game at the decision whose record index is `at` */
@@ -71,7 +71,7 @@ export class ReviewPanel {
     this.graphBox = h('div', { class: 'rv-graph', 'data-testid': 'review-graph' });
     this.body.append(h('section', null,
       h('h3', null, 'Your chance of winning, by the bot’s estimate'),
-      h('p', { class: 'muted rv-sub' }, `One point for each decision the bot made (${tl.points.filter(p => p.kind === 'estimate').length}), turned round to your side; turn numbers along the bottom, your turns shaded.`),
+      h('p', { class: 'muted rv-sub' }, (() => { const n = tl.points.filter(p => p.kind === 'estimate' && p.searched).length, raw = tl.points.filter(p => !p.searched).length; return `One point for each decision the bot searched (${n}), turned round to your side; turn numbers along the bottom, your turns shaded.${raw ? ` The ${raw} small circle${raw === 1 ? ' is an estimate' : 's are estimates'} it made without a search.` : ''}`; })()),
       this.graphBox, this.numbersTable(tl)));
     this.ro?.disconnect(); this.ro?.observe(this.graphBox);
     this.drawGraph();
@@ -113,7 +113,7 @@ export class ReviewPanel {
   /** The same numbers as text (the graph's table view). */
   private numbersTable(tl: Timeline): HTMLElement {
     const byTurn = new Map<number, number[]>();
-    for (const p of tl.points) if (p.kind === 'estimate') { let a = byTurn.get(p.turn); if (!a) byTurn.set(p.turn, a = []); a.push(Math.round(100 * p.you)); }
+    for (const p of tl.points) if (p.kind === 'estimate' && p.searched) { let a = byTurn.get(p.turn); if (!a) byTurn.set(p.turn, a = []); a.push(Math.round(100 * p.you)); }
     return this.details('numbers', '', 'The numbers',
       h('div', { class: 'rv-numbers' }, [...byTurn].map(([t, xs]) => h('span', null, h('b', null, `T${t}`), ` ${xs.join(' ')}`))));
   }
@@ -152,8 +152,11 @@ export class ReviewPanel {
       if (x - lastLabel >= 26) { svg.append(s('text', { x: x + 2, y: H - 6, class: 'rv-tick' }, `T${t.turn}`)); lastLabel = x; }
     });
     // the line, with a light wash under it
-    const d = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.at).toFixed(1)},${Y(p.you).toFixed(1)}`).join(' ');
-    svg.append(s('path', { d: `${d} L${X(pts[pts.length - 1].at).toFixed(1)},${Y(0)} L${X(pts[0].at).toFixed(1)},${Y(0)} Z`, class: 'rv-area' }));
+    const lp = pts.filter(p => p.searched);
+    const d = lp.map((p, i) => `${i ? 'L' : 'M'}${X(p.at).toFixed(1)},${Y(p.you).toFixed(1)}`).join(' ');
+    svg.append(s('path', { d: `${d} L${X(lp[lp.length - 1].at).toFixed(1)},${Y(0)} L${X(lp[0].at).toFixed(1)},${Y(0)} Z`, class: 'rv-area' }));
+    // estimates made without a search: beside the line, not on it
+    for (const p of pts) if (!p.searched) svg.append(s('circle', { cx: X(p.at), cy: Y(p.you), r: 2.5, class: 'rv-raw' }));
     svg.append(s('path', { d, class: 'rv-line' }));
     // the listed swings: the stretch drawn heavier, numbered
     tl.swings.forEach((si, k) => {
@@ -161,7 +164,7 @@ export class ReviewPanel {
       svg.append(s('line', { x1: X(A.at), y1: Y(A.you), x2: X(Bp.at), y2: Y(Bp.you), class: 'rv-swing' }));
       for (const p of [A, Bp]) svg.append(s('circle', { cx: X(p.at), cy: Y(p.you), r: 4, class: 'rv-dot' }));
       const mx = Math.min(W - R - 10, Math.max(L + 10, (X(A.at) + X(Bp.at)) / 2)), my = Math.max(T - 8, Math.min(Y(A.you), Y(Bp.you)) - 14);
-      const badge = s('g', { class: 'rv-badge', tabindex: 0, role: 'button', 'aria-label': `Swing ${k + 1}: ${signed(g.delta)} points`, 'data-swing': k });
+      const badge = s('g', { class: 'rv-badge', tabindex: 0, role: 'button', 'aria-label': `Swing ${k + 1}: ${signed(shownDelta(g))} points`, 'data-swing': k });
       badge.append(s('circle', { cx: mx, cy: my, r: 9 }), s('text', { x: mx, y: my + 4, 'text-anchor': 'middle' }, String(k + 1)));
       const go = () => this.body.querySelector(`[data-swing-card="${k}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       badge.addEventListener('click', go);
@@ -185,6 +188,7 @@ export class ReviewPanel {
     const hov = s('circle', { r: 5, class: 'rv-dot rv-hov', visibility: 'hidden' });
     svg.append(cross, hov);
     const tip = h('div', { class: 'rv-tip', hidden: true });
+    const prevOf = (i: number) => { for (let k = i - 1; k >= 0; k--) if (pts[k].searched) return pts[k]; return null; };
     const move = (cx: number) => {
       const r = svg.getBoundingClientRect();
       const px = (cx - r.left) * (W / Math.max(1, r.width));
@@ -194,7 +198,7 @@ export class ReviewPanel {
       hov.setAttribute('cx', String(x)); hov.setAttribute('cy', String(y)); hov.setAttribute('visibility', 'visible');
       clear(tip);
       tip.append(h('b', null, p.kind === 'result' ? (p.you > 0.5 ? 'You won' : 'The bot won') : `${pct(p.you)} for you`),
-        h('span', { class: 'muted' }, p.kind === 'result' ? ` · turn ${p.turn}` : ` · turn ${p.turn}, the bot's estimate at its decision${best > 0 ? ` (${signed(p.you - pts[best - 1].you)} since its last)` : ''}`));
+        h('span', { class: 'muted' }, p.kind === 'result' ? ` · turn ${p.turn}` : !p.searched ? ` · turn ${p.turn}, the bot's estimate without a search (not on the line)` : ` · turn ${p.turn}, the bot's estimate at its decision${prevOf(best) ? ` (${signed(p.you - prevOf(best)!.you)} since its last)` : ''}`));
       tip.hidden = false;
       tip.style.left = `${Math.min(Math.max(0, x - 110), W - 220)}px`;
     };
@@ -220,13 +224,14 @@ export class ReviewPanel {
         h('span', { class: 'pill', title: `Turn ${d.turn}, with the points at ${d.score[0]} for you and ${d.score[1]} for the bot` }, `T${d.turn} · ${d.score[0]}–${d.score[1]}`), h('span', { class: 'rv-played' }, d.played), h('span', { class: 'faint rv-prompt' }, shortPrompt(d.prompt))),
       p ? h('div', { class: 'rv-num' }, bar(p.played), h('span', null, policySentence(d))) : null,
       se ? h('div', { class: 'rv-num rv-search' }, h('span', null, searchSentence(d))) : null,
+      !se && p && p.played !== null && this.state.status !== 'running' ? h('div', { class: 'rv-num' }, h('span', null, 'Not searched (at most ten decisions a swing are).')) : null,
       h('div', { class: 'rv-dec-foot' }, this.replayBtn(d.at, 'Play again from this decision', true)));
   }
 
   private swings(tl: Timeline): HTMLElement {
     const sec = h('section', { 'data-testid': 'review-swings' }, h('h3', null, tl.swings.length === 3 ? 'The three largest swings' : 'The largest swings'));
     if (!tl.swings.length) { sec.append(h('p', { class: 'muted' }, 'No stretch between two of the bot’s decisions held a decision of yours.')); return sec; }
-    sec.append(h('p', { class: 'muted rv-sub' }, 'A swing is the change of the bot’s estimate between two of its decisions. It holds your moves, the cards drawn in between and the search’s own noise.'));
+    sec.append(h('p', { class: 'muted rv-sub' }, 'A swing is the change of the bot’s estimate between two of its decisions. It holds your moves, the bot’s moves, the cards drawn in between and the search’s own noise.'));
     tl.swings.forEach((si, k) => {
       const g: Segment = tl.segments[si];
       const first = tl.decisions[g.decisions[0]];
@@ -236,7 +241,7 @@ export class ReviewPanel {
       sec.append(h('article', { class: 'rv-card', 'data-swing-card': k, 'data-testid': 'review-swing' },
         h('div', { class: 'rv-card-head' },
           h('span', { class: 'rv-rank' }, String(k + 1)),
-          h('span', { class: ['rv-delta', up ? 'up' : 'down'] }, `${up ? '▲' : '▼'} ${signed(g.delta)}`),
+          h('span', { class: ['rv-delta', up ? 'up' : 'down'] }, `${up ? '▲' : '▼'} ${signed(shownDelta(g))}`),
           h('span', { class: 'rv-fromto' }, `${pct(g.before)} → ${tl.points[g.to].kind === 'result' ? (g.after > 0.5 ? 'won' : 'lost') : pct(g.after)}`),
           h('span', { class: 'spacer' }),
           first ? this.replayBtn(first.at) : null),
@@ -256,10 +261,10 @@ export class ReviewPanel {
     let body: Child;
     if (!f) body = h('p', { class: 'muted' }, this.state.status === 'running' ? 'Checking the last three turns…' : 'The proofs did not run.');
     else if (f.skipped) body = h('p', { class: 'muted' }, f.skipped);
-    else if (!f.facts.length) body = h('p', { class: 'muted' }, `Nothing was proved about the last three turns (${f.checked} decision${f.checked === 1 ? '' : 's'} checked${f.unsettled ? `, ${f.unsettled} not settled inside the budget` : ''}).`);
+    else if (!f.facts.length) body = h('p', { class: 'muted' }, nothingProved(f));
     else body = h('ul', { class: 'rv-facts' }, f.facts.map((x: ProvenFact) => h('li', { class: 'rv-factrow', 'data-testid': 'review-fact', 'data-kind': x.kind },
       h('span', { class: 'rv-diamond', 'aria-hidden': 'true' }, '◆'), h('div', null, h('p', null, x.text), this.replayBtn(tl.decisions[x.decision]?.at ?? x.at, 'Play it again from here', true)))));
-    sec.append(h('p', { class: 'muted rv-sub' }, 'An exhaustive search of the engine’s own moves, from what your seat could see: every reply of the bot and every card it could hold.'), body);
+    sec.append(h('p', { class: 'muted rv-sub' }, 'A search of every line of the engine’s own moves, from what your seat could see, inside a step and time budget. A proof that does not finish shows nothing.'), body);
     return sec;
   }
 

@@ -180,11 +180,14 @@ eval:
   # Dropped: the rules bot (3,404 wins in 3,440 eval games) and default SearchAI (a training opponent).
   # Estimated 2.0 h per eval on 16 processes, from the measured cost per game of the old line-up (626 process-seconds
   # for a net-against-net game, 402 against searchai:strong); the old line-up took 2.8 h on 8.
-  gamesByOpponent: { panel: 120, epyc2: 40, "searchai:strong": 40 }
+  # 2026-12-24 (restart 2): epyc2 dropped from the line-up. Evals had come to run back to back (one per ~1,500 steps,
+  # ~2 h each) and took ~12% of self-play while running (N5, measured 22 Dec); a net-against-net game uses the GPU for
+  # both seats, and the epyc2 line had flattened (64.7-65.6% since 22 Dec). The anchor stays in slot 3, so it can return.
+  gamesByOpponent: { panel: 120, "searchai:strong": 40 }
   decks:                # the four original lists (same order, so the same deals): the deals of the fixed line, now epyc2
                         # alone. The epyc2 anchor has never seen the other sixteen
     pool: [decks/home-azir.json, decks/home-vex.json, decks/home-rek-sai.json, decks/home-mordekaiser.json]
-  opponents: [panel, epyc2, "searchai:strong"]   # no `best` (20 games carried ±22 points for 33 min)
+  opponents: [panel, "searchai:strong"]   # no `best` (20 games carried ±22 points for 33 min); no epyc2 since restart 2
   anchor: runs/epyc-3/init/epyc2-final-v2.pt   # copied once to ckpt/anchor.pt (slot 3); never rewritten in this run
   panel:
     net: ~/ckpt-archive/epyc-3/step_199500.pt   # copied once to ckpt/panel.pt (slot 4); never rewritten in this run.

@@ -113,8 +113,9 @@ def test_epyc3_configs():
     # the eval line-up of 2026-12-21 (review step R1): the 20-deck panel against frozen step 199,500, the four-deck line
     # against frozen epyc-2 on the first 40 games of its series, searchai:strong on the panel's deals; no rules bot, no
     # default SearchAI
-    assert r["eval"]["opponents"] == ["panel", "epyc2", "searchai:strong"]
-    assert r["eval"]["gamesByOpponent"] == {"panel": 120, "epyc2": 40, "searchai:strong": 40}
+    # restart 2 (2026-12-24): the epyc2 line dropped (evals ran back to back and cost ~12% of self-play)
+    assert r["eval"]["opponents"] == ["panel", "searchai:strong"]
+    assert r["eval"]["gamesByOpponent"] == {"panel": 120, "searchai:strong": 40}
     assert r["eval"]["rngPerGame"] is True and r["eval"]["dealSeed"] == 1 and r["eval"]["concurrentGames"] == 16
     assert cfg["eval"]["everyCheckpoints"] == 6 and cfg["eval"]["atStart"] is True
     assert cfg["eval"]["anchor"] == cfg["train"]["initFrom"] == "runs/epyc-3/init/epyc2-final-v2.pt"
@@ -184,7 +185,9 @@ def test_launcher_sets_schema_env_and_epyc2_is_unchanged(tmp_path):
     L2 = _launcher(tmp_path, "train-epyc-2.yaml")
     assert L2.env["RIFTFORGE_SCHEMA"] == "1" and L2.anchor_eval is False
     L3 = _launcher(tmp_path, "train-epyc-3.yaml")
-    assert L3.env["RIFTFORGE_SCHEMA"] == "2" and L3.anchor_eval is True
+    assert L3.env["RIFTFORGE_SCHEMA"] == "2" and L3.anchor_eval is False   # no epyc2 eval line since restart 2
+    L3a = _launcher(tmp_path, "train-epyc-3.yaml", {"eval": {"opponents": ["panel", "epyc2", "searchai:strong"]}})
+    assert L3a.anchor_eval is True
 
 
 def test_install_anchor_once(tmp_path):

@@ -44,7 +44,7 @@ of a game share the result, so intervals must resample games, not positions.
 - \`ab/per-game/<arm>.csv\`: the same summed per game: \`game, positions, sum_sq_err, sum_v, sum_z, sum_vv, sum_zz, sum_vz,
   sum_policy_ce, sum_policy_kl, top1_hits, multi_option_positions\`. Value error of a set of games = sum(sum_sq_err) /
   sum(positions); policy CE = sum(sum_policy_ce) / sum(positions). Rows are the same games in every arm's file.
-  The tool's game key is the game id alone; a few ids occur in two files (two games counted as one row).
+  The tool's game key is the game id alone (no id occurs in two files of this test set: every row is one game).
 - \`ab/arms/<arm>.json\`: the arm's settings, steps, positions, training seconds, the tool's point summary.
 - \`ab/summary.md\`, \`ab/summary.json\`: the tool's table (\`python -m riftzero.score summary --ab-dir ab\`).
 - \`ab/logs/<arm>.log\`: the training log. \`ab/early-check.json\`, \`ab/stage2-trim.json\`: the two scripted decisions.

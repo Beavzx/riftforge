@@ -106,3 +106,19 @@ per-turn counters gave 2 aliases in 1,387 positions, against a prediction of 10 
 prediction 1 to fail on the counted games. The control families behaved as required (legend 1,387 of 1,387 seen;
 Ezreal's count aliased in 11 of 47 positions that held it). Sensitivity note: 11 of 47 says that a fact which needs a
 follow-up play is found in roughly a quarter of the positions that hold it; rates for such facts are lower bounds.
+
+## Second run: the same audit under schema v3 (written 2026-12-23 before its result was read)
+
+The counted run is repeated unchanged with `RIFTFORGE_SCHEMA=3` (same games, same sampled decisions, same mutations,
+same seeds; `~/riftforge-evidence/2026-12-23/j10/count-v3/`). The frame now carries the v3 columns, so a fact v3
+encodes should move from alias to seen.
+
+- **Prediction.** Decisions with at least one alias fall from 83 per 1,000 (528 of 6,384) to between 10 and 20. What
+  remains is mostly `unit.open.destination`, which I now know to be partly an artifact of the mutation: it rewrites
+  the opening action of plays whose card has already entered, where the board already shows the destination and the
+  recorded frame cannot change (the v3 pair test found 8 real cases in 48). Its true size is the direct measurement
+  "a chain item with a battlefield destination" (2.8 per 1,000 in `count/derived.json`). Also remaining: the
+  card-made count `playedPermToBf` when the card that reads it is not on a row the decider knows.
+- **Reading rule.** A family v3 claims to encode that still aliases in more than 1 position in 10 that hold it is a bug
+  in the prototype or a gap in its design; it is named in the spec either way.
+- **Controls** as before.

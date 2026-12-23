@@ -109,9 +109,9 @@ test('no fixed bands: the first requests go round, then the bands follow the len
     assert.ok(s.every(n => (b === 0 || n >= th1[b - 1]) && (b === 3 || n < th1[b])), `band ${b} holds only its lengths`);
   });
   // the pool drifts 20 rows up: the bands follow at the next recomputations
-  for (let i = 0; i < 6 * ROUTE_RECALC; i++) void r.evaluate(req(len() + 20));
+  for (let i = 0; i < 40 * ROUTE_RECALC; i++) void r.evaluate(req(len() + 20));
   assert.ok(r.thresholds![1] > th1[1] + 10, `bands moved with the lengths: ${th1} -> ${r.thresholds}`);
-  assert.equal(r.sent.reduce((a, b) => a + b, 0), ROUTE_WARMUP + 2000 + 6 * ROUTE_RECALC);
+  assert.equal(r.sent.reduce((a, b) => a + b, 0), ROUTE_WARMUP + 2000 + 40 * ROUTE_RECALC);
   // the servers' shared counts take over, at once, and the worker's own counts no longer move the bands
   const sharedHist = new Array(256).fill(0); for (let n = 30; n < 50; n++) sharedHist[n] = 500;
   r.setShared(null); assert.equal(r.shared, false);
@@ -143,7 +143,7 @@ test('the servers\' shared counts: summed over the servers; missing, stale or th
     assert.equal(readServerLengths(dir, [1, 2], now), null);                      // one server's file is stale
     put(2, undefined);
     assert.equal(readServerLengths(dir, [1, 2], now), null);                      // a server that keeps no counts (route off there)
-    put(2, hist(80, 100));
+    put(1, hist(60, 200)); put(2, hist(80, 100));
     assert.equal(readServerLengths(dir, [1, 2], now), null);                      // too few requests to cut
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

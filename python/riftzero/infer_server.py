@@ -36,7 +36,7 @@ from .wire import (ACK_OK, ACK_PROTO_MISMATCH, ACK_SCHEMA_MISMATCH, HELLO_MAGIC,
                    pack_result, parse_obs, with_length)
 
 MAX_CONSECUTIVE_FAILURES = 50
-LEN_HIST_HALF_LIFE = 20.0   # seconds (inference.route: length; see Server.len_hist)
+LEN_HIST_HALF_LIFE = 10.0   # seconds (inference.route: length; see Server.len_hist)
 
 
 def is_oom(e: BaseException) -> bool:

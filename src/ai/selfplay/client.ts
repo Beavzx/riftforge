@@ -169,10 +169,13 @@ export class InferenceClient implements Evaluator {
 /** How many requests a LengthRouter spreads in turn before it has thresholds of its own, how often it recomputes them
  *  from its own counts, and the request count at which its own histogram is halved (so the thresholds follow a
  *  drifting pool). Its own counts are the fallback: the servers' shared counts (readServerLengths) are used when
- *  there are any. */
-export const ROUTE_WARMUP = 1024, ROUTE_RECALC = 4096, ROUTE_DECAY = 65536;
+ *  there are any. The fallback's memory is short on purpose (about ROUTE_DECAY requests, a few minutes of one worker):
+ *  a worker that cut at lengths it saw long ago sends everything to one server once its games have moved on (measured
+ *  on CPU, 2026-12-23: 85% of the requests on one of three servers, throughput nearly halved). A short memory keeps
+ *  each worker's requests spread evenly; the price is that workers cut at slightly different places. */
+export const ROUTE_WARMUP = 1024, ROUTE_RECALC = 512, ROUTE_DECAY = 8192;
 /** the servers' shared counts are used only when they are this fresh (ms) and hold at least this many requests */
-export const ROUTE_SHARED_MAX_AGE_MS = 60_000, ROUTE_SHARED_MIN = 2000;
+export const ROUTE_SHARED_MAX_AGE_MS = 60_000, ROUTE_SHARED_MIN = 500;
 
 /** Thresholds that cut a histogram of entity counts (index = rows, value = requests) into `bands` parts of equal
  *  WORK: a request of n rows counts n + 1 (the tokens the network reads for it), so every server gets the same share

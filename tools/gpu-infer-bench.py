@@ -22,7 +22,8 @@ run's own inference settings (dtype, TF32, as python/riftzero/torch_backend.py s
            autocast (these take torch's fused encoder path, which autocast switches off)
   noise    how far the answers of each path are from fp32 strict on --positions positions, and how far two random
            batchings of the same positions are from each other on the live path (the noise the run already has)
-  multi    1, 2, 4 and 6 processes on the card at once (4 x 116 is today's shape), random and banded, total throughput;
+  multi    1, 2, 4 and 6 processes on the card at once (4 x 116 is today's shape), random and banded, total throughput,
+           and an eval's small passes on every server against on one server (eval.servers: 1);
            unlike the sections above, each process also pads its batches on the CPU, as a server's forward thread does
   compile  torch.compile on the live path (in a child process with a time limit, so it cannot eat the window)
 
@@ -327,15 +328,22 @@ def child_main(a):
     n = f = 0
     t0 = time.time()
     done = False
+    x_n, x_size = (int(v) for v in a.child_extra.split("x")) if a.child_extra else (0, 0)
+    small = data.batches(x_size)[:64] if x_n else []
+    extra = c = 0
     while not done:
         for ix in idx:
             p.run(data.collate(ix))
             n += len(ix); f += 1
+            for j in range(x_n):   # an eval's requests for other model slots: one small forward pass each
+                sx = small[(c * x_n + j) % len(small)]
+                p.run(data.collate(sx)); extra += len(sx)
+            c += 1
             if time.time() - t0 >= dur:
                 done = True
                 break
     el = time.time() - t0
-    out = {"evals": n, "forwards": f, "elapsed": el, "compile_s": compile_s,
+    out = {"evals": n, "extra_evals": extra, "forwards": f, "elapsed": el, "compile_s": compile_s,
            "rows": float(sum(int(data.ne[ix].max()) * len(ix) for ix in idx) / sum(len(ix) for ix in idx))}
     if device.type == "cuda":
         out["peak_reserved_mb"] = torch.cuda.max_memory_reserved() / 2**20
@@ -353,7 +361,7 @@ def run_children(a, tmp: Path, specs: list[dict], seconds: float, startup_timeou
         cmd = [sys.executable, str(Path(__file__).resolve()), "--child", "--device", a.device, "--run", str(a.run), "--ckpt", str(a.ckpt),
                "--shards", str(a.shards), "--positions", str(min(a.positions, 4000)), "--dtype", a.dtype,
                "--child-batch", str(s["batch"]), "--child-bands", str(s.get("bands", 1)), "--child-only", ",".join(map(str, s.get("only") or [])),
-               "--child-seed", str(i), "--child-ready", str(ready), "--child-go", str(go)] + (["--child-compile"] if s.get("compile") else [])
+               "--child-seed", str(i), "--child-ready", str(ready), "--child-go", str(go), "--child-extra", s.get("extra", "")] + (["--child-compile"] if s.get("compile") else [])
         procs.append(subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=os.environ.copy()))
         readies.append(ready)
     t0 = time.time()
@@ -399,7 +407,7 @@ def main():
     ap.add_argument("--out", type=Path, default=None)
     # child-process arguments (internal)
     ap.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
-    for name, typ, d in (("batch", int, 116), ("bands", int, 1), ("only", str, ""), ("seed", int, 0), ("ready", str, ""), ("go", str, "")):
+    for name, typ, d in (("batch", int, 116), ("bands", int, 1), ("only", str, ""), ("seed", int, 0), ("ready", str, ""), ("go", str, ""), ("extra", str, "")):
         ap.add_argument(f"--child-{name}", type=typ, default=d, help=argparse.SUPPRESS)
     ap.add_argument("--child-compile", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
@@ -648,19 +656,22 @@ def main():
                 ("1 x 464 random", "1x464r", [dict(batch=464)]),
                 ("1 x 116, four bands in turn (lengthSplit 4)", "1x116b", [dict(batch=116, bands=4)]),
                 ("1 x 232, two bands in turn (lengthSplit 2)", "1x232b", [dict(batch=232, bands=2)]),
-                ("6 x 77, a length band each", "6x77b", [dict(batch=77, bands=6, only=[i]) for i in range(6)])]
+                ("6 x 77, a length band each", "6x77b", [dict(batch=77, bands=6, only=[i]) for i in range(6)]),
+                ("4 x (110 + 3 + 3): an eval on every server (today)", "4x110e", [dict(batch=110, extra="2x3")] * 4),
+                ("3 x 116 + 1 x (110 + 12 + 12): eval.servers 1", "3x116+e", [dict(batch=116)] * 3 + [dict(batch=110, extra="2x12")])]
         if a.quick:
-            arms = arms[:2] + arms[5:6]
+            arms = arms[:2] + arms[5:6] + arms[-2:]
         for label, key, specs in arms:
             guard_again()
             rs = arm(f"multi_{key}", lambda: run_children(a, tmp, specs, a.multi_seconds))
             if rs:
-                tot = sum(r["evals"] / r["elapsed"] for r in rs)
-                R["multi"][key] = {"evals_s": tot, "per_process": rs, "rows": float(np.mean([r["rows"] for r in rs])),
+                tot = sum(r["evals"] / r["elapsed"] for r in rs)   # the big batches only: an eval's small passes are not counted
+                R["multi"][key] = {"evals_s": tot, "extra_evals_s": sum(r.get("extra_evals", 0) / r["elapsed"] for r in rs), "per_process": rs, "rows": float(np.mean([r["rows"] for r in rs])),
                                    "card_used_mb": max(r.get("card_used_mb", 0) for r in rs)}
                 base = R["multi"].get("4x116r")
+                ex = R["multi"][key]["extra_evals_s"]
                 emit(f"  {label:<50}  {f1(tot, 10)}   " + (f"x{tot / base['evals_s']:.3f}" if base else "      ").ljust(22)
-                     + f"   {R['multi'][key]['rows']:11.1f}   {R['multi'][key]['card_used_mb']:8.0f}")
+                     + f"   {R['multi'][key]['rows']:11.1f}   {R['multi'][key]['card_used_mb']:8.0f}" + (f"   (+ {ex:.0f} eval requests/s served)" if ex else ""))
 
     # ---- compile
     if "compile" in sections:

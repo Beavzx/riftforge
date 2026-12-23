@@ -2,8 +2,8 @@ node_modules
 dist/
 *.cpuprofile
 tests/ui/shots/
-/runs/
-.venv/
+/runs
+.venv
 .venv-embed/
 __pycache__/
 *.pyc

@@ -830,7 +830,11 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
   const allFree = !!po.noAdditional;
   const additional = (script?.additionalCosts ?? []).filter(ac => !allFree || ac.optional);
   let extraCost: ResolvedCost = { energy: 0, power: [] };
-  const offerAdditional = (ac: NonNullable<CardScript['additionalCosts']>[number]) => {
+  // `tot`: asked after the targets (step 3), where the total is known: what is charged with `more` added and `disc` applied
+  // (the mandatory additional costs already in it: the Deflect of the chosen targets). CR 355.16: an optional cost that
+  // can't be paid on top of them is not offered (Rampage's [C] with Power for the enemy unit's Deflect only was asked,
+  // and "yes" undid the play — deploy gate 2026-12-23)
+  const offerAdditional = (ac: NonNullable<CardScript['additionalCosts']>[number], tot?: (more: ResolvedCost, disc: ModHit[]) => ResolvedCost) => {
     if (allFree) {
       if (!askYesNo(g, p, `${ac.label ?? `Pay ${costLabel(resolveCost(ac.cost, c.domains))} as an additional cost`}? (all costs are ignored: free)`, id)) return;
       if (ac.keepsDestination) item.choices.keepsDestination = true;
@@ -842,10 +846,11 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
       const disc = ac.discount ? [{ e: ac.discount.energy ?? 0, pw: ac.discount.power ?? 0 }] : [];
       // #13375: "[1] or [A] less" (Ezreal, Prodigy) — the payer chooses among the affordable variants
       const vs = modVariants(rc, costMods(g, p, id, 'additional')).filter(v =>
-        (v.extra?.length ? canPayNonResource(g, p, id, v) : true) && canAfford(g, p, applyMods(addCosts(addCosts(costNow(), extraCost), v), disc), purpose));
+        (v.extra?.length ? canPayNonResource(g, p, id, v) : true)
+        && canAfford(g, p, tot ? tot(addCosts(extraCost, v), disc) : applyMods(addCosts(addCosts(costNow(), extraCost), v), disc), purpose));
       if (!vs.length) return;
       // F-3c / CR 355.16: don't offer "no" when declining makes the play unpayable (the discount is then required)
-      const withoutOk = costMode === 'free' || canAfford(g, p, applyMods(addCosts(costNow(), extraCost), extraDiscounts), purpose);
+      const withoutOk = costMode === 'free' || canAfford(g, p, tot ? tot(extraCost, []) : applyMods(addCosts(costNow(), extraCost), extraDiscounts), purpose);
       if (withoutOk && !askYesNo(g, p, `${ac.label ?? `Pay ${vs.map(costLabel).join(' or ')} as an additional cost`}?`, id)) return;
       rc = pickVariant(g, p, id, vs);
     }
@@ -921,7 +926,7 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
   // Deflect (CR 809): a mandatory additional cost
   if (defl > 0) add = addCosts(add, deflAdd);
   // additional costs from the script (mandatory / optional), then from play rules
-  for (const ac of additional) if (!ac.beforeTargets) offerAdditional(ac);
+  for (const ac of additional) if (!ac.beforeTargets) offerAdditional(ac, (more, disc) => applyMods(addCosts(base, addCosts(add, more)), [...mods, ...extraDiscounts, ...disc]));
   add = addCosts(add, extraCost);
   if (ruleCostNeeded) { add = addCosts(add, ruleCostNeeded.cost); ctx.data[ruleCostNeeded.key] = true; }
   if (!po.noAdditional) for (const rc of ruleAdditionalCosts(g, p, id)) {

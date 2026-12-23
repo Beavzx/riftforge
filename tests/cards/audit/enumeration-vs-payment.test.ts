@@ -48,7 +48,7 @@ test("Baron Nashor played to base costs the full [10]: with 9 runes it is not li
 
 // ---------------------------------------------------------------- later target groups and Deflect (CR 355.16, 809)
 
-import { runesOf, walkAction, canPlay, canActivate, activate, setLegend, getLegalActions, choose } from './util.ts';
+import { runesOf, walkAction, canPlay, canActivate, activate, setLegend, getLegalActions, choose, play } from './util.ts';
 import type { GameState, ObjId, PlayerId } from '../../../src/engine/types.ts';
 
 const FALLING_STAR = 'ogn-029-298', STEEL_PAWS = 'ven-043-166', VEX = 'unl-150-219', DEFIANT_DANCE = 'sfd-196-221', VOID_ASSAULT = 'unl-202-219';
@@ -170,4 +170,36 @@ test('Voidreaver "Spend 1 XP, [T]: Buff a unit": same rule for Deflect', () => {
   assert.equal(getLegalActions(g, 0).some(a => a.type === 'activate' && a.obj === legend && a.abilityIndex === 1), false, 'the only unit is an enemy with Deflect');
   put(g, 0, 't-u2', 'base');
   assert.equal(getLegalActions(g, 0).some(a => a.type === 'activate' && a.obj === legend && a.abilityIndex === 1), true);
+});
+
+// Found by the deploy gate's hunter (job J2, 2026-12-23; seed 4002183, Kennen against Sett): the optional additional
+// cost of a card's script was offered against the play's cost without the Deflect of the targets already chosen, so
+// "yes" could be an answer that undid the whole play ("cannot pay 3 A B").
+test('Rampage: with Power for the enemy unit\'s Deflect only, the optional [C] is not offered; with Power for both it is', () => {
+  const setup = (...doms: ('Body' | 'Mind')[]) => {
+    const g = game();
+    const mine = put(g, 0, 't-u3', 'base');
+    const theirs = put(g, 1, VEX, 0);                 // the only enemy unit: Deflect
+    const c = handCard(g, 0, RAMPAGE);
+    g.players[0].pool.energy = 3;
+    runesOf(g, 0, ...doms);
+    return { g, mine, theirs, c };
+  };
+  // one Body rune: it can be recycled for the [A] of Deflect or for the [C], not for both
+  const one = setup('Body');
+  assert.equal(canPlay(one.g, 0, one.c), true);
+  assertNoDeadEnd(one.g, 0, one.c);
+  let g = play(one.g, 0, one.c);                    // one unit each side: the targets need no decision
+  assert.notEqual(g.pending?.kind, 'optional', 'the [C] is not asked');
+  assert.equal(g.chain.length, 1, 'and the play is on the chain, paid for');
+  assert.equal(g.players[0].runesInPlay.length, 0, 'the rune went to the Deflect');
+  // two Body runes: both can be paid, so it is asked
+  const two = setup('Body', 'Body');
+  assertNoDeadEnd(two.g, 0, two.c);
+  g = play(two.g, 0, two.c);
+  assert.equal(g.pending?.kind, 'optional');
+  assert.match(g.pending!.prompt, /Pay \[C\] as an additional cost/);
+  g = choose(g, 'yes');
+  assert.equal(g.chain.length, 1);
+  assert.equal(g.players[0].runesInPlay.length, 0, 'both runes recycled: the [A] and the [C]');
 });

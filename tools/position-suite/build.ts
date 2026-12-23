@@ -100,7 +100,11 @@ function main() {
   const gameFiles = (arg('games') ?? '').split(',').filter(Boolean);
   const games = new Map<string, GameRec>();
   for (const f of gameFiles) for (const r of readJsonl<GameRec>(f)) games.set(r.id, r);
-  const mined = (arg('mined') ?? '').split(',').filter(Boolean).flatMap(f => readJsonl<Cand>(f));
+  // a decision classified twice (the refine pass of mine.ts): the refined classification replaces the first
+  const minedAll = (arg('mined') ?? '').split(',').filter(Boolean).flatMap(f => readJsonl<Cand & { refined?: boolean }>(f));
+  const byDecision = new Map<string, Cand & { refined?: boolean }>();
+  for (const c of minedAll) { const k = `${c.game}|${c.ply}|${c.path.join('>')}`; const cur = byDecision.get(k); if (!cur || (c.refined && !cur.refined)) byDecision.set(k, c); }
+  const mined: Cand[] = [...byDecision.values()];
   const twinCands = (arg('twins') ?? '').split(',').filter(Boolean).flatMap(f => readJsonl<TwinCand>(f));
   const problems = new Map<string, string[]>();
   let verified: Set<string> | null = null;
@@ -113,7 +117,20 @@ function main() {
   const order = <T extends { game: string; ply: number; path: string[] }>(xs: T[]) => xs.slice().sort((a, b) => (a.game < b.game ? -1 : a.game > b.game ? 1 : a.ply - b.ply || a.path.length - b.path.length));
   const raw: Omit<SuitePosition, 'id' | 'print'>[] = [];
   for (const c of order(mined)) { const p = fromMined(c); if (p) raw.push(p); }
-  for (const t of order(twinCands)) { const p = fromTwin(t); if (p) raw.push(p); }
+  // dominated answers come overwhelmingly from two cards (Curator of the Sands, Blade Dancer): at most --dom-cap of one
+  // card's prompt, taken in an order that does not follow the games' numbering (a hash of the decision)
+  const domCap = Number(arg('dom-cap', '40'));
+  const perSource = new Map<string, number>();
+  const hashed = twinCands.slice().sort((a, b) => (sha(`${a.game}|${a.ply}`, 10) < sha(`${b.game}|${b.ply}`, 10) ? -1 : 1));
+  const twinKeep = new Set<TwinCand>();
+  for (const t of hashed) {
+    if (!fromTwin(t)) continue;
+    const k = `${t.source ?? ''}|${t.prompt.replace(/so .* isn't countered/, 'so it is not countered')}`;
+    const c = perSource.get(k) ?? 0;
+    if (c >= domCap) continue;
+    perSource.set(k, c + 1); twinKeep.add(t);
+  }
+  for (const t of order(twinCands)) { if (!twinKeep.has(t)) continue; const p = fromTwin(t); if (p) raw.push(p); }
   // one decision once (a decision can be mined twice when two game files overlap)
   const seen = new Set<string>();
   const uniq = raw.filter(p => { const k = `${p.game}|${p.ply}|${p.path.join('>')}|${p.category}`; if (seen.has(k)) return false; seen.add(k); return true; });
@@ -223,7 +240,7 @@ function main() {
         mirrorReplay(rec, picks, (ply, g, m, toM) => {
           const p = g.pending!.player;
           const ch = env.choices(fstateAt(g, []), p), chM = env.choices(fstateAt(m, []), (1 - p) as PlayerId);
-          if (!mirrorOptions(g, ch, chM, toM)) { mirrorFail['options do not correspond'] = (mirrorFail['options do not correspond'] ?? 0) + 1; return; }
+          if (!mirrorOptions(g, m, ch, chM, toM)) { mirrorFail['options do not correspond'] = (mirrorFail['options do not correspond'] ?? 0) + 1; return; }
           if (!slotSwapEqual(encodeObservation(g, p), encodeObservation(m, (1 - p) as PlayerId))) { mirrorFail['observation differs'] = (mirrorFail['observation differs'] ?? 0) + 1; return; }
           got.push({ id: `mir-${sha(`${gid}|${ply}`, 6)}`, game: gid, ply, actor: p, deck: rec.decks[p as 0 | 1], opp: rec.decks[(1 - p) as 0 | 1], turn: g.turn, kind: g.pending!.kind, n: ch.n });
         });

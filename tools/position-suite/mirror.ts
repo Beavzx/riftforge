@@ -80,7 +80,7 @@ export function mirrorStart(rec: Pick<GameRec, 'seed' | 'decks' | 'firstPlayer' 
 const mapId = (toM: Map<ObjId, ObjId>, id: string): string => toM.get(id) ?? id;
 const mapToken = (toM: Map<ObjId, ObjId>, s: string): string => (/^o\d+$/.test(s) ? mapId(toM, s) : s.replace(/\bo\d+\b/g, x => mapId(toM, x)));
 const SLOT_KEYS = new Set(['to', 'destination', 'battlefieldIndex']);
-const BF_DECISIONS = new Set(['chooseBattlefield', 'chooseShowdown', 'chooseDestination']);
+const BF_DECISIONS = new Set(['chooseBattlefield', 'chooseShowdown', 'chooseDestination', 'chooseOpponent']);   // answers '0' / '1' name a slot or a player
 
 /** An action of the game as the mirror's action: players, object ids and battlefield slots exchanged. `kind`: the
  *  kind of the decision it answers (answers that name a battlefield slot are exchanged too). */
@@ -94,6 +94,31 @@ export function mirrorAction(a: Action, toM: Map<ObjId, ObjId>, kind?: string): 
   };
   const b = walk(a) as Action;
   if (b.type === 'choose' && kind && BF_DECISIONS.has(kind)) b.optionIds = b.optionIds.map(id => (id === '0' ? '1' : id === '1' ? '0' : id));
+  return b;
+}
+
+const swapSlotWords = (label: string): string => label.replace(/battlefield ([01])\b/g, (_x, d) => `battlefield ${1 - Number(d)}`);
+
+/** An action of the game as the mirror's action, given both states. An answer to an in-step decision is matched by
+ *  what the option is (the objects it names, its label), not by its id: ids that are positions in a list (the order of
+ *  triggers), player numbers or battlefield slots are not the same in the mirror. */
+export function mirrorActionIn(a: Action, g: GameState, m: GameState, toM: Map<ObjId, ObjId>): Action {
+  const d = g.pending, dm = m.pending;
+  if (a.type !== 'choose' || !d?.options?.length || !dm?.options?.length || d.kind === 'payment') return mirrorAction(a, toM, d?.kind);
+  const sigG = (o: { id: string; label: string; objIds?: ObjId[] }) => `${(o.objIds ?? []).map(x => mapId(toM, x)).sort().join(',')}|${swapSlotWords(o.label)}`;
+  const sigM = (o: { id: string; label: string; objIds?: ObjId[] }) => `${(o.objIds ?? []).slice().sort().join(',')}|${o.label}`;
+  const used = new Set<number>();
+  const ids: string[] = [];
+  for (const id of a.optionIds) {
+    const o = d.options.find(x => x.id === id);
+    if (!o) return mirrorAction(a, toM, d.kind);
+    const want = sigG(o);
+    const j = dm.options.findIndex((x, k) => !used.has(k) && sigM(x) === want);
+    if (j < 0) return mirrorAction(a, toM, d.kind);   // no option of that description: the generic mapping (then validated)
+    used.add(j); ids.push(dm.options[j].id);
+  }
+  const b = mirrorAction(a, toM, undefined) as Extract<Action, { type: 'choose' }>;
+  b.optionIds = ids;
   return b;
 }
 
@@ -128,7 +153,7 @@ export function mirrorReplay(rec: GameRec, plies: number[], at: (ply: number, g:
     if (k >= plies.length) break;
     if (ply >= rec.actions.length) throw new Error(`mirror: ply ${plies[k]} is past the end of game ${rec.id}`);
     const a = rec.actions[ply];
-    const b = mirrorAction(a, toM, g.pending?.kind);
+    const b = mirrorActionIn(a, g, m, toM);
     const bad = validateAction(m, b);
     if (bad) throw new MirrorDiverged(ply, `the mirrored action is not legal (${bad})`);
     g = applyAction(g, a).state;
@@ -173,13 +198,13 @@ import type { FChoices } from './lib.ts';
 
 /** For each option of the game's decision, the index of the same option in the mirror's decision (null: an option has
  *  no counterpart, so the two decisions are not the same list). */
-export function mirrorOptions(g: GameState, ch: Choices, chM: Choices, toM: Map<ObjId, ObjId>): number[] | null {
+export function mirrorOptions(g: GameState, m: GameState, ch: Choices, chM: Choices, toM: Map<ObjId, ObjId>): number[] | null {
   if (ch.n !== chM.n) return null;
   const f = ch as FChoices;
   const out: number[] = [];
   for (let i = 0; i < ch.n; i++) {
     const o = f.node.choice.options[f.map[i]];
-    const key = o.action ? JSON.stringify(mirrorAction(o.action, toM, g.pending?.kind)) : `${f.node.choice.kind}:${f.node.choice.step}:${mirrorSubId(o.id, toM)}`;
+    const key = o.action ? JSON.stringify(mirrorActionIn(o.action, g, m, toM)) : `${f.node.choice.kind}:${f.node.choice.step}:${mirrorSubId(o.id, toM)}`;
     const j = chM.keys.indexOf(key);
     if (j < 0 || out.includes(j)) return null;
     out.push(j);

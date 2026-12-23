@@ -18,12 +18,14 @@
 //     card could be), the plays that card allows, each followed in a world that has it. So a line is covered when it is
 //     possible in at least one world, and the proof is over every line.
 //   - observer != prover ("this move of mine loses for certain"): the prover may use only options that exist in every
-//     world, i.e. that involve none of its hidden cards; the observer answers with everything it has.
+//     world, i.e. that involve none of its hidden cards; the observer answers with everything it has, and a card it
+//     draws on the way is followed once for every card it could be.
 //   - A step that shows the observer a hidden card it did not know (a facedown card put into the trash when its
 //     battlefield is taken, a card revealed from a deck) is followed once for every card that object could be, and all
 //     of them have to hold.
-//   - A step that draws a random number ends the search there as 'unknown'. So does one that channels runes (the order
-//     of a rune deck is unknown), unless the search ends at that state anyway.
+//   - Runes channelled on the way (the order of a rune deck is unknown) are followed once for every kind of rune they
+//     could have been, unless the search ends at that state anyway.
+//   - A step that draws a random number ends the search there as 'unknown'.
 // A "world" is the state with the cards of hidden objects exchanged, the way src/ai/determinize.ts deals: only among
 // objects it may re-deal ("free": not fixed by the observer's seen-card memory, and named in no player's record), within
 // one owner, and a facedown object only ever holds a Hidden-capable card.
@@ -115,12 +117,12 @@ function withCards(g: GameState, card: Map<ObjId, string>): GameState {
 
 // ---------------------------------------------------------------- one step
 
-interface Stepped { s: FState; taint: ObjId[]; chance?: boolean }
+interface Stepped { s: FState; taint: ObjId[]; runes?: ObjId[] }
 
 /** Take option i. 'rollback': not a move. 'abort': the result would depend on the world (a random number) or the
  *  engine failed. { reveal }: the step showed the observer these hidden cards (not in `expected`): the caller follows
  *  every card they could be. Cards the observer draws are returned as `taint`. */
-function advance(ctx: SolveCtx, env: FactoredEnv, s: FState, i: number, ch: FChoices, expected?: ReadonlySet<ObjId>): Stepped | 'rollback' | 'abort' | { reveal: ObjId[] } {
+function advance(ctx: SolveCtx, env: FactoredEnv, s: FState, i: number, ch: FChoices, expected?: ReadonlySet<ObjId>, branchDraws = false): Stepped | 'rollback' | 'abort' | { reveal: ObjId[] } {
   const g0 = s.g;
   let s2: FState;
   ctx.nodes--; ctx.stats.steps++;
@@ -132,20 +134,25 @@ function advance(ctx: SolveCtx, env: FactoredEnv, s: FState, i: number, ch: FCho
   // a finished game shows every facedown card: nothing after it depends on them
   if (g2.winner !== null) return { s: s2, taint: [] };
   const hid0 = hiddenIdsFor(g0, ctx.me), hid2 = hiddenIdsFor(g2, ctx.me);
-  let allowed: Set<ObjId> | null = null, chance = false;
-  const taint: ObjId[] = [], reveal: ObjId[] = [];
+  let allowed: Set<ObjId> | null = null;
+  const taint: ObjId[] = [], reveal: ObjId[] = [], runes: ObjId[] = [];
   for (const id of hid0) {
     if (hid2.has(id)) continue;
     const o0 = g0.objects[id], o2 = g2.objects[id];
     if (!o2) continue;
-    // a card the observer drew: seen now, never used by a proof
-    if (o2.zone === 'hand' && o2.owner === ctx.me && o0.zone === 'mainDeck' && o0.owner === ctx.me) { taint.push(id); continue; }
+    // a card the observer drew. When it proves, the card is never used (taint). When it answers the other player's
+    // proof it may use anything it has, so the draw is followed once for every card it could have been
+    if (o2.zone === 'hand' && o2.owner === ctx.me && o0.zone === 'mainDeck' && o0.owner === ctx.me) {
+      if (expected?.has(id)) continue;
+      if (branchDraws) reveal.push(id); else taint.push(id);
+      continue;
+    }
     // the hidden card this very option plays
     allowed ??= new Set(objsOf(optOf(ch, i)));
     if (allowed.has(id) || expected?.has(id)) continue;
-    // runes channelled at the start of a turn come off a rune deck whose order nobody knows: a chance event, accepted
-    // only where the search ends anyway (the caller checks that the horizon is reached)
-    if (o0.zone === 'runeDeck' && o2.zone === 'runePool') { chance = true; continue; }
+    // channelled runes come off a rune deck whose order nobody knows: a chance event. Where the search ends anyway it
+    // does not matter; elsewhere the caller follows every rune it could have been
+    if (o0.zone === 'runeDeck' && o2.zone === 'runePool') { runes.push(id); continue; }
     // a deck position the observer knew (seen-card memory): nothing new
     const kn = g0.ex.known?.[ctx.me]?.[id];
     if (kn && kn[0] === o0.cardId && kn[2] === 0 && o0.zone === 'mainDeck') continue;
@@ -153,14 +160,14 @@ function advance(ctx: SolveCtx, env: FactoredEnv, s: FState, i: number, ch: FCho
   }
   if (reveal.length) {
     if (process.env.PS_DEBUG_REVEAL) for (const id of reveal) console.error(`[reveal] ${id} ${g0.cards[g0.objects[id].cardId]?.name} ${g0.objects[id].zone}/${g0.objects[id].owner} -> ${g2.objects[id].zone} (viewer ${ctx.me}, turn ${g0.turn}->${g2.turn})`);
-    return { reveal };
+    return { reveal: [...reveal, ...runes] };
   }
-  return { s: s2, taint, ...(chance ? { chance } : {}) };
+  return { s: s2, taint, ...(runes.length ? { runes } : {}) };
 }
 
 /** A step showed the observer hidden cards it did not know: the same step in one world for every combination of cards
  *  those objects could be. null: could not be established. */
-function branchReveal(ctx: SolveCtx, env: FactoredEnv, fopts: FactorOptions, s: FState, i: number, ch: FChoices, ids: ObjId[]): Stepped[] | null {
+function branchReveal(ctx: SolveCtx, env: FactoredEnv, fopts: FactorOptions, s: FState, i: number, ch: FChoices, ids: ObjId[], branchDraws = false): Stepped[] | null {
   const g = s.g, me = ctx.me;
   ctx.stats.reveals++;
   const used = new Set(objsOf(optOf(ch, i)));
@@ -172,6 +179,11 @@ function branchReveal(ctx: SolveCtx, env: FactoredEnv, fopts: FactorOptions, s: 
   let combos = 1;
   for (const id of ids) {
     const o = g.objects[id], f = freeOf(o.owner);
+    if (o.zone === 'runeDeck') {
+      // a rune deck is in an unknown order: the rune could be any kind still in it
+      const c = [...new Set(g.players[o.owner].runeDeck.map(x => g.objects[x].cardId))].sort();
+      cands.push(c); combos *= c.length; continue;
+    }
     if (!f.isFree(id)) { cands.push([o.cardId]); continue; }
     const pool = new Set([...f.H, ...f.D, ...f.F].map(x => g.objects[x].cardId));
     const c = [...pool].filter(cid => o.zone !== 'facedown' || isHideable(g, cid)).sort();
@@ -192,7 +204,9 @@ function branchReveal(ctx: SolveCtx, env: FactoredEnv, fopts: FactorOptions, s: 
       const id = ids[k], want = cands[k][idx[k]];
       if (cur(id) === want) continue;
       const o = g.objects[id], f = freeOf(o.owner);
-      const donor = [...f.D, ...f.H, ...f.F].find(d => !locked.has(d) && !used.has(d) && cur(d) === want && (g.objects[d].zone !== 'facedown' || isHideable(g, cur(id))));
+      const donor = o.zone === 'runeDeck'
+        ? g.players[o.owner].runeDeck.find(d => !locked.has(d) && cur(d) === want)
+        : [...f.D, ...f.H, ...f.F].find(d => !locked.has(d) && !used.has(d) && cur(d) === want && (g.objects[d].zone !== 'facedown' || isHideable(g, cur(id))));
       if (!donor) { feasible = false; break; }   // not enough copies left for this combination: it is no world
       const x = cur(id); card.set(id, want); card.set(donor, x); locked.add(donor);
     }
@@ -202,7 +216,7 @@ function branchReveal(ctx: SolveCtx, env: FactoredEnv, fopts: FactorOptions, s: 
       try { sw = gw === g ? s : fstateWith(gw, s.path, fopts); chw = env.choices(sw, actor) as FChoices; } catch { abort(ctx, 'engine-error'); return null; }
       const j = chw.keys.indexOf(ch.keys[i]);
       if (j < 0) { abort(ctx, 'reveal-option-missing'); return null; }
-      const r = advance(ctx, env, sw, j, chw, expected);
+      const r = advance(ctx, env, sw, j, chw, expected, branchDraws);
       if (r === 'rollback' || r === 'abort' || 'reveal' in r) { if (r !== 'abort') abort(ctx, 'reveal-differs'); return null; }
       out.push(r);
     }
@@ -339,15 +353,16 @@ export function prove(ctx: SolveCtx, s: FState, P: Proof, tainted: ReadonlySet<O
 
   /** take option i of `st` and prove the rest (in every world a reveal on the way allows) */
   const follow = (e: FactoredEnv, fo: FactorOptions, st: FState, i: number, c: FChoices): ProofResult | 'rollback' => {
-    const r = advance(ctx, e, st, i, c);
+    const draws = !mine;   // the observer answers the other player's proof: its draws are followed card by card
+    const r = advance(ctx, e, st, i, c, undefined, draws);
     if (r === 'rollback') return r;
     if (r === 'abort') return UNKNOWN;
-    const outs = 'reveal' in r ? branchReveal(ctx, e, fo, st, i, c, r.reveal) : [r];
+    // channelled runes only matter where the search goes on: there, one branch for every rune they could have been
+    const outs = 'reveal' in r ? branchReveal(ctx, e, fo, st, i, c, r.reveal, draws)
+      : r.runes && r.s.g.winner === null && !P.stop(r.s.g) ? branchReveal(ctx, e, fo, st, i, c, r.runes, draws) : [r];
     if (!outs) return UNKNOWN;
     let res: ProofResult | null = null, unknown = false;
     for (const o of outs) {
-      // channelled runes (a chance event) are only good where the search ends: at the horizon or a finished game
-      if (o.chance && o.s.g.winner === null && !P.stop(o.s.g)) { abort(ctx, 'chance'); unknown = true; continue; }
       const sub = prove(ctx, o.s, P, o.taint.length ? new Set([...tainted, ...o.taint]) : tainted, depth + 1);
       if (sub.verdict === 'no') return sub;
       if (sub.verdict === 'unknown') unknown = true; else res ??= sub;
@@ -439,7 +454,7 @@ export function playForced(ctx: SolveCtx, s: FState, done: (g: GameState) => boo
       if (h === null || h.length) return null;
     }
     const r = advance(ctx, ctx.envFull, s, 0, ch);
-    if (r === 'rollback' || r === 'abort' || 'reveal' in r || r.taint.length || r.chance) return null;
+    if (r === 'rollback' || r === 'abort' || 'reveal' in r || r.taint.length || r.runes) return null;
     s = r.s;
   }
   return null;

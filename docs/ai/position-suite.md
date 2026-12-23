@@ -99,8 +99,9 @@ either deck's order):
   none of its hidden cards. The decider answers with everything it has (no strategy filters, every payment plan).
 - **A hidden card shown on the way** (a facedown card put into the trash when its battlefield is taken, a card revealed
   from a deck) is followed once for every card that object could be; all of them have to hold.
-- **Chance** ends a proof as "unknown": a random number drawn, or runes channelled from a rune deck (its order is
-  unknown), unless the search ends at that state anyway.
+- **Chance.** Runes channelled on the way (the order of a rune deck is unknown) are followed once for every kind of
+  rune they could have been, unless the search ends at that state anyway. A step that draws a random number ends a
+  proof as "unknown".
 - **A world** is the recorded state with the cards of two hidden objects exchanged, the way `src/ai/determinize.ts`
   deals: only objects it may re-deal and that no player's seen-card record names, within one owner, and a facedown
   object only ever holds a Hidden-capable card.

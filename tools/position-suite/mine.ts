@@ -195,10 +195,51 @@ export function classify(g: GameState, path: string[], envMine: FactoredEnv, env
   return out;
 }
 
+/** --refine: decisions the first pass left half settled (some option proved, others 'unknown' for lack of budget) are
+ *  classified again with every proof run in full and a larger budget. Writes the refined candidates only. */
+function refine(files: string[], candFiles: string[], out: string, sk: number, sn: number, budget: number) {
+  const envMine = liveEnv(), envFull = fullEnv();
+  const games = new Map<string, GameRec>();
+  for (const f of files) for (const r of readJsonl<GameRec>(f)) games.set(r.id, r);
+  const cands = candFiles.flatMap(f => readJsonl<Cand>(f));
+  const half = (c: Cand): { W?: boolean; L?: boolean } | null => {
+    const w = !!c.W && c.W.includes('yes') && c.W.includes('unknown');
+    const l = !!c.L && c.L.includes('yes') && c.L.some((v, i) => v !== 'yes' && !(c.S?.[i] === 'yes' || c.safeWorld?.[i] === true)) && c.n <= 6;
+    return w || l ? { ...(w ? { W: true } : {}), ...(l ? { L: true } : {}) } : null;
+  };
+  const todo = cands.filter(c => half(c) && c.n <= 12).sort((a, b) => (a.game < b.game ? -1 : a.game > b.game ? 1 : a.ply - b.ply)).filter((_, i) => i % sn === sk);
+  writeFileSync(out, '');
+  const byGame = new Map<string, Cand[]>();
+  for (const c of todo) { let a = byGame.get(c.game); if (!a) byGame.set(c.game, a = []); a.push(c); }
+  let done = 0, better = 0;
+  const t0 = performance.now();
+  for (const [gid, cs] of byGame) {
+    const rec = games.get(gid); if (!rec) continue;
+    const extra = hasExtraPoints(rec.decks[0]) || hasExtraPoints(rec.decks[1]);
+    try {
+      replayMany(rec, [...new Set(cs.map(c => c.ply))].sort((a, b) => a - b), (ply, g) => {
+        for (const c of cs) if (c.ply === ply) {
+          const t1 = performance.now();
+          let r: Classified;
+          try { r = classify(g, c.path, envMine, envFull, { ...MINE_DEFAULTS, budget, total: budget * 40, worlds: 3, seed: (rec.seed ^ Math.imul(ply + 1, 2654435761) ^ c.path.length) >>> 0, extra, want: half(c)! }); }
+          catch (e) { console.error(`[refine] ${gid} ply ${ply}: ${(e as Error).message.split('\n')[0]}`); continue; }
+          done++;
+          const unk = (v?: Verdict[]) => (v ?? []).filter(x => x === 'unknown').length;
+          if (unk(r.W) < unk(c.W) || unk(r.L) + unk(r.S) < unk(c.L) + unk(c.S)) better++;
+          appendFileSync(out, JSON.stringify({ ...c, ...r, W: r.W ?? c.W, Wline: r.Wline ?? c.Wline, L: r.L ?? c.L, S: r.S ?? c.S, safeWorld: r.safeWorld ?? c.safeWorld, ms: Math.round(performance.now() - t1), refined: true }) + '\n');
+        }
+      });
+    } catch (e) { console.error(`[refine] ${gid}: ${(e as Error).message.split('\n')[0]}`); }
+    if (done % 10 < cs.length) console.log(`[refine ${sk}/${sn}] ${done}/${todo.length} decisions, ${better} with fewer open options, ${((performance.now() - t0) / 1000).toFixed(0)}s`);
+  }
+  console.log(`[refine ${sk}/${sn}] done: ${done} decisions, ${better} with fewer open options, ${((performance.now() - t0) / 1000).toFixed(0)}s`);
+}
+
 async function main() {
   const files = (arg('games') ?? '').split(',').filter(Boolean);
   const out = arg('out'); if (!files.length || !out) throw new Error('--games and --out required');
   const [sk, sn] = (arg('shard', '0/1')!).split('/').map(Number);
+  if (arg('refine')) return refine(files, arg('refine')!.split(','), out, sk, sn, Number(arg('budget', '3000')));
   const opts: MineOpts = { screen: Number(arg('screen', String(MINE_DEFAULTS.screen))), budget: Number(arg('budget', String(MINE_DEFAULTS.budget))),
     total: Number(arg('total', String(MINE_DEFAULTS.total))), worlds: Number(arg('worlds', String(MINE_DEFAULTS.worlds))),
     maxOptions: Number(arg('max-options', String(MINE_DEFAULTS.maxOptions))), maxL: Number(arg('max-l', String(MINE_DEFAULTS.maxL))) };

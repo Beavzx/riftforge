@@ -116,12 +116,13 @@ Added here, before any number:
 ## 5. The probes
 
 All scoring by `python -m riftzero.probe` (CPU). Fixed sets of files, written to `<bundle>/probe/sets.json` before any
-score: `test` (above); `tw`, every 6th training file; `twS`, every 24th (a subset of `tw`); `pw`, every 12th
-pre-window file; `late`. Tables by `python -m riftzero.probe_read`.
+score: `test` (above); `tw`, every 6th training file; `twS`, every 24th (a subset of `tw`); `pw`, every 24th
+pre-window file; `late` (the first 24 h after `live.pt`). Tables by `python -m riftzero.probe_read`.
 
-"In-window" = positions of `twS` written in the last 12 h before `live.pt`. Every one of them is still in the window
-when an arm ends (the window holds at least the last 14 h at today's pace). "Unseen, same age" = test positions written
-in the same 12 h. "Gap" = in-window value error minus unseen same-age value error (negative: better on trained games).
+"In-window" = the set `twW`: positions of `twS` written in the last 12 h before `live.pt`. Every one of them is still
+in the window when an arm ends (the window holds at least the last 14 h at today's pace). "Unseen, same age" = the set
+`testW`: test positions written in the same 12 h. "Gap" = in-window value error minus unseen same-age value error
+(negative: better on trained games).
 
 **P1. Which inputs carry the memory?** `live.pt` scored on both sets with one input group blanked at a time: the
 seen-card memory (`kn`), the identity embedding (`cardid`), identity plus text embedding (`cardid_text`), every card

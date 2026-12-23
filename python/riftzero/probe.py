@@ -20,8 +20,10 @@ Sets:
           checkpoint of the bundle trained on them either; they are newer than every arm's last training game)
   frozen  the run's frozen held-out set (four-deck games of 2 December)
   tw      every 6th training shard file (index % 6 == 3): games every arm trained on, spread over the day
-  twS     every 24th (index % 24 == 3): a subset of tw, for the passes that are repeated per blanked input group
-  pw      every 12th pre-window file (index % 12 == 5): games in the window at init.pt, gone from it by the end
+  twS     every 24th (index % 24 == 3): a subset of tw
+  pw      every 24th pre-window file (index % 24 == 5): games in the window at init.pt, gone from it by the end
+  twW     the files of twS written in the last 12 h before live.pt: every position is in the window when an arm ends
+  testW   the files of test written in the same 12 h: unseen games of the same age
 
 Blanked input groups (`--blank`; `none` is the net as it is). A blank replaces what the net is told, on every position:
   kn        the seen-card memory: entity columns kn:* and the six global known-card counts, set to 0 (what the website
@@ -56,6 +58,7 @@ from .schema import load_schema
 from .score import Cols, hide_cols_of, position_info, read_records
 from .wire import parse_obs
 
+WINDOW_H = 12.0   # "in-window" and "same age": written in the last 12 h before live.pt
 BLANKS = ("none", "kn", "cardid", "cardid_text", "allid", "bf", "hand", "unseen", "legend", "grave", "board")
 KN_GLOBAL = ("me:deckKnownTop", "me:deckKnown", "opp:deckKnownTop", "opp:deckKnown", "opp:handKnown", "me:handKnownByOpp")
 
@@ -75,12 +78,18 @@ def build_sets(bundle: Path) -> dict:
             "frozen": {"part": "frozen", "files": list(f.get("frozen", []))},
             "tw": {"part": "train", "files": [n for i, n in enumerate(f["train"]) if i % 6 == 3]},
             "twS": {"part": "train", "files": [n for i, n in enumerate(f["train"]) if i % 24 == 3]},
-            "pw": {"part": "pre", "files": [n for i, n in enumerate(f.get("pre", [])) if i % 12 == 5]}}
+            "pw": {"part": "pre", "files": [n for i, n in enumerate(f.get("pre", [])) if i % 24 == 5]}}
     mt = man.get("mtime") or {}
     for s in sets.values():
         d = bundle / "shards" / s["part"]
         known = dict(zip(f.get(s["part"], []), mt.get(s["part"], [])))   # the arrival times the manifest recorded
         s["mtime"] = [float(known[n]) if n in known else os.path.getmtime(d / n) for n in s["files"]]
+    # the same-age pair: the files of twS and of test written in the last WINDOW_H hours before live.pt
+    t0 = float(man["t_live"]) - WINDOW_H * 3600
+    for name, parent in (("twW", "twS"), ("testW", "test")):
+        keep = [i for i, t in enumerate(sets[parent]["mtime"]) if t > t0]
+        sets[name] = {"part": sets[parent]["part"], "parent": parent, "files": [sets[parent]["files"][i] for i in keep],
+                      "mtime": [sets[parent]["mtime"][i] for i in keep]}
     return sets
 
 

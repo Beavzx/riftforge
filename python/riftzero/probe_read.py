@@ -14,9 +14,9 @@
 Definitions (docs/ai/value-s8-protocol.md fixes them before any counted number):
   value error      mean (v - z)^2 over positions, z the game's result from the side to act
   by-game interval games are resampled (2,000 draws), never positions: the positions of a game share z
-  in-window        positions of the fixed training-file sample twS written in the last WINDOW_H hours before live.pt
-                   (every one of them is in the 2M-position window when the arm ends)
-  unseen, same age positions of the test set written in the same hours
+  in-window        the set twW: positions of the fixed training-file sample twS written in the last 12 hours before
+                   live.pt (every one of them is in the 2M-position window when the arm ends)
+  unseen, same age the set testW: positions of the test set written in the same hours
   gap              in-window value error minus unseen same-age value error (negative: the net does better on games it
                    trained on)
 """
@@ -30,9 +30,8 @@ from pathlib import Path
 
 import numpy as np
 
-from .probe import BLANKS, game_keys, load_sets
+from .probe import BLANKS, WINDOW_H, game_keys, load_sets
 
-WINDOW_H = 12.0
 REPS = 2000
 STAGE_BINS = ((0, 4), (4, 8), (8, 12), (12, 999))
 
@@ -49,20 +48,50 @@ class B:
         self.t_live = float(self.man["t_live"])
         self._meta: dict = {}
 
+    def _mask(self, s: str) -> tuple[str, np.ndarray] | None:
+        """twW / testW are the last WINDOW_H hours of their parent set, in the parent's order."""
+        parent = self.sets.get(s, {}).get("parent")
+        if not parent:
+            return None
+        pm = self.meta(parent)
+        return parent, (pm["age_h"] >= 0) & (pm["age_h"] < WINDOW_H)
+
     def meta(self, s: str) -> dict:
         if s not in self._meta:
-            m = dict(np.load(self.dir / "probe" / "meta" / f"{s}.npz"))
-            m["key"] = game_keys(m)
-            m["mtime"] = np.asarray(self.sets[s]["mtime"], np.float64)[m["file_index"]]
-            m["age_h"] = (self.t_live - m["mtime"]) / 3600.0
-            self._meta[s] = m
+            f = self.dir / "probe" / "meta" / f"{s}.npz"
+            if f.exists():
+                m = dict(np.load(f))
+                m["key"] = game_keys(m)
+                m["mtime"] = np.asarray(self.sets[s]["mtime"], np.float64)[m["file_index"]]
+                m["age_h"] = (self.t_live - m["mtime"]) / 3600.0
+                self._meta[s] = m
+            else:                    # twW / testW never scored themselves: the parent's rows (same files, same order)
+                pk = self._mask(s)
+                if pk is None:
+                    raise FileNotFoundError(2, "no meta", str(f))
+                self._meta[s] = {k: v[pk[1]] for k, v in self.meta(pk[0]).items()}
         return self._meta[s]
 
+    def _file(self, name: str, s: str, blank: str) -> Path:
+        return self.dir / "probe" / "scores" / name / f"{s}.{blank}.npz"
+
     def has(self, name: str, s: str, blank: str = "none") -> bool:
-        return (self.dir / "probe" / "scores" / name / f"{s}.{blank}.npz").exists()
+        if self._file(name, s, blank).exists():
+            return True
+        parent = self.sets.get(s, {}).get("parent")
+        return bool(parent) and self._file(name, parent, blank).exists()
 
     def score(self, name: str, s: str, blank: str = "none") -> dict:
-        return dict(np.load(self.dir / "probe" / "scores" / name / f"{s}.{blank}.npz"))
+        n = len(self.meta(s)["z"])
+        if self._file(name, s, blank).exists():
+            sc = dict(np.load(self._file(name, s, blank)))
+        else:                        # the parent's scores, cut to the same rows
+            parent, mask = self._mask(s)
+            full = dict(np.load(self._file(name, parent, blank)))
+            sc = {k: (v[mask] if getattr(v, "ndim", 0) == 1 and len(v) == len(mask) else v) for k, v in full.items()}
+        if len(sc["v"]) != n:
+            raise SystemExit(f"[probe_read] {name} {s}.{blank}: {len(sc['v'])} scores for {n} positions")
+        return sc
 
     def names(self) -> list[str]:
         return sorted(p.name for p in (self.dir / "probe" / "scores").glob("*") if p.is_dir())
@@ -288,33 +317,28 @@ def t_free(b: B) -> str:
 # P1: which inputs carry the memory
 # ---------------------------------------------------------------------------------------------------------------------
 
-def window_sel(m: dict, extra: np.ndarray | None = None) -> np.ndarray:
-    sel = (m["age_h"] >= 0) & (m["age_h"] < WINDOW_H)
-    return sel if extra is None else sel & extra
-
-
 def gap_parts(b: B, name: str, blank: str, kept: str | None = None):
-    """Ratios and bootstraps of one net and blank: in-window (twS), unseen same age (test)."""
-    mi, mu = b.meta("twS"), b.meta("test")
-    qi = Ratio(mi["key"], window_sel(mi, mi[kept] if kept else None), 2001)
-    qu = Ratio(mu["key"], window_sel(mu), 2002)
-    ei, bi = qi.of(se2(mi, b.score(name, "twS", blank)))
-    eu, bu = qu.of(se2(mu, b.score(name, "test", blank)))
+    """Ratios and bootstraps of one net and blank: in-window (twW), unseen same age (testW)."""
+    mi, mu = b.meta("twW"), b.meta("testW")
+    qi = Ratio(mi["key"], mi[kept] if kept else None, 2001)
+    qu = Ratio(mu["key"], None, 2002)
+    ei, bi = qi.of(se2(mi, b.score(name, "twW", blank)))
+    eu, bu = qu.of(se2(mu, b.score(name, "testW", blank)))
     return qi, qu, ei, bi, eu, bu
 
 
 def t_p1(b: B, name: str = "live") -> str:
-    blanks = [x for x in BLANKS if b.has(name, "twS", x) and b.has(name, "test", x)]
+    blanks = [x for x in BLANKS if b.has(name, "twW", x) and b.has(name, "testW", x)]
     if "none" not in blanks:
         return ""
     qi, qu, ei0, bi0, eu0, bu0 = gap_parts(b, name, "none")
     gap0, bgap0 = ei0 - eu0, bi0 - bu0
-    mi, mu = b.meta("twS"), b.meta("test")
+    mi, mu = b.meta("twW"), b.meta("testW")
     rows = []
     for x in blanks:
         _, _, ei, bi, eu, bu = gap_parts(b, name, x)
         gap, bgap = ei - eu, bi - bu
-        si, su = b.score(name, "twS", x), b.score(name, "test", x)
+        si, su = b.score(name, "twW", x), b.score(name, "testW", x)
         ch = (int(si["rows_changed"]) + int(su["rows_changed"])) / max(1, len(mi["z"]) + len(mu["z"]))
         row = [x, f"{ch:.2f}", f4(ei), f4(eu), fd(gap, pct(bgap))]
         if x == "none":
@@ -324,16 +348,16 @@ def t_p1(b: B, name: str = "live") -> str:
             row += [fd(eu - eu0, pct(bu - bu0)), fd(gap - gap0, pct(bgap - bgap0)), f"{100 * closed:.0f}% [{100 * pct(bclosed)[0]:.0f}%, {100 * pct(bclosed)[1]:.0f}%]"]
         rows.append(row)
     out = [f"## P1. Which input group carries the memory ({name}.pt)\n",
-           f"In-window: {qi.games} games / {qi.positions} positions of the training-file sample twS written in the last {WINDOW_H:g} h "
-           f"before live.pt. Unseen, same age: {qu.games} games / {qu.positions} positions of the test set. Each blank is applied to "
+           f"In-window (`twW`): {qi.games} games / {qi.positions} positions of the training-file sample twS written in the last {WINDOW_H:g} h "
+           f"before live.pt. Unseen, same age (`testW`): {qu.games} games / {qu.positions} positions of the test set. Each blank is applied to "
            "both. `entity rows changed` is per position, over all positions of both sets.\n",
            table(["blank", "entity rows changed", "in-window value error", "unseen value error", "gap (in-window minus unseen)",
                   "unseen error: blank minus none", "gap: blank minus none", "share of the gap closed"], rows)]
     # by stage of the game, unblanked
     rows = []
-    si, su = b.score(name, "twS"), b.score(name, "test")
+    si, su = b.score(name, "twW"), b.score(name, "testW")
     for lo, hi in STAGE_BINS:
-        ki = window_sel(mi, (mi["turn"] >= lo) & (mi["turn"] < hi)); ku = window_sel(mu, (mu["turn"] >= lo) & (mu["turn"] < hi))
+        ki = (mi["turn"] >= lo) & (mi["turn"] < hi); ku = (mu["turn"] >= lo) & (mu["turn"] < hi)
         ri, ru = Ratio(mi["key"], ki, 2100 + lo), Ratio(mu["key"], ku, 2200 + lo)
         a, ba = ri.of(se2(mi, si)); u, bu = ru.of(se2(mu, su))
         rows.append([f"{lo}-{hi - 1}" if hi < 999 else f"{lo}+", ri.positions, ru.positions, fa(a, pct(ba)), fa(u, pct(bu)), fd(a - u, pct(ba - bu))])
@@ -479,7 +503,7 @@ def t_p2(b: B, arm: str = "baseline") -> str:
 # P3: harm across the arms
 # ---------------------------------------------------------------------------------------------------------------------
 
-def arms_scored(b: B, need_set: str | None = "twS") -> list[str]:
+def arms_scored(b: B, need_set: str | None = "twW") -> list[str]:
     arms = [p.stem for p in sorted((b.dir / "ab" / "arms").glob("*.json")) if (b.dir / "ab" / f"{p.stem}.npz").exists()]
     arms = [a for a in arms if a != "live"]
     order = {"baseline": 0}
@@ -509,7 +533,7 @@ def t_p3(b: B) -> str:
     arms = arms_scored(b)
     if "baseline" not in arms:
         return ""
-    names = (["live"] if b.has("live", "twS") and b.has("live", "test") else []) + arms
+    names = (["live"] if b.has("live", "twW") and b.has("live", "test") else []) + arms
     mu = b.meta("test")
     qall = Ratio(mu["key"], None, 4001)
     base_all, bbase_all = qall.of(se2(mu, b.score("baseline", "test")))

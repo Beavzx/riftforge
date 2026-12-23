@@ -135,6 +135,7 @@ def test_probe_scores_sets_and_blanks(tmp_path, monkeypatch, capsys):
     man = json.loads((b / "manifest.json").read_text())
     assert sets["test"]["files"] == man["files"]["test"] and sets["tw"]["files"] == [man["files"]["train"][3]]
     assert sets["twS"]["files"] == [man["files"]["train"][3]] and sets["pw"]["files"] == [] and sets["frozen"]["files"] == []
+    assert sets["twW"]["parent"] == "twS" and sets["testW"]["parent"] == "test"
     with pytest.raises(SystemExit, match="fixed"):
         probe.main(["sets", "--bundle", str(b)])
     probe.main(["score", "--bundle", str(b), "--ckpt", str(b / "live.pt"), "--name", "live", "--sets", "test,tw",

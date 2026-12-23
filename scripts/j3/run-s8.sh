@@ -16,6 +16,7 @@ B=$(cd "${1:?bundle dir}" && pwd)
 CODE=$(cd "$(dirname "$0")/../.." && pwd)
 source "$CODE/scripts/j3/lib.sh"
 SID=$(ps -o sid= -p $$ | tr -d ' ')
+trap 'kill_all' EXIT   # no arm outlives this script: without the watcher nothing would pause it when the memory runs hot
 RUN=${RUN:-$HOME/riftforge/runs/epyc-3}; ARCH=${ARCH:-$HOME/shard-archive/epyc-3}
 AB=$B/ab; mkdir -p "$AB/logs"
 NTRAIN=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["files"]["train"]))' "$B/manifest.json")
@@ -93,9 +94,10 @@ phase_stage1() {
   summary
 }
 
-snap_scores() {   # snap_scores <threads> <arm>: every snapshot of the arm on the test set; for the baseline also the live checkpoints
-  local t=$1 arm=$2 f s ls
-  for f in "$AB"/ckpt/"$arm"@f*.pt; do
+snap_scores() {   # snap_scores <threads> <arm>: every 4th snapshot of the arm on the test set; for the baseline also the live checkpoints
+  local t=$1 arm=$2 k f s ls
+  for k in 4 8 12; do
+    f=$(printf '%s/ckpt/%s@f%05d.pt' "$AB" "$arm" $(( k * SNAP )))
     [ -f "$f" ] || continue
     probe_score "$t" "$f" "$(basename "$f" .pt)" test
     if [ "$arm" = baseline ]; then s=$(step_of "$f"); ls=$(nearest_live "$s"); probe_score "$t" "$B/live-ckpts/step_$ls.pt" "live@$ls" test; fi
@@ -103,10 +105,9 @@ snap_scores() {   # snap_scores <threads> <arm>: every snapshot of the arm on th
 }
 
 phase_probes1() {
-  ( probe_score "$THREADS" "$B/live.pt" live test,twS none,kn,cardid,cardid_text,allid,bf,hand,unseen,legend,grave,board
-    probe_score "$THREADS" "$B/live.pt" live tw none ) & local p1=$!
-  ( probe_score "$THREADS" "$AB/ckpt/baseline.pt" baseline test,twS,tw,pw none
-    for a in A1_vsf025 A2_q05 B1_half_positions B2_half_games; do [ -f "$AB/ckpt/$a.pt" ] && probe_score "$THREADS" "$AB/ckpt/$a.pt" "$a" test,twS none; done
+  ( probe_score "$THREADS" "$B/live.pt" live twW,testW none,kn,cardid,cardid_text,allid,bf,hand,unseen,legend,grave,board
+    for a in A1_vsf025 A2_q05 B1_half_positions B2_half_games; do [ -f "$AB/ckpt/$a.pt" ] && probe_score "$THREADS" "$AB/ckpt/$a.pt" "$a" test,twW none; done ) & local p1=$!
+  ( probe_score "$THREADS" "$AB/ckpt/baseline.pt" baseline test,tw,twW,pw none
     snap_scores "$THREADS" baseline ) & local p2=$!
   watch_until $p1 $p2 || return 1
   tables
@@ -123,14 +124,15 @@ phase_stage2() {
 }
 
 phase_probes2() {
-  [ -d "$B/shards/late" ] || py 1 -m riftzero.probe late --bundle "$B" --run "$RUN" --shards-dir "$ARCH" >> "$EV/logs/run.log" 2>&1
+  local until; until=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["t_live"] + 24 * 3600)' "$B/manifest.json")
+  [ -d "$B/shards/late" ] || py 1 -m riftzero.probe late --bundle "$B" --run "$RUN" --shards-dir "$ARCH" --until "$until" >> "$EV/logs/run.log" 2>&1
   local arms=() a
   for a in baseline A1_vsf025 A2_q05 B1_half_positions B2_half_games E1_hid0 C1_lr3e5 C2_lr2e4 A3_vsf025_q05 D1_reuse3_vsf0125; do
     [ -f "$AB/ckpt/$a.pt" ] && arms+=("$a")
   done
   ( probe_score "$THREADS" "$B/live.pt" live late; probe_score "$THREADS" "$B/init.pt" init late
-    for a in "${arms[@]:0:5}"; do probe_score "$THREADS" "$AB/ckpt/$a.pt" "$a" test,twS,late; done ) & local p1=$!
-  ( for a in "${arms[@]:5}"; do probe_score "$THREADS" "$AB/ckpt/$a.pt" "$a" test,twS,late; done
+    for a in "${arms[@]:0:5}"; do probe_score "$THREADS" "$AB/ckpt/$a.pt" "$a" test,twW,late; done ) & local p1=$!
+  ( for a in "${arms[@]:5}"; do probe_score "$THREADS" "$AB/ckpt/$a.pt" "$a" test,twW,late; done
     for a in A1_vsf025 C1_lr3e5; do [ -f "$AB/ckpt/$a.pt" ] && snap_scores "$THREADS" "$a"; done ) & local p2=$!
   watch_until $p1 $p2 || return 1
   tables

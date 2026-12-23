@@ -129,6 +129,9 @@ export interface ResolvedConfig {
     autoAcceptFree?: boolean; hideIdleAdds?: boolean; dedupOptions?: boolean; equipGuard?: boolean };
   target: { pointsShaping: number };
   eval: { gamesPerOpponent: number; opponents: ('best' | 'searchai' | 'bot')[]; searchAiOptions?: Record<string, unknown>;
+    /** eval.servers: a sharded eval's processes use only the first N inference servers (tools/train-eval.ts evalPorts).
+     *  Absent = all of them */
+    servers?: number;
     /** eval.decks: evals draw from these decks instead of `decks` (a wider training pool then leaves the eval series
      *  comparable). Absent = the training decks */
     decks?: DeckConfig;

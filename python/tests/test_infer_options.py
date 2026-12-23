@@ -82,3 +82,51 @@ def test_route_config(tmp_path):
         with pytest.raises(ValueError, match="inference\\."):
             resolve(load_config(cfg_file, {**base, "inference": bad}))
     resolve(load_config(cfg_file, {**base, "inference": {"lengthSplit": 2, "lengthSplitMin": 32}}))
+
+
+def test_eval_servers_config(tmp_path):
+    cfg_file = ROOT / "config" / "train-epyc-3.yaml"
+    base = {"run": {"runsDir": str(tmp_path)}}
+    assert "servers" not in resolve(load_config(cfg_file, base))["eval"]
+    assert resolve(load_config(cfg_file, {**base, "eval": {"servers": 1}}))["eval"]["servers"] == 1
+    for bad in (0, 5, True, 1.5, "1"):
+        with pytest.raises(ValueError, match="eval.servers"):
+            resolve(load_config(cfg_file, {**base, "eval": {"servers": bad}}))
+
+
+def test_cpu_autocast(tmp_path, monkeypatch):
+    """inference.cpuAutocast: off = fp32 on CPU exactly as before; on = the bf16 autocast forward."""
+    torch = pytest.importorskip("torch")
+    import numpy as np
+    import test_epyc3_surgery as E
+    from riftzero.dataset import collate_obs
+    from riftzero.model import build_from_checkpoint
+    from riftzero.torch_backend import TorchBackend
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    sch = E.write_run(tmp_path / "run", {"G": 30, "F": 20, "A": 25, "S": 16})
+    ck = E.old_checkpoint(sch, "tiny", seed=1)
+    (tmp_path / "run" / "ckpt").mkdir()
+    torch.save(ck, tmp_path / "run" / "ckpt" / "latest.pt")
+    batch = [E.obs(sch, 0, seed=s) for s in range(6)]
+
+    def direct(amp: bool):
+        m = build_from_checkpoint(ck, sch.card_static).eval()
+        b = collate_obs(batch)
+        with torch.inference_mode(), torch.autocast("cpu", dtype=torch.bfloat16, enabled=amp):
+            v, lg = m(*(torch.from_numpy(b[k]) for k in ("global", "entities", "card_idx", "entity_mask", "actions",
+                                                          "action_mask", "ptr_idx", "ptr_role", "ptr_val")))
+        return [(float(v.float()[i]), lg.float()[i, : o.n_a].numpy()) for i, o in enumerate(batch)]
+
+    same = lambda a, b: all(x[0] == y[0] and np.array_equal(x[1], y[1]) for x, y in zip(a, b))
+    base = {"allowCpu": True, "gpus": [0], "dtype": "bf16"}
+    off = TorchBackend(tmp_path / "run", sch, {"inference": base}, None)
+    assert off.amp is None and same(off.infer(batch), direct(False))
+    on = TorchBackend(tmp_path / "run", sch, {"inference": {**base, "cpuAutocast": True}}, None)
+    assert on.amp is torch.bfloat16
+    got = on.infer(batch)
+    assert same(got, direct(True)) and not same(got, direct(False))
+    assert max(abs(x[0] - y[0]) for x, y in zip(got, direct(False))) < 0.1
+    # only for bf16: an fp32 run stays fp32 on CPU
+    assert TorchBackend(tmp_path / "run", sch, {"inference": {**base, "dtype": "fp32", "cpuAutocast": True}}, None).amp is None
+    with pytest.raises(ValueError, match="cpuAutocast"):
+        resolve(load_config(ROOT / "config" / "train.yaml", {"run": {"runsDir": str(tmp_path)}, "inference": {"cpuAutocast": 1}}))

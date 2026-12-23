@@ -362,6 +362,15 @@ function panelRecord(runDir: string, p: PanelRecord): PanelRecord {
   try { return { ...p, net: JSON.parse(readFileSync(join(runDir, 'ckpt', 'panel.json'), 'utf8')) as Record<string, unknown> }; } catch { return p; }
 }
 
+/** eval.servers N (default absent = every server, as before): a sharded eval's processes use only the first N inference
+ *  servers. An eval's requests name other model slots than self-play's, and a server runs one forward pass per slot of
+ *  a batch: spread over every server, each server's every batch carries those small extra passes; on one server the
+ *  eval's requests share fewer, fuller passes and the other servers' batches stay whole
+ *  (docs/ai/inference-throughput-2026-12.md). The games are the same: every server holds the same weights. */
+export function evalPorts(ports: number[], n?: number): number[] {
+  return n && n >= 1 ? ports.slice(0, Math.min(n, ports.length)) : ports;
+}
+
 /** Parent of a sharded eval: start `procs` children (same deals, disjoint pairs), spread over the inference servers,
  *  then merge their results into the same step-<step>.json a single-process eval writes. */
 async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, step: number, games: number, opponents: string[], conc: number, procs: number, panelFrom: number | undefined, code: CodeVersion) {
@@ -371,7 +380,7 @@ async function runSharded(runDir: string, cfg: ReturnType<typeof loadResolved>, 
   const lanes = Math.max(3, Math.ceil(conc / procs));
   const tmp = join(arg('scratch') ?? join(runDir, 'eval'), `.step-${step}.shards`);
   mkdirSync(tmp, { recursive: true });
-  const ports = cfg.servers.ports;
+  const ports = evalPorts(cfg.servers.ports, cfg.eval.servers);
   const t0 = performance.now();
   const codes = await Promise.all(Array.from({ length: procs }, (_, i) => new Promise<number>(resolve => {
     const a = ['--run', runDir, '--step', String(step), ...(arg('games') ? ['--games', arg('games')!] : []), '--opponents', opponents.join(','),

@@ -347,6 +347,13 @@ def resolve(cfg: dict) -> dict:
     lsm = inf.get("lengthSplitMin", 24)
     if isinstance(lsm, bool) or not isinstance(lsm, int) or lsm < 1:
         raise ValueError(f"inference.lengthSplitMin must be a whole number >= 1 (got {lsm!r})")
+    if not isinstance(inf.get("cpuAutocast", False), bool):
+        raise ValueError(f"inference.cpuAutocast must be true or false (got {inf.get('cpuAutocast')!r})")
+    # eval.servers N (default absent = all): a sharded eval's processes use only the first N inference servers
+    # (tools/train-eval.ts evalPorts); the games are the same
+    eval_servers = cfg["eval"].get("servers")
+    if eval_servers is not None and (isinstance(eval_servers, bool) or not isinstance(eval_servers, int) or not 1 <= eval_servers <= n_servers):
+        raise ValueError(f"eval.servers must be a whole number from 1 to the {n_servers} inference server(s) (got {eval_servers!r})")
     def resolve_decks(d: dict, weights: bool = False) -> dict:
         out = {
             "mode": d["mode"], "allowMirror": bool(d.get("allowMirror", True)),
@@ -383,6 +390,8 @@ def resolve(cfg: dict) -> dict:
                  **({"decks": resolve_decks({**{k: v for k, v in decks.items() if k != "weights"}, **cfg["eval"]["decks"]})} if cfg["eval"].get("decks") else {}),
                  **({"dealSeed": int(cfg["eval"]["dealSeed"])} if cfg["eval"].get("dealSeed") is not None else {}),
                  **({"rngPerGame": True} if cfg["eval"].get("rngPerGame") else {}),
+                 # eval.servers N: a sharded eval uses only the first N inference servers; only written when set
+                 **({"servers": eval_servers} if eval_servers else {}),
                  # eval.panel: the rotating deck panel (its decks default to the training pool, never with practice
                  # weights) and the opponents that play it; only written when set
                  **({"panel": {"decks": resolve_decks({**{k: v for k, v in decks.items() if k != "weights"},

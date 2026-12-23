@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { InferenceClient, LengthRouter, lengthThresholds, ROUTE_RECALC, ROUTE_WARMUP } from '../../../src/ai/selfplay/client.ts';
 import { DEFAULT_CAPS, DEFAULT_SEARCH } from '../../../src/ai/selfplay/config.ts';
 import { goldenRequests, recordingServer } from './_client-util.ts';
+import { evalPorts } from '../../../tools/train-eval.ts';
 
 const ROOT = join(import.meta.dirname, '../../..');
 const VENV_PY = join(ROOT, '.venv', 'bin/python');
@@ -185,4 +186,13 @@ test('the worker: servers.route length -> one connection per server, and it says
     // fewer requests than the warm-up: still going round, no bands yet
     if (on.st.evals >= ROUTE_WARMUP) assert.equal((on.st.routeBands as number[]).length, 1); else assert.equal(on.st.routeBands, null);
   } finally { for (const s of srvs) s.kill(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('eval.servers: a sharded eval keeps to the first N servers; absent = all, as before', () => {
+  const ports = [47000, 47001, 47002, 47003];
+  assert.equal(evalPorts(ports), ports);
+  assert.equal(evalPorts(ports, undefined), ports);
+  assert.deepEqual(evalPorts(ports, 1), [47000]);
+  assert.deepEqual(evalPorts(ports, 2), [47000, 47001]);
+  assert.deepEqual(evalPorts(ports, 9), ports);
 });

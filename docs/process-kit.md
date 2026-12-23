@@ -93,7 +93,7 @@ never touches `~/riftforge`. The table and one log per check go to
 | `tsc` | `npx tsc -p .` is clean. On errors it is run at the merge base too: `FAIL(base)` means every error is there as well |
 | `suite-1` to `suite-4` | The same test files as `npm test`, in four parts. The failing files of a part are rerun at the merge base: `FAIL(base)` means every one of them fails there too |
 | `pytest` | `python -m pytest python/tests` |
-| `fuzz` | 900 games on a fresh seed: no hard failure signature, no new repro |
+| `fuzz` | 900 games on a fresh seed: no hard failure signature and none the tree has no record of. One that fails this is replayed on its seed at the merge base: `FAIL(base)` when it shows there too |
 | `perf-golden` | Every engine and self-play game hash is the same as at the merge base. `--engine-change` reports the count of changed hashes instead of failing. The recording of a commit is kept in `~/riftforge-evidence/premerge-baselines/` and used again |
 | `identity` | Every `*identity*` / `*golden*` test and every test that reads a golden fixture; `tools/perf-identity.sh` when both trees have it |
 | `leak` | `tests/ai/encode/leak.test.ts` |
@@ -108,14 +108,25 @@ ones the merge base has too, which need fixing on `main`. 3: nothing failed, but
 `tools/bundle.ts` and `tools/fake-images.ts` import `sharp`, which is in neither `package.json` nor `node_modules`
 on the EPYC: `tsc` reports three errors and `suite-4` one failing file. The gate shows both as `FAIL(base)`.
 
+The gate's first full run on this branch also found something in the engine that no record had: fuzz seed 362263
+ends in `legal-rollback: listed activate rolled back: cannot pay A` with Orb of Regret (a listed ability whose
+payment fails, the "Rollbacks" case of `CLAUDE.md`; a soft signature, the game goes on). This branch changes no engine
+file, so the same seed shows it at the merge base: `FAIL(base)`. The repro file is
+`~/riftforge-evidence/2026-12-23/j6b-gate-first-run/premerge-feat-process-kit-scripts/fuzz/tests/fuzz-repros/56c3b75161.json`.
+
+Every check runs with the GPU hidden (`CUDA_VISIBLE_DEVICES=""`), so a Python test cannot land on the live run's
+card; `PREMERGE_GPU=1` lifts that.
+
 `perf-golden` and the schema regeneration are answered "same inputs" without running when the branch changes no file
 under `src/`, `data/`, `decks/` or `tests/fixtures/`, no `.ts` or `.sh` under `tools/`, nor `package.json` or
 `tsconfig.json`: those are all the files the two tools read, so the hashes cannot differ. `--full` runs them anyway.
 
-**Time, on 4 processes at nice 19 beside the live run (2026-12-23):** `tsc` 25 s; `perf-golden` 13 minutes for each
-of its two passes (64 self-play and 600 engine games), so 26 minutes when the baseline has to be recorded and 13
-with a kept one; identity 67 s; leak 16 s; the rest is in the table of the gate's own run on this branch
-(`~/riftforge-evidence/2026-12-23/premerge-feat-process-kit-scripts/summary.md`). The script is one shell function,
+**Time, on 4 processes at nice 19 beside the live run (2026-12-23, one run of each):** `tsc` 25 s (twice when it
+has errors to compare); the suite 110 s, 18 s, 509 s and 117 s for its four parts (9,583 tests); pytest 108 s; the
+fuzz 410 s; identity 66 s; leak 16 s: 24 minutes in all for a branch with the same engine inputs as its merge base.
+`perf-golden` adds 13 minutes for each of its two passes (64 self-play and 600 engine games): 26 when the baseline
+has to be recorded, 13 with a kept one. The table of the gate's run on this branch is
+`~/riftforge-evidence/2026-12-23/premerge-feat-process-kit-scripts/summary.md`. The script is one shell function,
 so editing `scripts/premerge.sh` while a gate runs does not change that run.
 
 By default the branch tip is tested, and `perf-golden` compares it with the merge base, as the brief asks. When

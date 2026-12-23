@@ -3138,9 +3138,11 @@ installs them.
     every job over 6 busy processes or 7 cores.
 - **`scripts/premerge.sh <branch>`**: merge check, `tsc`, the suite in four parts, pytest, 900 fuzz games,
   `perf-golden` against the merge base, the identity goldens, the leak test, the schema hashes; one table; logs in
-  `~/riftforge-evidence/<date>/premerge-<branch>/`. It works in its own temporary worktrees. Exit code 0 only if
-  every check passed; 1 for a failure of the branch's; 2 when the only failures are also at the merge base
-  (`FAIL(base)`); 3 when a check was left out or could not run.
+  `~/riftforge-evidence/<date>/premerge-<branch>/`. It works in its own temporary worktrees, at nice 19, with the
+  GPU hidden from every check. Exit code 0 only if every check passed; 1 for a failure of the branch's; 2 when the
+  only failures are also at the merge base (`FAIL(base)`: the same `tsc` errors, the same failing test files, or a
+  fuzz signature that the same seed shows there); 3 when a check was left out or could not run. `perf-golden` and
+  the schema regeneration are answered "same inputs" when the branch changes none of the files they read.
 - **`scripts/keep-evidence.sh <job> <paths>`** copies to `~/riftforge-evidence/<UTC date>/<job>/`, writes
   `SHA256SUMS` and a `MANIFEST.txt` line, and refuses to overwrite a kept file with other content.
 - **`scripts/shard-archive.sh`**: one pass of `~/shard-archive/loop.sh`'s rules (hard links, 7 days, nothing linked
@@ -3184,8 +3186,12 @@ in a scratch repository: no conflict).
 - The digest's `rate_low`, `engine_error`, `drift`, `thermal`, `disk_low` and `nightly` alarms on the live run: none
   of those conditions holds today, so they are tested on built run directories only.
 
-**Found on the way.** `npx tsc -p .` is not clean on `main` as checked out on the EPYC: three files import `sharp`
-(`tests/ui/art.test.ts`, `tools/bundle.ts`, `tools/fake-images.ts`) and it is not in `node_modules` or
-`package.json`.
+**Found on the way** (neither is this branch's; both are for whoever owns the area):
+- `npx tsc -p .` is not clean on `main` as checked out on the EPYC: three files import `sharp`
+  (`tests/ui/art.test.ts`, `tools/bundle.ts`, `tools/fake-images.ts`) and it is not in `node_modules` or
+  `package.json`. `tests/ui/art.test.ts` fails for the same reason. So the gate's best result today is exit code 2.
+- The gate's fuzz, seed 362263 (`node --import tsx tools/fuzz.ts --games 1 --seed 362263`): a soft signature with no
+  record in `tests/fuzz-repros`, `legal-rollback: listed activate rolled back: cannot pay A`, card Orb of Regret.
+  The repro (132 actions) is in `~/riftforge-evidence/2026-12-23/j6b-gate-first-run/`.
 
 <!-- END fragments -->

@@ -11,7 +11,7 @@
 # Env: EVIDENCE_ROOT (default ~/riftforge-evidence), EVIDENCE_DATE (default today, UTC).
 # Prints the destination on the last line.
 set -euo pipefail
-[ $# -ge 2 ] || { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
+[ $# -ge 2 ] || { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 64; }
 job=$1; shift
 [[ "$job" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "job name '$job': letters, digits, dot, dash and underscore only" >&2; exit 64; }
 root=${EVIDENCE_ROOT:-$HOME/riftforge-evidence}

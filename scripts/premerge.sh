@@ -16,7 +16,9 @@
 #                riftjudge; 2 = cards; 3 = ai; 4 = everything else. A part that fails is rerun file by file at the
 #                merge base, so the table says whether the failure is the branch's or was there before it.
 #   pytest       python -m pytest python/tests
-#   fuzz         tools/fuzz.ts, 900 games on a seed of its own: no hard failure signature and no new repro
+#   fuzz         tools/fuzz.ts, 900 games on a seed of its own: no hard failure signature and no signature the tree
+#                has no record of. A signature that fails this is replayed on its seed at the merge base: FAIL(base)
+#                when the merge base shows it too (the seed found it; the branch did not make it).
 #   perf-golden  tools/perf-golden.sh: recorded at the merge base, checked at the tip (every engine and self-play game
 #                hash identical). The recording of a commit is kept in ~/riftforge-evidence/premerge-baselines and
 #                used again (the games are deterministic); --full records it afresh. A branch that changes engine behaviour on purpose passes --engine-change: the check
@@ -37,12 +39,13 @@
 # the branch tip; the baseline of perf-golden and schema is then main.
 # --detach starts the gate in the background (setsid) and returns; the table appears in summary.md.
 #
-# Limits: J processes at a time (default 4), everything at nice 19, a time limit on every check. On the EPYC it does
-# not start a heavy check while the thermal guard is missing or DDR5 is at 74 °C or more (house rule 2).
+# Limits: J processes at a time (default 4), everything at nice 19, a time limit on every check, and no GPU (it is
+# hidden from every check: CUDA_VISIBLE_DEVICES=""). On the EPYC it does not start a heavy check while the thermal
+# guard is missing or DDR5 is at 74 °C or more (house rule 2).
 # Env: J, FUZZ_GAMES (900), FUZZ_SEED, SP / EG (perf-golden's game counts: 64 / 600), PREMERGE_TMP, PREMERGE_RUN,
-#      EVIDENCE_ROOT, MAIN_BRANCH (main).
+#      EVIDENCE_ROOT, MAIN_BRANCH (main), PREMERGE_GPU=1 (let the checks see the GPU).
 # Exit code: 0 every check passed; 1 a check failed because of the branch; 2 the only failures are ones the merge
-# base has too (FAIL(base): tsc errors or failing test files that are the same there); 3 nothing failed but a check
+# base has too (FAIL(base): tsc errors, failing test files or fuzz signatures that are the same there); 3 nothing failed but a check
 # was left out or could not run.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -62,13 +65,16 @@ while [ $# -gt 0 ]; do
     --merged) merged=1; shift ;;
     --keep) keep=1; shift ;;
     --detach) detach=1; shift ;;
-    -h|--help) sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 64 ;;
     *) [ -z "$branch" ] || { echo "one branch at a time" >&2; exit 64; }; branch=$1; shift ;;
   esac
 done
-[ -n "$branch" ] || { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
+[ -n "$branch" ] || { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" | head -n 4; exit 64; }
 J=${J:-4}; FUZZ_GAMES=${FUZZ_GAMES:-900}; MAIN_BRANCH=${MAIN_BRANCH:-main}
+# no check may land on the live run's card (8 GB, shared by the trainer and the inference servers): the GPU is hidden
+# from everything the gate starts unless PREMERGE_GPU=1
+[ "${PREMERGE_GPU:-0}" = 1 ] || export CUDA_VISIBLE_DEVICES=""
 main=$(main_checkout "$here")
 tip_sha=$(git -C "$here" rev-parse --verify --quiet "$branch^{commit}") || { echo "no such branch or commit: $branch" >&2; exit 64; }
 main_sha=$(git -C "$here" rev-parse --verify --quiet "$MAIN_BRANCH^{commit}") || { echo "no branch $MAIN_BRANCH" >&2; exit 64; }
@@ -216,26 +222,48 @@ if wanted fuzz && heavy_ok fuzz; then
   find "$tip/tests/fuzz-repros" -maxdepth 1 -name '*.json' ! -name '_*' -exec cp {} "$fo/tests/fuzz-repros/" \; 2>/dev/null
   seedarg=(); [ -n "${FUZZ_SEED:-}" ] && seedarg=(--seed "$FUZZ_SEED")
   FUZZ_OUT="$fo" run fuzz 50 "$tip" node --import tsx tools/fuzz.ts --games "$FUZZ_GAMES" --workers "$J" --minutes 45 "${seedarg[@]}"; rc=$?
-  verdict=$("$(PYBIN)" - "$fo/tests/fuzz-repros/_runs.json" "$FUZZ_GAMES" <<'PYEOF'
+  # a signature counts against the run when it is hard, or when the tree has no record of it (no repro file, and in
+  # no past run of tests/fuzz-repros/_runs.json)
+  verdict=$("$(PYBIN)" - "$fo/tests/fuzz-repros/_runs.json" "$FUZZ_GAMES" "$tip/tests/fuzz-repros" <<'PYEOF'
 import json, sys
+from pathlib import Path
 try:
     r = json.load(open(sys.argv[1]))[-1]
 except Exception as e:
-    print(f"FAIL|no run record ({type(e).__name__})"); sys.exit()
-hard = [s for s in r["signatures"] if not s.get("soft")]
+    print(f"FAIL|no run record ({type(e).__name__})|"); sys.exit()
+repo = Path(sys.argv[3])
+known = {p.stem for p in repo.glob("*.json") if not p.name.startswith("_")}
+try:
+    for run in json.load(open(repo / "_runs.json")):
+        known.update(s["hash"] for s in run.get("signatures", []))
+except Exception:
+    pass
+bad = [s for s in r["signatures"] if not s.get("soft") or s["hash"] not in known]
 want = int(sys.argv[2])
-bits = [f"{r['games']} games from seed {r['seed']}, {len(r['signatures'])} signature(s), {len(hard)} hard, {r['newRepros']} new repro(s)"]
-ok = not hard and not r["newRepros"] and r["games"] >= 0.98 * want
-if r["games"] < 0.98 * want:
+bits = [f"{r['games']} games from seed {r['seed']}, {len(r['signatures'])} signature(s), {sum(1 for s in r['signatures'] if not s.get('soft'))} hard, {sum(1 for s in r['signatures'] if s['hash'] not in known)} not seen before"]
+short = r["games"] < 0.98 * want
+if short:
     bits.append(f"only {r['games']} of {want} games played before the time limit")
-if hard:
-    bits.append("hard: " + "; ".join(f"{s['hash']} {s['sig'][:50]} (seed {s['seeds'][0]})" for s in hard[:2]))
-print(("PASS|" if ok else "FAIL|") + "; ".join(bits))
+for s in bad[:3]:
+    bits.append(f"{s['hash']} {'' if s.get('soft') else 'HARD '}{s['sig'][:70]} [{', '.join(s.get('cards', [])[:2])}] (seed {s['seeds'][0]})")
+print(("FAIL|" if bad or short else "PASS|") + "; ".join(bits) + "|" + ("" if short else ",".join(f"{s['hash']}:{s['seeds'][0]}" for s in bad[:6])))
 PYEOF
 )
-  grep -q 'worker [0-9]* crashed' "$out/fuzz.log" && verdict="FAIL|a fuzz worker crashed; ${verdict#*|}"
-  [ "$rc" = 0 ] || verdict="FAIL|exit code $rc; ${verdict#*|}"
-  record fuzz "${verdict%%|*}" $(( $(date +%s) - t0 )) "${verdict#*|}"
+  st=${verdict%%|*}; rest=${verdict#*|}; note=${rest%|*}; replay=${rest##*|}
+  grep -q 'worker [0-9]* crashed' "$out/fuzz.log" && { st=FAIL; note="a fuzz worker crashed; $note"; replay=""; }
+  [ "$rc" = 0 ] || { st=FAIL; note="exit code $rc; $note"; replay=""; }
+  if [ "$st" = FAIL ] && [ -n "$replay" ] && base_tree; then
+    # the same seeds on the baseline's engine: a signature that is there too was found by this seed, not made by the branch
+    fb="$out/fuzz-base"; rm -rf "$fb"; mkdir -p "$fb/tests/fuzz-repros" "$fb/docs"; also=0; n=0
+    for hs in ${replay//,/ }; do
+      n=$((n + 1))
+      FUZZ_OUT="$fb" run fuzz-base 10 "$base" node --import tsx tools/fuzz.ts --games 1 --seed "${hs#*:}" --workers 1 --minutes 8 --minimize-ms 1000
+      grep -q "\"hash\": \"${hs%%:*}\"" "$fb/tests/fuzz-repros/_runs.json" 2>/dev/null && also=$((also + 1))
+    done
+    note="$note; replayed at $refname: $also of $n signature(s) are there too"
+    [ "$also" = "$n" ] && st="FAIL(base)"
+  fi
+  record fuzz "$st" $(( $(date +%s) - t0 )) "$note"
 elif ! wanted fuzz; then record fuzz SKIPPED 0 "left out"; fi
 
 # ---- perf-golden: recorded at the baseline, checked on the tree under test

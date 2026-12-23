@@ -141,10 +141,14 @@ def test_epyc3_configs():
     # hidden-card head (spec §5.5): labels recorded and head present at launch, loss weight 0 (a staged switch)
     assert cfg["selfplay"]["recordHidden"] is True and r["selfplay"] == {"recordAux": True, "recordHidden": True}
     assert cfg["model"]["hid"] == 2 and tr["hidWeight"] == 0.2
-    # everything else as epyc-2
+    # everything else as epyc-2, but for the games a worker keeps in flight: 6 since restart 1 (2026-12-23, the speed
+    # pass; selfplay.concurrentGames was 4)
     e2 = resolve(load_config(ROOT / "config" / "train-epyc-2.yaml"))
     for k in ("caps", "workers", "servers", "env", "target", "telemetry", "harness"):
-        assert r[k] == e2[k], k
+        mine, theirs = dict(r[k]), dict(e2[k])
+        if k == "workers":
+            assert mine.pop("concurrentGames") == 6 and theirs.pop("concurrentGames") == 4
+        assert mine == theirs, k
     # opponent mix (Jonathon, 2026-12-21): no rules bot, no recent copy
     w = r["opponents"]["weights"]
     assert w["self"] == 0.95 and w["searchai"] == 0.05 and not w.get("best") and not w.get("bot")

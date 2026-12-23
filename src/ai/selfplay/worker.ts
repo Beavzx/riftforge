@@ -28,7 +28,7 @@ function trainerStep(runDir: string): number {
   stepCache = { t: Date.now(), step }; return step;
 }
 import { makeEnv } from './env.ts';
-import { InferenceClient } from './client.ts';
+import { InferenceClient, LengthRouter } from './client.ts';
 import { CachingEvaluator, UniformEvaluator, type Evaluator } from './evaluator.ts';
 import { DeckPicker, filterWarnings } from './decks.ts';
 import { Aborted } from './game.ts';
@@ -53,7 +53,12 @@ async function main() {
   const port = Number(arg('port', String(cfg.servers.ports[id % cfg.servers.ports.length])));
   const host = arg('host', cfg.servers.host)!;
   const env = await makeEnv(cfg.env.kind, cfg.env);
-  const net: Evaluator = arg('backend') === 'inproc' ? new UniformEvaluator() : await InferenceClient.connect({ host, port, clientId: id });
+  // inference.route: length (resolved.json servers.route; absent = off): one connection per server, a request goes to
+  // the server of its length band (client.ts LengthRouter). Off: the one server the launcher named, as before
+  const routed = cfg.servers.route === 'length' && !arg('backend');
+  const net: Evaluator = arg('backend') === 'inproc' ? new UniformEvaluator()
+    : routed ? await LengthRouter.connect({ host, clientId: id }, cfg.servers.ports, cfg.servers.routeBands)
+    : await InferenceClient.connect({ host, port, clientId: id });
   // selfplay.evalCache N: a repeated request gets its remembered answer (evaluator.ts CachingEvaluator); absent / 0 = off
   const cacheSize = cfg.selfplay?.evalCache ?? 0;
   const ev: Evaluator = cacheSize > 0 ? new CachingEvaluator(net, cacheSize) : net;
@@ -108,6 +113,7 @@ async function main() {
   const writeStats = () => {
     st.updated = Date.now(); st.evals = ev.count; st.positions = shards.positions;
     if (ev instanceof CachingEvaluator) (st as Record<string, unknown>).evalHits = ev.hits;   // requests answered from memory (not in evals)
+    if (net instanceof LengthRouter) { (st as Record<string, unknown>).routeSent = net.sent; (st as Record<string, unknown>).routeBands = net.thresholds; }
     writeFileSync(statsPath + '.tmp', JSON.stringify(st)); renameSync(statsPath + '.tmp', statsPath);
   };
   const timer = setInterval(writeStats, cfg.workers.statsEverySec * 1000);
@@ -142,7 +148,7 @@ async function main() {
           appendFileSync(join(errDir, `w${id}.jsonl`), JSON.stringify({ t, lane, ...(netSeat !== null ? { opp: kind, netSeat } : {}), ...line, ...(stateFile ? { stateFile } : {}) }) + '\n');
           // lost the server (it exited / is being restarted): exit 3 so the launcher restarts this worker, which
           // reconnects once the server is back — don't spin through instantly failing games
-          if (net instanceof InferenceClient && net.isClosed) { stopping = true; process.exitCode = 3; return; }
+          if ((net instanceof InferenceClient || net instanceof LengthRouter) && net.isClosed) { stopping = true; process.exitCode = 3; return; }
           continue;   // positions from a broken game are not trusted
         }
         if (r.status === 'timeout') st.timeouts++; else st.ok++;

@@ -21,7 +21,7 @@ import type { EvalOptions, EvalRequest, EvalResult, Evaluator } from './evaluato
 
 /** The slot an evaluated network plays from: the pinned eval checkpoint (slot 2) when the server offers it. */
 export function evalSlot(ev: Evaluator): number {
-  return ev instanceof InferenceClient && ev.nSlots >= 3 ? SLOT_EVAL : SLOT_LATEST;
+  return (ev instanceof InferenceClient || ev instanceof LengthRouter) && ev.nSlots >= 3 ? SLOT_EVAL : SLOT_LATEST;
 }
 
 export const HELLO_MAGIC = 0x31484652, ACK_MAGIC = 0x31414652, ERR_MAGIC = 0x31454652, PROTO_VERSION = 1;
@@ -162,4 +162,79 @@ export class InferenceClient implements Evaluator {
   get isClosed() { return this.closed; }
 
   async close() { this.closed = true; this.sock?.end(); }
+}
+
+/** How many requests a LengthRouter spreads in turn before it has thresholds of its own, how often it recomputes them,
+ *  and the request count at which its histogram is halved (so the thresholds follow a drifting pool). */
+export const ROUTE_WARMUP = 1024, ROUTE_RECALC = 4096, ROUTE_DECAY = 65536;
+
+/** Thresholds that cut a histogram of entity counts into `bands` parts of equal request count: band of n = how many
+ *  thresholds are <= n (so a threshold t sends n >= t up). Equal lengths never straddle two bands. */
+export function lengthThresholds(hist: ArrayLike<number>, bands: number): number[] {
+  let total = 0; for (let i = 0; i < hist.length; i++) total += hist[i];
+  const out: number[] = [];
+  let cum = 0, n = 0;
+  for (let k = 1; k < bands; k++) {
+    const want = total * k / bands;
+    while (n < hist.length && cum + hist[n] <= want) cum += hist[n++];
+    out.push(n);   // lengths below n hold at most k/bands of the requests
+  }
+  return out;
+}
+
+/** inference.route: length (default off: a worker then has one InferenceClient, as before). One connection to every
+ *  inference server of the run; a request goes to the server of its length band (its observation's entity rows), so
+ *  each server's batches hold observations of similar length and pad little (a batch is padded to its longest
+ *  observation: python/riftzero/dataset.py collate_obs). Same network, same request bytes; only which requests share
+ *  a forward pass changes. Bands: `bands` (inference.routeBands, fixed thresholds) or, by default, the worker's own
+ *  running quantiles of the lengths it has sent (equal request counts per server), recomputed every ROUTE_RECALC
+ *  requests; the first ROUTE_WARMUP requests go to the servers in turn. Every slot is routed alike. */
+export class LengthRouter implements Evaluator {
+  /** requests sent to each server */
+  readonly sent: number[];
+  private hist = new Float64Array(256);
+  private seen = 0;
+  private th: number[] | null;
+  private rr = 0;
+  constructor(readonly clients: InferenceClient[], private fixed?: number[] | null) {
+    if (clients.length < 1) throw new Error('LengthRouter needs at least one inference client');
+    if (fixed && fixed.length !== clients.length - 1) throw new Error(`inference.routeBands needs ${clients.length - 1} thresholds for ${clients.length} servers (got ${fixed.length})`);
+    this.th = fixed ? [...fixed] : null;
+    this.sent = clients.map(() => 0);
+  }
+
+  static async connect(o: ClientOptions, ports: number[], bands?: number[] | null): Promise<LengthRouter> {
+    return new LengthRouter(await Promise.all(ports.map(port => InferenceClient.connect({ ...o, port }))), bands);
+  }
+
+  /** the thresholds in use (null while the first requests are spread in turn) */
+  get thresholds(): number[] | null { return this.th; }
+  get count() { let n = 0; for (const c of this.clients) n += c.count; return n; }
+  get nSlots() { return Math.min(...this.clients.map(c => c.nSlots)); }
+  get inFlight() { let n = 0; for (const c of this.clients) n += c.inFlight; return n; }
+  /** any connection gone: the worker exits and is restarted, as it is when its one server goes */
+  get isClosed() { return this.clients.some(c => c.isClosed); }
+
+  /** the server index a request of `nEntities` rows goes to now (and count it) */
+  route(nEntities: number): number {
+    if (!this.fixed) {
+      this.hist[Math.min(255, Math.max(0, nEntities))]++;
+      this.seen++;
+      if (this.seen === ROUTE_WARMUP || (this.seen > ROUTE_WARMUP && this.seen % ROUTE_RECALC === 0)) {
+        this.th = lengthThresholds(this.hist, this.clients.length);
+        if (this.seen % ROUTE_DECAY === 0) for (let i = 0; i < this.hist.length; i++) this.hist[i] /= 2;
+      }
+    }
+    let b: number;
+    if (!this.th) { b = this.rr; this.rr = (this.rr + 1) % this.clients.length; }
+    else { b = 0; while (b < this.th.length && nEntities >= this.th[b]) b++; }
+    this.sent[b]++;
+    return b;
+  }
+
+  evaluate(req: EvalRequest, slot = SLOT_LATEST, opts?: EvalOptions): Promise<EvalResult> {
+    return this.clients[this.route(req.obs.nEntities)].evaluate(req, slot, opts);
+  }
+
+  async close() { await Promise.all(this.clients.map(c => c.close())); }
 }

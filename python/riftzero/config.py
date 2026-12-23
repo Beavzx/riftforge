@@ -323,6 +323,30 @@ def resolve(cfg: dict) -> dict:
             raise ValueError("inference.loadBest: false, but selfplay.opponents.weights gives `best` training games")
         if "best" in [str(o) for o in cfg["eval"]["opponents"] or []]:
             raise ValueError("inference.loadBest: false, but eval.opponents has `best`")
+    # inference.route (default absent = "worker": each worker uses one server, as before; 2026-12-23): "length" = each
+    # worker connects to every server and sends a request to the server of its length band, so a batch pads little
+    # (src/ai/selfplay/client.ts LengthRouter). inference.routeBands: fixed thresholds on the entity count, one fewer
+    # than servers, rising; absent = each worker's own running quantiles. Absent from resolved.json unless "length"
+    route = inf.get("route", "worker")
+    if route not in ("worker", "length"):
+        raise ValueError(f"inference.route must be worker or length (got {route!r})")
+    bands = inf.get("routeBands")
+    if bands is not None:
+        if route != "length":
+            raise ValueError("inference.routeBands needs inference.route: length")
+        if (not isinstance(bands, list) or len(bands) != n_servers - 1
+                or any(isinstance(b, bool) or not isinstance(b, int) or b < 1 for b in bands)
+                or any(b2 <= b1 for b1, b2 in zip(bands, bands[1:]))):
+            raise ValueError(f"inference.routeBands must be {n_servers - 1} rising whole numbers, one fewer than the "
+                             f"{n_servers} inference server(s) (got {bands!r})")
+    # inference.lengthSplit N (default absent / 1 = off): the server sorts each batch by length and runs it as up to N
+    # forward passes of similar length (python/riftzero/infer_server.py); read by the server from config.json
+    ls = inf.get("lengthSplit", 1)
+    if isinstance(ls, bool) or not isinstance(ls, int) or not 1 <= ls <= 16:
+        raise ValueError(f"inference.lengthSplit must be a whole number from 1 to 16 (got {ls!r})")
+    lsm = inf.get("lengthSplitMin", 24)
+    if isinstance(lsm, bool) or not isinstance(lsm, int) or lsm < 1:
+        raise ValueError(f"inference.lengthSplitMin must be a whole number >= 1 (got {lsm!r})")
     def resolve_decks(d: dict, weights: bool = False) -> dict:
         out = {
             "mode": d["mode"], "allowMirror": bool(d.get("allowMirror", True)),
@@ -348,7 +372,9 @@ def resolve(cfg: dict) -> dict:
         "caps": cfg["caps"], "search": search, "evalSearch": eval_search,
         "workers": {"count": int(workers), "concurrentGames": int(sp["concurrentGames"]), "gamesPerShard": int(sp["gamesPerShard"]),
                     "statsEverySec": int(sp["statsEverySec"])},
-        "servers": {"host": inf["host"], "ports": [int(inf["basePort"]) + i for i in range(n_servers)]},
+        "servers": {"host": inf["host"], "ports": [int(inf["basePort"]) + i for i in range(n_servers)],
+                    **({"route": "length", **({"routeBands": [int(b) for b in bands]} if bands is not None else {})}
+                       if route == "length" else {})},
         "env": cfg["env"], "target": cfg["target"],
         "eval": {"gamesPerOpponent": int(cfg["eval"]["gamesPerOpponent"]), "opponents": list(cfg["eval"]["opponents"]),
                  "gamesByOpponent": {str(k): int(v) for k, v in (cfg["eval"].get("gamesByOpponent") or {}).items()},

@@ -120,7 +120,10 @@ export interface ResolvedConfig {
   search: SearchConfig;
   evalSearch: SearchConfig; // search used in eval / analysis (no noise, fullProb 1)
   workers: { count: number; concurrentGames: number; gamesPerShard: number; statsEverySec: number };
-  servers: { host: string; ports: number[] };
+  /** route 'length' (inference.route; absent = one server per worker, as before): each worker connects to every server
+   *  and sends a request to the server of its length band (client.ts LengthRouter); routeBands (inference.routeBands):
+   *  fixed thresholds, one fewer than servers; absent = the worker's own running quantiles */
+  servers: { host: string; ports: number[]; route?: 'length'; routeBands?: number[] };
   /** self-play move filters (docs/ai/selfplay-action-filters.md, src/ai/selfplay/factored-env.ts EnvFilters); absent = off */
   env: { kind: 'engine' | 'factored'; hideRuneActions?: boolean; autoPassOwnChain?: boolean; legendPayment?: boolean;
     autoAcceptFree?: boolean; hideIdleAdds?: boolean; dedupOptions?: boolean; equipGuard?: boolean };

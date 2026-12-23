@@ -45,9 +45,25 @@ def is_oom(e: BaseException) -> bool:
     return ("out of memory" in msg or "status_alloc_failed" in msg or type(e).__name__ == "OutOfMemoryError")
 
 
+def length_groups(group: list, split: int, min_rows: int) -> list[list]:
+    """inference.lengthSplit: one slot's requests as up to `split` lists of similar length (sorted by entity rows, cut
+    into equal counts, at least `min_rows` requests each). A batch is padded to its longest observation, so forward
+    passes of similar length read fewer padding rows. split <= 1, or too few requests for two parts: [group] itself."""
+    k = min(split, len(group) // max(1, min_rows))
+    if k <= 1:
+        return [group]
+    order = sorted(group, key=lambda it: it[0].n_e)   # stable: equal lengths keep their arrival order
+    n = len(order)
+    return [order[i * n // k:(i + 1) * n // k] for i in range(k)]
+
+
 class Server:
-    def __init__(self, backend, schema_hash: int, max_batch: int, timeout_ms: float, reload_every: float, stats_path: Path | None):
+    def __init__(self, backend, schema_hash: int, max_batch: int, timeout_ms: float, reload_every: float, stats_path: Path | None,
+                 length_split: int = 1, length_split_min: int = 24):
         self.backend = backend
+        # inference.lengthSplit (default 1 = off: one forward pass per slot of a batch, as before)
+        self.length_split = max(1, int(length_split))
+        self.length_split_min = max(1, int(length_split_min))
         self.schema_hash = schema_hash
         # every GPU forward runs on this one thread: each thread that runs a CUDA matmul creates its own cuBLAS handle and
         # workspace outside the memoryFraction cap, and the default pool adds threads whenever a reload holds the idle one
@@ -111,8 +127,13 @@ class Server:
             by_slot: dict[int, list] = {}
             for it in items:
                 by_slot.setdefault(it[0].slot, []).append(it)
-            for slot, group in by_slot.items():
+            for slot, group in (by_slot.items() if self.length_split <= 1 else
+                                [(slot, part) for slot, g in by_slot.items()
+                                 for part in length_groups(g, self.length_split, self.length_split_min)]):
                 obs = [g[0] for g in group]
+                self.stats["forwards"] = self.stats.get("forwards", 0) + 1
+                self.stats["rows"] = self.stats.get("rows", 0) + sum(o.n_e for o in obs)
+                self.stats["paddedRows"] = self.stats.get("paddedRows", 0) + len(obs) * max(o.n_e for o in obs)
                 try:
                     results = await self._infer(obs, loop)
                     self.consecutive_failures = 0
@@ -209,7 +230,8 @@ async def amain(args):
     backend = make_backend(args.backend or inf["backend"], run_dir, schema, cfg, args.gpu, args)
     (run_dir / "servers").mkdir(exist_ok=True)
     srv = Server(backend, schema.schema_hash, int(inf["maxBatch"]), float(inf["batchTimeoutMs"]), float(inf["reloadEverySec"]),
-                 run_dir / "servers" / f"s{args.port}.json")
+                 run_dir / "servers" / f"s{args.port}.json",
+                 length_split=int(inf.get("lengthSplit", 1) or 1), length_split_min=int(inf.get("lengthSplitMin", 24) or 24))
     server = await asyncio.start_server(srv.handle, args.host or inf["host"], args.port)
     print(f"[infer] {backend.name} backend serving schema {schema.schema_hash} on {args.host or inf['host']}:{args.port}", flush=True)
     async with server:

@@ -17,29 +17,30 @@ named in each row.
 | # | Change | Gain | Standing | Risk | Built |
 |---|---|---|---|---|---|
 | 1 | **Length bands**: `inference.route: length`. A worker sends each request to the server of its length band | 1.23 times fewer tokens per evaluation (*measured*, 61,992 archived positions: 97.0 to 79.1). On one CPU thread the same batches ran 1.33 times faster (*proxy*). On the GPU: benchmark rows `bands` and `multi` | The padding is measured; whether the card's time follows the rows is not | Low. Same request bytes (tested). Every worker now depends on every server. Unbalanced for the first minutes after a restart (section 4.1) | Yes, off |
-| 2 | **Evals**: fewer or cheaper. `eval.servers: 1` keeps an eval's small forward passes on one server | An eval takes 11.9% of self-play while it runs, and evals run 89% of the time (*measured*, 22 December, before restart 1). After restart 1: self-play evaluations rose from 6,224 to 6,983 a second as one eval's requests fell from 274 to 67 a second (*measured*, one eval, not controlled). What `eval.servers: 1` gives back: benchmark rows `4 x (110 + 3 + 3)` and `3 x 116 + 1 x (110 + 12 + 12)` | Cost measured; the fix is not | Low for `eval.servers` (same games). Running evals less often is a question for Jonathon (section 8) | `eval.servers` yes, off |
-| 3 | **Two servers instead of four** with `inference.lengthSplit: 2` | Unknown: benchmark rows `2 x ...` against `4 x ...`. Frees about 2.1 GB of the card (*measured* footprint: 1,052 to 1,132 MiB a server) | One server process cannot carry the run: it tops out at 8,300 requests a second with a forward pass that costs nothing (*measured*, CPU). Two can | Medium: larger batches, a different operating point | The option yes, off |
-| 4 | **Number format and path**: fp16 autocast, weights in bf16 / fp16 without autocast (torch's fused encoder path), `torch.compile` | Unknown: benchmark sections `dtype`, `noise`, `compile` | Autocast switches the fused path off in torch 2.10 (read in the installed source). fp16 autocast is a config key today; the others need a small build | Medium: answers move; the gate is the `noise` table | No (benchmark arms only) |
-| 5 | Trainer's share of the card | None: it has a kernel running 1.8% of the time (*measured*, 300 one-second samples) | Closed | | |
-| 6 | Batch cap and batching wait | None (*argued*, section 3.6): the cap of 512 is never reached (mean batch 98 to 119), and the 2 ms wait is time other servers use | Closed | | |
-| 7 | Sorting inside a batch | None (*argued*): padding is to the batch's longest observation whatever the order | Closed | | |
+| 2 | **An eval's requests on one server**: `eval.servers: 1` | The card serves a tenth to a seventh fewer requests for the same busy time while an eval's net-against-net games run (*measured* from the run, three windows, section 3.3), and evals now run back to back. If the cause is the small extra forward passes an eval adds to every batch of every server, one server instead of four takes most of that back: 5 to 8% of the card (*estimate*). Benchmark rows `4 x (110 + 3 + 3)` and `3 x 116 + 1 x (110 + 12 + 12)` | The loss is measured; its cause and the fix are not | Low (same games, same weights) | Yes, off |
+| 3 | **Fewer evals** | An eval took 11.9% of self-play while it ran on 22 December (*measured*, 22.1 h against 2.6 h), about 910 self-play games per eval of 200 | Measured before restart 1 | A question for Jonathon (section 8) | Config key |
+| 4 | **Two servers instead of four** with `inference.lengthSplit: 2` | Unknown: benchmark rows `2 x ...` against `4 x ...`. Frees about 2.1 GB of the card (*measured* footprint: 1,052 to 1,132 MiB a server) | One server process cannot carry the run: it tops out at 8,300 requests a second with a forward pass that costs nothing (*measured*, CPU). Two can | Medium: larger batches, a different operating point | The option yes, off |
+| 5 | **Number format and path**: fp16 autocast, weights in bf16 / fp16 without autocast (torch's fused encoder path), `torch.compile` | Unknown: benchmark sections `dtype`, `noise`, `compile` | Autocast switches the fused path off in torch 2.10 (read in the installed source). fp16 autocast is a config key today; the others need a small build | Medium: answers move; the gate is the `noise` table | No (benchmark arms only) |
+| 6 | Trainer's share of the card | None: it has a kernel running 1.8% of the time (*measured*, 300 one-second samples) | Closed | | |
+| 7 | Batch cap and batching wait | None (*argued*, section 3.6): the cap of 512 is never reached (mean batch 77 to 116), and the 2 ms wait is time other servers use | Closed | | |
+| 8 | Sorting inside a batch | None (*argued*): padding is to the batch's longest observation whatever the order | Closed | | |
 
-**Two things outside the list change what any of it is worth.**
+**What limits the run now** (*measured*, section 2):
 
-- **The workers are close to their own limit again, because of the other jobs on the box.** At 08:49 UTC the workers
-  were 76% busy at 6,983 simulations a second (13.1 ms of CPU a simulation). At 11:41 they were 94% busy at about
-  6,800 (16.6 ms), with the GPU at 92 to 94% (*measured*, 20 s of `/proc`). In between, agent jobs came to hold 34
-  cores at nice 19 (28 other jobs, 6 this job), on top of the run's 123, on 128 physical cores. Nice 19 does not
-  protect a worker from a neighbour on the same core's second thread. So today the card and the workers bind
-  together, and a faster card alone gives few games.
-- **`selfplay.evalCache` (live today) already takes 16% of the requests off the card.** That is worth 1.19 times on
-  the card's side, against a ceiling of 1.31 times before the workers were the limit on a quiet box (*estimate*,
-  1 / 0.76), and about 1.06 times under today's load (*estimate*, 1 / 0.94).
+- **After restart 1b (evalCache, 11:46 UTC) the card is still about 92% busy and the workers about 93%**
+  (36 minutes, an eval running). Both are near their limits, so a change on the card gives back only part of its gain as games, and the rest as GPU load.
+- **The workers are near their limit because of the other jobs on the box.** At 08:49 the workers were 76% busy at
+  6,983 simulations a second (13.1 ms of CPU a simulation). At 11:41 they were 94% busy at about 6,800 (16.6 ms).
+  In between, agent jobs came to hold 34 cores at nice 19 (28 other jobs, 6 this job) on top of the run's 123, on 128
+  physical cores. Nice 19 does not protect a worker from a neighbour on the same core's second thread. The cores by
+  owner are measured; that they are the cause is inferred from two readings three hours apart.
+- On a quiet box the ceiling for everything on this page together was about 1.31 times the games (*estimate*,
+  1 / 0.76). evalCache has used part of it: 14.7% of the requests are now answered from the workers' memory.
 
-So the order I would act in: read the run after evalCache (worker CPU, GPU load). If the GPU is still above about
-90%, run the benchmark at the next restart and switch on what it supports, length bands first. If the workers are
-above about 92% and the GPU below 85%, the card has room and inference is no longer the job: the levers are the
-box's other load, the engine, and more workers.
+So the order I would act in: merge the branch with everything off (it adds the padding counters). At the next
+restart's stop, run the benchmark, then start with `inference.route: length` and `eval.servers: 1` if rules R1 and R2
+of section 6 say so. Judge the result by the card's side (padded rows, GPU load at the same evaluations a second) as
+well as by games, because the workers may be the limit that hour.
 
 A side result, measured: **CPU inference is 1.54 times faster under bf16 autocast** on this CPU
 (`inference.cpuAutocast`, built, off; section 4.4). That is for the agents' CPU matches and the position suite, not
@@ -65,6 +66,17 @@ All read-only: `~/nvml-595.99` `nvidia-smi`, the servers' stats files, `/proc`.
 | Mean batch; batches a second per server | 98; 17.1 | same |
 | Worker CPU | 94.4% | 20 s at 11:41 |
 | Server process CPU | 117% each (two threads) | same |
+| Cores in use | the run 123, other agents' jobs 28, this job 6 (128 physical cores) | 15 s at 11:42 |
+
+**After restart 1b** (11:46 UTC, `selfplay.evalCache` 4096, main 93b44c8; a new eval started at 11:47):
+
+| Reading | Value | Window |
+|---|---|---|
+| Requests served a second | 5,969 (self-play 5,581; eval 388) | 11:56 to 12:32, an eval running throughout |
+| Requests answered from the workers' memory | 961 a second, 14.7% of what the search asked | same |
+| Simulations a second; games an hour | 6,572; 4,419 | same |
+| GPU busy; power; memory | mean 91.8% (108 samples); 150 W; 7,011 MiB and rising (free 1,461 MB after the restart, 831 MB at 12:17) | same |
+| Worker CPU; cores in use | 93% (36 samples); the run 125, other agents' jobs 36, this job 6 | same |
 
 Reading it: four servers and the trainer are five CUDA contexts on one card, and without NVIDIA's MPS the card runs
 one context at a time (NVIDIA's MPS documentation: "a serially scheduled time-slice on the whole GPU"). The servers
@@ -137,6 +149,18 @@ Before restart 1 (`eval-cost.py`: shard creation times against the eval windows 
   from 274 to 67 a second and self-play evaluations rose from 6,224 to 6,983 a second (10:24 against 11:39). That is
   3 to 4 self-play evaluations gained per eval request lost. It is one eval and the box's other load changed over
   the same hour, so it is a pointer and not a measurement.
+- A cleaner reading, three windows of the same day (`restart-1b-reading.py`):
+
+  | Window (UTC) | Eval requests/s | All requests served/s | GPU busy | Served per 1% busy |
+  |---|---|---|---|---|
+  | 10:24 to 10:50, eval busy | 247 | 6,423 | 93.6% | 68.6 |
+  | 11:24 to 11:45, eval winding down | 70 | 7,019 | 92.8% | 75.6 |
+  | 11:56 to 12:32, new eval busy, evalCache on | 388 | 5,969 | 91.8% | 65.0 |
+
+  With an eval's net-against-net games running, the card serves a tenth to a seventh fewer requests for the same
+  busy time. The second and third windows are ten minutes apart, on either side of the restart. The loss does not grow
+  with the eval's request rate, which fits a cost per extra forward pass and not per request. Not controlled: the
+  third window's games are younger (shorter observations, which should make it *more* productive, not less).
 - Why an eval request could cost more than one self-play request: a server runs one forward pass per model slot of a
   batch (`infer_server.py`, `by_slot`), so during an eval every batch of every server carries two or three extra
   passes of a few requests each. The benchmark measures that (`evalmix`, and two rows of `multi`).
@@ -183,7 +207,7 @@ answers but runs no network; 30 connections with 6 requests in flight each, arch
 ### 3.6 Candidates closed without a measurement
 
 - **Batch cap** (`inference.maxBatch` 512): a server has at most 180 self-play requests in flight (30 workers of 6
-  games) plus an eval's, and its mean batch is 98 to 119. The cap never binds. With length routing a server can be
+  games) plus an eval's, and its mean batch is 77 to 116. The cap never binds. With length routing a server can be
   sent more than 512 at once; the cap then splits the queue, which is harmless.
 - **Batching wait** (`inference.batchTimeoutMs` 2): the batcher takes the first request, then collects for 2 ms.
   With the card full, requests pile up during the previous forward pass, and the 2 ms is time in which the other
@@ -334,7 +358,8 @@ self-play; `3 x 116 + 1 x (110 + 12 + 12)` divided by T4 = with `eval.servers: 1
   `serversPerGpu: 6` is possible. Otherwise not.
 - The `1 x ...` rows are for information: one server process cannot carry the run (section 3.4). If the best
   one-process row beats the best multi-process row by 1.2 or more, the time slices cost that much, and the next job
-  is MPS or one GPU process fed by several socket processes.
+  is MPS, one GPU process fed by several socket processes, or the card's time-slice length (`nvidia-smi
+  compute-policy --set-timeslice`; it reads "Default" today; a driver setting this job did not touch).
 
 **R4. Batch size.** `[size]`: evaluations a second at 232 over 116. [1.05 to 1.20.]
 - 1.10 or more and the workers below 90% busy: larger batches pay. `selfplay.concurrentGames: 8` is the config key
@@ -367,9 +392,9 @@ autocast 1.05 to 1.25; fp32 0.4 to 0.7.]
 
 Each step is one restart by the coordinator. The golden tests cover "off"; nothing below is on in a config file.
 
-0. **Today, with or without this branch:** after the evalCache restart, read worker CPU and GPU load for 30
-   minutes (`nvidia-smi` as in section 2; worker CPU from `/proc` or `top`). Workers above 92% and GPU below 85%:
-   stop here, inference is not the limit (section 1).
+0. **Done today:** after the evalCache restart the GPU is about 92% busy and the workers about 93% (section 2). The
+   card is still a limit, so the steps below stand. Repeat the reading before step 2: workers above 92% with the GPU
+   below 85% would mean inference is no longer the limit.
 1. **Merge the branch with everything off** at any restart. It changes nothing but the three stats counters. Then
    read `paddedRows / rows` from `runs/epyc-3/servers/s4700*.json`: the live padding, expected about 1.34.
 2. **At the next restart's stop, run the benchmark** (10 minutes) and read it by section 6.

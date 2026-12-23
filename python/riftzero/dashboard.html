@@ -518,7 +518,7 @@ function renderStatus() {
   $("pill").className = "pill " + cls;
   put("pillText", esc(text));
   put("pillWhen", esc(`updated ${new Date(D.now * 1000).toLocaleTimeString("en-GB")}`));
-  put("alerts", (lost ? [`<li class="lost">The page cannot reach the dashboard server (${esc(failed.message || failed)}). It shows the data of ${esc(clock(D.now))}. Is scripts/dashboard.sh still running?</li>`] : [])
+  put("alerts", (lost ? [`<li class="lost">The page is not getting data from the dashboard server (${esc(failed.message || failed)}). It shows the data of ${esc(clock(D.now))}. Is scripts/dashboard.sh still running?</li>`] : [])
     .concat(A.items.map(it => `<li class="${esc(it.level)}">${esc(it.text)}</li>`)).join(""));
 }
 
@@ -799,7 +799,7 @@ $("foot").addEventListener("change", e => { if (e.target.id !== "runSel") return
 function render() {
   if (!D) {   // nothing has arrived yet: say so if the server can't be reached
     if (failed) { $("pill").className = "pill off"; put("pillText", "Not connected");
-      put("alerts", `<li class="lost">The page cannot reach the dashboard server (${esc(failed.message || failed)}). Is scripts/dashboard.sh still running?</li>`); }
+      put("alerts", `<li class="lost">The page is not getting data from the dashboard server (${esc(failed.message || failed)}). Is scripts/dashboard.sh still running?</li>`); }
     return;
   }
   part("status", renderStatus); part("strength", renderStrength); part("health", renderHealth);

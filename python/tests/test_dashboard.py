@@ -173,6 +173,18 @@ def test_server_serves_page_and_data(tmp_path):
             raise AssertionError("expected 404")
         except urllib.error.HTTPError as e:
             assert e.code == 404
+        # a request that fails inside answers 500 with the reason (the page keeps its last data and asks again)
+        (rd / "elo.csv").write_text(",".join(FIELDS) + "\n" + elo_row(1500, "searchai", 2, 14, t=1000) + "\n" + elo_row(3000, "searchai", 9, 7, t=2000) + "\n")
+        real = dash.strength_summary
+        dash.strength_summary = lambda *a, **k: 1 / 0
+        try:
+            urllib.request.urlopen(base + "/api/data?fast=1")
+            raise AssertionError("expected 500")
+        except urllib.error.HTTPError as e:
+            assert e.code == 500 and "ZeroDivisionError" in e.reason
+        finally:
+            dash.strength_summary = real
+        assert json.loads(urllib.request.urlopen(base + "/api/data?fast=1").read())["strength"]["latestStep"] == 3000
     finally:
         srv.shutdown()
         srv.server_close()

@@ -37,6 +37,7 @@ import os
 import re
 import threading
 import time
+import traceback
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -1119,6 +1120,7 @@ class DeckGames:
         self.total: dict[tuple, list] = {}                # every hour together
         self.hours: dict[int, int] = {}
         self.prefix: dict[int, dict] = {}                 # hour h -> the sum of the bins before h
+        self.keys: dict[tuple, tuple] = {}                # a pairing -> the one tuple every row uses for it
 
     def fold(self, r: dict) -> None:
         t, status = r.get("t"), r.get("status")
@@ -1138,6 +1140,7 @@ class DeckGames:
         res = 2 if status == "timeout" or w not in (0, 1) else int(w) ^ swap
         fc = 2 if first not in (0, 1) else int(first) ^ swap
         key = (b, a) if swap else (a, b)
+        key = self.keys.setdefault(key, key)
         i = 3 * fc + res
         row = self.bins.setdefault(hour, {})
         (row.get(key) or row.setdefault(key, [0] * 9))[i] += 1
@@ -1373,6 +1376,20 @@ def deck_name(key: str) -> str:
     return re.sub(r"^(home|pool)-", "", key).replace("-", " ").title()
 
 
+_PANEL_MEMO: dict[str, tuple] = {}
+PANEL_MEMO_S = 600
+
+
+def _panel(rd: Path, files: list[dict], now: float) -> dict | None:
+    """panel_summary, kept for PANEL_MEMO_S unless an eval file arrived: its windows move with the clock, but a
+    48-hour or 7-day window ten minutes late reads the same, and the tally grows by 1,200 games a day."""
+    key = (len(files), files[-1]["step"] if files else None, int(now // PANEL_MEMO_S))
+    memo = _PANEL_MEMO.get(str(rd))
+    if memo is None or memo[0] != key:
+        memo = _PANEL_MEMO[str(rd)] = (key, panel_summary(files, now))
+    return memo[1]
+
+
 def decks_summary(rd: Path, games: DeckGames, events: list[dict], resolved: dict, files: list[dict], now: float) -> dict:
     """The page's deck section: the windows (deck_windows), the decks' names, and the eval panel's score by deck."""
     info = deck_info(resolved)
@@ -1380,11 +1397,13 @@ def decks_summary(rd: Path, games: DeckGames, events: list[dict], resolved: dict
     has_files = bool(_listed(games.dir, *BEHAVIOUR_FILES))
     out: dict = {"state": "none", "source": None, "minGames": GAMES_MIN, "windows": [], "info": info, "eval": None}
     if has_files:
-        out["state"], out["source"] = games.refresh(), "behaviour"
-        if out["state"] == "ready":
-            with games.lock:
+        out["source"] = "behaviour"
+        games.refresh()
+        with games.lock:     # the background reader writes without the lock, so only read while the state is "ready"
+            out["state"] = "ready" if games.state == "ready" else "loading"
+            if out["state"] == "ready":
                 out["windows"] = deck_windows(games, events, order, now)
-        else:
+        if out["state"] != "ready":
             out["progress"] = {"read": games.files_read, "files": games.files}
     else:
         w = stats_window(rd, order)
@@ -1393,7 +1412,7 @@ def decks_summary(rd: Path, games: DeckGames, events: list[dict], resolved: dict
     for w in out["windows"]:
         for name in w["names"]:
             info.setdefault(name, {"name": deck_name(name), "domains": []})
-    panel = panel_summary(files, now)
+    panel = _panel(rd, files, now)
     if panel:
         opp = "panel" if "panel" in panel["byOpponent"] else next(iter(panel["byOpponent"]))
         m = panel["byOpponent"][opp]
@@ -1526,8 +1545,13 @@ def make_handler(rd: Path | None, thermal_log: Path | None = None, runs_root: Pa
                         self.send_error(404, "no runs")
                         return
                     target = runs_root / name
-                doc = collect(target, thermal_log, slow=q.get("fast", ["0"])[0] != "1")
-                body = json.dumps({**doc, "runs": runs, "fixed": rd is not None}, separators=(",", ":")).encode("utf-8")
+                try:
+                    doc = collect(target, thermal_log, slow=q.get("fast", ["0"])[0] != "1")
+                    body = json.dumps({**doc, "runs": runs, "fixed": rd is not None}, separators=(",", ":")).encode("utf-8")
+                except Exception as e:      # noqa: BLE001  (a file caught half-written, say: the page keeps its last data and asks again)
+                    traceback.print_exc()
+                    self.send_error(500, f"{type(e).__name__}: {e}")
+                    return
                 ctype = "application/json"
             else:
                 self.send_error(404)

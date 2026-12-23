@@ -77,6 +77,12 @@ def test_fold_counts_by_pairing_whoever_sat_where(tmp_path):
     # the throughput line counts every finished game against any opponent: 13 lines minus the errored one
     assert g.hours == {int(BASE // H): 12}
     assert g.files == 1 and g.files_read == 1
+    # every row of a pairing shares one key tuple (a month of hourly rows would otherwise each keep both names)
+    with open(d / "w000-behaviour.jsonl", "a") as f:
+        f.write(line(BASE + 2 * H, V, A, 0, first=0))
+    g.refresh()
+    k0, k2 = next(k for k in g.bins[int(BASE // H)] if k == (A, V)), next(iter(g.bins[int(BASE // H) + 2]))
+    assert k0 is k2 and k2 == (A, V) and g.total[(A, V)][4] == 2
 
 
 def test_fold_skips_lines_it_cannot_read(tmp_path):
@@ -379,6 +385,18 @@ def test_decks_summary_carries_the_eval_panels_score_by_deck(tmp_path):
     assert w["names"] == ["home-azir", "home-vex", "pool-ezreal"] and w["games"] == 120 and w["decks"][0]["rate"] == pytest.approx(80 / 120, abs=1e-4)
     assert w["decks"][2]["grey"] and w["first"]["n"] == 120
     assert os.path.basename(str(rd)) == "run"
+    # the panel's tallies are kept between requests and worked out again when another eval file arrives
+    calls = []
+    real = dash.panel_summary
+    try:
+        dash.panel_summary = lambda *a, **kw: (calls.append(1), real(*a, **kw))[1]
+        assert collect(rd, tmp_path / "x.log", wait=True)["decks"]["eval"]["evals"] == 1 and calls == []
+        doc2 = json.loads((rd / "eval" / "step-1500.json").read_text())
+        doc2["step"] = 3000
+        (rd / "eval" / "step-3000.json").write_text(json.dumps(doc2))
+        assert collect(rd, tmp_path / "x.log", wait=True)["decks"]["eval"]["evals"] == 2 and calls == [1]
+    finally:
+        dash.panel_summary = real
 
 
 def test_the_dashboard_never_reads_the_collected_replays():

@@ -2,14 +2,11 @@
 
 The trained net learns the game only from the rules engine, so a card the engine gets wrong teaches it a wrong game.
 This audit checked every distinct card of the 20 decks in `config/train-epyc-3.yaml` (`decks.pool`) against its text
-and the rulings, fixed what was clearly wrong, and wrote down what needs Jonathon's answer.
+and the rulings, fixed what was clearly wrong, and asked Jonathon about the rest.
 
-Branch `audit/engine-cards-2026-12` (from `main` d074c95), and `audit/quick-draw-target` on top of it for the one fix
-kept apart (Q4). Not merged, nothing restarted, the live run untouched.
-
-**On `audit/quick-draw-target` (this copy):** Q4 is applied (commit `8003fa4`). Its test in `questions.test.ts` is
-replaced by `tests/cards/audit/quick-draw.test.ts`, and the recorded test data follow it (commit `718023e`). The rest
-of this document describes the audit branch.
+Branch `audit/engine-cards-2026-12` (from `main` d074c95). Not merged, nothing restarted, the live run untouched.
+Jonathon answered the audit's four questions on 2026-12-22. His answers are applied on the branch (B11 to B14) and
+recorded in `docs/rulings.md`.
 
 ## Result
 
@@ -17,20 +14,21 @@ of this document describes the audit branch.
 |---|---|
 | Cards checked | 246 (94 units, 64 spells, 30 gear, 32 battlefields, 20 legends, 6 runes) |
 | ok | 210 |
-| changed by a fix | 29 cards, through 10 fixes (B1 to B10), each its own commit with a test that fails without it |
-| question for Jonathon | 6 cards: Q1 Lady of Clockwork, Q2 Abandoned Hall, Q4 Quick-Draw (3 gear and Irelia, Fervent; the fix is ready on its own branch). Q3 is about the one bug left open |
-| open, not fixed | 1 card (N1, Bellows Breath: self-play already backs out of it) |
+| changed by a fix | 36 cards, through 14 fixes (B1 to B14), each its own commit with a test that fails without it |
+| question for Jonathon | none open: the four that were asked are answered and done (B11 to B14) |
+| open, not fixed | none. Four small things are left as they are on purpose (N2 to N5), none a wrong outcome in these decks |
 | known engine todos (CLAUDE.md) | none touches these decks: RJ#906 is 2v2 only, ven-163 Risen Altar is in no pool deck |
 
-Three fixes to look at first:
+What to look at first:
 
 - **B6 Patched Porobot** is the most frequent rules error found: it was not treated as a gear, so it never got Ornn's
   Forge's [1] less and Ornn and Aspiring Engineer could not fetch it. 22% of the Ornn list's bot games change course.
 - **B10 Ruined Monastery** (Rek'Sai and Mordekaiser lists): conquering there with an **empty hand** now channels a
-  rune. The engine only channelled after a discard. This rests on a reading of the card; if you play it the other
-  way, drop commit `44628ad`.
+  rune. The engine only channelled after a discard. Jonathon confirmed the reading ("fine").
 - **B1 Baron Nashor at Hunters' Circle** (Vex list): playable with 9 runes, as the FAQ says. It was listed at [9],
   charged [10] and undone.
+- **B11 and B13 move a question earlier** (Quick-Draw's unit, Abandoned Hall's unit): the net meets those two choices
+  in a new place, in about 22% and 9% of bot games.
 
 ## How it was checked
 
@@ -40,7 +38,7 @@ Three fixes to look at first:
 2. **Enumeration against payment** (`tools/audit-rollbacks.ts`). In games between pool decks (rules bot and random
    moves), every listed play, ability and hide is tried on the side and its whole decision tree walked, to find
    actions the engine lists and then undoes ("the hunter" below). 6,000 games on the engine before the fixes, 1.85
-   million listed actions walked; 6,000 other games after.
+   million listed actions walked; after them, those 6,000 games again and 6,000 others.
 3. **What each ability did** (`tools/audit-effects.ts`): the events of every resolved ability in 8,000 pool games, by
    card, read for abilities that never did what their text says.
 4. **Rulings.** The repo's (`docs/rulings.md`, `docs/riftjudge/DECISIONS.md`), and, as an independent second source,
@@ -48,9 +46,8 @@ Three fixes to look at first:
    cards and its 11 keyword pages. For the rules a finding rests on, the Core Rules 1.5 wording was read on that
    site's copy of the rules documents. Where the FAQ disagrees with the engine and the Core Rules text settles it,
    that is a fix; where it does not, a question.
-5. **A test for each finding** in `tests/cards/audit/` (29 tests). Each fix has tests that fail without it;
-   `questions.test.ts` pins what the engine does today for Q1, Q2 and Q4; `listed-actions.test.ts` runs the tool of
-   step 2 on 8 games as a standing check (it fails on d074c95).
+5. **A test for each finding** in `tests/cards/audit/` (41 tests). Each fix has tests that fail without it;
+   `listed-actions.test.ts` runs the tool of step 2 on 8 games as a standing check (it fails on d074c95).
 
 How often self-play meets a bug is given two ways, both from bot and random play, not the net's:
 
@@ -64,20 +61,58 @@ The live run's telemetry has rollbacks (23 in 53,505 games since its last restar
 
 ## Bugs fixed
 
-Ranked by "games changed". The sections below are in the same order.
+Ranked by "games changed". The sections below are in the same order. For B11 and B13 the count is mostly a prompt that
+now comes earlier; how often the outcome differs is in their sections.
 
 | Rank | Fix | What was wrong | Cards | Games changed (of 3,000) | Hunter (of 6,000) | Commit |
 |---|---|---|---|---|---|---|
-| 1 | B6 | Patched Porobot was not a gear | Patched Porobot, Ornn's Forge, Ornn, Blacksmith, Aspiring Engineer | 67 (2.2%), all with the Ornn list: 22% of its 304 games | - | `a836aa4` |
-| 2 | B9 | Rift Herald's Deathknell forced the play from hand | Rift Herald | 10 (0.33%), all with the Fiora list: 3.4% of its games | - | `de11a6a` |
-| 3 | B2 | A play or ability was listed although a later target could not be paid for | Falling Star, Defiant Dance, Void Assault, Star-Crossed, Rampage, Switcheroo at Sandswept Tomb, Heart of the Tempest, Voidreaver | 9 (0.30%) | listed and impossible in 11 games, an offered target undid the ability in 11 | `879c172` |
-| 4 | B5 | Unit tokens could be sent to Rockfall Path and were lost | Herald of the Arcane, Vanguard Armory, Sprite Burst, Bashful Bloom, Guards!, Arise! | 8 (0.27%) | - | `9578f19` |
-| 5 | B10 | Ruined Monastery gave no channel with an empty hand | Ruined Monastery | 5 (0.17%), 4 of them with the Rek'Sai list. The net conquers there far more than the bot, see B10 | - | `44628ad` |
-| 6 | B1 | Baron Nashor at Hunters' Circle: listed at [9], charged [10], undone | Baron Nashor, Hunters' Circle | 2 (0.07%) | 7 games (24 listed plays) | `6bc2adf` |
-| 7 | B7 | Thrill of the Hunt could send the unit to Rockfall Path | Thrill of the Hunt | 2 (0.07%) | - | `d923f62` |
-| 8 | B8 | A spell given Flow by Kennen was charged its dearer printed Flow | Kennen, Storm of Shuriken; Lightning Rush | 0: the bot did not play that line | seen as a listed play | `3856fd4` |
-| 9 | B4 | Hold 'Em lost its [2] less | Hold 'Em | 0 | - | `f03de12` |
-| 10 | B3 | Frigid Jewel fired on the third draw | Frigid Jewel | 0: cannot happen with the current lists, see B3 | - | `52017cc` |
+| 1 | B11 | Quick-Draw's unit was picked on resolution and not chosen | Long Sword, Sterak's Gage, Cloth Armor; Irelia, Fervent | 666 (22.2%) | - | `8003fa4` |
+| 2 | B13 | Abandoned Hall's unit was chosen on resolution | Abandoned Hall | 269 (9.0%), all with the Orianna, Lillia or Irelia list | - | `ce2bbfa` |
+| 3 | B6 | Patched Porobot was not a gear | Patched Porobot, Ornn's Forge, Ornn, Blacksmith, Aspiring Engineer | 67 (2.2%), all with the Ornn list: 22% of its 304 games | - | `a836aa4` |
+| 4 | B12 | Lady of Clockwork's earlier gear stayed a unit until the new choice resolved | Lady of Clockwork | 62 (2.1%), all with the Orianna list: 24% of its 255 games | - | `bd761f2` |
+| 5 | B9 | Rift Herald's Deathknell forced the play from hand | Rift Herald | 10 (0.33%), all with the Fiora list: 3.4% of its games | - | `de11a6a` |
+| 6 | B2 | A play or ability was listed although a later target could not be paid for | Falling Star, Defiant Dance, Void Assault, Star-Crossed, Rampage, Switcheroo at Sandswept Tomb, Heart of the Tempest, Voidreaver | 9 (0.30%) | listed and impossible in 11 games, an offered target undid the ability in 11 | `879c172` |
+| 7 | B5 | Unit tokens could be sent to Rockfall Path and were lost | Herald of the Arcane, Vanguard Armory, Sprite Burst, Bashful Bloom, Guards!, Arise! | 8 (0.27%) | - | `9578f19` |
+| 8 | B10 | Ruined Monastery gave no channel with an empty hand | Ruined Monastery | 5 (0.17%), 4 of them with the Rek'Sai list. The net conquers there far more than the bot, see B10 | - | `44628ad` |
+| 9 | B1 | Baron Nashor at Hunters' Circle: listed at [9], charged [10], undone | Baron Nashor, Hunters' Circle | 2 (0.07%) | 7 games (24 listed plays) | `6bc2adf` |
+| 10 | B7 | Thrill of the Hunt could send the unit to Rockfall Path | Thrill of the Hunt | 2 (0.07%) | - | `d923f62` |
+| 11 | B14 | A set of targets that can't be paid for was accepted and the play undone | Bellows Breath; any choice of several targets | 1 (0.03%) | 3 games | `3723278` |
+| 12 | B8 | A spell given Flow by Kennen was charged its dearer printed Flow | Kennen, Storm of Shuriken; Lightning Rush | 0: the bot did not play that line | seen as a listed play | `3856fd4` |
+| 13 | B4 | Hold 'Em lost its [2] less | Hold 'Em | 0 | - | `f03de12` |
+| 14 | B3 | Frigid Jewel fired on the third draw | Frigid Jewel | 0: cannot happen with the current lists, see B3 | - | `52017cc` |
+
+### B11. Quick-Draw: the unit was picked on resolution and not chosen
+
+- **Cards:** Long Sword, Sterak's Gage, Cloth Armor (six lists have one); Irelia, Fervent ("When you choose or ready
+  me, give me +1 [S] this turn").
+- **Jonathon, 2026-12-22:** "fix".
+- **Expected:** "When you play this, attach it to a unit you control" names the unit, so it is a target: chosen as the
+  trigger goes on the chain, and it counts as choosing (CR 819.1.d, 355.10; the community FAQ's Equipment page says
+  the same). `docs/keywords.md` already had it as a target, and `docs/rulings-queue.md` listed the gap as a todo with
+  "no effect in the training decks". The Orianna list now has both Cloth Armor and Irelia.
+- **Engine:** picked the unit when the trigger resolved, without choosing it: no +1 for Irelia, and if the unit left
+  in response another could be picked.
+- **Fix:** `8003fa4`. **Test:** `tests/cards/audit/quick-draw.test.ts` (3 tests).
+- **How often:** the prompt moves in every Quick-Draw play with a choice of unit (666 of 3,000 games). The outcome
+  differs less often: Irelia was the unit in 23 of 3,000 bot games (0.8%), all with the Orianna list (9% of its 255
+  games), plus the games in which someone responds to the attach.
+- **Changes self-play:** the unit is picked before the opponent can respond, in a `chooseTargets` decision (it was a
+  `chooseCards` on resolution), so the net meets this choice in a new place in about a fifth of its games.
+
+### B13. Abandoned Hall: the unit was chosen on resolution
+
+- **Text:** "When a player plays a spell, they may give a unit they control here +1 [S] this turn."
+- **Jonathon, 2026-12-22:** "on the chain".
+- **Expected:** the unit is a target, chosen by the spell's player as the trigger goes on the chain (CR 403.2; the
+  engine's own rule for a leading "may", DECISIONS principle 11): the opponent sees it before responding, choosing
+  none removes the trigger, and if the unit is gone when the trigger resolves there is no +1 and no second choice.
+- **Engine:** put the trigger on the chain without a unit and asked when it resolved.
+- **Fix:** `ce2bbfa`. It is the first trigger whose choices are another player's and include a target: the chain item
+  records who chose, and on resolution its targets are judged as that player's choices (their own unit that "can't be
+  chosen by enemy spells and abilities" stays chosen when the opponent holds the Hall).
+- **Test:** `tests/cards/audit/abandoned-hall.test.ts` (4 tests).
+- **How often:** the question comes earlier whenever the Hall triggers: 269 of 3,000 games, all with one of the three
+  lists that bring the Hall (Orianna, Lillia, Irelia). The outcome differs only when someone responds to the trigger.
 
 ### B6. Patched Porobot is a gear
 
@@ -87,6 +122,20 @@ Ranked by "games changed". The sections below are in the same order.
   the discount instead; Ornn could not reveal and draw it; Aspiring Engineer could not return it from the trash.
 - **Fix:** `a836aa4`. **Test:** `tests/cards/audit/gear-units.test.ts` (3 tests).
 - **Changes self-play:** for the Ornn list in most games where Porobot is drawn.
+
+### B12. Lady of Clockwork: the earlier gear stayed a unit until the new choice resolved
+
+- **Text:** "... It becomes a unit gear with Might equal to its Energy cost until you choose another gear with me."
+- **Jonathon, 2026-12-22:** "at once".
+- **Expected:** the earlier gear is a plain gear again when the new one is chosen, as the trigger goes on the chain and
+  before anyone can respond (the community FAQ rules the same).
+- **Engine:** ended it when the ability resolved. In between the opponent could still hit the old gear as a unit, and
+  if the new gear was removed in response the old one stayed a unit.
+- **Fix:** `bd761f2`. Triggered abilities get a step that runs once the trigger is on the chain (`onFinalize`); Lady
+  of Clockwork uses it. An earlier gear at a battlefield is then recalled by the cleanup, as any gear without Deploy.
+- **Test:** `tests/cards/audit/lady-of-clockwork.test.ts` (3 tests).
+- **How often:** 62 of 3,000 games, all with the Orianna list (24% of its 255 games): each time she moves on to
+  another gear.
 
 ### B9. Rift Herald's Deathknell forced the play
 
@@ -161,6 +210,24 @@ Ranked by "games changed". The sections below are in the same order.
 - **Engine:** offered Rockfall Path; the unit then stayed banished. **Fix:** `d923f62`.
 - **Test:** `tests/cards/audit/rockfall-path.test.ts`.
 
+### B14. A set of targets that can't be paid for was accepted, and the play undone
+
+- **Cards:** Bellows Breath ("Deal 1 to up to three units at the same location"), and any choice of several targets:
+  Switcheroo's two units, a spell with [Repeat] choosing again.
+- **Situation:** two enemy units with Deflect and Power for one. Each unit alone can be paid for, so both were
+  offered; picking both undid the whole play ("cannot pay 1 M A A").
+- **Jonathon, 2026-12-22:** "yes refuse it".
+- **Now:** a set the play can't be paid for is not a valid answer: it is not listed, and if sent it is refused with a
+  message while the choice stays open. The engine marks a choice of several targets when some set can cost more than
+  its members (the play is not payable before any pick, or the largest Deflect bill of a full set is not payable on
+  top, or more target groups follow) and tries each answer to a marked choice on a copy of the play in progress.
+  Choices that are not marked are asked exactly as before.
+- **Fix:** `3723278`. **Test:** `tests/cards/audit/unpayable-sets.test.ts` (5 tests).
+- **How often:** hunter, same 6,000 games: an offered set undid the play in 4 games before this fix and in
+  none after. 1 of 3,000 bot games changes course.
+- **Cost:** a marked choice takes 2 to 4 ms for each answer checked, so about 0.2 s to list the answers with ten units
+  to choose from. In bot play about 1 state in 50,000 is such a choice.
+
 ### B8. Kennen, Storm of Shuriken: a spell given Flow was charged its dearer printed Flow
 
 - **Text:** "When I conquer, give a spell in your trash [Flow] equal to its cost this turn."
@@ -188,17 +255,13 @@ Ranked by "games changed". The sections below are in the same order.
 - **How often:** never with today's lists: the two lists with Frigid Jewel (Lillia, Orianna) have no card that draws
   that way. It becomes reachable when a list pairs them.
 
-## Not fixed
+## Left as it is
 
-- **N1. Bellows Breath with two enemy Deflect units and Power for one.** "Deal 1 to up to three units at the same
-  location": each Deflect unit alone can be paid for, so both are offered; picking both undoes the play. Hunter: 3
-  games of 6,000 before the fixes, 4 of 6,000 after. It is the only undone action left: the policy picked one twice
-  in those 6,000 games, against 28 undone actions before the fixes. Self-play backs out and masks the pick (CHANGELOG
-  2026-12-11), so it costs search simulations, not a wrong game. An engine fix means refusing the set as an invalid
-  answer, which changes what the decision accepts: see Q3.
+None of these is a wrong outcome in the 20 lists. (N1, Bellows Breath, is fixed as B14.)
+
 - **N2. Call to Glory with a buff spent** ("ignore this spell's cost") also waives the Deflect of an enemy target.
   By the reading used for "ignoring its cost" elsewhere, Deflect would still be owed. It only matters when pumping
-  an enemy unit, which nobody does. Left.
+  an enemy unit, which nobody does.
 - **N3. Sandswept Tomb, the other direction.** A spell whose first target is optional is not listed when only the
   Tomb's [A] less on a later target would make it payable. No spell of the one list with the Tomb (Kha'Zix) is built
   that way today.
@@ -207,39 +270,22 @@ Ranked by "games changed". The sections below are in the same order.
 - **N5. Offered though it does nothing or loses:** Blade Dancer's "pay [1] to ready me" while already ready; Bedeviling
   Stranger leaves an empty trigger on the chain when no enemy unit is at the chosen battlefield (the community FAQ
   removes it); Void Burrower offers only revealed cards that can be paid for (banishing one you can't play is legal
-  and loses the card). None is a wrong outcome.
+  and loses the card).
 
-## Questions for Jonathon
+## Jonathon's answers (2026-12-22)
 
-Each can be answered in one line. Tests in `tests/cards/audit/questions.test.ts` pin what the engine does today for
-Q1, Q2 and Q4.
+The audit asked four questions and flagged two fixes that rest on a reading of the card. His words, as given:
 
-- **Q1. Lady of Clockwork.** When she chooses a new gear, does the gear chosen earlier stop being a unit **at once**
-  (when the new one is chosen, before anyone can respond), or only when the ability resolves? Engine: when it
-  resolves, so the opponent can still hit the old one as a unit in between, and if the new gear is removed in
-  response the old one stays a unit. Community FAQ: at once. *Answer "at once" or "on resolution".* ("At once" needs
-  a small engine addition: a step run when a trigger is finalized, in `placeTrigger` after its cost is paid.)
-- **Q2. Abandoned Hall.** Is the unit that gets +1 chosen **when the trigger goes on the chain** (the opponent sees
-  it before responding; if it leaves, no +1), or when it resolves? Engine: when it resolves. Community FAQ and the
-  engine's own rule for a leading "may" (DECISIONS principle 11): on the chain. *Answer "on the chain" or "leave it".*
-  ("On the chain" is a script change: the unit becomes a target chosen by the spell's player. No trigger has both a
-  `payer` and targets yet, so it needs its own care on resolution.)
-- **Q3. Bellows Breath (N1).** May the engine refuse, as an invalid answer, a set of targets whose total Deflect
-  can't be paid, instead of undoing the play? That is a change to what a decision accepts (the client would show
-  "can't pay for those" and ask again), which this audit was told not to make. *Answer "yes, refuse the set" or "leave it".*
-- **Q4. Quick-Draw (Long Sword, Sterak's Gage, Cloth Armor).** "When you play this, attach it to a unit you control":
-  by the rules the unit is a target, chosen as the trigger goes on the chain, and choosing it counts for "When you
-  choose me" (CR 819.1.d, 355.10; `docs/keywords.md` says so, and `docs/rulings-queue.md` has it as a todo with "no
-  effect in the training decks"). The engine picks the unit on resolution without choosing it, so Irelia, Fervent
-  gets no +1 from Cloth Armor (both are in the Orianna list now), and if the unit leaves in response another can be
-  picked. The fix is written and tested on branch `audit/quick-draw-target` (this branch plus the fix and the two
-  recorded test files it touches). It is kept apart because of its reach: the prompt moves in every Quick-Draw play
-  with two or more units, 666 of 3,000 bot games, so the net meets that choice in a new place in about a fifth of
-  its games, and game records with such a play no longer replay. What it corrects is rarer: Irelia was the unit in
-  23 of 3,000 bot games (0.8%), all with the Orianna list (9% of its 255 games).
-  *Answer "take it" or "leave it".*
-- **Two fixes rest on a reading you may want to confirm:** B10 (Ruined Monastery channels with an empty hand) and B9
-  (Rift Herald's play can be declined). Both follow the Core Rules text quoted above. *"Fine", or name the one to drop.*
+| | Question | Jonathon | Done as |
+|---|---|---|---|
+| Q1 | Lady of Clockwork: does the gear chosen earlier stop being a unit at once (when the new one is chosen), or when the ability resolves? | "at once" | B12 |
+| Q2 | Abandoned Hall: is the unit that gets +1 chosen when the trigger goes on the chain, or when it resolves? | "on the chain" | B13 |
+| Q3 | Bellows Breath: may the engine refuse, as an invalid answer, a set of targets whose Deflect can't be paid, instead of undoing the play? | "yes refuse it" | B14 |
+| Q4 | Quick-Draw: take the fix that makes the unit a target chosen as the trigger goes on the chain? | "fix" | B11 |
+| | B10 (Ruined Monastery channels with an empty hand) and B9 (Rift Herald's play can be declined): are the readings right? | "fine" | kept |
+
+They are recorded with the tests and commits in `docs/rulings.md`. The tests that pinned the old behaviour
+(`questions.test.ts`) are replaced by the tests of B11 to B14.
 
 ## What changes for self-play
 
@@ -248,42 +294,48 @@ only where a fix applies:
 
 | Fix | Change the net will see |
 |---|---|
+| B11 | Quick-Draw's unit is chosen earlier and as a target (a `chooseTargets` decision as the gear is played); Irelia, Fervent gets her +1 |
+| B13 | Abandoned Hall asks for its unit before the trigger is on the chain; declining leaves nothing to respond to |
 | B6 | Patched Porobot costs [1] less at Ornn's Forge and uses the discount up; Ornn and Aspiring Engineer can take it |
+| B12 | Lady of Clockwork's earlier gear is a plain gear as soon as the new one is chosen |
 | B9 | Rift Herald's Deathknell has a "play nothing" answer |
 | B2 | plays and abilities that could not be completed are no longer listed; fewer back-outs |
 | B5, B7 | Rockfall Path is no longer a choice for unit tokens and for Thrill of the Hunt |
 | B10 | Ruined Monastery offers its channel with an empty hand (Rek'Sai and Mordekaiser lists, and their opponents) |
 | B1 | Baron Nashor is payable with 9 runes at Hunters' Circle |
+| B14 | in a choice of several targets, a set that can't be paid for is not offered (that decision's check is `payable`) |
 | B8 | a spell Kennen gave Flow to costs its own cost (Lightning Rush [1], was [2][A]) |
 | B4 | Hold 'Em costs [2] less in more turns |
 | B3 | nothing with today's lists |
 
-Engine speed: no measurable change. Base and branch were run side by side on the golden games and compared on the
-games whose course did not change: 579 fuzz games took 0.2% less on the branch in one run and 1.8% more in another,
-61 self-play games 1.9% more; a control pair of two equivalent engines differed by 1.2% and 0.6%. So the cost is
-between 0 and 2%, inside the spread of the measurement.
+Engine speed: inside the spread of the measurement. Base and branch were run side by side on the golden games and
+compared on the games whose course did not change. The final branch took 1.3% more on 554 fuzz games. Earlier runs,
+on the first ten fixes, gave 0.2% less and 1.8% more on 579 fuzz games and 1.9% more on 61 self-play games, and a
+control pair of two equivalent engines differed by 1.2% and 0.6%. So the cost is between 0 and 2%.
 
 ## Verification
 
-On the tip of `audit/engine-cards-2026-12`:
+On the tip of `audit/engine-cards-2026-12`, with all 14 fixes:
 
 - `npx tsc -p .`: only the three known `sharp` errors.
-- Engine suites (`npm run test:engine`): 9,285 tests, 9,284 pass, 0 fail, 1 todo (RJ#906).
+- Engine suites (`npm run test:engine`): 9,297 tests, 9,296 pass, 0 fail, 1 todo (RJ#906).
 - AI, fuzz and smoke suites (`tests/ai`, `tests/fuzz`, `tests/smoke`): 309 tests, 309 pass.
-- Client suites (`tests/ui`): 17 of 18 pass; `art.test.ts` needs `sharp`, as before. One browser test timed out
-  once while the hunter was running and passed when run alone.
-- Fuzzer (`tools/fuzz.ts`, random decks from the whole card pool): 1,063 games, 0 new repros, 1 soft signature (10
-  long games). `--recheck`: the one open repro (`2b3f08cc25`, Atakhan, N4) still fails, the rest pass.
-- Hunter on the fixed engine: 6,000 games with other seeds, 924,357 listed actions walked. Nothing listed is undone
-  at once, nothing listed is impossible to complete; the only dead end is N1.
+- Client suites (`tests/ui`): 17 of 18 pass; `art.test.ts` needs `sharp`, as before.
+- Fuzzer (`tools/fuzz.ts`, random decks from the whole card pool): 985 games, 0 new repros, 1 soft signature (15
+  long games). The one open repro (`2b3f08cc25`, Atakhan, N4) still fails, the rest pass.
+- Hunter on the final engine, 12,000 games, 1.85 million listed actions tried: the 6,000 games that had 28 undone picks
+  on d074c95 and 6,000 others. No listed action is undone at once, none is impossible to complete, no offered choice
+  undoes a play, and the policy picked 0 actions that were undone.
 - Golden games (`tools/perf-golden.ts`: 600 fuzz games, 64 self-play games with the search and a uniform evaluator):
   no engine failure, and the same 62 finished and 2 timed-out self-play games as on d074c95.
+- Recorded test data: the exactness fixture replays all 48 games and 2,000 positions; the determiniser and search
+  goldens pass.
 - Not run: the Python tests (see "Not covered").
 
 ## Every card
 
-Status: `ok`, `fixed Bn` (changed by that fix), `question Qn`, `open Nn`. "Plays / game" is from the 6,000 hunter
-games (bot and random play, both seats), so it shows which cards are played often, not what the net plays.
+Status: `ok`, or `fixed Bn` (changed by that fix). "Plays / game" is from the 6,000 hunter games on d074c95 (bot and
+random play, both seats), so it shows which cards are played often, not what the net plays.
 
 ### Legends (20)
 
@@ -301,7 +353,7 @@ games (bot and random play, both seats), so it shows which cards are played ofte
 | fixed B2 | Heart of the Tempest `ven-155-166` | 1 | - | its ability was listed while the only target it could choose (an enemy unit with Deflect) could not be paid for |
 | fixed B5 | Herald of the Arcane `ogn-265-298` | 1 | - | its Recruit could be sent to Rockfall Path and was lost |
 | ok | Iron Revenant `rad-143-167` | 1 | - | community rulings match |
-| question Q1 | Lady of Clockwork `rad-145-167` | 1 | - | community rulings 1-5 and 7 match (13 RiftJudge tests already cover it); ruling 6 (when the old gear stops being a unit) differs |
+| fixed B12 | Lady of Clockwork `rad-145-167` | 1 | - | the earlier gear stayed a unit until the new choice resolved (Jonathon: "at once"); community rulings 1-5 and 7 match |
 | ok | Pridestalker `unl-183-219` | 1 | - | community ruling matches: mandatory, a Deflect cost can be declined and removes it |
 | ok | Prodigal Explorer `sfd-199-221` | 1 | - |  |
 | ok | Rogue Assassin `ven-139-166` | 1 | - |  |
@@ -314,7 +366,7 @@ games (bot and random play, both seats), so it shows which cards are played ofte
 
 | Status | Card | Decks | Plays / game | Note |
 |---|---|---|---|---|
-| question Q2 | Abandoned Hall `unl-205-219` | 3 | - | community rulings 1 and 3 match; ruling 2 (the unit is chosen as the trigger goes on the chain) differs |
+| fixed B13 | Abandoned Hall `unl-205-219` | 3 | - | the unit was chosen on resolution (Jonathon: "on the chain"); community rulings 1 and 3 match |
 | ok | Bandle Scouts' Academy `rad-157-167` | 2 | - |  |
 | ok | Bandle Tree `ogn-278-298` | 1 | - |  |
 | ok | Forbidding Waste `unl-210-219` | 2 | - |  |
@@ -330,7 +382,7 @@ games (bot and random play, both seats), so it shows which cards are played ofte
 | ok | Ripper's Bay `unl-214-219` | 1 | - |  |
 | fixed B5, B7 | Rockfall Path `sfd-216-221` | 2 | - | was offered as the place for played unit tokens and for Thrill of the Hunt, where the unit is then not played |
 | fixed B10 | Ruined Monastery `rad-166-167` | 2 | - | with an empty hand the conqueror was not offered the channel |
-| fixed B2 | Sandswept Tomb `ven-164-166` | 1 | - | Switcheroo: a pair of units was offered that could not be paid for; one gap left, see "Not fixed" N3 |
+| fixed B2 | Sandswept Tomb `ven-164-166` | 1 | - | Switcheroo: a pair of units was offered that could not be paid for; one gap left, see N3 |
 | ok | Seat of Power `sfd-217-221` | 3 | - |  |
 | ok | Sigil of the Storm `ogn-287-298` | 2 | - | errata text ("you must recycle", not a choice of a target) |
 | ok | Startipped Peak `ogn-288-298` | 1 | - |  |
@@ -380,7 +432,7 @@ games (bot and random play, both seats), so it shows which cards are played ofte
 | ok | Harnessed Dragon `ogn-234-298` | 1 | 0.02 |  |
 | ok | Hunting Dog `rad-119-167` | 1 | 0.02 |  |
 | ok | Inferna `unl-002-219` | 2 | 0.09 |  |
-| question Q4 | Irelia, Fervent `sfd-057-221` | 4 | 0.24 | a Quick-Draw attach does not count as choosing her; community rulings match otherwise |
+| fixed B11 | Irelia, Fervent `sfd-057-221` | 4 | 0.24 | a Quick-Draw attach did not count as choosing her; community rulings match otherwise |
 | ok | Irresistible Faefolk `unl-112-219` | 3 | 0.22 | community rulings match |
 | ok | Janna, Savior `sfd-053-221` | 1 | 0.03 | errata text ("up to one enemy unit"); probe |
 | ok | Jayce, Man of Progress `sfd-084-221` | 1 | 0.05 |  |
@@ -455,7 +507,7 @@ games (bot and random play, both seats), so it shows which cards are played ofte
 | fixed B5 | Arise! `sfd-198-221` | 1 | 0.07 | same; errata text ("up to two") |
 | ok | Back Off `unl-042-219` | 4 | 0.29 |  |
 | ok | Battle Preparations `rad-032-167` | 4 | 0.37 |  |
-| open N1 | Bellows Breath `sfd-080-221` | 5 | 0.70 | two enemy Deflect units picked together with power for one still roll the play back (self-play backs out of it) |
+| fixed B14 | Bellows Breath `sfd-080-221` | 5 | 0.70 | two enemy Deflect units picked together with Power for one undid the play; that set is now refused (Jonathon: "yes refuse it") |
 | ok | Block `ogn-057-298` | 1 | 0.05 |  |
 | ok | Blood Money `sfd-162-221` | 1 | 0.06 |  |
 | ok | Call to Glory `ogn-207-298` | 2 | 0.21 | N2: spending a buff also waives the Deflect of an enemy target (nobody pumps an enemy unit) |
@@ -505,7 +557,7 @@ games (bot and random play, both seats), so it shows which cards are played ofte
 | fixed B5 | Sprite Burst `unl-069-219` | 1 | 0.05 | same (Sprite tokens) |
 | fixed B2 | Star-Crossed `unl-128-219` | 4 | 0.17 | same: the enemy unit is the second target; community rulings match otherwise |
 | ok | Stupefy `ogn-095-298` | 5 | 0.88 |  |
-| fixed B2 | Switcheroo `sfd-145-221` | 4 | 0.29 | at Sandswept Tomb a pair was offered that could not be paid for; community rulings 1-4 match (the swap is a +/- of the difference, as the engine does) |
+| fixed B2, B14 | Switcheroo `sfd-145-221` | 4 | 0.29 | at Sandswept Tomb a pair was offered that could not be paid for; a pair of two Deflect units is refused when only one can be paid; community rulings 1-4 match (the swap is a +/- of the difference, as the engine does) |
 | ok | Temporal Breach `ven-066-166` | 3 | 0.41 | community rulings 1-11 match (incl. Rockfall Path: the unit stays banished) |
 | fixed B7 | Thrill of the Hunt `unl-184-219` | 1 | 0.09 | Rockfall Path was offered as the battlefield; the unit then stayed banished; community ruling (no second conquer) matches |
 | ok | Time Warp `ogn-122-298` | 3 | 0.03 | community ruling matches |
@@ -522,7 +574,7 @@ games (bot and random play, both seats), so it shows which cards are played ofte
 | ok | B.F. Sword `sfd-161-221` | 1 | 0.05 |  |
 | ok | Boots of Swiftness `sfd-133-221` | 4 | 0.10 |  |
 | ok | Brutalizer `sfd-042-221` | 3 | 0.23 |  |
-| question Q4 | Cloth Armor `sfd-064-221` | 2 | 0.10 | same |
+| fixed B11 | Cloth Armor `sfd-064-221` | 2 | 0.10 | same |
 | ok | Concert Poster `rad-116-167` | 1 | 0.07 |  |
 | ok | Doran's Shield `sfd-033-221` | 1 | 0.09 |  |
 | ok | Edge of Night `sfd-139-221` | 5 | 0.19 | errata text ("a unit you control here") |
@@ -532,7 +584,7 @@ games (bot and random play, both seats), so it shows which cards are played ofte
 | ok | Guardian Angel `sfd-051-221` | 3 | 0.16 |  |
 | ok | Hand Hammer `ven-027-166` | 1 | 0.05 |  |
 | ok | Invigorating Bloom `rad-035-167` | 1 | 0.02 |  |
-| question Q4 | Long Sword `sfd-022-221` | 3 | 0.13 | Quick-Draw: the unit is picked on resolution; by the rules it is a target chosen as the trigger goes on the chain |
+| fixed B11 | Long Sword `sfd-022-221` | 3 | 0.13 | Quick-Draw: the unit was picked on resolution; it is a target chosen as the trigger goes on the chain (Jonathon: "fix") |
 | ok | Mask of Foresight `ogn-060-298` | 1 | 0.03 |  |
 | ok | Pack of Wonders `ogn-181-298` | 1 | 0.07 | errata text ("facedown card") |
 | ok | Pillaged Armory `rad-073-167` | 2 | 0.17 |  |
@@ -543,7 +595,7 @@ games (bot and random play, both seats), so it shows which cards are played ofte
 | ok | Shepherd's Heirloom `unl-158-219` | 1 | 0.07 |  |
 | ok | Soul Sword `unl-039-219` | 1 | 0.09 |  |
 | ok | Sprite Fountain `unl-078-219` | 4 | 0.22 |  |
-| question Q4 | Sterak's Gage `sfd-056-221` | 3 | 0.10 | same |
+| fixed B11 | Sterak's Gage `sfd-056-221` | 3 | 0.10 | same |
 | ok | The Ball `rad-146-167` | 1 | 0.06 | community rulings match ("here" is read on resolution; an opponent's move does not trigger it) |
 | ok | The Good Stuff `rad-106-167` | 5 | 0.16 |  |
 | ok | The List `unl-138-219` | 1 | 0.07 |  |
@@ -567,9 +619,9 @@ games (bot and random play, both seats), so it shows which cards are played ofte
 - **The net's own games.** The GPU was off limits, so frequencies come from bot and random play. Lines only a
   trained net finds were not exercised beyond what the hunter reached.
 - **Cards outside the 20 lists**, and the pool cards' interactions with them.
-- **When a choice is made** (on the chain or on resolution) was checked card by card only where a ruling exists; Q1
-  and Q2 are the two differences found. A sweep of every resolution-time choice in the pool scripts found no other
-  that should be a target.
+- **When a choice is made** (on the chain or on resolution) was checked card by card only where a ruling exists: B11,
+  B12 and B13 came from that. A sweep of the resolution-time choices in the pool cards' scripts found no other that
+  should be a target; the keyword abilities built into the engine were not swept beyond Quick-Draw.
 - **The Core Rules text past rule 358** could only be read for the rules that changed in 1.5; the rest of this audit
   leans on the repo's own rule notes for those.
 - **The browser client.** Its tests pass (`tests/ui`, except `art.test.ts`, which needs `sharp`); no game was played

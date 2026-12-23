@@ -29,11 +29,13 @@ test('Bellows Breath, two enemy units with Deflect and Power for one: picking bo
   assert.equal(g.pending!.data?.check, 'payable');
   assert.equal(g.pending!.data?.inner, 'sameLocation', 'the group\'s own rule still applies');
   const both = [v1, v2].sort().join('+');
+  const snapshot = JSON.stringify({ ...g, cards: undefined });
   assert.ok(!listedSets(g).includes(both), 'not listed');
   assert.ok(listedSets(g).includes([v1, other].sort().join('+')) && listedSets(g).includes(v2), 'one Deflect unit, alone or with the other unit, is listed');
   assert.match(String(validateAction(g, pick(g, v1, v2))), /can't be completed.*cannot be paid/);
   assert.throws(() => applyAction(g, pick(g, v1, v2)), /can't be completed/, 'refused as an invalid answer');
   assert.equal(g.pending!.kind, 'chooseTargets', 'the choice is still open');
+  assert.equal(JSON.stringify({ ...g, cards: undefined }), snapshot, 'listing, validating and refusing leave the state as it was');
   assert.match(String(validateAction(g, pick(g, v1, v2, other))), /can't be completed/);
   // a set that can be paid for goes through
   const r = step(g, pick(g, v1, other));

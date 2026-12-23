@@ -2929,7 +2929,8 @@ a move, a filter, a reward or the encoder (schema hash 3747784266 as before).
 
 Every distinct card of epyc-3's 20 decks (246) checked against its text and the rulings. The card-by-card list, the
 method and the questions are in `docs/engine-audit-2026-12.md`. 210 ok, 29 changed by 10 fixes, 6 with a question,
-1 left open.
+1 left open. (The 6 and the 1 were settled by Jonathon's answers: 36 changed by 14 fixes and nothing open, see the two
+entries below.)
 
 - **Fixes, each its own commit with a test in `tests/cards/audit/` that fails without it.** "Games changed" is the
   number of 3,000 games between pool decks (rules bot and random play, same seeds) whose course differs between the
@@ -2951,14 +2952,13 @@ method and the questions are in `docs/engine-audit-2026-12.md`. 210 ok, 29 chang
   - `3856fd4` a spell given Flow by Kennen, Storm of Shuriken costs its own cost, not its dearer printed Flow;
     `f03de12` Hold 'Em keeps its [2] less after the unit moved or died; `52017cc` Frigid Jewel counts every card drawn
     this turn. 0 games each (the Jewel case cannot happen with today's lists).
-- **Not fixed:** Bellows Breath with two enemy Deflect units and Power for one still undoes the play when both are
-  picked (4 of 6,000 games; self-play backs out of it, entry of 2026-12-11). Refusing the set would change what the
-  decision accepts, so it is a question for Jonathon.
-- **Questions for Jonathon** (`tests/cards/audit/questions.test.ts` pins today's behaviour): when Lady of Clockwork's
-  earlier gear stops being a unit; when Abandoned Hall's unit is chosen; the Bellows Breath change; and Quick-Draw,
-  whose unit should be a target chosen as the trigger goes on the chain (so Irelia, Fervent gets +1 from Cloth
-  Armor). That fix is ready on `audit/quick-draw-target`; it is apart because it moves a prompt in about a fifth of
-  all games (666 of 3,000) and breaks the replay of records with such a play.
+- **Not fixed at this point:** Bellows Breath with two enemy Deflect units and Power for one still undoes the play when
+  both are picked (4 of 6,000 games; self-play backs out of it, entry of 2026-12-11). Refusing the set would change
+  what the decision accepts, so it was a question for Jonathon (answered: fixed in the last entry below).
+- **Questions for Jonathon:** when Lady of Clockwork's earlier gear stops being a unit; when Abandoned Hall's unit is
+  chosen; the Bellows Breath change; and Quick-Draw, whose unit should be a target chosen as the trigger goes on the
+  chain (so Irelia, Fervent gets +1 from Cloth Armor). All four were answered on 2026-12-22 and are done: see the two
+  entries below.
 - **Tools:** `tools/audit-rollbacks.ts` (plays pool games and tries every listed play, ability and hide on the side;
   `--trace` counts the games a change alters; `--seeds` plays given games) and `tools/audit-effects.ts` (what every
   resolved ability did). `tests/cards/audit/listed-actions.test.ts` runs the first on 8 games.
@@ -2976,9 +2976,10 @@ method and the questions are in `docs/engine-audit-2026-12.md`. 210 ok, 29 chang
   actions walked: none undone at once, none impossible to complete, the only dead end is Bellows Breath (4 games).
   Python tests not run (nothing they read changed).
 
-## 2026-12-22: Quick-Draw's unit is a target (branch `audit/quick-draw-target`, on top of the card audit; not merged)
+## 2026-12-22: Quick-Draw's unit is a target (branch `audit/engine-cards-2026-12`, not merged)
 
-Question Q4 of `docs/engine-audit-2026-12.md`, kept on its own branch so it can be taken or left.
+Question Q4 of `docs/engine-audit-2026-12.md`. It was first kept on a branch of its own (`audit/quick-draw-target`)
+because of its reach; Jonathon's answer on 2026-12-22 was "fix", and its commits are part of the audit branch.
 
 - **What:** "When you play this, attach it to a unit you control" (Long Sword, Sterak's Gage, Cloth Armor) names the
   unit, so it is a target: chosen as the trigger goes on the chain, and choosing it counts for "When you choose me"
@@ -2995,3 +2996,40 @@ Question Q4 of `docs/engine-audit-2026-12.md`, kept on its own branch so it can 
 - **Checks:** engine suites 9,287 tests, 9,286 pass, 1 todo (RJ#906); AI, fuzz and smoke suites 309 of 309; fuzzer
   1,078 games, 0 new repros (1 soft long-game signature); `tools/audit-rollbacks.ts`, 6,000 pool games on an engine
   with the same rules as this branch: nothing listed undone at once or impossible, the only dead end is Bellows Breath.
+
+## 2026-12-22: Jonathon's answers to the card audit, applied (branch `audit/engine-cards-2026-12`, not merged)
+
+Jonathon answered the audit's questions on 2026-12-22. His words and the commits are in `docs/rulings.md`; the audit
+document is updated (`docs/engine-audit-2026-12.md`: 246 cards, 210 ok, 36 changed by 14 fixes, nothing open).
+
+- **Quick-Draw ("fix"):** the two commits of `audit/quick-draw-target` are on this branch now (entry above); that
+  branch name is gone.
+- **Lady of Clockwork ("at once"), `bd761f2`:** the gear chosen earlier stops being a unit when the new one is chosen,
+  as the trigger goes on the chain, not when the ability resolves. Triggered abilities get an `onFinalize` step for
+  it. 62 of 3,000 bot games change course, all with the Orianna list.
+- **Abandoned Hall ("on the chain"), `ce2bbfa`:** the unit that gets +1 is a target chosen by the spell's player as the
+  trigger goes on the chain; choosing none removes the trigger. The chain item records who chose, so on resolution
+  the target is judged as that player's choice. 269 of 3,000 bot games change course (the question comes earlier), all
+  with the Orianna, Lillia or Irelia list.
+- **A set of targets that can't be paid for ("yes refuse it"), `3723278`:** in a choice of several targets (Bellows
+  Breath, Switcheroo, a Repeat choosing again) a set whose Deflect adds up to more than the play can pay is refused
+  as an answer; it was accepted and the whole play undone. Where some set can be dearer than its members the decision
+  carries the `payable` check: the answer is tried on a copy of the play in progress, so such a set is not listed by
+  `getLegalActions`, not offered by the factored layer and not accepted by `applyAction` (it throws, the choice stays
+  open). Other choices are asked as before. A checked choice takes 2 to 4 ms per answer; about 1 state in 50,000 in
+  bot play.
+- **Rollbacks:** `tools/audit-rollbacks.ts` on the final engine, 12,000 pool games, 1.85 million listed actions tried: no
+  listed action is undone at once, none is impossible to complete, no offered choice undoes a play, and the policy
+  picked **0** actions that were undone. On the first 6,000 of those games d074c95 had 28 undone picks; on the other
+  6,000 the branch had 2 before these three commits.
+- **Recorded test data:** unchanged by these three commits (the exactness fixture still replays all 48 games; the
+  determiniser and search goldens pass). Against d074c95, 46 of 600 engine and 14 of 64 self-play golden hashes
+  differ, by design; no game fails.
+- **Effect on self-play:** no encoder change, same schema hash, `data/card-effect-features.json` byte for byte the
+  same. Engine time: inside the spread of the measurement (base and final branch side by side on 554 golden fuzz
+  games whose course did not change: 1.3% more; earlier runs between 0.2% less and 1.9% more, a control pair of
+  equivalent engines 0.6% and 1.2% apart).
+- **Checks:** `npx tsc -p .` (the 3 known `sharp` errors); engine suites 9,297 tests, 9,296 pass, 1 todo (RJ#906); AI,
+  fuzz and smoke suites 309 of 309; `tests/ui` 17 of 18 (`art.test.ts` needs `sharp`); `tests/cards/audit` 41 tests;
+  fuzzer 985 games, 0 new repros (1 soft long-game signature; the open Atakhan repro `2b3f08cc25` still fails, it is
+  outside the pool). Python tests not run (nothing they read changed).

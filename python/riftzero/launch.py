@@ -34,7 +34,7 @@ import yaml
 
 from . import checkpoints as _ck
 from .checkpoints import ckpt_dir, list_steps, pin_eval
-from .config import ANCHOR_OPPONENTS, PANEL_OPPONENT, REPO_ROOT, encoder_schema, load_config, write_resolved
+from .config import ANCHOR_OPPONENTS, PANEL_OPPONENT, REPO_ROOT, encoder_schema, load_config, ts_loader, write_resolved
 from .elo import record_eval
 from .version import code_label, code_version
 
@@ -249,6 +249,7 @@ class Launcher:
         # encoder schema for every child (workers, schema export, evals, trainer, servers); src/ai/encode reads it once
         self.schema_version = encoder_schema(cfg)
         self.env["RIFTFORGE_SCHEMA"] = str(self.schema_version)
+        self.ts_loader = ts_loader(cfg)
         self.anchor_eval = any(o in ANCHOR_OPPONENTS for o in cfg["eval"]["opponents"] or [])
         self.panel_eval = PANEL_OPPONENT in (cfg["eval"]["opponents"] or [])
         self.backend = cfg["inference"]["backend"]
@@ -267,7 +268,9 @@ class Launcher:
         self.rate = 0.0
 
     def node_cmd(self, script: str, *a) -> list[str]:
-        return [self.node, "--import", "tsx", str(REPO_ROOT / script), *[str(x) for x in a]]
+        # harness.tsLoader: "fast" = tools/ts-fast.mjs (tsx's transform without the keepNames wrapper), else tsx
+        loader = (REPO_ROOT / "tools" / "ts-fast.mjs").as_uri() if self.ts_loader == "fast" else "tsx"
+        return [self.node, "--import", loader, str(REPO_ROOT / script), *[str(x) for x in a]]
 
     def say(self, msg: str):
         line = f"[launch {time.strftime('%H:%M:%S')}] {msg}"
@@ -313,8 +316,12 @@ class Launcher:
         out = subprocess.run(self.node_cmd("tools/train-schema.ts", "--out", self.rd), cwd=str(REPO_ROOT), env=self.env,
                              capture_output=True, text=True)
         if out.returncode != 0:
-            raise SystemExit(f"schema export failed:\n{out.stdout}\n{out.stderr}")
+            hint = ("\n(harness.tsLoader: fast needs Node 22.15 or newer for node:module registerHooks; "
+                    "set it back to tsx if this Node is older)" if self.ts_loader == "fast" else "")
+            raise SystemExit(f"schema export failed:\n{out.stdout}\n{out.stderr}{hint}")
         self.say(f"encoder schema {out.stdout.strip()} (RIFTFORGE_SCHEMA={self.schema_version})")
+        if self.ts_loader != "tsx":
+            self.say(f"Node children load TypeScript with tools/ts-fast.mjs (harness.tsLoader: {self.ts_loader})")
         if self.cfg["eval"].get("anchor"):
             self.say(install_anchor(self.rd, self.cfg["eval"]["anchor"]))
             if self.backend != "mock":

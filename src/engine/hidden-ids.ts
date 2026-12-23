@@ -26,6 +26,7 @@
 // hidden objects after the visible ones, also in alias order (no creation order).
 import type { GameEvent, GameObject, GameState, ObjId, PlayerId } from './types.ts';
 import { ruleApplies } from './rules.ts';
+import { objectIds } from './state.ts';
 
 // ---------------------------------------------------------------- SHA-256 (pure, sync; small inputs)
 
@@ -105,8 +106,9 @@ export function hiddenIdsFor(g: GameState, viewer: PlayerId): Set<ObjId> {
   }
   const over = g.winner !== null || g.phase === 'gameOver';
   const out = new Set<ObjId>();
-  for (const id in g.objects) {
+  for (const id of objectIds(g)) {
     const o = g.objects[id];
+    if (o === undefined) continue;
     let hidden = false;
     if (o.zone === 'mainDeck' || o.zone === 'runeDeck' || o.zone === 'setAside') hidden = true;
     else if (o.zone === 'hand') hidden = o.owner !== viewer;
@@ -125,10 +127,11 @@ export function zoneInstance(o: GameObject): string {
 /** state.ex.hid: per viewer, per zone instance: [counter, members at the last checkpoint ("id.epoch" in zone order)]. */
 export type HidRecord = Record<string, Record<string, [number, string]>>;
 
-function membersInOrder(g: GameState, ids: ObjId[]): Map<string, ObjId[]> {
+/** `hidden` is consumed (emptied): trackHidden passes the set hiddenIdsFor just built for it. */
+function membersInOrder(g: GameState, hidden: Set<ObjId>): Map<string, ObjId[]> {
   const byZone = new Map<string, ObjId[]>();
   const add = (id: ObjId) => { const k = zoneInstance(g.objects[id]); let a = byZone.get(k); if (!a) byZone.set(k, a = []); a.push(id); };
-  const set = new Set(ids);
+  const set = hidden;
   // zones with an order: the player arrays (top of deck first); everything else in object order
   for (const p of g.players) for (const arr of [p.hand, p.mainDeck, p.runeDeck]) for (const id of arr) if (set.delete(id)) add(id);
   for (const id of set) add(id);
@@ -142,42 +145,88 @@ function eventObjs(events: GameEvent[]): Set<ObjId> {
   return out;
 }
 
+// PERF 2026-12: what a record entry's member string was built from (the zone's hidden members and their epochs, in
+// order), kept beside the entry so the next checkpoint can see "nothing changed in this zone" by comparing two short
+// arrays instead of building every "id.epoch" string again and splitting the old one. Keyed by the entry array itself:
+// game.ts cloneState carries ex.hid over by reference (it is rebuilt here, never edited in place), so the entries of
+// the previous state are the very arrays noted here. An entry that is not noted (a state copied some other way) takes
+// the full comparison below, as before.
+const entryMembers = new WeakMap<object, { ids: ObjId[]; epochs: number[] }>();
+
 /**
  * Checkpoint after a step (game.ts applyAction / createGame): update state.ex.hid of `g` from the record of `prev`
  * (the state the players were last shown). `events` = the step's events.
+ * Parts of the record that come out equal to the previous one are the previous objects themselves (an unchanged zone's
+ * entry, a viewer's whole record, the whole record): the content is what building them afresh would give.
  */
 export function trackHidden(prev: GameState | null, g: GameState, events: GameEvent[]): void {
-  const old: HidRecord = prev?.ex.hid ?? {};
+  const oldRec: HidRecord | undefined = prev?.ex.hid;
+  const old: HidRecord = oldRec ?? {};
   const rec: HidRecord = {};
   const touched = eventObjs(events);
   const masked = g.ex.cancelFor !== undefined && !!g.pending?.inStep && !!g.ex.unit;
+  let allSame = oldRec !== undefined, viewers = 0;
+  /** The entry of a zone that has hidden members now. `prevRec`: its entry at the previous checkpoint, if any. */
+  const entryOf = (ids: ObjId[], prevRec: [number, string] | undefined): [number, string] => {
+    const n = ids.length;
+    const epochs: number[] = new Array(n);
+    for (let i = 0; i < n; i++) epochs[i] = g.objects[ids[i]].epoch ?? 0;
+    // the zone's members are exactly those of the previous checkpoint, in the same order?
+    const noted = prevRec !== undefined ? entryMembers.get(prevRec) : undefined;
+    let unchanged = noted !== undefined && noted.ids.length === n;
+    if (unchanged) for (let i = 0; i < n; i++) if (noted!.ids[i] !== ids[i] || noted!.epochs[i] !== epochs[i]) { unchanged = false; break; }
+    if (unchanged) {
+      // same members in the same order: the member string is the previous one, and only an event that names a member
+      // re-aliases the zone
+      for (let i = 0; i < n; i++) if (touched.has(ids[i])) {
+        const bumped: [number, string] = [prevRec![0] + 1, prevRec![1]];
+        entryMembers.set(bumped, noted!);
+        return bumped;
+      }
+      return prevRec!;
+    }
+    const mem = ids.map((id, i) => `${id}.${epochs[i]}`);
+    let bump = !prevRec;
+    if (prevRec) {
+      const before = prevRec[1] ? prevRec[1].split(',') : [];
+      const bset = new Set(before);
+      bump = mem.some(m => !bset.has(m)) || ids.some(id => touched.has(id));
+      if (!bump) {
+        // relative order of the members that stayed (a shuffle / reorder re-aliases the zone)
+        const nset = new Set(mem);
+        const a = before.filter(m => nset.has(m));
+        bump = a.some((m, i) => m !== mem[i]);
+      }
+    }
+    const entry: [number, string] = [(prevRec?.[0] ?? 0) + (bump ? 1 : 0), mem.join(',')];
+    entryMembers.set(entry, { ids, epochs });
+    return entry;
+  };
   for (const p of g.players) {
     const v = p.id;
-    const was = old[v] ?? {};
+    viewers++;
+    const had = old[v];
+    const was = had ?? {};
     // UI-CANCEL: while a play can still be cancelled, the others are shown the board from before it: nothing changed for them
-    if (masked && g.ex.cancelFor !== v) { rec[v] = was; continue; }
+    if (masked && g.ex.cancelFor !== v) { rec[v] = was; if (had === undefined) allSame = false; continue; }
+    const present = membersInOrder(g, hiddenIdsFor(g, v));
     const now: Record<string, [number, string]> = {};
-    for (const k in was) now[k] = [was[k][0], ''];        // keep the counters of zones that are empty now (never reuse an alias)
-    for (const [k, ids] of membersInOrder(g, [...hiddenIdsFor(g, v)])) {
-      const mem = ids.map(id => `${id}.${g.objects[id].epoch ?? 0}`);
-      const prevRec = was[k];
-      let bump = !prevRec;
-      if (!bump) {
-        const before = prevRec[1] ? prevRec[1].split(',') : [];
-        const bset = new Set(before);
-        bump = mem.some(m => !bset.has(m)) || ids.some(id => touched.has(id));
-        if (!bump) {
-          // relative order of the members that stayed (a shuffle / reorder re-aliases the zone)
-          const nset = new Set(mem);
-          const a = before.filter(m => nset.has(m));
-          bump = a.some((m, i) => m !== mem[i]);
-        }
-      }
-      now[k] = [(prevRec?.[0] ?? 0) + (bump ? 1 : 0), mem.join(',')];
+    let same = had !== undefined;                          // `now` has the keys of `was`, each with the very entry `was` has
+    // the zones of the previous record first, in its order; one that is empty now keeps its counter (never reuse an alias)
+    for (const k in was) {
+      const e = was[k];
+      const ids = present.get(k);
+      const entry = ids !== undefined ? entryOf(ids, e) : e[1] === '' ? e : [e[0], ''] as [number, string];
+      if (entry !== e) same = false;
+      now[k] = entry;
     }
-    rec[v] = now;
+    // then the zones that are new
+    for (const [k, ids] of present) if (!(k in was)) { now[k] = entryOf(ids, undefined); same = false; }
+    if (same) rec[v] = was; else { rec[v] = now; allSame = false; }
   }
-  g.ex.hid = rec;
+  // every viewer's record is the previous one, and the previous record lists no other viewer: it is the new record
+  if (allSame) { let n = 0; for (const _k in old) n++; if (n !== viewers) allSame = false; }
+  g.ex.hid = allSame ? oldRec! : rec;
 }
 
 // ---------------------------------------------------------------- the view rewrite

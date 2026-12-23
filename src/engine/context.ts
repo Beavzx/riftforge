@@ -4,7 +4,7 @@ import type { TargetSpec, Destination } from './abilities.ts';
 import * as A from './actions.ts';
 import { ruleApplies } from './rules.ts';
 import { chars, might as mightOf, mightOr0, hasKw, kwVal, isUnit, isGear, isEquipment, onBoard, attachedTo } from './chars.ts';
-import { locOf, type Loc, isBattlefieldCard, facedownAt, permanentsAt } from './state.ts';
+import { locOf, type Loc, isBattlefieldCard, facedownAt, permanentsAt, dropObject } from './state.ts';
 import { opponents, isOpponent, cardName, log } from './util.ts';
 import { chooseOptions, askYesNo, chooseNumber as askNumber, chooseOne } from './ask.ts';
 import { candidatesFor, legalTarget, destLoc, BASE_DEST } from './targets.ts';
@@ -606,7 +606,7 @@ export class Ctx {
       // UNL-FAQ "Brush a Brush" (DECISIONS #9356): a replaced battlefield token ceases to exist; the new token inherits what it
       // replaced, so a swap back can still return the original battlefield
       if (oldObj.counters.replaced !== undefined) t.counters.replaced = oldObj.counters.replaced;
-      delete this.g.objects[old];
+      dropObject(this.g, old);
     } else {
       t.counters.replaced = Number(old.slice(1));
       import_moveToZone(this.g, old, 'banishment');
@@ -624,7 +624,7 @@ export class Ctx {
     import_moveToZone(this.g, old, 'setAside');
     const o = this.g.objects[old];
     o.zone = 'battlefield'; o.battlefieldIndex = bf; this.g.players[o.owner].banishment = this.g.players[o.owner].banishment.filter(x => x !== old);
-    delete this.g.objects[b.objId];
+    dropObject(this.g, b.objId);
     b.objId = old;
     return true;
   }

@@ -443,6 +443,36 @@ Each position is about 30 KB on disk and in RAM. The bottleneck on both machines
 GPU. To go faster: more workers, a lower `search.fastSims`, or engine speed-ups (caching the legal-action lists,
 cheaper state clones).
 
+### Engine speed, December 2026 (`docs/perf-2026-12.md`)
+
+The engine and the search were sped up without changing any game (same seed, same net: same actions and the same
+training targets; branch `perf/engine-2026-12`). Measured on the EPYC beside the live run, a worker plays the same
+games 1.83 times as fast when started with the fast loader and 1.66 times as fast started with `tsx`. Two settings
+go with it:
+
+```yaml
+harness:
+  tsLoader: fast        # default tsx. The launcher starts workers, evals and the schema export with tools/ts-fast.mjs:
+                        # tsx's transform without the keepNames wrapper around every function. Needs Node 22.15+.
+selfplay:
+  concurrentGames: 6    # was 4: a faster worker waits on the inference server for a larger share of its time
+```
+
+- `tsLoader` is not part of `resolved.json` (the Node side does not read it) and changes no game
+  (`tests/ai/selfplay/ts-fast.test.ts`). The launch log says when it is on. To go back, remove the line.
+- `concurrentGames`: a worker's main thread works on one game while the others wait for their evaluations. With the
+  faster engine four games no longer keep it busy: on the benchmark, four games in flight give 1.40 times the
+  evaluations per second and six give 1.69 times (eight not measurably more). That holds for the live run only if the
+  inference servers answer as fast under the higher load, which was not measured; this GPU was 88% busy at 8,600
+  evaluations a second on 2026-11-27, and six games per worker would ask for about 8,400.
+- After a restart with these, check: games per second in `status.json`; the workers' CPU use (about 90% of a core
+  each before; well below that means they are waiting on the servers); `avgBatch` in `runs/<run>/servers/s*.json`
+  (about 47 before) and the GPU's load.
+- For engine work: objects are added to and removed from `g.objects` only through `newObject()`, `dropObject()` and
+  `withProbeObject()`, and an objects map is never copied by object spread, `Object.fromEntries` or
+  `structuredClone`. Two tests guard this (`tests/rules/object-lists.test.ts`,
+  `tests/ai/selfplay/objects-map-shape.test.ts`); the doc says why each matters for speed.
+
 ## 10. Troubleshooting
 
 | symptom | fix |

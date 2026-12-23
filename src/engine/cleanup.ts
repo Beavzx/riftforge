@@ -2,7 +2,7 @@
 import type { GameState, ObjId, PlayerId } from './types.ts';
 import { allUnits, kill, unitsAtLoc, recall, checkWinNow, trackMighty, detach } from './actions.ts';
 import { might, isUnit, isGear, hasKw, withCharsMemo } from './chars.ts';
-import { facedownAt, moveToZone, isBattlefieldCard, permanentsAt } from './state.ts';
+import { facedownAt, moveToZone, isBattlefieldCard, permanentsAt, objectIds } from './state.ts';
 import { assignRoles, playersAt, startCombat, startStaged } from './showdown.ts';
 import { emit, hasQueuedTriggers } from './events.ts';
 import { log, isOpponent, cardName } from './util.ts';
@@ -34,7 +34,7 @@ export function cleanupSteps(g: GameState, o: { noStart?: boolean } = {}): boole
     if (checkWinNow(g)) return true;
     trackMighty(g);                                  // R-11
     // F-6 (CR 143.5 / 435.1.h): units can never be attached — a gear that became a unit is detached
-    if (g.ex.attachCount) for (const id in g.objects) { const o = g.objects[id]; if (o.attachedTo && isUnit(g, id)) { detach(g, id); c = true; } }
+    if (g.ex.attachCount) for (const id of objectIds(g)) { const o = g.objects[id]; if (o === undefined) continue; if (o.attachedTo && isUnit(g, id)) { detach(g, id); c = true; } }
     // 2. attacker / defender designations
     if (g.showdown?.isCombat && g.ex.combat) assignRoles(g);
     // 3+4. lethally damaged units die (Deathknell queued before they move, in kill())
@@ -81,8 +81,9 @@ export function cleanupSteps(g: GameState, o: { noStart?: boolean } = {}): boole
       }
     });
     // "while [source] is on the board" effects end when the source leaves the board or becomes a new object
-    for (const id in g.objects) {
+    for (const id of objectIds(g)) {
       const o = g.objects[id];
+      if (o === undefined) continue;
       if (!o.modifiers.length) continue;
       const keep = o.modifiers.filter(m => {
         if (m.duration !== 'whileSource' || !m.source) return true;

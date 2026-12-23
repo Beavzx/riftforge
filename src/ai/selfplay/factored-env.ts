@@ -12,7 +12,10 @@ import { encodeSubChoices, type EncodedActions, type Observation } from '../enco
 import { RollbackError, sliceEncoded, type Choices, type SearchEnv } from './env.ts';
 import { dedupFilter, equipGuardFilter, freeAcceptIndex, idleAddFilter } from './env-filters.ts';
 
-export interface FState { g: GameState; node: FNode | null; path: string[] }
+/** `sim` (PERF 2026-12): a state inside a search simulation: a dealt world (determinize) or anything stepped from one.
+ *  No player is ever shown such a state, so its steps leave out the engine's view-alias checkpoint (applyAction
+ *  noViewRecord). States of the real game (root) never have it. */
+export interface FState { g: GameState; node: FNode | null; path: string[]; sim?: boolean }
 
 /** Self-play move filters (docs/ai/selfplay-action-filters.md): moves SearchAI / the rules bot never consider. */
 export interface EnvFilters {
@@ -35,6 +38,9 @@ export interface EnvFilters {
   equipGuard?: boolean;
 }
 
+// applyAction options by (the action was validated against this state, the state is inside a simulation)
+const APPLY_OPTS = [undefined, { validated: true }, { noViewRecord: true }, { validated: true, noViewRecord: true }] as const;
+
 export const isRuneAction = (a: Action | undefined): boolean => !!a && a.type === 'activate' && (a.abilityIndex === 950 || a.abilityIndex === 951);
 
 interface FChoices extends Choices { node: FNode; map: number[] }
@@ -56,7 +62,7 @@ export class FactoredEnv implements SearchEnv<FState> {
     this.payChoice = !!filters.legendPayment;
     if (this.payChoice) this.opts = { ...opts, payment: 'addSaving' };
   }
-  root(g: GameState): FState { return { g, node: null, path: [] }; }
+  root(g: GameState): FState { return { g, node: null, path: [], sim: false }; }
   game(s: FState) { return s.g; }
   private nodeOf(s: FState): FNode | null { return s.node ?? (s.node = factor(s.g, this.opts)); }
   actor(s: FState): PlayerId | null {
@@ -91,8 +97,10 @@ export class FactoredEnv implements SearchEnv<FState> {
     const oi = fc.map[i];
     const id = fc.node.choice.options[oi].id;
     const r = fc.node.pick(oi);
-    if (isAction(r)) return this.applyAction(s, r, ch.keys[i]);
-    return { g: s.g, node: r, path: [...s.path, id] };
+    // (PERF 2026-12: pick() has just validated the action it built against this state (factored.ts finish), so the
+    // engine is told not to validate it again; only when the options really are this state's own)
+    if (isAction(r)) return this.applyAction(s, r, ch.keys[i], fc.node === s.node);
+    return { g: s.g, node: r, path: [...s.path, id], sim: s.sim === true };
   }
   restrict(ch: Choices, keep: number[]): Choices {
     const fc = ch as FChoices;
@@ -100,10 +108,11 @@ export class FactoredEnv implements SearchEnv<FState> {
       map: keep.map(i => fc.map[i]), encode: (obs) => sliceEncoded(fc.encode(obs), keep) } as FChoices;
   }
   /** apply a whole engine action (bots, or the end of a factored decision) */
-  applyAction(s: FState, a: Action, key = JSON.stringify(a)): FState {
-    const r = applyAction(s.g, a);
+  applyAction(s: FState, a: Action, key = JSON.stringify(a), validated = false): FState {
+    const sim = s.sim === true;
+    const r = applyAction(s.g, a, APPLY_OPTS[(validated ? 1 : 0) + (sim ? 2 : 0)]);
     if (r.events[0]?.type === 'rollback') throw new RollbackError(key);
-    return { g: r.state, node: null, path: [] };
+    return { g: r.state, node: null, path: [], sim };
   }
   determinize(s: FState, p: PlayerId, rng: () => number, opts?: DeterminizeOptions): FState {
     const g = determinize(s.g, p, rng, opts);
@@ -116,7 +125,8 @@ export class FactoredEnv implements SearchEnv<FState> {
       if (isAction(r)) throw new Error('factored replay: decision finished early');
       node = r;
     }
-    return { g, node, path: s.path.slice() };
+    // (PERF 2026-12: a dealt world and everything stepped from it is never shown to a player: sim)
+    return { g, node, path: s.path.slice(), sim: true };
   }
 }
 

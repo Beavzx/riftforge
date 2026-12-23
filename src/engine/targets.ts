@@ -3,7 +3,7 @@ import type { GameState, ObjId, PlayerId } from './types.ts';
 import type { TargetSpec } from './abilities.ts';
 import type { Ctx } from './context.ts';
 import { isUnit, isGear, chars, onBoard, kwVal, effectiveDef } from './chars.ts';
-import { isBattlefieldCard, locOf } from './state.ts';
+import { isBattlefieldCard, locOf, objectIds } from './state.ts';
 import { isOpponent } from './util.ts';
 import { emit } from './events.ts';
 import { ruleApplies } from './rules.ts';
@@ -17,12 +17,12 @@ function zoneObjects(g: GameState, ctx: Ctx, zone: string): string[] {
   const out: string[] = [];
   switch (zone) {
     case 'board':
-      for (const id in g.objects) { const o = g.objects[id]; if ((o.zone === 'base' || o.zone === 'battlefield') && !isBattlefieldCard(g, id)) out.push(id); }
+      for (const id of objectIds(g)) { const o = g.objects[id]; if (o === undefined) continue; if ((o.zone === 'base' || o.zone === 'battlefield') && !isBattlefieldCard(g, id)) out.push(id); }
       break;
     case 'battlefields': for (const b of g.battlefields) out.push(b.objId); break;
     case 'runes': for (const p of g.players) out.push(...p.runesInPlay); break;
-    case 'legends': for (const id in g.objects) if (g.objects[id].zone === 'legendZone') out.push(id); break;
-    case 'facedown': for (const id in g.objects) if (g.objects[id].zone === 'facedown') out.push(id); break;
+    case 'legends': for (const id of objectIds(g)) if (g.objects[id]?.zone === 'legendZone') out.push(id); break;
+    case 'facedown': for (const id of objectIds(g)) if (g.objects[id]?.zone === 'facedown') out.push(id); break;
     // RJ#8247 (house, by analogy with CR 355.9.c): new choices made while an item resolves (Mystic Reversal remaking Wind Wall's
     // target) can't select the resolving item
     case 'chain': for (const c of g.chain) if (!c.pending && c.id !== ctx.item?.id && c.id !== g.ex.memo?.__resolvingItem) out.push(c.id); break;

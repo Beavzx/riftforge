@@ -10,6 +10,7 @@
 // Output is compact (nEntities rows, no padding). The network side pads/masks per batch (see python/riftnet).
 import type { Action, Decision, DecisionKind, GameObject, GameState, ObjId, Phase, PlayerId, ZoneKind } from '../../engine/types.ts';
 import { hiddenIdsFor, zoneInstance } from '../../engine/hidden-ids.ts';
+import { objectList } from '../../engine/state.ts';
 import { chars, withCharsMemo } from '../../engine/chars.ts';
 import { cancelBase } from '../../engine/cancel.ts';
 import { effectivePlayCost } from '../../engine/play.ts';
@@ -154,7 +155,7 @@ function encodeInner(g: GameState, me: PlayerId, pending: Decision | null, withC
   // per-battlefield tallies (visible facts only; facedown counts are public)
   const nb = g.battlefields.length;
   const tally = Array.from({ length: Math.max(nb, MAX_BF) }, () => ({ myU: 0, opU: 0, myM: 0, opM: 0, myF: 0, opF: 0 }));
-  const all = Object.values(g.objects);
+  const all = objectList(g);
   const byZone = new Map<ZoneKind, GameObject[]>();
   const zc = new Map<string, number>();
   const attachN = new Map<ObjId, number>();

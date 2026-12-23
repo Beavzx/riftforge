@@ -13,6 +13,7 @@
 //   - an object hidden from the player at the base moved, became revealed, or is shown in the decision;
 //   - an earlier decision of this play was not cancelable (monotone: once refused, refused for the rest of the play).
 import type { Action, Decision, GameState, ObjId, PlayerId } from './types.ts';
+import { objectIds } from './state.ts';
 
 const STARTS = new Set(['playCard', 'activate', 'hide']);
 /** the play / activation / hide has finalized (CR 359) — it is on the chain (or resolved) for good */
@@ -46,7 +47,7 @@ export function cancelableFor(base: GameState, g: GameState, actions: Action[], 
   const shown = new Set<ObjId>();
   for (const o of d.options ?? []) for (const id of o.objIds ?? []) shown.add(id);
   if (d.source) shown.add(d.source);
-  for (const id in base.objects) {
+  for (const id of objectIds(base)) {
     if (!hiddenFrom(base, p, id)) continue;
     const now = g.objects[id];
     if (!now || now.zone !== base.objects[id].zone || g.ex.revealed.includes(id) || shown.has(id)) return undefined;

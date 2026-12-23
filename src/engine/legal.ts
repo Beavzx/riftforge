@@ -2,7 +2,7 @@
 import type { Action, Decision, GameState, ObjId, PlayerId } from './types.ts';
 import { playOptions, canPlay, destinations, activatableAbilities, canActivate, hideTargets, canHide, currentWindow, canPayStandardMove, type PlayOption } from './play.ts';
 import { abilityByIndex, chars, isUnit, hasKw, allAbilities, abilitySources, withCharsMemo } from './chars.ts';
-import { locOf, type Loc } from './state.ts';
+import { locOf, objectIds, type Loc } from './state.ts';
 import { validateAnswer } from './ask.ts';
 import { canEnterBattlefield } from './actions.ts';
 import { makeCtx } from './context.ts';
@@ -52,7 +52,7 @@ export function moveOptions(g: GameState, p: PlayerId): Action[] {
   const dests: Loc[] = ['base', ...g.battlefields.map((_, i) => i)];
   for (const to of dests) {
     const us: ObjId[] = [];
-    for (const id in g.objects) if (canMoveUnit(g, p, id, to)) us.push(id);
+    for (const id of objectIds(g)) if (canMoveUnit(g, p, id, to)) us.push(id);
     if (us.length === 0) continue;
     if (us.length <= 5) {
       for (let k = 1; k <= us.length; k++) for (const c of combinations(us, k)) if (canPayStandardMove(g, p, c, to)) out.push({ type: 'move', player: p, units: c, to });

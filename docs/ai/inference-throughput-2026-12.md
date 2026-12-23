@@ -248,7 +248,7 @@ answers but runs no network; 30 connections with 6 requests in flight each, arch
 Tests: `python/tests/test_infer_golden.py`, `test_infer_options.py`, `test_gpu_bench_guard.py`;
 `tests/ai/selfplay/client-golden.test.ts`, `length-route.test.ts`; all pass at the branch tip, and `tsc` is clean
 but for the `sharp` module that this machine's `node_modules` does not have. The full suites were run once on the
-branch, four commits before the tip (before the bands were cut from the servers' counts and before the hold):
+branch, at commit fd52214 (before the hold of section 4.1 was added):
 TypeScript 9,634 of 9,637 (the three are two TODO tests and `tests/ui/art.test.ts`, which needs `sharp`; none is in
 this branch's files), Python 323 passed, 3 skipped. The merge gate (`scripts/premerge.sh feat/inference-throughput`)
 was started on commit b10d5cf at 13:01 UTC; its table is

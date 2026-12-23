@@ -21,10 +21,17 @@ const NUMERIC_DEFAULT_1 = new Set(['Assault', 'Shield', 'Deflect', 'Hunt', 'Disa
 
 /** Split "Assault 2" into ["Assault", 2]. Keywords without a value get 1 for numeric ones. */
 export function splitKeyword(kw: string): [string, number] {
-  const m = /^(.*?)\s+(\d+)$/.exec(kw.trim());
-  if (m) return [m[1], Number(m[2])];
-  return [kw.trim(), NUMERIC_DEFAULT_1.has(kw.trim()) ? 1 : 1];
+  // PERF 2026-12: one parse per distinct keyword text (every characteristic computation split every keyword of the
+  // object again). The cached pair is shared: callers only read it.
+  let r = SPLIT.get(kw);
+  if (r === undefined) {
+    const m = /^(.*?)\s+(\d+)$/.exec(kw.trim());
+    r = m ? [m[1], Number(m[2])] : [kw.trim(), NUMERIC_DEFAULT_1.has(kw.trim()) ? 1 : 1];
+    SPLIT.set(kw, r);
+  }
+  return r;
 }
+const SPLIT = new Map<string, [string, number]>();
 
 const TOKEN_RE = /\[([^\]]+)\]/g;
 const NON_KEYWORD_TOKENS = new Set(['S', 'M', 'C', 'A', 'T', 'E', 'R', 'B', 'Y', 'G', 'O', 'P', 'Add', 'ADD', '>', 'OLD TEXT']);

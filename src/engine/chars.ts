@@ -131,14 +131,32 @@ function scriptStatics(s: { abilities: Ability[] }): { index: number; ab: Static
 }
 
 function collectStatics(g: GameState): ActiveStatic[] {
-  if (memo && memoOwner === g && !computing.size && !evaluating.size) return staticsMemo ??= collectStaticsNow(g);
+  // PERF 2026-12: within a read-only scope the list is kept when collecting it was plain bookkeeping (staticsPlain):
+  // it is then the same whatever is being computed, and every characteristic of every board object asked for it again.
+  // (Before, the scope's list was only kept when nothing was being computed, which never holds for the two callers:
+  // both register the object they are computing first.) A list that needed a characteristic or a script test to build
+  // is collected afresh every time, as before. Callers only read the list.
+  if (memo && memoOwner === g) {
+    if (staticsMemo !== null) return staticsMemo;
+    const out = collectStaticsNow(g);
+    if (staticsPlain) staticsMemo = out;
+    return out;
+  }
   return collectStaticsNow(g);
 }
+/** Was the list collectStaticsNow just returned built from plain state alone: no dependency that reads a characteristic
+ *  or runs a script test (mighty, custom), no source whose granted abilities had to be listed, no reference grants? */
+let staticsPlain = false;
+const plainDependencies = (ab: Ability): boolean => {
+  for (const r of ab.requires!) if (r.kind === 'mighty' || r.kind === 'custom') return false;
+  return true;
+};
 let expandingRefs = false;
 function collectStaticsNow(g: GameState): ActiveStatic[] {
   const out = collectBaseStatics(g);
   // B2-10: statics granted by reference (Svellsongur copying the equipped unit's text): one level, no recursion
-  if (expandingRefs || !out.some(s => s.ab.refs)) return out;
+  if (expandingRefs || !out.some(s => s.ab.refs)) { if (expandingRefs) staticsPlain = false; return out; }
+  staticsPlain = false;
   expandingRefs = true;
   try {
     const targets = new Set<ObjId>();
@@ -161,6 +179,7 @@ function collectStaticsNow(g: GameState): ActiveStatic[] {
 }
 function collectBaseStatics(g: GameState): ActiveStatic[] {
   const out: ActiveStatic[] = [];
+  let plain = true;
   // B6-2: delayed static abilities ("this turn, buffs give an additional +1")
   for (const d of g.ex.delayed) {
     const ab = getDelayed(d.key);
@@ -179,15 +198,18 @@ function collectBaseStatics(g: GameState): ActiveStatic[] {
       for (const { ab } of st) {
         const section = ab.section ?? 'rules';
         if (attached ? section === 'rules' : section === 'effect') continue;
+        if (plain && ab.requires !== undefined && ab.requires.length > 0 && !plainDependencies(ab)) plain = false;
         if (!dependenciesMet(g, src, ab)) continue;
         if (section === 'effect') out.push({ src: o.attachedTo ?? src, ab, ts: o.timestamp, host: o.attachedTo, abSrc: src });
         else out.push({ src, ab, ts: o.timestamp, host: undefined });
       }
       continue;
     }
+    plain = false;
     const refs = activeAbilities(g, src, true);
     for (const r of refs) if (r.ability.kind === 'static') out.push({ src: r.viaHost ?? src, ab: r.ability, ts: g.objects[r.obj].timestamp, host: r.viaHost, ...(r.viaHost ? { abSrc: r.obj } : {}) });
   }
+  staticsPlain = plain;
   return out;
 }
 
@@ -261,6 +283,7 @@ export function chars(g: GameState, id: ObjId): Chars {
   return computeChars(g, id);
 }
 
+const NO_MODIFIERS: readonly Modifier[] = [];
 function computeChars(g: GameState, id: ObjId): Chars {
   const o = g.objects[id];
   const d = effectiveDef(g, id);
@@ -302,7 +325,7 @@ function computeChars(g: GameState, id: ObjId): Chars {
       computing.delete(id);
     }
   }
-  const mods = [...o.modifiers].sort((a, b) => a.timestamp - b.timestamp);
+  const mods = o.modifiers.length === 0 ? NO_MODIFIERS : [...o.modifiers].sort((a, b) => a.timestamp - b.timestamp);
   statics = statics.sort((a, b) => a.s.ts - b.s.ts);
 
   // Layer 1: traits
@@ -340,7 +363,7 @@ function computeChars(g: GameState, id: ObjId): Chars {
     if (m.mightFloor !== undefined) floor = Math.max(floor ?? -Infinity, m.mightFloor);
   }
   // effect text of attached gear is appended to the host (CR 434.1.c)
-  for (const gid of attachedTo(g, id)) {
+  for (const gid of attachedList(g, id)) {
     const gs = getScript(g.objects[gid].cardId);
     if (gs?.keywords) for (const k of gs.keywords) if (k.startsWith('host:')) addKw(k.slice(5));
   }
@@ -373,7 +396,7 @@ function computeChars(g: GameState, id: ObjId): Chars {
       else add(m.might, s.host ?? s.src, `${nameOf(s.host ?? s.src)} (static)`, 'static');
     }
     if (o.counters.buff) add(o.counters.buff, null, o.counters.buff > 1 ? `Buffs (${o.counters.buff})` : 'Buff', 'permanent');
-    for (const gid of attachedTo(g, id)) {
+    for (const gid of attachedList(g, id)) {
       const bonus = g.cards[g.objects[gid].cardId]?.might;
       if (bonus) add(bonus, gid, `${nameOf(gid)} (equipment)`, 'whileAttached');
     }

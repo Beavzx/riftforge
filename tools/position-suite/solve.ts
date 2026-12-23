@@ -27,8 +27,8 @@
 //     could have been, unless the search ends at that state anyway.
 //   - A step that draws a random number ends the search there as 'unknown'.
 // A "world" is the state with the cards of hidden objects exchanged, the way src/ai/determinize.ts deals: only among
-// objects it may re-deal ("free": not fixed by the observer's seen-card memory, and named in no player's record), within
-// one owner, and a facedown object only ever holds a Hidden-capable card.
+// objects it may re-deal and that the observer's own seen-card record does not name ("free"), within one owner, and a
+// facedown object only ever holds a Hidden-capable card.
 // 'unknown' is also the answer when the node budget runs out. Only 'yes' and 'no' are ever used as certificates.
 import type { GameState, ObjId, PlayerId } from '../../src/engine/types.ts';
 import { hiddenIdsFor } from '../../src/engine/hidden-ids.ts';
@@ -95,12 +95,12 @@ function objsOf(o: SubOption): ObjId[] {
 
 const isHideable = (g: GameState, cid: string): boolean => !!g.cards[cid]?.keywords?.some(k => k.startsWith('Hidden'));
 
-/** The objects of `owner` whose card the observer cannot pin down: hidden from it, re-dealt by determinize, and named
- *  in no player's seen-card record. H = in hand, D = in the main deck, F = face down (own). */
+/** The objects of `owner` whose card the observer cannot pin down: hidden from it, re-dealt by determinize, and not
+ *  named in the observer's own seen-card record (what another player knows does not narrow what the observer considers
+ *  possible: determinize re-deals those objects too). H = in hand, D = in the main deck, F = face down (own). */
 function freeObjects(g: GameState, me: PlayerId, owner: PlayerId): { H: ObjId[]; D: ObjId[]; F: ObjId[]; isFree: (id: ObjId) => boolean } {
   const res = resampledIds(g, me, { known: true });
-  const pinned = new Set<ObjId>();
-  for (const k in g.ex.known ?? {}) for (const id in g.ex.known![k]) pinned.add(id);
+  const pinned = new Set<ObjId>(Object.keys(g.ex.known?.[me] ?? {}));
   const isFree = (id: ObjId) => res.has(id) && !pinned.has(id) && g.objects[id]?.owner === owner;
   const pl = g.players[owner];
   const F: ObjId[] = [];
@@ -396,14 +396,16 @@ export function prove(ctx: SolveCtx, s: FState, P: Proof, tainted: ReadonlySet<O
       return r === 'rollback' ? UNKNOWN : r;
     }
     usable.sort((a, b) => prio(optOf(ch, b)) - prio(optOf(ch, a)));
-    let unknown = restricted;
+    let unknown = restricted, firstNo: string[] | null = null;
     for (const i of usable) {
       const sub = follow(env, fopts, s, i, ch);
       if (sub === 'rollback') continue;
       if (sub.verdict === 'yes') return { verdict: 'yes', line: [optOf(ch, i).label, ...sub.line] };
       if (sub.verdict === 'unknown') unknown = true;
+      else firstNo ??= [`(${optOf(ch, i).label})`, ...sub.line];
     }
-    return { verdict: unknown ? 'unknown' : 'no', line: [] };
+    // for a 'no' the line is one refutation: the replies that beat the prover's first option at each of its decisions
+    return { verdict: unknown ? 'unknown' : 'no', line: unknown ? [] : firstNo ?? [] };
   }
 
   // the other player: every option has to fail for them
@@ -440,7 +442,7 @@ export function prove(ctx: SolveCtx, s: FState, P: Proof, tainted: ReadonlySet<O
     const sub = follow(ctx.envFull, ctx.optsFull, t.s, t.i, t.ch);
     if (sub === 'rollback') continue;
     any = true;
-    if (sub.verdict === 'no') return sub;
+    if (sub.verdict === 'no') return { verdict: 'no', line: [optOf(t.ch, t.i).label, ...sub.line] };
     if (sub.verdict === 'unknown') unknown = true;
     else if (line === null) line = sub.line;
   }

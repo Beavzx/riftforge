@@ -103,8 +103,9 @@ either deck's order):
   rune they could have been, unless the search ends at that state anyway. A step that draws a random number ends a
   proof as "unknown".
 - **A world** is the recorded state with the cards of two hidden objects exchanged, the way `src/ai/determinize.ts`
-  deals: only objects it may re-deal and that no player's seen-card record names, within one owner, and a facedown
-  object only ever holds a Hidden-capable card.
+  deals: only objects it may re-deal and that the decider's own seen-card record does not name, within one owner, and
+  a facedown object only ever holds a Hidden-capable card. (What the opponent knows about their own deck narrows
+  nothing for the decider.)
 - The opponent's (and the answering decider's) moves come from the factored layer with no strategy filter and every
   payment plan. Two things are inherited from it and from the run, and not re-proved here: the bare rune abilities stay
   hidden (`docs/ai/selfplay-action-filters.md` section 1: payments already tap and recycle), and identical options are

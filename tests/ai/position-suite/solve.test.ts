@@ -153,3 +153,26 @@ test('a constructed world reaches the engine inside a play in progress (the repl
   assert.equal(after.objects[a].cardId, cb, 'the exchanged card survives the engine\'s replay of the play');
   assert.equal(after.objects[b].cardId, ca);
 });
+
+test('a card only the OPPONENT knows about is still a card they could hold (their seen-card record pins nothing for the decider)', () => {
+  // the opponent has looked at their deck: their record names where their Disciplines are. The decider has seen
+  // nothing, so for it every Discipline can still be in their hand, and the win is not certain
+  const hot = board({ pts: [7, 3], scored0: true, attacker: 'Pit Rookie', oppRunes: 2, oppHand: ['Scuttle Crab'] });
+  const g = hot.g;
+  const mine: Record<string, [string, string, number]> = {};
+  for (const id of g.players[1].mainDeck) if (g.cards[g.objects[id].cardId].name === 'Discipline') mine[id] = [g.objects[id].cardId, 'mainDeck:1', 0];
+  assert.ok(Object.keys(mine).length > 0, 'their deck holds Discipline');
+  g.ex.known = { ...g.ex.known!, 1: mine };
+  const c = classify(g, [], envMine, envFull, { ...OPTS, want: { W: true } });
+  const solo = c.labels.findIndex(l => /^Move Pit Rookie to .*battlefield 1/.test(l));
+  assert.equal(c.W![solo], 'no');
+  // the decider's OWN record does pin: if it knows where every Discipline is (in their deck), none can be in their hand.
+  // Their pool then holds no other card that stops the attack for two runes... which is not asserted here: only that
+  // the proof now differs from the one above in the direction of more certainty or the same
+  const g2 = board({ pts: [7, 3], scored0: true, attacker: 'Pit Rookie', oppRunes: 2, oppHand: ['Scuttle Crab'] }).g;
+  const own: Record<string, [string, string, number]> = {};
+  for (const id of g2.players[1].mainDeck) if (g2.cards[g2.objects[id].cardId].name === 'Discipline') own[id] = [g2.objects[id].cardId, 'mainDeck:1', 0];
+  g2.ex.known = { ...g2.ex.known!, 0: own };
+  const c2 = classify(g2, [], envMine, envFull, { ...OPTS, want: { W: true } });
+  assert.notEqual(c2.W![solo], 'unknown');
+});

@@ -139,6 +139,8 @@ official sources (card text > official FAQ/rulings > Core Rules 1.5 > tournament
 - Quick-Draw (builtin.ts quickDraw): "attach it to a unit you control" is picked on resolution (ctx.chooseCards), but
   rules-spec.md:816 / keywords.md call it a target, like Edge of Night's identical text (batch-B2.ts:810). No effect in the
   training decks (needs Irelia + Long Sword on one side). Make it a chain-time target when convenient.
+  **Done 2026-12-22** (Jonathon: "fix"): the unit is a target chosen as the trigger goes on the chain (commit `8003fa4`,
+  docs/rulings.md). It had become reachable: the Orianna list has Cloth Armor and Irelia, Fervent.
 
 ## From the 2026-11-28 rulings audit (needs an official answer or a judge)
 - ogn-032 Ravenborn Tome + Mystic Reversal (RJ#1393, DECISIONS principle 2): does "the next spell you play" get the Tome's
@@ -151,3 +153,11 @@ official sources (card text > official FAQ/rulings > Core Rules 1.5 > tournament
   "nothing is stunned"; a ready patch for the other reading is at ~/riftforge-patches/facebreaker-rj3003.patch (outside the repo).
 - Row 552 (Add abilities and priority/focus): the reasoning cites the pre-Radiance CR 337.2/429 wording; Radiance rule 430
   rewrote Add abilities. The outcome matched RJ, but recheck the reasoning against CR 1.5.
+
+## From the 2026-12-22 card audit of the training decks (docs/engine-audit-2026-12.md)
+- **All four questions answered by Jonathon on 2026-12-22 and done** (his words and the commits are in docs/rulings.md):
+  Lady of Clockwork ("at once"), Abandoned Hall ("on the chain"), a set of targets that can't be paid for ("yes refuse it"),
+  Quick-Draw ("fix"). Nothing from the audit is open.
+- Switcheroo (the item above from 2026-11-27): riftboundfaq.com rules it as the engine does it (an increase and a
+  decrease by the difference of the current Mights, not recalculated later, negative Might possible). Unofficial
+  source; no layer ruling from the rules team yet.

@@ -418,9 +418,11 @@ card('unl-051-219', TXT['unl-051-219'], [
 
 card('unl-179-219', TXT['unl-179-219'], [
   onMove(revealAndDraw(3, isUnitCard, 'You may reveal a unit and draw it'), { toBattlefield: true, text: 'When I move to a battlefield, look at the top 3 ... draw a unit.' }),
+  // CR 128.6: an instruction that names a card type can't compel a player to act on private cards (the hand, CR 108.7.c) —
+  // the play may be declined with a playable unit in hand
   deathknell(ctx => {
     const cands = ctx.hand().filter(id => isUnitCard(ctx, id) && canAffordPlay(ctx, id, 'noEnergy'));
-    const pick = ctx.chooseCards(cands, 1, 1, 'Play a unit from your hand to your base, ignoring its Energy cost')[0];
+    const pick = ctx.chooseCards(cands, 0, 1, 'You may play a unit from your hand to your base, ignoring its Energy cost')[0];
     if (pick) playIt(ctx, pick, { cost: 'noEnergy', dest: 'base' });
   }, { text: 'Deathknell — Play a unit from your hand to your base, ignoring its Energy cost.' }),
 ]);
@@ -904,7 +906,10 @@ card('unl-184-219', TXT['unl-184-219'], [spell(ctx => {
   const owner = ctx.owner(u);
   ctx.banish(u);
   if (zone(ctx, u) !== 'banishment') return;
-  const bf = ctx.as(owner).chooseBattlefield(undefined, `Play ${ctx.name(u)} to which battlefield?`);
+  // "any battlefield" it can be played to: one where units can't be played (Rockfall Path) is not a choice (CR 355.16) — it was
+  // offered, and choosing it left the unit banished (engine audit 2026-12)
+  const oc = ctx.as(owner);
+  const bf = oc.chooseBattlefield(b => oc.canPlayByEffect(u, { cost: 'free', destinations: [b] }), `Play ${ctx.name(u)} to which battlefield?`);
   if (bf !== undefined) playIt(ctx, u, { payer: owner, cost: 'free', dest: bf });
 }, { targets: [T.unit(F.friendly, { hint: 'help', prompt: 'Banish a friendly unit (its owner plays it to any battlefield)' })] })]);
 

@@ -40,13 +40,15 @@ const weaponmaster: TriggeredAbility = {
     if (ctx.payResolved(c, gear)) ctx.attach(gear, ctx.self);
   },
 };
+// CR 819.1.d, 355.10 (docs/keywords.md "DECISION target"): "attach it to a unit you control" names the unit, so it is a target —
+// chosen as the trigger goes on the chain (before anyone can respond) and "chosen" for "When you choose me" (Irelia, Fervent).
+// No unit → the trigger is removed and the gear stays where it is.
 const quickDraw: TriggeredAbility = {
   kind: 'triggered', text: 'Quick-Draw — attach to a unit you control', on: { event: 'play' },
+  targets: [{ kind: 'unit', prompt: 'Quick-Draw: choose a unit to attach to', hint: 'help', filter: (ctx, id) => ctx.ctrl(id) === ctx.controller }],
   effect: ctx => {
-    const units = ctx.friendlyUnits(u => ctx.ctrl(u) === ctx.controller);
-    if (!units.length || !ctx.onBoard(ctx.self)) return;
-    const u = ctx.chooseCards(units, 1, 1, 'Quick-Draw: choose a unit to attach to')[0];
-    if (u) ctx.attach(ctx.self, u);
+    const u = ctx.target(0);
+    if (u && ctx.onBoard(ctx.self) && ctx.onBoard(u)) ctx.attach(ctx.self, u);
   },
 };
 const prevent: ReplacementAbility = {

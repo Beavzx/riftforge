@@ -66,6 +66,9 @@ opts: { maxFlat = 64, includeCancel = false, maxFlatMoveUnits = 5 }
 - `pickCards`: big multi-selects (> maxFlat combinations): pick any remaining option or `done`. An option is offered only if a
   valid completion exists — exact for the engine's checks (none / `sameLocation` / `groupRules` maxTotalMight + sameController),
   a bounded validator search for unknown future checks. `done` only when `validateAction` accepts the set.
+  The engine's `payable` check (2026-12-22: a set of targets the play can't be paid for is refused, play.ts
+  `chooseTargetsFor` + game.ts) goes through that validator search: `validateAction` tries the answer on a copy of the
+  play in progress (2 to 4 ms each), and the group's own rule arrives as `data.inner`.
 - `assignDamage`: all outcome-distinct valid assignments (each live recipient gets 0, exactly lethal, or the single partial
   remainder; Tank/Backline order via the engine's `validateAssignment`). ≤ maxFlat → flat (the engine's suggestion first);
   otherwise one recipient at a time (`partial.current`), offering only amounts some valid assignment has.

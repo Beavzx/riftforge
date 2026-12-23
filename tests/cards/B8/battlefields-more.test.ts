@@ -303,9 +303,12 @@ test('Abandoned Hall: when a player plays a spell, they may give a unit they con
   runes(g, 0, 2);
   g = play(g, 0, handCard(g, 0, 'b8-s1'));
   g = resolveAll(g);
+  // the unit is chosen as the trigger goes on the chain (Jonathon, 2026-12-22: "on the chain"), the +1 comes when it resolves
   expectPending(g, 'chooseTargets', /\+1/);
   assert.equal(g.pending!.min, 0);
   g = choose(g, u);
+  assert.equal(might(g, u), 2);
+  g = resolveAll(g);
   assert.equal(might(g, u), 3);
 });
 

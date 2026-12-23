@@ -397,6 +397,69 @@ export function hasLegalTargets(g: GameState, ctx: Ctx, specs: TargetSpec[] | un
   try { return rec(from, chosen0); } finally { ctx.targets = saved; }
 }
 
+/** B4-11 / sameLocation group constraints on a set of picks of one group (as the 'groupRules' / 'sameLocation' validators). */
+function groupOk(g: GameState, spec: TargetSpec, ids: ObjId[]): boolean {
+  if (spec.sameLocation && new Set(ids.map(id => { const l = locOf(g, id); return l === 'base' ? `b${g.objects[id]?.controller}` : String(l); })).size > 1) return false;
+  if (spec.sameController && new Set(ids.map(id => g.objects[id]?.controller)).size > 1) return false;
+  if (spec.maxTotalMight !== undefined && ids.reduce((s, id) => s + Math.max(0, chars(g, id).might ?? 0), 0) > spec.maxTotalMight) return false;
+  return true;
+}
+
+/**
+ * The smallest answers to a choice group, at most `limit`: single picks, or — for a group that needs several ("two units at the
+ * same battlefield") — valid sets of that size. `must`: only sets containing that candidate.
+ */
+function minPicks(g: GameState, spec: TargetSpec, cands: ObjId[], limit: number, must?: ObjId): ObjId[][] {
+  const n = Math.max(1, spec.min ?? 1);
+  if (n === 1) return (must !== undefined ? [must] : cands.slice(0, limit)).map(id => [id]);
+  const out: ObjId[][] = [];
+  const rest = must !== undefined ? cands.filter(id => id !== must) : cands;
+  const rec = (start: number, acc: ObjId[]): void => {
+    if (out.length >= limit) return;
+    if (acc.length === n) { if (groupOk(g, spec, acc)) out.push([...acc]); return; }
+    for (let k = start; k < rest.length && out.length < limit; k++) { acc.push(rest[k]); rec(k + 1, acc); acc.pop(); }
+  };
+  rec(0, must !== undefined ? [must] : []);
+  return out;
+}
+
+/** Deflect surcharge of the chosen objects, leaving out groups that aren't targets (`pick`, destinations). */
+function deflectOf(g: GameState, p: PlayerId, targets: ObjId[][], specs: (TargetSpec | undefined)[]): number {
+  const ids: ObjId[] = [];
+  targets.forEach((grp, i) => { if (!specs[i]?.pick && specs[i]?.kind !== 'destination') ids.push(...grp); });
+  return deflectCost(g, p, ids);
+}
+
+/**
+ * CR 355.16 look-ahead: can the choice groups from `from` on be filled, given the groups in `chosen`, so that the result is
+ * payable (`payable(targets)`: the caller's cost with those choices, Deflect included)? A group may add to the cost (an enemy
+ * unit with Deflect) or take from it (a target-dependent discount), so "payable with the choices so far" doesn't settle it.
+ * Optional groups are first left empty. `strict`: a mandatory group without candidates makes the play illegal (CR 358.5; the
+ * play process rolls back) — otherwise it is left empty, as activations and triggers do. Bounded: gives up optimistically.
+ */
+function payableChoices(g: GameState, ctx: Ctx, specs: (TargetSpec | undefined)[], from: number, chosen: ObjId[][], payable: (targets: ObjId[][]) => boolean, strict: boolean, budget = { n: 60 }): boolean {
+  const saved = ctx.targets;
+  const rec = (k: number, t: ObjId[][]): boolean => {
+    if (k >= specs.length) return --budget.n < 0 || payable(t);
+    if (budget.n < 0) return true;
+    const sk = specs[k];
+    if (!sk) return rec(k + 1, [...t, []]);
+    ctx.targets = t;
+    const cands = candidatesFor(g, ctx, sk);
+    const min = sk.min ?? 1;
+    const opts: ObjId[][] = [];
+    if (min === 0 || (cands.length < min && !strict)) opts.push([]);
+    if (cands.length >= Math.max(1, min)) {
+      // choices that aren't targets can't change the cost, but a later group's filter may read them: a few will do
+      const notTarget = !!sk.pick || sk.kind === 'destination';
+      opts.push(...minPicks(g, sk, cands, notTarget ? 3 : 8));
+    }
+    for (const o of opts) if (rec(k + 1, [...t, o])) return true;
+    return false;
+  };
+  try { return rec(from, chosen); } finally { ctx.targets = saved; }
+}
+
 function modesAvailable(g: GameState, ctx: Ctx, modes: Mode[]): Mode[] {
   return modes.filter(m => (!m.condition || m.condition(ctx)) && hasLegalTargets(g, ctx, m.targets));
 }
@@ -427,7 +490,7 @@ function probeItem(g: GameState, p: PlayerId, id: ObjId, targets: ObjId[][], des
 }
 
 /** Can the player pay for this play in at least one legal way (incl. discounts that need a choice)? */
-function affordablePlay(g: GameState, p: PlayerId, opt: PlayOption, dest: Destination | undefined, firstGroup: ObjId[] | null, needRule: ResolvedCost | null): boolean {
+function affordablePlay(g: GameState, p: PlayerId, opt: PlayOption, dest: Destination | undefined, firstGroup: ObjId[] | null, needRule: ResolvedCost | null, look?: { ctx: Ctx; specs: TargetSpec[] }): boolean {
   const id = opt.obj;
   const purpose = purposeOf(g, id);
   const c = chars(g, id);
@@ -442,14 +505,25 @@ function affordablePlay(g: GameState, p: PlayerId, opt: PlayOption, dest: Destin
     }
     return false;
   };
+  const specs = look?.specs ?? [];
+  // the cost with these choices: Deflect of the chosen enemy objects added, target-dependent discounts applied (B7-8)
+  const payable = (targets: ObjId[][]): boolean => {
+    const defl = look ? deflectOf(g, p, targets, specs) : deflectCost(g, p, targets.flat());
+    const add = defl || needRule ? addCosts(needRule ?? { energy: 0, power: [] }, { energy: 0, power: new Array(defl).fill('any') }) : undefined;
+    for (const v of costVariants(g, p, opt, probeItem(g, p, id, targets.some(x => x.length) ? targets : [], dest), dest, add)) if (ok(v)) return true;
+    return false;
+  };
+  // CR 355.16 (engine audit 2026-12): a later mandatory target group can still make the play unpayable (a second enemy unit
+  // with Deflect: Falling Star, Defiant Dance, Void Assault) — the play is legal only if every group can be filled at a
+  // payable total
+  const laterMandatory = (from: number) => specs.slice(from).some(s => !s.pick && s.kind !== 'destination' && (s.min ?? 1) > 0);
   // F-3b: with a mandatory first target group, only costs with a real first pick count (Deflect, target discounts)
-  if (!firstGroup) for (const v of costVariants(g, p, opt, probeItem(g, p, id, [], dest), dest, needRule ?? undefined)) if (ok(v)) return true;
-  // B7-8: discounts that depend on the chosen targets
-  if (firstGroup) for (const t of firstGroup.slice(0, 16)) {
-    const item = probeItem(g, p, id, [[t]], dest);
-    const defl = deflectCost(g, p, [t]);
-    const add = addCosts(needRule ?? { energy: 0, power: [] }, { energy: 0, power: new Array(defl).fill('any') });
-    for (const v of costVariants(g, p, opt, item, dest, add)) if (ok(v)) return true;
+  if (!firstGroup) return payable([]) && (!look || !laterMandatory(1) || payableChoices(g, look.ctx, specs, 0, [], payable, true));
+  // a first group that needs several picks is tried as sets of that size (Switcheroo: "two units at the same battlefield")
+  const firsts = specs[0] && (specs[0].min ?? 1) > 1 ? minPicks(g, specs[0], firstGroup, 24) : firstGroup.slice(0, 16).map(t => [t]);
+  for (const f of firsts) {
+    if (!payable([f])) continue;
+    if (!look || !laterMandatory(1) || payableChoices(g, look.ctx, specs, 1, [f], payable, true)) return true;
   }
   return false;
 }
@@ -491,7 +565,7 @@ export function canPlay(g: GameState, p: PlayerId, opt: PlayOption, dest?: Desti
     const ruleCosts = ruleAdditionalCosts(g, p, id);
     return dests.some(d => affordablePlay(g, p, opt, d, null, free.includes(d) ? null : (ruleCosts.find(r => r.dest === d)?.cost ?? null)));
   }
-  return affordablePlay(g, p, opt, undefined, firstGroup, null);
+  return affordablePlay(g, p, opt, undefined, firstGroup, null, sp?.targets?.length && !sp.modes ? { ctx, specs: sp.targets } : undefined);
 }
 
 // ---------------- the play process ----------------
@@ -510,38 +584,56 @@ function chooseTargetsFor(g: GameState, ctx: Ctx, p: PlayerId, specs: TargetSpec
   ctx.targets = targets;           // earlier groups are visible to later filters (ctx.target(0) while choosing group 1)
   (specs ?? []).forEach((spec, i) => {
     let cands = candidatesFor(g, ctx, spec);
+    // for a group that takes several picks: is this set of picks one the play can be paid for with (judged as one candidate is
+    // below), and can some set of them cost more than any single one (`dear`)? See the answer check after chooseGroup.
+    let setOk: ((s: ObjId[]) => boolean) | null = null;
+    let dear = false;
     // CR 355.16: don't offer choices that make the play impossible to pay for (Deflect, target-dependent cost changes)
     if (costFn && !spec.pick && spec.kind !== 'destination') {
+      const all = specs ?? [];
       const already = targets.map(x => [...x]);
+      const costOf = (t: ObjId[][]) => costFn(t, { energy: 0, power: new Array(deflectOf(g, p, t, all)).fill('any') });
       // if the play isn't affordable yet even without this choice, it relies on a discount offered later (an optional additional
       // cost after targets: Starry-Eyed Songstress's "[2] less"; canPlay counted it) — then only drop choices that raise the cost
       // (FUZZ d2d4803d9e recurrence, seed 737526)
-      const base = costFn(already, { energy: 0, power: new Array(deflectCost(g, p, already.flat())).fill('any') });
+      const base = costOf(already);
       const baseOk = canAfford(g, p, base, purpose);
-      cands = cands.filter(id => {
-        const trial = [...already, [id]];
-        const extra = deflectCost(g, p, trial.flat());
-        const tc = costFn(trial, { energy: 0, power: new Array(extra).fill('any') });
+      // a group that needs several picks ("two units at the same battlefield") is judged by the sets a candidate can be part
+      // of: its partner may bring the Deflect, or the discount, that decides it (Switcheroo at Sandswept Tomb, engine audit 2026-12)
+      const several = (spec.min ?? 1) > 1;
+      const all0 = cands;
+      const picksWith = (id: ObjId): ObjId[][] => (several ? minPicks(g, spec, all0, 12, id) : [[id]]);
+      cands = cands.filter(id => picksWith(id).some(s => {
+        const tc = costOf([...already, s]);
         if (canAfford(g, p, tc, purpose)) return true;
         return !baseOk && tc.energy <= base.energy && tc.power.length <= base.power.length;
-      });
-      // ... and when only the targets can still make it payable, drop the choices no later target can rescue (Star-Crossed with
-      // Sandswept Tomb's [A] less: only the friendly unit there is payable, the enemy unit chosen next gives no discount)
-      if (!baseOk && cands.length > 1 && opts.noLaterDiscount?.()) {
-        const all = specs ?? [];
-        const payable = (t: ObjId[][], k: number): boolean => {
-          if (canAfford(g, p, costFn(t, { energy: 0, power: new Array(deflectCost(g, p, t.flat())).fill('any') }), purpose)) return true;
-          if (k >= all.length) return false;
-          const sk = all[k];
-          if (sk.pick || sk.kind === 'destination' || (sk.max ?? 1) > 1) return true;   // not worked out here: keep the choice
-          ctx.targets = t;
-          const next: ObjId[][] = candidatesFor(g, ctx, sk).map(id => [id]);
-          if ((sk.min ?? 1) === 0 || next.length === 0) next.push([]);
-          return next.some(n => payable([...t, n], k + 1));
-        };
-        const ok = (spec.max ?? 1) > 1 ? [] : cands.filter(id => payable([...already, [id]], i + 1));
+      }));
+      // ... and when no discount can still come after the targets, keep only the choices from which the play can be paid for,
+      // looking through the remaining groups: a later target can rescue it (Star-Crossed with Sandswept Tomb's [A] less: only the
+      // friendly unit there is payable, the enemy unit chosen next gives no discount) or sink it (Falling Star's second target:
+      // one Deflect is payable, the same unit twice is not — engine audit 2026-12)
+      const laterMandatory = all.slice(i + 1).some(s => !s.pick && s.kind !== 'destination' && (s.min ?? 1) > 0);
+      const payable = (t: ObjId[][]) => canAfford(g, p, costOf(t), purpose);
+      let narrowed = false;
+      if (cands.length && (!baseOk || several || laterMandatory) && opts.noLaterDiscount?.()) {
+        const ok = cands.filter(id => picksWith(id).some(s => payableChoices(g, ctx, all, i + 1, [...already, s], payable, !!opts.rollbackIfEmpty)));
         ctx.targets = targets;
-        if (ok.length) cands = ok;
+        if (ok.length) { cands = ok; narrowed = true; }
+      }
+      if ((spec.max ?? 1) > 1 && cands.length > 1) {
+        setOk = s => {
+          const tc = costOf([...already, s]);
+          if (!canAfford(g, p, tc, purpose) && !(!baseOk && tc.energy <= base.energy && tc.power.length <= base.power.length)) return false;
+          if (!narrowed) return true;
+          const r = payableChoices(g, ctx, all, i + 1, [...already, s], payable, !!opts.rollbackIfEmpty);
+          ctx.targets = targets;
+          return r;
+        };
+        // Only Deflect makes a set dearer than its members (the target-dependent cost changes are all discounts). No set can
+        // be unpayable when the play is payable before any pick, the largest Deflect bill of a full set is payable on top, and
+        // no later group depends on the picks: then the choice is asked as before, with no answer check.
+        const bill = cands.map(id => deflectCost(g, p, [id])).sort((x, y) => y - x).slice(0, spec.max ?? 1).reduce((x, y) => x + y, 0);
+        dear = !(baseOk && i + 1 >= all.length && (bill === 0 || canAfford(g, p, addCosts(base, { energy: 0, power: new Array(bill).fill('any') }), purpose)));
       }
     }
     // CR 355.16: don't offer a pick after which the later required groups can't be filled (F-3a)
@@ -564,9 +656,16 @@ function chooseTargetsFor(g: GameState, ctx: Ctx, p: PlayerId, specs: TargetSpec
     let ids: ObjId[] = [];
     if (cands.length > 0 && max > 0) {
       const check = spec.sameLocation ? 'sameLocation' : spec.maxTotalMight !== undefined || spec.sameController ? 'groupRules' : undefined;
+      // Jonathon, 2026-12-22 ("yes refuse it", docs/rulings.md): a set of picks the play can't be paid for is not a valid answer.
+      // The decision carries the 'payable' check (game.ts tries the answer on a copy; the group's own check runs as `inner`),
+      // so the set is neither listed nor accepted — it was accepted, and the whole play undone (Bellows Breath on two units
+      // with Deflect and Power for one). Asked only where a set can be dearer than its members (`dear`).
+      const checked = !!setOk && dear && max > 1;
       ids = chooseGroup(g, p, spec, spec.prompt ?? (spec.kind === 'destination' ? 'Choose a destination' : `Choose target${max > 1 ? 's' : ''}`),
         cands, id => ctx.labelOf(id), min, max,
-        { source: ctx.self, hint: spec.hint, data: check ? { check, maxTotalMight: spec.maxTotalMight, sameController: spec.sameController } : undefined });
+        { source: ctx.self, hint: spec.hint, data: checked ? { check: 'payable', inner: check, maxTotalMight: spec.maxTotalMight, sameController: spec.sameController }
+          : check ? { check, maxTotalMight: spec.maxTotalMight, sameController: spec.sameController } : undefined });
+      if (checked && !setOk!(ids)) throw new Rollback('the chosen targets cannot be paid for');
     }
     targets.push(ids);
     void prefix;
@@ -713,9 +812,13 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
   for (const ab of script?.abilities ?? []) if (ab.kind === 'asPlay') (ab as AsPlayAbility).effect(ctx);
   // B3-4: an "as you play" effect may set the destination ("If you do, I enter there")
   if (isPerm && ctx.data.__destination !== undefined) { const d = ctx.data.__destination as Destination; if (d === 'base' || (typeof d === 'number' && g.battlefields[d])) { if (dest !== undefined && dest !== d) ctx.data.__chosenDest = dest; dest = d; item.choices.dest = d; item.choices.keepsDestination = true; } delete ctx.data.__destination; }
+  // DECISIONS #12853 (CR 355 before 356): the cost is determined for the location chosen for the play, also when an "as you play"
+  // effect then makes the card enter elsewhere (Baron Nashor played to Hunters' Circle: [1] less, then he enters the Baron Pit).
+  // canPlay / playCostOf compute it for the chosen location too, so a play listed as affordable is paid at that cost.
+  const costDest = (ctx.data.__chosenDest as Destination | undefined) ?? dest;
   const costNow = (targets: ObjId[][] = item.targets, add?: ResolvedCost): ResolvedCost => {
     const probe = { ...item, targets };
-    if (costMode === 'full') return playCost(g, p, opt, probe, undefined, { dest }, add);
+    if (costMode === 'full') return playCost(g, p, opt, probe, undefined, { dest: costDest }, add);
     if (typeof costMode === 'object' && 'reduce' in costMode) return effectBaseCost(g, p, opt, costMode, probe, add);
     const b = effectBaseCost(g, p, opt, costMode, probe);
     return add ? addCosts(b, add) : b;
@@ -767,7 +870,7 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
       item.mode = picked.join(',');
       for (const mid of picked) {
         const m = avail.find(x => x.id === mid)!;
-        const r = chooseTargetsFor(g, ctx, p, m.targets, costFn ? t => costFn([...item.targets, ...t]) : null, purpose, `${mid}:`, { rollbackIfEmpty: true });
+        const r = chooseTargetsFor(g, ctx, p, m.targets, costFn ? (t, add) => costFn([...item.targets, ...t], add) : null, purpose, `${mid}:`, { rollbackIfEmpty: true });
         item.choices[`targets:${mid}`] = r.targets;
         (m.targets ?? []).forEach(s2 => specs.push(s2));
         item.targets.push(...r.targets);
@@ -777,7 +880,7 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
         // no optional additional cost with a discount, and no cost reduction that asks for a choice, comes after the targets
         if (additional.some(ac => ac.optional && ac.discount) || ruleAdditionalCosts(g, p, id).some(r => r.dest === null && r.discount)) return false;
         const hs: ModHit[] = [];
-        playCost(g, p, opt, item, hs, { dest });
+        playCost(g, p, opt, item, hs, { dest: costDest });
         return !hs.some(h => h.either || h.optional);
       } });
       item.targets = r.targets;
@@ -795,7 +898,7 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
   let mods: ModHit[] = [];
   const reduceMode = typeof costMode === 'object' && 'reduce' in costMode ? costMode : null;
   if (costMode === 'full' || reduceMode) {
-    playCost(g, p, opt, item, hits, { dest });
+    playCost(g, p, opt, item, hits, { dest: costDest });
     // B8-6 "[1] or [A] less": ask when both choices matter; B8-10 optional discounts: ask
     for (const h of hits) {
       if (h.optional && !askYesNo(g, p, h.optional, id)) h.declined = true;
@@ -871,7 +974,7 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
     // executions' choices: add the ones that apply now and didn't before (a second Irelia, Graceful)
     if (item.repeat && (costMode === 'full' || reduceMode)) {
       const again: ModHit[] = [];
-      playCost(g, p, opt, item, again, { dest });
+      playCost(g, p, opt, item, again, { dest: costDest });
       for (const h of again) {
         if (hits.some(x => x.ref === h.ref && x.src === h.src) || h.optional) continue;
         if (h.either && h.either.length > 1) {
@@ -948,8 +1051,15 @@ export function playCardAction(g: GameState, a: Extract<Action, { type: 'playCar
   const p = a.player;
   const opts = playOptions(g, p).filter(o => o.obj === a.obj);
   const dest = a.destination;
-  const opt = opts.find(o => canPlay(g, p, o, dest)) ?? opts[0];
+  let opt = opts.find(o => canPlay(g, p, o, dest)) ?? opts[0];
   if (!opt) throw new Rollback('card cannot be played');
+  // a spell in the trash that may be played through several Flow abilities (its own [Flow], and "[Flow] equal to its cost" given
+  // by Kennen, Storm of Shuriken): the player uses the one that costs least — it paid its printed Flow whenever that was
+  // affordable (engine audit 2026-12). Both banish it afterwards.
+  if (g.objects[a.obj]?.zone === 'trash' && opts.length > 1) {
+    const sum = (o: PlayOption) => { const c = playCost(g, p, o, undefined, undefined, { dest }); return c.energy + c.power.length; };
+    for (const o of opts) if (o !== opt && canPlay(g, p, o, dest) && sum(o) < sum(opt)) opt = o;
+  }
   playProcess(g, p, opt, { dest, plan: a.payment, mode: a.mode });
 }
 
@@ -1260,7 +1370,18 @@ export function canActivate(g: GameState, p: PlayerId, a: ActOption, w = current
   else if (!hasLegalTargets(g, ctx, ab.targets)) return false;
   const cost = applyMods(resolveCost(ab.cost, chars(g, a.obj).domains), costMods(g, p, a.obj, a.index === 900 ? 'equip' : a.index === 901 ? 'empower' : 'ability'));
   if (!canPayNonResource(g, p, self, cost)) return false;
-  return canAfford(g, p, { energy: cost.energy, power: cost.power }, abilityPurpose(g, a.obj), { exclude: a.obj });
+  const purpose = abilityPurpose(g, a.obj);
+  if (!canAfford(g, p, { energy: cost.energy, power: cost.power }, purpose, { exclude: a.obj })) return false;
+  // CR 355.16 / 809 (engine audit 2026-12): its mandatory targets must be choosable at a payable total — Deflect on an enemy
+  // object is part of what is paid (an ability whose only targets can't be paid for was listed, then rolled back)
+  const specs = ab.targets;
+  if (!ab.modes && a.index !== 900 && specs?.some(s => !s.pick && s.kind !== 'destination' && (s.min ?? 1) > 0)) {
+    return payableChoices(g, ctx, specs, 0, [], t => {
+      const d = deflectOf(g, p, t, specs);
+      return d === 0 || canAfford(g, p, { energy: cost.energy, power: [...cost.power, ...new Array(d).fill('any')] }, purpose, { exclude: a.obj });
+    }, false);
+  }
+  return true;
 }
 
 export function activateAction(g: GameState, a: Extract<Action, { type: 'activate' }>): void {
@@ -1282,10 +1403,13 @@ function activateProcess(g: GameState, p: PlayerId, objId: ObjId, index: number,
   ctx.abilitySource = objId;
   let cost = applyMods(resolveCost(ab.cost, chars(g, objId).domains), costMods(g, p, objId, index === 900 ? 'equip' : index === 901 ? 'empower' : 'ability'));
   const specs: (TargetSpec | undefined)[] = [];
+  // CR 355.16 / 809 (engine audit 2026-12): Deflect on a chosen enemy object is part of what is paid — a target whose Deflect
+  // can't be paid isn't offered (Heart of the Tempest, Voidreaver: the activation rolled back after the choice)
+  const costWith = (_t: ObjId[][], add?: ResolvedCost): ResolvedCost => (add ? addCosts(cost, add) : cost);
   if (index === 900) {
     // Equip: choose a unit you control (target)
     const spec: TargetSpec = { kind: 'unit', prompt: `Equip ${cardName(g, objId)} to`, hint: 'help', filter: (c, id) => c.ctrl(id) === p && id !== objId };
-    const r = chooseTargetsFor(g, ctx, p, [spec], () => cost, abilityPurpose(g, objId));
+    const r = chooseTargetsFor(g, ctx, p, [spec], costWith, abilityPurpose(g, objId), '', { noLaterDiscount: () => true });
     item.targets = r.targets; specs.push(spec);
     ctx.data.equipTarget = r.targets[0]?.[0];      // B2-12: cost parts can read the chosen unit
   } else if (ab.modes) {
@@ -1295,11 +1419,11 @@ function activateProcess(g: GameState, p: PlayerId, objId: ObjId, index: number,
     item.mode = mid;
     if (ab.modesOncePerTurn) ctx.remember(`mode:act${index}:${mid}`, objId);
     const m = avail.find(x => x.id === mid)!;
-    const r = chooseTargetsFor(g, ctx, p, m.targets, () => cost, abilityPurpose(g, objId), `${mid}:`);
+    const r = chooseTargetsFor(g, ctx, p, m.targets, costWith, abilityPurpose(g, objId), `${mid}:`, { noLaterDiscount: () => true });
     item.targets = r.targets; item.choices[`targets:${mid}`] = r.targets; Object.assign(item.choices, r.splits);
     (m.targets ?? []).forEach(s => specs.push(s));
   } else {
-    const r = chooseTargetsFor(g, ctx, p, ab.targets, () => cost, abilityPurpose(g, objId));
+    const r = chooseTargetsFor(g, ctx, p, ab.targets, costWith, abilityPurpose(g, objId), '', { noLaterDiscount: () => true });
     item.targets = r.targets; Object.assign(item.choices, r.splits);
     (ab.targets ?? []).forEach(s => specs.push(s));
   }
@@ -1343,16 +1467,20 @@ export function ctxForItem(g: GameState, item: ChainItem, specs: (TargetSpec | u
   // R-14: group i is re-validated seeing the (validated) earlier groups only, as when it was chosen
   const out: ObjId[][] = [];
   ctx.targets = out;
+  // a trigger whose choices another player made ("they may give a unit they control here ...", `payer`): its targets are
+  // judged as that player's choices (their own unit that "can't be chosen by enemy spells and abilities" stays chosen)
+  const chooser = item.choices.chooser as PlayerId | undefined;
+  const lctx = chooser !== undefined && chooser !== item.controller ? ctx.as(chooser) : ctx;
   item.targets.forEach((grp, i) => {
     out.push(grp.filter((t, k) => {
       if (g.chain.some(c => c.id === t)) return true;
-      if (specs[i]?.kind === 'destination') return legalTarget(g, ctx, specs[i]!, t);   // R-2
+      if (specs[i]?.kind === 'destination') return legalTarget(g, lctx, specs[i]!, t);   // R-2
       const o = g.objects[t];
       if (!o) return false;
       if ((item.targetEpochs?.[i]?.[k] ?? o.epoch ?? 0) !== (o.epoch ?? 0)) return false;   // became a new object
       const spec = specs[i];
       if (!spec) return true;
-      return legalTarget(g, ctx, spec, t);
+      return legalTarget(g, lctx, spec, t);
     }));
   });
   ctx.targets = out;

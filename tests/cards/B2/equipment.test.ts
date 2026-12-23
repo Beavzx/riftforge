@@ -68,7 +68,8 @@ test('Quick-Draw (Long Sword): Reaction timing; when played it attaches to a uni
   assert.ok(canPlay(g, 0, sw), 'Quick-Draw gives Reaction');
   g = play(g, 0, sw);
   g = run(g);
-  assert.deepEqual(expectDecision(g, 'chooseCards', 0).sort(), [a, b].sort());
+  // the unit is a target, chosen as the Quick-Draw trigger goes on the chain (CR 819.1.d; engine audit 2026-12)
+  assert.deepEqual(expectDecision(g, 'chooseTargets', 0).sort(), [a, b].sort());
   g = run(g, b);
   assert.equal(g.objects[sw].attachedTo, b);
   assert.equal(m(g, b), 5);

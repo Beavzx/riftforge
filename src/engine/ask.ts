@@ -18,10 +18,14 @@ let RUN: RunCtx = { answers: [], pos: 0 };
 
 export function beginRun(answers: Action[], pos: number): void { RUN = { answers, pos }; }
 export function runPos(): number { return RUN.pos; }
+/** Run f (which may begin a run of its own: an answer tried on a copy) and leave the current run as it was. */
+export function keepRun<T>(f: () => T): T { const saved = RUN; try { return f(); } finally { RUN = saved; } }
 
 type Validator = (g: GameState, d: Decision, a: Action) => string | null;
 const validators = new Map<string, Validator>();
 export function registerValidator(kind: string, v: Validator): void { validators.set(kind, v); }
+/** The verdict of a registered validator (null when there is none of that name). */
+export function checkWith(kind: string, g: GameState, d: Decision, a: Action): string | null { const v = validators.get(kind); return v ? v(g, d, a) : null; }
 
 /** Validate an answer to an in-step decision. Returns an error string or null. */
 export function validateAnswer(g: GameState, d: Decision, a: Action): string | null {

@@ -22,7 +22,8 @@ run's own inference settings (dtype, TF32, as python/riftzero/torch_backend.py s
            autocast (these take torch's fused encoder path, which autocast switches off)
   noise    how far the answers of each path are from fp32 strict on --positions positions, and how far two random
            batchings of the same positions are from each other on the live path (the noise the run already has)
-  multi    1, 2 and 4 processes on the card at once (4 x 116 is today's shape), random and banded, total throughput
+  multi    1, 2, 4 and 6 processes on the card at once (4 x 116 is today's shape), random and banded, total throughput;
+           unlike the sections above, each process also pads its batches on the CPU, as a server's forward thread does
   compile  torch.compile on the live path (in a child process with a time limit, so it cannot eat the window)
 
 Output: the table on stdout, and the same plus every number as JSON in --out (default
@@ -298,7 +299,9 @@ def child_main(a):
     model = build_from_checkpoint(ck, schema.card_static).to(device).eval()
     data = Data(load_positions(a.shards, a.positions), seed=100 + a.child_seed)
     only = [int(x) for x in a.child_only.split(",")] if a.child_only else None
-    batches = [data.collate(ix) for ix in data.batches(a.child_batch, a.child_bands, only)[:40]]
+    # like a server's forward thread, a child pads each batch (collate_obs, CPU) and then runs it
+    idx = data.batches(a.child_batch, a.child_bands, only)[:60]
+    batches = [data.collate(ix) for ix in idx[:12]]
     compiled, compile_s = None, 0.0
     if a.child_compile:
         t0 = time.perf_counter()
@@ -325,15 +328,15 @@ def child_main(a):
     t0 = time.time()
     done = False
     while not done:
-        for b in batches:
-            p.run(b)
-            n += b["global"].shape[0]; f += 1
+        for ix in idx:
+            p.run(data.collate(ix))
+            n += len(ix); f += 1
             if time.time() - t0 >= dur:
                 done = True
                 break
     el = time.time() - t0
     out = {"evals": n, "forwards": f, "elapsed": el, "compile_s": compile_s,
-           "rows": float(sum(b["entities"].shape[1] * b["global"].shape[0] for b in batches) / sum(b["global"].shape[0] for b in batches))}
+           "rows": float(sum(int(data.ne[ix].max()) * len(ix) for ix in idx) / sum(len(ix) for ix in idx))}
     if device.type == "cuda":
         out["peak_reserved_mb"] = torch.cuda.max_memory_reserved() / 2**20
         free, total = torch.cuda.mem_get_info()
@@ -630,9 +633,10 @@ def main():
 
     # ---- multi
     if "multi" in sections:
-        guard_again(); say("multi: several processes on the card at once (each loads the model; about 20 s an arm)")
+        guard_again(); say("multi: several processes on the card at once (each loads the model and pads its own batches; about 20 s an arm)")
         R["multi"] = {}
-        emit("\n[multi] processes x batch, live path                   total evals/s   against 4 x 116 random   padded rows   card memory used MB")
+        emit("\n[multi] processes x batch, live path, each process pads its batches as a server does")
+        emit("                                                      total evals/s   against 4 x 116 random   padded rows   card memory used MB")
         del live, model
         if a.device == "cuda":
             torch.cuda.empty_cache()

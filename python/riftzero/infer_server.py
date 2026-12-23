@@ -36,6 +36,7 @@ from .wire import (ACK_OK, ACK_PROTO_MISMATCH, ACK_SCHEMA_MISMATCH, HELLO_MAGIC,
                    pack_result, parse_obs, with_length)
 
 MAX_CONSECUTIVE_FAILURES = 50
+LEN_HIST_HALF_LIFE = 20.0   # seconds (inference.route: length; see Server.len_hist)
 
 
 def is_oom(e: BaseException) -> bool:
@@ -59,8 +60,11 @@ def length_groups(group: list, split: int, min_rows: int) -> list[list]:
 
 class Server:
     def __init__(self, backend, schema_hash: int, max_batch: int, timeout_ms: float, reload_every: float, stats_path: Path | None,
-                 length_split: int = 1, length_split_min: int = 24):
+                 length_split: int = 1, length_split_min: int = 24, length_hist: bool = False):
         self.backend = backend
+        # inference.route: length: a decaying histogram of the requests' entity rows (index = rows) for the stats file;
+        # the workers cut their length bands at the sum of the servers' histograms (client.ts readServerLengths). None = off
+        self.len_hist = [0.0] * 256 if length_hist else None
         # inference.lengthSplit (default 1 = off: one forward pass per slot of a batch, as before)
         self.length_split = max(1, int(length_split))
         self.length_split_min = max(1, int(length_split_min))
@@ -134,6 +138,9 @@ class Server:
                 self.stats["forwards"] = self.stats.get("forwards", 0) + 1
                 self.stats["rows"] = self.stats.get("rows", 0) + sum(o.n_e for o in obs)
                 self.stats["paddedRows"] = self.stats.get("paddedRows", 0) + len(obs) * max(o.n_e for o in obs)
+                if self.len_hist is not None:
+                    for o in obs:
+                        self.len_hist[o.n_e if o.n_e < 255 else 255] += 1.0
                 try:
                     results = await self._infer(obs, loop)
                     self.consecutive_failures = 0
@@ -204,6 +211,10 @@ class Server:
                          backend=self.backend.name, step=getattr(self.backend, "step", 0),
                          device=str(getattr(self.backend, "device", "?")),
                          slotSteps={str(k): v for k, v in getattr(self.backend, "slot_steps", {}).items()})
+                if self.len_hist is not None:   # half of a count is gone after LEN_HIST_HALF_LIFE seconds
+                    k = 0.5 ** (every / LEN_HIST_HALF_LIFE)
+                    self.len_hist = [x * k for x in self.len_hist]
+                    s["lenHist"] = [round(x, 1) for x in self.len_hist]
                 mem = await self.gpu_mem()
                 if mem:
                     s["gpuMem"] = mem
@@ -231,7 +242,8 @@ async def amain(args):
     (run_dir / "servers").mkdir(exist_ok=True)
     srv = Server(backend, schema.schema_hash, int(inf["maxBatch"]), float(inf["batchTimeoutMs"]), float(inf["reloadEverySec"]),
                  run_dir / "servers" / f"s{args.port}.json",
-                 length_split=int(inf.get("lengthSplit", 1) or 1), length_split_min=int(inf.get("lengthSplitMin", 24) or 24))
+                 length_split=int(inf.get("lengthSplit", 1) or 1), length_split_min=int(inf.get("lengthSplitMin", 24) or 24),
+                 length_hist=inf.get("route") == "length")
     server = await asyncio.start_server(srv.handle, args.host or inf["host"], args.port)
     print(f"[infer] {backend.name} backend serving schema {schema.schema_hash} on {args.host or inf['host']}:{args.port}", flush=True)
     async with server:

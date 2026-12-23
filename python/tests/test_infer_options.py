@@ -130,3 +130,41 @@ def test_cpu_autocast(tmp_path, monkeypatch):
     assert TorchBackend(tmp_path / "run", sch, {"inference": {**base, "dtype": "fp32", "cpuAutocast": True}}, None).amp is None
     with pytest.raises(ValueError, match="cpuAutocast"):
         resolve(load_config(ROOT / "config" / "train.yaml", {"run": {"runsDir": str(tmp_path)}, "inference": {"cpuAutocast": 1}}))
+
+
+def test_server_length_histogram():
+    """inference.route: length: the server counts its requests' lengths for the workers (stats `lenHist`); off: no counts."""
+    reqs = make_requests(200)
+    import asyncio
+    from riftzero.infer_server import LEN_HIST_HALF_LIFE, Server
+    from test_infer_golden import Recording, Writer
+
+    async def go(length_hist, tmp):
+        srv = Server(Recording(), 1234, 64, 50.0, 3600.0, tmp, length_hist=length_hist)
+        w = Writer()
+        for o in reqs:
+            srv.queue.put_nowait((o, w))
+        task = asyncio.ensure_future(srv.batcher())
+        while srv.stats["requests"] < len(reqs):
+            await asyncio.sleep(0.01)
+        before = list(srv.len_hist) if srv.len_hist is not None else None
+        st = asyncio.ensure_future(srv.stats_writer(0.05))
+        await asyncio.sleep(0.2)
+        task.cancel(); st.cancel()
+        return before, srv
+
+    import json
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "s1.json"
+        before, srv = asyncio.run(go(True, p))
+        assert sum(before) == len(reqs)
+        for n in set(o.n_e for o in reqs):
+            assert before[n] == sum(1 for o in reqs if o.n_e == n)
+        st = json.loads(p.read_text())
+        assert len(st["lenHist"]) == 256 and 0 < sum(st["lenHist"]) <= len(reqs)         # written (to one decimal)
+        assert 0.9 * len(reqs) < sum(srv.len_hist) < len(reqs)                           # and decaying
+        assert LEN_HIST_HALF_LIFE > 0
+        q = Path(d) / "s2.json"
+        before, srv = asyncio.run(go(False, q))
+        assert before is None and "lenHist" not in json.loads(q.read_text())

@@ -8,10 +8,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { InferenceClient, LengthRouter, lengthThresholds, ROUTE_RECALC, ROUTE_WARMUP } from '../../../src/ai/selfplay/client.ts';
+import { InferenceClient, LengthRouter, lengthThresholds, readServerLengths, ROUTE_RECALC, ROUTE_SHARED_MAX_AGE_MS, ROUTE_WARMUP } from '../../../src/ai/selfplay/client.ts';
 import { DEFAULT_CAPS, DEFAULT_SEARCH } from '../../../src/ai/selfplay/config.ts';
 import { goldenRequests, recordingServer } from './_client-util.ts';
 import { evalPorts } from '../../../tools/train-eval.ts';
@@ -21,18 +21,27 @@ const VENV_PY = join(ROOT, '.venv', 'bin/python');
 const PY = existsSync(VENV_PY) ? VENV_PY : 'python3';
 const hasPy = spawnSync(PY, ['-c', 'import numpy, yaml'], { encoding: 'utf8' }).status === 0;
 
-test('thresholds: equal request counts, equal lengths stay together', () => {
+/** the share of the work (rows + 1 per request) each band gets under thresholds `th` */
+function workShares(h: number[], th: number[]): number[] {
+  const out = new Array(th.length + 1).fill(0); let tot = 0;
+  h.forEach((c, n) => { const w = c * (n + 1); out[th.filter(t => n >= t).length] += w; tot += w; });
+  return out.map(x => x / tot);
+}
+
+test('thresholds: equal work per band, equal lengths stay together', () => {
   const h = new Array(256).fill(0);
   for (let n = 50; n < 90; n++) h[n] = 10;                    // 400 requests, lengths 50..89
-  assert.deepEqual(lengthThresholds(h, 4), [60, 70, 80]);
-  assert.deepEqual(lengthThresholds(h, 2), [70]);
-  assert.deepEqual(lengthThresholds(h, 1), []);
-  const one = new Array(256).fill(0); one[64] = 1000; one[70] = 10;   // nearly all one length: it cannot be cut
-  const th = lengthThresholds(one, 4);
+  const th = lengthThresholds(h, 4);
   assert.equal(th.length, 3);
-  assert.ok(th.every(t => t <= 64 || t > 64), 'one length, one band');
-  const band = (n: number) => th.filter(t => n >= t).length;
-  assert.equal(new Set([band(64)]).size, 1);
+  assert.ok(th[0] > 60 && th[0] <= 62 && th[1] > 70 && th[1] <= 73 && th[2] > 80 && th[2] <= 82, `a long request is more work, so the cuts sit above the quartiles 60/70/80: ${th}`);
+  for (const sh of workShares(h, th)) assert.ok(Math.abs(sh - 0.25) < 0.02, `work shares ${workShares(h, th)}`);
+  assert.deepEqual(lengthThresholds(h, 1), []);
+  assert.equal(lengthThresholds(h, 2).length, 1);
+  const one = new Array(256).fill(0); one[64] = 1000; one[70] = 10;   // nearly all one length: it cannot be cut
+  const t1 = lengthThresholds(one, 4);
+  const band = (n: number) => t1.filter(t => n >= t).length;
+  assert.equal(workShares(one, t1).filter(x => x > 0.9).length, 1, 'one length, one band');
+  assert.ok(band(70) >= band(64));
 });
 
 /** the RFO1 frames a recording server got on one connection (without the HELLO), tag ids zeroed */
@@ -92,17 +101,51 @@ test('no fixed bands: the first requests go round, then the bands follow the len
   void r.evaluate(req(len()));
   assert.equal(r.thresholds!.length, 3);
   const th1 = [...r.thresholds!];
-  assert.ok(Math.abs(th1[0] - 60) <= 2 && Math.abs(th1[1] - 70) <= 2 && Math.abs(th1[2] - 80) <= 2, `quartiles of 50..89: ${th1}`);
+  assert.ok(Math.abs(th1[0] - 61) <= 2 && Math.abs(th1[1] - 71) <= 2 && Math.abs(th1[2] - 81) <= 2, `equal-work cuts of 50..89: ${th1}`);
   for (const s of sent) s.length = 0;
   for (let i = 0; i < 2000; i++) void r.evaluate(req(len()));
   sent.forEach((s, b) => {
-    assert.ok(s.length > 400 && s.length < 600, `band ${b} got ${s.length} of 2000`);
+    assert.ok(s.length > 380 && s.length < 620, `band ${b} got ${s.length} of 2000`);
     assert.ok(s.every(n => (b === 0 || n >= th1[b - 1]) && (b === 3 || n < th1[b])), `band ${b} holds only its lengths`);
   });
   // the pool drifts 20 rows up: the bands follow at the next recomputations
   for (let i = 0; i < 6 * ROUTE_RECALC; i++) void r.evaluate(req(len() + 20));
   assert.ok(r.thresholds![1] > th1[1] + 10, `bands moved with the lengths: ${th1} -> ${r.thresholds}`);
   assert.equal(r.sent.reduce((a, b) => a + b, 0), ROUTE_WARMUP + 2000 + 6 * ROUTE_RECALC);
+  // the servers' shared counts take over, at once, and the worker's own counts no longer move the bands
+  const sharedHist = new Array(256).fill(0); for (let n = 30; n < 50; n++) sharedHist[n] = 500;
+  r.setShared(null); assert.equal(r.shared, false);
+  r.setShared(sharedHist);
+  assert.equal(r.shared, true);
+  const th2 = [...r.thresholds!];
+  assert.ok(th2[0] > 30 && th2[2] < 50, `cut at the shared lengths 30..49: ${th2}`);
+  for (let i = 0; i < 2 * ROUTE_RECALC; i++) void r.evaluate(req(len()));
+  assert.deepEqual(r.thresholds, th2);
+  // fixed bands never move
+  const f = new LengthRouter(fake as unknown as InferenceClient[], [60, 70, 80]);
+  f.setShared(sharedHist);
+  assert.deepEqual(f.thresholds, [60, 70, 80]); assert.equal(f.shared, false);
+});
+
+test('the servers\' shared counts: summed over the servers; missing, stale or thin = none', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rfhist-'));
+  try {
+    mkdirSync(join(dir, 'servers'));
+    const now = Date.now();
+    const hist = (at: number, n: number) => { const h = new Array(256).fill(0); h[at] = n; return h; };
+    const put = (port: number, lenHist: number[] | undefined, age = 0) => writeFileSync(join(dir, 'servers', `s${port}.json`), JSON.stringify({ requests: 1, updated: (now - age) / 1000, ...(lenHist ? { lenHist } : {}) }));
+    assert.equal(readServerLengths(dir, [1, 2], now), null);                      // no files yet
+    put(1, hist(60, 1500)); put(2, hist(80, 1500));
+    const h = readServerLengths(dir, [1, 2], now)!;
+    assert.equal(h[60], 1500); assert.equal(h[80], 1500); assert.equal(h.reduce((a, b) => a + b, 0), 3000);
+    assert.deepEqual(lengthThresholds(h, 2), [80]);                               // two lengths, two bands: 60 below the cut, 80 at it
+    put(2, hist(80, 1500), ROUTE_SHARED_MAX_AGE_MS + 1000);
+    assert.equal(readServerLengths(dir, [1, 2], now), null);                      // one server's file is stale
+    put(2, undefined);
+    assert.equal(readServerLengths(dir, [1, 2], now), null);                      // a server that keeps no counts (route off there)
+    put(2, hist(80, 100));
+    assert.equal(readServerLengths(dir, [1, 2], now), null);                      // too few requests to cut
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 function makeRun(extra: Record<string, unknown> = {}): string {

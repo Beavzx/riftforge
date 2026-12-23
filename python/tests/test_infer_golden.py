@@ -22,6 +22,7 @@ from riftzero.wire import Obs  # noqa: E402
 
 FIXTURE = Path(__file__).parent / "fixtures" / "infer_golden.json"
 CONFIGS = ("train.yaml", "train-epyc.yaml", "train-epyc-2.yaml", "train-epyc-3.yaml")
+N5_INFERENCE_KEYS = ("route", "routeBands", "lengthSplit", "lengthSplitMin", "cpuAutocast")
 
 
 def make_requests(n: int = 300, seed: int = 5) -> list[Obs]:
@@ -88,7 +89,11 @@ def digest_run(batches, bufs) -> dict:
 
 
 def resolved_sha(name: str, tmp: Path) -> str:
-    r = resolve(load_config(ROOT / "config" / name, {"run": {"runsDir": str(tmp)}}))
+    cfg = load_config(ROOT / "config" / name, {"run": {"runsDir": str(tmp)}})
+    for k in N5_INFERENCE_KEYS:      # a config file may switch an option on; the record is of the same file with them off
+        cfg["inference"].pop(k, None)
+    cfg["eval"].pop("servers", None)
+    r = resolve(cfg)
     s = json.dumps(r, sort_keys=True).replace(str(tmp), "<runs>").replace(str(ROOT), "<root>")
     return hashlib.sha256(s.encode()).hexdigest()
 
@@ -105,10 +110,4 @@ def test_golden(tmp_path):
     want = json.loads(FIXTURE.read_text())
     assert now["server"] == want["server"]
     for name, sha in want["resolved"].items():
-        if name in GOLDEN_CONFIG_EXEMPT:
-            continue
-        assert now["resolved"][name] == sha, f"{name} resolves differently"
-
-
-# configs whose resolved.json is MEANT to differ from the record (a config file that switches an option on); empty on main
-GOLDEN_CONFIG_EXEMPT: tuple = ()
+        assert now["resolved"][name] == sha, f"{name} resolves differently with the options off"

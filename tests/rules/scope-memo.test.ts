@@ -20,7 +20,8 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { applyAction, chooseAction, createGame, getLegalActions } from '../../src/engine/index.ts';
-import { activeAbilities, allAbilities, chars, mayHaveGrantedAbilities, playGrants, withCharsMemo, type AbilityRef } from '../../src/engine/chars.ts';
+import { activeAbilities, allAbilities, chars, keywordAbilities, mayHaveGrantedAbilities, playGrants, withCharsMemo, type AbilityRef } from '../../src/engine/chars.ts';
+import { splitKeyword } from '../../src/engine/keywords.ts';
 import { costMods } from '../../src/engine/play.ts';
 import { makeRng } from '../../src/engine/rng.ts';
 import { objectIds } from '../../src/engine/state.ts';
@@ -128,7 +129,7 @@ const hitSig = (hs: ReturnType<typeof costMods>) => hs.map(h => [h.e, h.pw, h.mi
 const charSig = (g: GameState, id: ObjId) => { const c = chars(g, id); return { might: c.might, type: c.type, kws: [...c.keywords.entries()], tags: c.tags, domains: c.domains, controller: c.controller, grants: c.grants, extraRefs: c.extraRefs }; };
 
 test('in every state of real games, what a scope remembers is what a call outside any scope computes', { timeout: 900_000 }, () => {
-  let nStates = 0, nLists = 0, nNotes = 0, withCostMods = 0, withPlayRules = 0, granting = 0;
+  let nStates = 0, nLists = 0, nNotes = 0, withCostMods = 0, withPlayRules = 0, granting = 0, nFrozen = 0;
   for (const { g, gi, n } of states(24)) {
     const at = `game ${gi} step ${n}`;
     const p = g.pending?.player ?? g.activePlayer;
@@ -142,6 +143,7 @@ test('in every state of real games, what a scope remembers is what a call outsid
     const wantRefs = new Map(off.map(id => [id, costMods(g, p, id).map(h => h.ref)]));
     const wantPlay = new Map(off.map(id => [id, playGrants(g, id)]));
     const wantChars = new Map(board.map(id => [id, charSig(g, id)]));
+    const wantLegal = g.pending && n % 4 === 0 ? JSON.stringify(getLegalActions(g, g.pending.player)) : '';
     if (wantMay) granting++;
     if ([...wantCost.values()].some(h => h.length)) withCostMods++;
     if ([...wantPlay.values()].some(x => x.keywords.length || Object.keys(x.costs).length)) withPlayRules++;
@@ -163,6 +165,13 @@ test('in every state of real games, what a scope remembers is what a call outsid
         assert.equal(mayHaveGrantedAbilities(g), wantMay, `${at}: mayHaveGrantedAbilities pass ${pass}`);
       }
       for (const id of board) assert.equal(activeAbilities(g, id), activeAbilities(g, id), `${at}: the list of ${id} is kept within the scope`);
+      // the kept lists are shared by every caller in the scope: frozen here, a legal enumeration in the same scope (it
+      // joins this scope and is served these very arrays) must neither throw nor give another answer
+      if (g.pending && n % 4 === 0) {
+        for (const id of board) Object.freeze(activeAbilities(g, id));
+        assert.equal(JSON.stringify(getLegalActions(g, g.pending.player)), wantLegal, `${at}: legal actions on frozen ability lists`);
+        nFrozen++;
+      }
     });
     nStates++;
   }
@@ -171,7 +180,29 @@ test('in every state of real games, what a scope remembers is what a call outsid
   assert.ok(withCostMods >= 20, `states with a cost modifier at work: ${withCostMods}`);
   assert.ok(withPlayRules >= 20, `states with a keyword-granting play rule at work: ${withPlayRules}`);
   assert.ok(granting >= 20, `states whose board can grant abilities: ${granting}`);
-  console.log(`# ${nStates} states, ${nLists} ability lists, ${nNotes} noted answers; cost modifiers at work in ${withCostMods} states, play rules in ${withPlayRules}, a granting board in ${granting}`);
+  console.log(`# ${nStates} states, ${nLists} ability lists, ${nNotes} noted answers; cost modifiers at work in ${withCostMods} states, play rules in ${withPlayRules}, a granting board in ${granting}; ${nFrozen} legal enumerations on frozen lists`);
+});
+
+test('objects the speed pass shares between all callers are never written to (frozen, then real games are played)', { timeout: 600_000 }, () => {
+  // the two abilities every rune has are one object each (chars.ts RUNE_EXHAUST / RUNE_RECYCLE); a parsed keyword text is
+  // one pair per text (keywords.ts splitKeyword). Frozen for the rest of this process: a write throws (modules are strict).
+  const seen = new Set<object>();
+  const freezeShared = (g: GameState) => {
+    const rune = g.players[0].runesInPlay[0] ?? g.players[1].runesInPlay[0];
+    if (rune) for (const r of keywordAbilities(g, rune)) { if (!seen.has(r.ability)) { seen.add(r.ability); Object.freeze(r.ability); Object.freeze(r.ability.cost); } }
+    for (const d of Object.values(g.cards)) for (const k of d.keywords ?? []) { const pair = splitKeyword(k); if (!seen.has(pair)) { seen.add(pair); Object.freeze(pair); } }
+  };
+  let n = 0, runeStates = 0;
+  for (const { g } of states(5)) {
+    freezeShared(g);
+    if (g.players.some(pl => pl.runesInPlay.length)) runeStates++;
+    if (g.pending) { getLegalActions(g, g.pending.player); for (const id of objectIds(g)) if (g.objects[id].zone === 'base' || g.objects[id].zone === 'battlefield') chars(g, id); }
+    n++;
+  }
+  // the same two ability objects for every rune of every state
+  assert.ok(runeStates > 100 && n > 300, `${n} states, ${runeStates} with runes in play`);
+  assert.ok([...seen].filter(x => (x as { kind?: string }).kind === 'activated').length === 2, 'two rune abilities in all');
+  assert.ok([...seen].filter(x => Array.isArray(x)).length >= 10, `parsed keyword texts frozen: ${[...seen].filter(x => Array.isArray(x)).length}`);
 });
 
 // ---------------------------------------------------------------- 3. the script registry

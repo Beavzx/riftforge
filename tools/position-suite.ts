@@ -54,8 +54,9 @@ async function score() {
   const seed = Number(arg('seed', '1'));
   const [sk, sn] = arg('shard', '0/1')!.split('/').map(Number);
   const evalKind = arg('evaluator', 'net')!;
-  const step = Number(arg('step', '258000'));
-  const caps = { ...cfg.caps, maxTurns: maxTurnsAt(cfg.caps, step) };
+  // the turn cap of trained play (caps.maxTurns falls with the training step); not the checkpoint's step
+  const capsStep = Number(arg('caps-step', '258000'));
+  const caps = { ...cfg.caps, maxTurns: maxTurnsAt(cfg.caps, capsStep) };
   let ev: Evaluator;
   if (evalKind === 'uniform') ev = new UniformEvaluator();
   else {
@@ -72,7 +73,7 @@ async function score() {
   const cats = arg('category')?.split(',');
   const mirrors = (suite.mirrors ?? []).filter(x => (arg('subset', 'all') !== 'fast' || x.fast) && (!cats || cats.includes('mirror')) && !arg('ids')).filter((_, i) => i % sn === sk);
   if (mirrors.length && evalKind !== 'uniform' && sims.includes(0)) rows.push(...await scoreMirrors(suite, mirrors, setup));
-  const file: ScoreFile = { label: arg('label', `slot${slot}`)!, suite: suiteFile, suiteSha: sha(readFileSync(suiteFile), 12), subset: arg('subset', 'all')!, slot, step, evaluator: evalKind, seed,
+  const file: ScoreFile = { label: arg('label', `slot${slot}`)!, suite: suiteFile, suiteSha: sha(readFileSync(suiteFile), 12), subset: arg('subset', 'all')!, slot, capsStep, evaluator: evalKind, seed,
     search, env: env0, sims, shard: `${sk}/${sn}`, positions: mine.length, sec: (performance.now() - t0) / 1000, rows };
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, JSON.stringify(file));
@@ -138,7 +139,10 @@ function show() {
   console.log(`${p.id} (${p.category}${p.strength ? `, ${p.strength}` : ''}): ${p.deck} against ${p.opp}, game ${p.game} after ${p.ply} actions${p.path.length ? `, sub-choices ${p.path.join(' > ')}` : ''}`);
   console.log(`decision: ${p.kind} "${p.prompt}"`);
   for (const l of describePosition(g, p.actor)) console.log('  ' + l);
-  p.keys.forEach((_, i) => console.log(`  ${p.good.includes(i) ? 'right' : p.bad.includes(i) ? 'WRONG' : p.good.length ? 'open ' : '     '} [${i}] ${p.labels[i]}${p.proof.W ? `  W:${p.proof.W[i]}` : ''}${p.proof.L ? `  L:${p.proof.L[i]}` : ''}${p.proof.S ? `  S:${p.proof.S[i]}` : ''}${p.proof.safeWorld ? `  world:${p.proof.safeWorld[i]}` : ''}`));
+  // forced-win: an option is right (it wins) or wrong. avoid-loss and dominated: an option is WRONG (proved) or it
+  // passes: "ok" was compared and not shown wrong, "open" was not settled
+  const mark = (i: number) => (p.bad.includes(i) ? 'WRONG' : !p.good.length ? '     ' : p.test === 'avoid-bad' ? (p.good.includes(i) ? 'ok   ' : 'open ') : p.good.includes(i) ? 'right' : 'open ');
+  p.keys.forEach((_, i) => console.log(`  ${mark(i)} [${i}] ${p.labels[i]}${p.proof.W ? `  W:${p.proof.W[i]}` : ''}${p.proof.L ? `  L:${p.proof.L[i]}` : ''}${p.proof.S ? `  S:${p.proof.S[i]}` : ''}${p.proof.safeWorld ? `  world:${p.proof.safeWorld[i]}` : ''}`));
   console.log(`value: ${p.value > 0 ? 'won for certain (value must be positive)' : p.value < 0 ? 'lost for certain (value must be negative)' : 'no claim'}`);
   console.log(`why: ${p.reason}`);
 }

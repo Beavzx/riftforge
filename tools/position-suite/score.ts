@@ -28,6 +28,9 @@ export interface ScoreRow {
   /** the position as rebuilt here is the one the suite verified (same fingerprint) */
   same: boolean;
   ms: number; evals: number;
+  /** searches of a policy position: per option (in the order of the position's keys) the prior, the search's visits
+   *  and its value for the decider (null = never visited). What the search saw when it left the policy's choice. */
+  pri?: number[]; visits?: number[]; q?: (number | null)[];
   /** mirror rows (v0 = the game's value, v = the mirrored game's): |v0 - v|, the top option is the same one, the
    *  largest difference in an option's prior */
   dv?: number; top1?: boolean; dp?: number;
@@ -37,7 +40,9 @@ export interface ScoreRow {
 export const MIRROR_TOL = 0.1;
 
 export interface ScoreFile {
-  label: string; suite: string; suiteSha: string; subset: string; slot: number; step?: number; evaluator: string; seed: number;
+  /** capsStep: the training step the turn cap is taken at (caps.maxTurns), NOT the checkpoint's step: the checkpoint
+   *  is whatever the server holds in `slot`, named by `label`. (Files written before 2026-12-23 04:40 call it `step`.) */
+  label: string; suite: string; suiteSha: string; subset: string; slot: number; capsStep?: number; evaluator: string; seed: number;
   search: SearchConfig; env: EnvFilters; sims: number[]; shard: string; positions: number; sec: number;
   rows: ScoreRow[];
 }
@@ -78,7 +83,8 @@ export async function scorePositions(suite: Suite, positions: SuitePosition[], o
       if (p.good.length) { pGood = 0; pBad = 0; ch.keys.forEach((key, i) => { if (good.has(key)) pGood! += pri[i]; else if (bad.has(key)) pBad! += pri[i]; }); }
       rows.push({ id: p.id, category: p.category, sims: n, choice: k, label: ch.node.choice.options[ch.map[r.choice]].label,
         cls: !p.good.length ? 'none' : good.has(k) ? 'good' : bad.has(k) ? 'bad' : 'other', v0: r.rootValue, v: r.value, pGood, pBad, same,
-        ms: Math.round(performance.now() - t1), evals: ev.count - e0 });
+        ms: Math.round(performance.now() - t1), evals: ev.count - e0,
+        ...(n > 0 && p.good.length ? { pri: Array.from(pri, x => +x.toFixed(4)), visits: Array.from(r.visits), q: Array.from(r.q, x => (Number.isFinite(x) ? +x.toFixed(4) : null)) } : {}) });
     }
     progress?.(++done);
   }

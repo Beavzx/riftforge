@@ -20,18 +20,22 @@
 # Nothing here touches the GPU or a live run: the servers are started with the GPU hidden, at nice 19, on their own
 # ports, from a private copy of the run's files, and only the servers this script started are stopped (by pid).
 set -euo pipefail
+# paths given on the command line are the caller's: relative ones are taken from where the script was called
+CALLER=$(pwd)
+abs() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s' "$CALLER/$1" ;; esac; }
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 RUN=runs/epyc-3; PROCS=4; PORT=48020; OUT=""; CKPTS=(); LABELS=(); PASS=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --ckpt) CKPTS+=("$2"); shift 2 ;;
+    --ckpt) CKPTS+=("$(abs "$2")"); shift 2 ;;
     --label) LABELS+=("$2"); shift 2 ;;
-    --run) RUN=$2; shift 2 ;;
+    --run) RUN=$(abs "$2"); shift 2 ;;
     --procs) PROCS=$2; shift 2 ;;
     --port) PORT=$2; shift 2 ;;
-    --out) OUT=$2; shift 2 ;;
-    --subset|--sims|--category|--ids|--seed|--search|--env|--evaluator|--suite) PASS+=("$1" "$2"); shift 2 ;;
+    --out) OUT=$(abs "$2"); shift 2 ;;
+    --suite) PASS+=("$1" "$(abs "$2")"); shift 2 ;;
+    --subset|--sims|--category|--ids|--seed|--search|--env|--evaluator) PASS+=("$1" "$2"); shift 2 ;;
     *) echo "unknown argument $1 (see the header of scripts/position-suite.sh)"; exit 2 ;;
   esac
 done

@@ -71,11 +71,17 @@ SCHEMA=$("$PY" -c "import json,sys; print(json.load(open(sys.argv[1])).get('enco
 export RIFTFORGE_SCHEMA=$SCHEMA
 
 PIDS=()
-cleanup() { for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done; }
+# stop this script's servers and wait until they are gone, so their ports are free for whatever runs next
+cleanup() {
+  for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done
+  for p in "${PIDS[@]:-}"; do [ -n "$p" ] && wait "$p" 2>/dev/null || true; done
+}
 trap cleanup EXIT
 T0=$(date +%s)
 for ((k = 0; k < PROCS; k++)); do
   P=$((PORT + k))
+  # a port may still be closing (a run that just ended): give it a few seconds before giving up
+  for ((t = 0; t < 20; t++)); do (exec 3<>"/dev/tcp/127.0.0.1/$P") 2>/dev/null || break; sleep 1; done
   if (exec 3<>"/dev/tcp/127.0.0.1/$P") 2>/dev/null; then echo "port $P is in use: pick another --port"; exit 1; fi
   CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONPATH="$ROOT/python" \
     nice -n 19 "$PY" -m riftzero.infer_server --run "$B" --port "$P" --host 127.0.0.1 --backend torch > "$OUT/logs/server-$P.log" 2>&1 &

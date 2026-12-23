@@ -111,3 +111,21 @@ test('the scorer runs without a network, is repeatable, and the tally reads its 
   assert.equal(n, sample.filter(p => p.good.length).length, 'one policy cell entry per policy position');
   assert.equal(t.valueRaw.won.n + t.valueRaw.lost.n, sample.filter(p => p.value !== 0).length);
 });
+
+// A finding, kept as a todo so that it is not lost (it does not fail the run): the engine's `clockwork` counter on a
+// gear that Lady of Clockwork turned into a unit holds an object id (the legend's number: 1 in seat 0, 58 in seat 1),
+// and src/ai/encode/obs.ts adds every counter other than buff / xp into `counter:other`. The same position therefore
+// gives the network a different input depending on the seat (0.6 against 1.0 on The Ball's row here). The suite leaves
+// such decisions out of its mirrors (5 of 205 candidates, all with pool-orianna). The fix belongs to the encoder (a
+// schema change) or to where the engine keeps the reference; neither is touched here.
+test('seat symmetry of the observation with Lady of Clockwork on the board', { skip: !have || !suite!.games['raw258-00179'], todo: 'counter:other includes the clockwork counter, which is an object id' }, () => {
+  const s = suite!;
+  let checked = 0;
+  mirrorReplay(s.games['raw258-00179'], [55], (_ply, g, m) => {
+    const p = g.pending!.player as PlayerId;
+    assert.ok(Object.values(g.objects).some(o => o.counters.clockwork !== undefined && (o.zone === 'battlefield' || o.zone === 'base')), 'a clockwork gear-unit is on the board');
+    assert.ok(slotSwapEqual(encodeObservation(g, p), encodeObservation(m, (1 - p) as PlayerId)), 'the mirrored observation is the slot-swapped original');
+    checked++;
+  });
+  assert.equal(checked, 1);
+});

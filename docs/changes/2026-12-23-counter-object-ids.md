@@ -14,6 +14,13 @@ differs by seat, so the same position read differently in the two seats.
   FAQ tests pass unchanged). **The observation changes** on exactly the rows that carried an object number: an
   animated gear's `counter:other` is (1 + its Might) / 10 in both seats, which is what seat 0 always read. A net
   trained before the fix sees seat-1 Orianna positions as it saw seat-0 ones.
+- **`tools/perf-golden.sh` reports 20 of 664 hashes changed** (all engine-mode games; `scripts/premerge.sh` needs
+  `--engine-change` for this branch). Its hash covers each state's key and both players' views, which include the
+  counters, so every game in which a gear was animated hashes differently by design; the 15 games the log lists have
+  the same number of actions as before. Checked separately that the game is the same: all 132 games with
+  pool-orianna that the epyc-3 nets played for the position suite replay on this branch action for action, with no
+  rollback, to the recorded winner and points (10,528 states held a clockwork counter; the largest counter value
+  anywhere was 5). 900 fuzz games: no hard failure, no new signature.
 - Tests: `tests/cards/B8/counter-values.test.ts` (fails on main: the counter in seat 1, the observation in both
   seats, two Ladies each ending only its own gear); the position suite's seat-symmetry test for Lady of Clockwork was
   a todo and is now a test.

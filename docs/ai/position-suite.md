@@ -611,10 +611,10 @@ RIFTFORGE_SCHEMA=2 node --import tsx tools/position-suite/carry.ts --from data/p
   By the decider's deck (v1 to v2): Orianna 14 to 6, Irelia 61 to 49, Mordekaiser 14 to 9, Nasus 59 to 56, Rengar 27
   to 24, Viktor 23 to 20, Rek'Sai 18 to 16, Evelynn 14 to 12, Fiora 19 to 17, Lillia 11 to 9; Azir, Kennen, Kha'Zix,
   Ornn and Sett lose one each; Vex, Akali, Ezreal, Kai'Sa and Master Yi none. Every deck still decides in at least six.
-- **Why the other 47 went.** 37 are in games that still do not replay after the repair (an action is refused later:
-  the turn order of passes differs once a choice is made earlier, or a play is no longer legal), 2 replay to a
-  decision with other options, 4 are the unsettled proofs above, and 4 more are refused for other reasons (the
-  report lists each: `~/riftforge-evidence/2026-12-23/j2/suite/carried-final.json`).
+- **Why the other 47 went.** 39 are in games that still do not replay after the repair (a later action is refused:
+  the order of passes differs once a choice is made earlier, or a play is no longer legal), 2 stood right before an
+  answer that was moved up, 2 replay to a decision with other options, and 4 are the unsettled proofs above. The
+  report lists each one with its reason (`~/riftforge-evidence/2026-12-23/j2/suite/carried-final.json`).
 - **Ids and the fast marks are unchanged,** so rows scored on v1 with the old engine can be compared with rows
   scored on v2 with the new one on the 359 common ids. Totals over the whole file cannot: v2 is a subset.
 - **`SUITE_FILE` is now v2.** `suite-v1.json.gz` stays in the folder for an engine from before the audit (`main` up

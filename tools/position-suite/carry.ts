@@ -107,6 +107,9 @@ export function carry(from: Suite, o: { leaveOut?: Map<string, string>; date?: s
         moved[gid] = (moved[gid] ?? 0) + 1;
       }
     }
+    // a position the walk did not come to: the answer that was moved up is the action it stood before
+    const seenIds = new Set([...keepP, ...dropped.filter(d => d.kind === 'position')].map(x => x.id));
+    for (const p of ps) if (!seenIds.has(p.id)) dropP(p, 'its place in the game is gone: the recorded answer it stood before was moved up');
     acts.set(gid, list);
     for (const m of mirBy.get(gid) ?? []) newPly.set(m.id, at(m.ply));
   }

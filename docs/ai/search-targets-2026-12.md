@@ -1,0 +1,148 @@
+# The search's training target: signal or noise, and the small fixes (job J11, review step S13)
+
+Started 2026-12-23. This file is the protocol first (sections 1 to 5, committed before any counted result) and the
+results after (from section 6). Nothing here is deployed; every switch is off unless a config names it.
+
+## 1. The question
+
+Self-play trains the policy on the Gumbel search's target: softmax(logits + sigma(completed Q)), from a 96-simulation
+search with root noise (`src/ai/selfplay/mcts.ts`). Is that target mostly something the policy should learn, or mostly
+the luck of one search? And which small changes to the root make it better: the same dealt worlds for every candidate,
+the simulations the halving leaves unused, shrinking a Q from few visits, the constants of sigma?
+
+The decision it feeds: whether more games at this search teach the policy anything (review of 2026-12-21, S13), and
+which search switch, if any, the coordinator runs as an in-run A/B arm. A switch changes how the net searches, never
+what it is told to play.
+
+## 2. What is measured, on what
+
+**The net.** `~/ckpt-archive/epyc-3/step_280500.pt`, the newest archived checkpoint when the job began, for every
+measurement. CPU inference in fp32 on private servers (ports 48180 to 48199, GPU hidden); the live run serves bf16.
+
+**The positions.** Decisions from games that step 280,500 played against itself here with the live run's self-play
+search (96 / 24 simulations by playout cap, root noise, the run's env, filters and caps; `tools/position-suite/gen.ts`
+on deals no other job uses). The seen-card memory is on in these games and in every replay, as in the run. Two
+strata, per decider's deck: `wide` (a main-phase decision with seven or more options) and `other` (any other decision
+with two or more options); the same number of positions for each of the 20 decks in each stratum, at most one per game
+and stratum while other games can supply one (`tools/search-lab.ts capture`).
+
+- **Development set:** 60 games (deals 40000 to 40059), 5 positions per deck and stratum: 200 positions. Used to
+  build the tools, to look at any setting, and to choose which settings are counted. Nothing from it is a result.
+- **Counted set:** 180 games (deals 41000 to 41179), 10 per deck and stratum: 400 positions, half of them `wide`.
+  No game is in both sets. Only the arms named in section 4 (as amended, with a commit, before the counted searches
+  start) are run on it.
+
+Every figure is given for the sample as drawn, for each stratum, for decisions with nine or more options, and
+re-weighted to the games' own mix (a position stands for all the decisions of its deck and stratum in the games).
+
+**The searches** (`tools/search-lab.ts run`; repetition r of a position uses the same seed in every arm, so two arms get
+the same Gumbel noise):
+
+| Arm | Search | Repeats | For |
+|---|---|---|---|
+| `base` | today's self-play search, 96 simulations, noise | 8 | the target that is trained on |
+| `base-e` | today's eval search, 96 simulations, no noise | 4 | the move evals and the website play |
+| `b24`, `b24-e` | the same at 24 simulations | 4, 2 | the fast move (3 moves in 4 of self-play) |
+| `ref768` | today's eval search at 768 simulations | 3 | the brief's reference |
+| `null-e` | `base-e` again with other seeds | 4 | null test: must not differ from `base-e` |
+| `neg-e` (development set only) | eval search with `cScale` -1 (the root prefers the worst Q) | 2 | planted fault: must come out worse |
+
+**The reference** (`Mcts.flat`, `tools/search-lab.ts flat`): every option of the position gets 96 simulations (PUCT
+below the root as in the search), simulation k of every option in the same dealt world. It favours no option: the
+768-simulation search of the brief gives its two finalists 180 visits and the options it drops first 12, and a
+low-visit option's value there is as noisy as the thing under test. `ref768` is run as well and the two references are
+compared (section 6 reports how well they agree); findings are read on the flat reference.
+
+**The figures** (`tools/search-lab/analyse.py`):
+
+1. *Nats.* KL(mean target || raw policy) for `base`. The mean of R targets is itself noisy, which inflates the KL by
+   about c / R (two coin-flip targets average to something the policy is "far" from even when it is exactly their
+   mean). So it is computed for R = 2, 4 and 8 and extrapolated: KL_inf = 2 KL_8 - KL_4. The review's rule is read on
+   KL_inf in the games' own mix.
+2. *Retest.* One target's KL from the policy; the part that repeats (KL_inf) and the part that changes between
+   searches (the rest); how often two searches agree on the target's top option; for `base-e`, on the move.
+3. *Value given up.* Under the flat reference Q: the reference value of the raw policy's top option, of the move a
+   96 or 24 simulation search plays, of the target (sum over options of target x Q), and of the reference's own best
+   option, picked on half of its simulations and valued on the other half (no winner's curse). All relative to the
+   raw policy's own mix (sum of prior x Q).
+4. *A fix against today's search:* per position, the mean over repeats of Q(move of the fix) - Q(move of today's
+   search) for the no-noise arms, and of sum((target of the fix - today's target) x Q) for the noise arms. Mean and
+   standard error over positions.
+
+The target value is the right yardstick for "better target" in one step: it is linear in the target, so the value of
+the mean target (what the policy converges to on this position) is the mean of the targets' values. It does not see
+second-order effects (a sharper or flatter prior changes the next search); those are the in-run arm's job.
+
+## 3. Reading rules (written before any counted number)
+
+- **The review's rule (2026-12-21).** KL_inf of 0.15 nats or more: the net is behind its own search and more games
+  pay. 0.07 or less: more games at this budget teach the policy little; the fixes are what is left. Between: both.
+- **Signal or noise.** "Mostly signal" if more than half of one target's KL from the policy repeats (KL_inf > half of
+  KL_1) AND the target's reference value is above the raw policy's by more than 2 standard errors. "Mostly noise" if
+  less than half repeats OR the target is not better than the policy under the reference.
+- **A fix passes S13** if, in the group with nine or more options on the counted set, it beats today's search by more
+  than 2 standard errors on the move (no-noise arm) or on the target (noise arm), is not below today's search by more
+  than 2 standard errors on the other of the two or in the group with two to eight options, and does not lower the
+  position suite. A fix that neither passes nor fails ("no difference seen") is reported as that.
+- **The suite gate** (`scripts/position-suite.sh`, step 280,500, `--subset all`): the dominated category at 96
+  simulations over 12 search seeds for today's search and for the fix; forced-win and avoid-loss over 2 seeds. "Lowers
+  the suite": the dominated mean is below today's by more than 2 standard errors of the 12 seed-by-seed differences,
+  or forced-win plus avoid-loss lose more than 2 positions summed over the two seeds.
+- **The match** (protocol added in section 5b before it starts): only for a fix that passed, or for the best candidate
+  if none did and the coordinator's in-run arm still needs a pre-check that it is not weaker.
+- **Stop: the instrument cannot answer this.** Any of: `null-e` differs from `base-e` by more than 2 standard errors
+  on the move in any group (the yardstick moves by itself); `neg-e` is not below `base-e` by more than 2 standard
+  errors (the yardstick cannot see a planted fault); the reference's best option (split-half) is not above the raw
+  policy's top option by more than 2 standard errors on the development set (the reference cannot tell a good move
+  from the policy's guess). Then the reference is rebuilt or the job stops, and nothing is concluded about a fix.
+- **Stop: nothing to fix.** KL_inf at or under 0.07 and no fix passes: search work stops for now (the brief's stop).
+
+## 4. The fixes, and what is predicted
+
+All are Gumbel-root switches in `SearchConfig`, absent by default, and with them absent the search is the one on main
+0b1e972 result for result (`tests/ai/selfplay/root-switches.test.ts`, golden recorded in a worktree of main).
+
+| Switch | What it does | Inference cost |
+|---|---|---|
+| `sameWorlds: true` | simulation k of every candidate of a halving phase starts from the same dealt world (the switch of `feat/poorer-twin-filter` 4b7bd3b, unchanged) | none |
+| `spendBudget: true` | the last halving phase also runs the simulations the earlier phases' rounding left over (with 16 options, 88 of 96 are run today) | up to +9% evaluations at 9 to 16 options, 0 at 2 to 8 |
+| `qShrink: k` | an option's Q counts as its N visits plus k visits at the root's mixed value: (N q + k v_mix) / (N + k), in the halving, the choice and the target | none |
+| `cVisit`, `cScale`, `qRescale` | the constants of sigma (they exist) | none |
+
+Target-only variants (another sigma or shrink for the target while the search and its move stay today's) are computed
+from the recorded searches at no cost; one becomes a switch only if the development set says it is worth counting.
+
+Not built here, and why: `search.worldReuse` (several simulations per dealt world) saves engine time, and since restart
+1 the live run's limit is the GPU, not the engine; evaluating a leaf in more worlds costs inference per move. Proven-win
+handling is discussed in section 8.
+
+**Predictions** (written 2026-12-23 before the development games were finished; the only data seen was a 12-position
+smoke test of the tools on four throw-away games, all `wide`: KL_2 0.41, KL extrapolated from two searches 0.33 ± 0.15):
+
+| Quantity (counted set) | Prediction | Range I would not be surprised by |
+|---|---|---|
+| KL_inf, the games' own mix | 0.20 nats | 0.12 to 0.30 |
+| KL_inf, `wide` / `other` | 0.28 / 0.17 | |
+| One target's KL from the policy (KL_1), own mix | 0.33 | 0.22 to 0.45 |
+| Share of KL_1 that changes between searches | 40% | 25% to 55% |
+| Two `base` searches agree on the target's top option | 80% | 72% to 88% |
+| Two `base-e` searches play the same move | 80% | 72% to 88% |
+| Move of `base-e` minus the raw policy's top option, reference value | +0.015 | +0.005 to +0.03 |
+| The same for 24 simulations | +0.008 | 0 to +0.02 |
+| Target of `base` minus the raw policy's mix, reference value | +0.02 | +0.008 to +0.04, above 2 standard errors |
+| Verdict by the rules of section 3 | mostly signal (about 60% repeats; the target is better than the policy), and 0.15 nats or more: the net is still behind its search | |
+| `sameWorlds` | move +0.002 in the 9+ group; does not pass (under 2 standard errors); suite: dominated about +1 position, not lowered | |
+| `spendBudget` | move +0.002 in the 9+ group, zero below 9 by construction; does not pass | |
+| `qShrink` 1 to 4 | target value about equal (within 0.003), retest agreement up by 2 to 5 points; whether it passes: 35% | |
+| lower `cScale` or `cVisit` as a target-only change | lowers the target's reference value (a softer target keeps more of the prior); retest agreement up | |
+| the three switches together | 40% that it passes on the target or the move | |
+| `null-e` against `base-e` | within 2 standard errors of zero | |
+| `neg-e` against `base-e` | below by more than 0.03 | |
+
+## 5. Order of work
+
+1. Development set: the reference, `base`, `base-e`, the null and planted arms, then the grid of settings.
+   The three stop checks of section 3 are read first.
+2. Amend section 4 with the arms that will be counted (at most four fixes) and commit, with the code frozen.
+3. Counted set: reference, `ref768`, base arms, null, the counted fixes. The suite gate for the counted fixes.
+4. Section 5b (the match protocol) and the match, if section 3 calls for one.

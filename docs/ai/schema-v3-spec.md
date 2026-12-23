@@ -415,9 +415,9 @@ Checked on the 258 cards of the 20 pool decks (`data/card-effect-features.json`,
   Switcheroo (swap Mights), Baron Nashor, Hwei, Lady of Clockwork, The Boss, Mordekaiser, Guardian Angel, ...; 9 have
   `fx:extractMiss`; 9 are unscripted for the extractor. For these the net has the identity embedding and the text
   embedding only.
-- Not carried anywhere: where a targeted effect may reach ("a unit at a battlefield" against "a unit": Hextech Ray
-  against Falling Star differ in `fx:tgt:unit` 0.5 against 1.0 for another reason), and the Might of a token a card
-  makes.
+- Not carried as a feature of its own: where a targeted effect may reach ("a unit at a battlefield" against "a unit":
+  the rows of Hextech Ray and Falling Star differ only in `fx:tgt:unit`, 0.5 against 1.0, which I did not trace to a
+  location rule), and the Might of a token a card makes.
 - Per object, the values that matter are live: current Might, damage, Might left, keywords with values, effective
   cost of the own hand; all 8 token kinds met have a card row or a token column (0 unidentified known rows in
   25,494 decisions).

@@ -89,7 +89,9 @@ function report() {
   const suite = loadSuite(arg('suite', parts[0].suite)!);
   // shards of one run share a label: merge them
   const byLabel = new Map<string, { f: ScoreFile; rows: ScoreRow[]; sec: number; shards: number }>();
-  for (const f of parts) { const e = byLabel.get(f.label); if (e) { e.rows.push(...f.rows); e.sec = Math.max(e.sec, f.sec); e.shards++; } else byLabel.set(f.label, { f, rows: [...f.rows], sec: f.sec, shards: 1 }); }
+  for (const f of parts) { const e = byLabel.get(f.label); if (e) { e.rows.push(...f.rows); e.sec = Math.max(e.sec, f.sec); e.shards++; e.f = { ...e.f, sims: [...new Set([...e.f.sims, ...f.sims])].sort((a, b) => a - b) }; } else byLabel.set(f.label, { f, rows: [...f.rows], sec: f.sec, shards: 1 }); }
+  // a position scored twice under one label (a later file given after an earlier one): the later row counts
+  for (const e of byLabel.values()) { const last = new Map<string, ScoreRow>(); for (const r of e.rows) last.set(`${r.id}|${r.sims}`, r); e.rows = [...last.values()]; }
   const cats = CATEGORIES.filter(c => suite.positions.some(p => p.category === c && p.good.length));
   const L: string[] = [];
   const total = (cs: Record<string, Cell>) => { const t = cell(); for (const c of Object.values(cs)) { t.ok += c.ok; t.n += c.n; } return t; };

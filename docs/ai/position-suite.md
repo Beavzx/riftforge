@@ -47,10 +47,11 @@ the website ask: the same factored options under the live run's move filters, th
 | `value-won` / `value-lost` | The value has the right sign | The decider wins this turn for certain / loses for certain whatever it does |
 | mirrors | The value and the top option do not change | The same decision with the seats exchanged, built with the engine; it has the two battlefield slots exchanged |
 
-- **Horizons.** "Wins this turn": before the turn number changes. "The opponent wins for certain" and "survives": in the
-  decider's own turn, through the end of that turn and the opponent's Beginning Phase, where their hold is scored (the
-  most common way a game ends: the opponent stands on a battlefield at 7 points); in the opponent's turn, to the end of
-  that turn.
+- **Horizons.** "Wins this turn": the game is won by the time the turn number changes (so a win scored as the next
+  turn begins, with no decision in between, counts: ending the turn into an extra turn's winning hold after Time Warp).
+  "The opponent wins for certain" and "survives": in the decider's own turn, through the end of that turn and the
+  opponent's Beginning Phase, where their hold is scored (the most common way a game ends: the opponent stands on a
+  battlefield at 7 points); in the opponent's turn, to the end of that turn.
 - **`forced-win` is a weaker claim than the others.** A passing option is certainly optimal (it wins). A failing option
   is only known not to win this turn for certain; it could still win later. A net that fails one has passed up a certain
   win, which is worth knowing, but it is not proved to have made a mistake. In `avoid-loss` and `dominated` a failing
@@ -71,13 +72,15 @@ and a network's moves are not reproducible from a seed. So the games were played
 (`tools/position-suite/gen.ts`), on deals of `panelDeals` over the 20 decks of `config/train-epyc-3.yaml` (every
 pairing once per 210 deals, engine seeds from 300,000,000):
 
-- the run's self-play search (96 / 24 simulations by playout cap, root noise);
-- the policy's top move with no search, and a move sampled from the policy (cheap, sloppier endgames, more decisions
-  with a wrong option on offer).
+- the run's self-play search (96 / 24 simulations by playout cap, root noise): 94 games;
+- the policy's top move with no search (720 games), and a move sampled from the policy (535 games): cheap, sloppier
+  endgames, more decisions with a wrong option on offer.
 
-Which positions enter the suite never depends on what a network played or thinks, only on what the engine proved
-(`mine.ts`, `twins.ts`, `build.ts`). Both networks supplied games, so the comparison between them is not tilted by
-whose games the positions come from.
+1,349 games in all (`~/position-suite/games/`, not in git). `mine.ts` looked at the decisions of each game's last two
+or three turns where the public numbers allow a proof at all, `twins.ts` at every decision inside a play. Which
+positions enter the suite never depends on what a network played or thinks, only on what the engine proved (`mine.ts`,
+`twins.ts`, `build.ts`). Both networks supplied games, so the comparison between them is not tilted by whose games the
+positions come from.
 
 ## 4. How a position is verified
 
@@ -142,12 +145,20 @@ Before a position enters the suite, and whenever `verify.ts` is run:
 1. the replay gives the same decision: same options in the same order, same fingerprint;
 2. its proofs are run again with a larger budget and must give what the suite stores;
 3. the same from two other worlds: the state with everything the decider cannot see re-dealt. A proof that leaned on
-   the cards the recorded game happened to hold would differ there;
+   the cards the recorded game happened to hold differs there. (Two claims need only one witness world, which the
+   recorded state is: "no certain win after this option", which from a re-dealt state may stay unsettled but must never
+   come out as a certain win, and "survives in at least one world".)
 4. full information: in four sampled worlds, a plain two-player search that sees everything and has none of the
    hidden-card machinery must agree with what a certificate implies: an option that wins for certain wins in each of
    them, one that loses for certain loses in each, one that is certain to survive survives in each;
 5. dominated answers: from the two positions the same random legal moves are played (the poorer side's choices); the
-   richer side must be allowed every one of them.
+   richer side must be allowed every one of them, and the poorer side must never end better.
+
+These checks earned their keep while the suite was built. Step 3 caught a real hole in the proofs: the cover of the
+opponent's possible cards left out cards named in the opponent's own seen-card record (a card they had looked at in
+their deck), so an option was called certain to survive that En Garde beats. Reading the code before any position was
+verified found another: a world built inside a play in progress did not reach the engine's replay base. Both are fixed
+and have tests; every position in the file was verified after the fixes (417 selected, 409 verified).
 
 ### 4.4 Mirrors (`tools/position-suite/mirror.ts`)
 
@@ -181,6 +192,3 @@ value signs were right); nothing else was known.
 | Same run twice | identical choices |
 | Fast subset, one checkpoint, raw + 96 simulations, 4 processes | under two minutes of scoring, plus the servers' start |
 
-## 6. Results
-
-(filled in below after the runs)

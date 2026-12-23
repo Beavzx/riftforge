@@ -23,7 +23,7 @@ import { dirname } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type { PlayerId } from '../../src/engine/types.ts';
 import { encodeObservation } from '../../src/ai/encode/index.ts';
-import { deckByName, fstateAt, liveEnv, LIVE_FILTERS, positionPrint, readJsonl, replayMany, sha, type Category, type FChoices, type GameRec, type MirrorPosition, type Suite, type SuitePosition } from './lib.ts';
+import { deckByName, fstateAt, liveEnv, LIVE_FILTERS, loadSuite, positionPrint, readJsonl, replayMany, sha, type Category, type FChoices, type GameRec, type MirrorPosition, type Suite, type SuitePosition } from './lib.ts';
 import { MirrorDiverged, mirrorOptions, mirrorReplay, slotSwapEqual } from './mirror.ts';
 import type { Cand } from './mine.ts';
 import type { TwinResult } from './twins.ts';
@@ -150,6 +150,10 @@ function main() {
   const spread = (cat: Category, cap: number) => {
     const byDeck = new Map<string, typeof kept>();
     for (const p of kept) if (p.category === cat) { let a = byDeck.get(p.deck); if (!a) byDeck.set(p.deck, a = []); a.push(p); }
+    // within a deck: an order that does not follow the games' names (a hash of the decision), so the positions come
+    // from every source of games and not from whichever sorts first
+    const h = (p: typeof kept[number]) => sha(`${p.game}|${p.ply}|${p.path.join('>')}`, 10);
+    for (const a of byDeck.values()) a.sort((x, y) => (h(x) < h(y) ? -1 : 1));
     const decks = [...byDeck.keys()].sort();
     const pick = new Set<typeof kept[number]>();
     for (let round = 0; pick.size < cap; round++) {
@@ -221,7 +225,17 @@ function main() {
   const mirrors: MirrorPosition[] = [];
   const mirrorCap = Number(arg('mirrors', '200'));
   const mirrorFail: Record<string, number> = {};
-  if (mirrorCap > 0) {
+  if (arg('mirrors-from')) {
+    // keep the mirrors of an earlier build of the suite (and the games they need)
+    const old = loadSuite(arg('mirrors-from')!);
+    for (const x of old.mirrors ?? []) {
+      mirrors.push(x);
+      const rec = games.get(x.game) ?? old.games[x.game];
+      const cur = outGames[x.game];
+      const need = Math.max(x.ply, cur?.actions.length ?? 0);
+      outGames[x.game] = { id: rec.id, source: rec.source, seed: rec.seed, decks: rec.decks, firstPlayer: rec.firstPlayer, ...(rec.manualPay ? { manualPay: rec.manualPay } : {}), actions: rec.actions.slice(0, need) };
+    }
+  } else if (mirrorCap > 0) {
     const perGame: MirrorPosition[][] = [];
     // games in a fixed order that does not follow the deck names (a hash of the id), until the cap is covered
     const order = Object.keys(outGames).sort((a, b) => (sha(a, 8) < sha(b, 8) ? -1 : 1));

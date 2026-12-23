@@ -16,7 +16,7 @@
 */10 * * * * $HOME/riftforge/scripts/shard-archive.sh >> $HOME/shard-archive/cron.log 2>&1
 
 # Nightly fuzz (1,000 games) and rollback hunt (1,000 pool games) on that night's own seeds, 6 at a time at nice 19,
-# about 15 minutes; skips itself when the thermal guard is missing or DDR5 is at 74 °C or more. Before the digest, so
+# 8 min 55 s when run by hand on 2026-12-23; skips itself when the thermal guard is missing or DDR5 is at 74 °C or more. Before the digest, so
 # the digest carries its result. The hunt is reported as skipped until tools/audit-rollbacks.ts is on main.
 40 4 * * * mkdir -p $HOME/riftforge-evidence/nightly && $HOME/riftforge/scripts/nightly-hunt.sh >> $HOME/riftforge-evidence/nightly/cron.log 2>&1
 

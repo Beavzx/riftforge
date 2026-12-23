@@ -152,8 +152,10 @@ reviews, `compare.txt`, `policy-screen.json`, the three run scripts).
   (median 4.8 s), 0 to about 3,500 steps; 52 decisions checked, 27 proofs unfinished. Without the time limit game 7001 took
   114 s (15 ms a step on its board), which is why the limit exists. No certificate was contradicted by the second,
   plain search of the real deal.
-- In the page's worker (headless Chromium on the box, a full game at 16 simulations): 9.5 s for 6 decisions
-  checked (1,417 steps, 2 unfinished, 1 fact) in one game and 5.0 s (1,274 steps) in another, beside the live run.
+- In the page's worker (headless Chromium on the box beside the live run, three full games with the bot at 16
+  simulations): the proofs took 4.1, 6.3 and 9.5 s (748 to 1,417 steps, 3 to 6 decisions checked, one fact each). The
+  whole review of those games (proofs, then 4 to 9 searched decisions) was done 26, 50 and 69 s after the panel opened;
+  the graph and the swings are there at once.
 - The brief's stop rule was "does not finish inside its budget on more than half the games: ship without it". With
   the time limit it finishes on all ten by construction; the measure that matters is how many proofs settle.
   About half the proofs settle (27 unfinished against 52 decisions checked on the ten games), and they gave a fact in 7 games of 10. It ships.

@@ -2,7 +2,7 @@
 // triggered ability whose condition it meets; chain.ts puts queued triggers on the chain.
 import type { GameEvent, GameState, ObjId, PlayerId } from './types.ts';
 import type { Ability, TriggeredAbility } from './abilities.ts';
-import { allAbilities, abilitySources, dependenciesMet, chars, abilityController, withCharsMemo, effectiveDef } from './chars.ts';
+import { allAbilities, abilitySources, dependenciesMet, chars, abilityController, withCharsMemo, effectiveDef, mayHaveGrantedAbilities } from './chars.ts';
 import { getScript, getGrant, getDelayed } from '../cards/registry.ts';
 import { makeCtx } from './context.ts';
 import { builtinAbility } from './builtin.ts';
@@ -87,6 +87,38 @@ export function unmarkUsed(g: GameState, src: ObjId | null, key: string): void {
   if (g.ex.usage[k]) g.ex.usage[k]--;
 }
 
+// PERF 2026-12: what a script's abilities can trigger on, worked out once per script (like chars.ts scriptStatics; a
+// script's ability list does not change after it is registered). Every event scans every source, and nearly every
+// source has nothing for the event at hand.
+interface TriggerInfo {
+  /** every event type a triggered ability of the script listens to */
+  events: Set<string>;
+  /** the `activeIn` entries of its triggered abilities (the zones off the board in which one is active, or 'any') */
+  zones: Set<string>;
+  /** no ability of the script depends on a characteristic or a script test (requires: only legion / level / empowered,
+   *  which read plain state): working out which abilities are active then reads no characteristic and runs no script */
+  plainDeps: boolean;
+  /** a static ability whose mods are computed, or that grants abilities (anyGrantStatics) */
+  grantStatic: boolean;
+}
+const triggerIdx = new WeakMap<object, TriggerInfo>();
+function triggerInfo(s: { abilities: Ability[] }): TriggerInfo {
+  let t = triggerIdx.get(s);
+  if (t) return t;
+  t = { events: new Set(), zones: new Set(), plainDeps: true, grantStatic: false };
+  for (const ab of s.abilities) {
+    if (ab.kind === 'triggered') {
+      const e = ab.on.event;
+      if (Array.isArray(e)) for (const x of e) t.events.add(x); else t.events.add(e);
+      for (const z of ab.activeIn ?? []) t.zones.add(z);
+    }
+    if (ab.kind === 'static' && (typeof ab.mods === 'function' || !!ab.mods.grants)) t.grantStatic = true;
+    for (const r of ab.requires ?? []) if (r.kind === 'mighty' || r.kind === 'custom') t.plainDeps = false;
+  }
+  triggerIdx.set(s, t);
+  return t;
+}
+
 /** Sources whose triggered abilities are checked: board, legends, battlefields + zone-specific abilities. */
 function triggerSources(g: GameState): ObjId[] {
   // (a copy: abilitySources returns its cached list — pushing into it duplicated zone-specific sources on every later scan with the
@@ -96,7 +128,8 @@ function triggerSources(g: GameState): ObjId[] {
     const o = g.objects[id];
     if (o.zone === 'hand' || o.zone === 'trash' || o.zone === 'facedown' || o.zone === 'championZone' || o.zone === 'banishment' || (o.zone === 'mainDeck' && g.ex.revealed.includes(id))) {
       const s = getScript(o.cardId);
-      if (s && s.abilities.some(a => a.kind === 'triggered' && a.activeIn && (a.activeIn.includes(o.zone as never) || a.activeIn.includes('any')))) out.push(id);
+      // (a triggered ability with `activeIn` naming this zone, or 'any')
+      if (s) { const z = triggerInfo(s).zones; if (z.size && (z.has(o.zone) || z.has('any'))) out.push(id); }
     }
   }
   return out;
@@ -108,7 +141,7 @@ let grantStatics = false;
 function anyGrantStatics(g: GameState): boolean {
   for (const src of abilitySources(g)) {
     const s = getScript(g.objects[src].cardId);
-    if (s && s.abilities.some(a => a.kind === 'static' && (typeof a.mods === 'function' || !!a.mods.grants))) return true;
+    if (s && triggerInfo(s).grantStatic) return true;
   }
   return false;
 }
@@ -155,23 +188,41 @@ export function emit(g: GameState, ev: GameEvent): void {
 interface Immediate { qt: QueuedTrigger; ab: TriggeredAbility; ctx: import('./context.ts').Ctx }
 
 function scanTriggers(g: GameState, ev: GameEvent, queue: QueuedTrigger[], immediate: Immediate[]): void {
+  // PERF 2026-12: sources that cannot have a trigger for this event are passed over before their abilities are listed.
+  // Only where listing them is plain bookkeeping, so that passing over it changes nothing: the board grants no
+  // abilities and the object has no granting or copying modifier (its abilities are then exactly its script's), and no
+  // ability of the script has a dependency that reads a characteristic or runs a script test (TriggerInfo.plainDeps).
+  const plainBoard = !mayHaveGrantedAbilities(g);
   for (const src of triggerSources(g)) {
     const o = g.objects[src];
     if (!o) continue;
-    const zoneOk = (ab: Ability) => {
-      if (o.zone === 'base' || o.zone === 'battlefield' || o.zone === 'legendZone') return !ab.activeIn || ab.activeIn.includes('board') || ab.activeIn.includes('legendZone') || ab.activeIn.includes('any');
-      return !!ab.activeIn && (ab.activeIn.includes(o.zone as never) || ab.activeIn.includes('any'));
-    };
     let refs;
     if (o.zone === 'base' || o.zone === 'battlefield' || o.zone === 'legendZone') {
-      if (!getScript(o.cardId) && !o.modifiers.some(m => m.grants?.length || m.copyOf) && !grantStatics) continue;
+      const modified = o.modifiers.some(m => m.grants?.length || m.copyOf);
+      if (!getScript(o.cardId) && !modified && !grantStatics) continue;
+      if (plainBoard && !modified) {
+        const d = g.cards[o.cardId];                       // (no copy: the script listed is the printed card's)
+        if (d) {
+          const s = getScript(d.id);
+          if (!s) continue;
+          const t = triggerInfo(s);
+          if (t.plainDeps && !t.events.has(ev.type)) continue;
+        }
+      }
       refs = allAbilities(g, src);
     }
     else {
       const s = getScript(o.cardId);
-      refs = (s?.abilities ?? []).map((ability, index) => ({ obj: src, index, ability, viaHost: undefined as ObjId | undefined }));
+      if (!s) continue;
+      const t = triggerInfo(s);
+      if (t.plainDeps && !t.events.has(ev.type)) continue;
+      refs = s.abilities.map((ability, index) => ({ obj: src, index, ability, viaHost: undefined as ObjId | undefined }));
       refs = refs.filter(r => dependenciesMet(g, src, r.ability));
     }
+    const zoneOk = (ab: Ability) => {
+      if (o.zone === 'base' || o.zone === 'battlefield' || o.zone === 'legendZone') return !ab.activeIn || ab.activeIn.includes('board') || ab.activeIn.includes('legendZone') || ab.activeIn.includes('any');
+      return !!ab.activeIn && (ab.activeIn.includes(o.zone as never) || ab.activeIn.includes('any'));
+    };
     for (const r of refs) {
       const ab = r.ability;
       if (!triggersOn(ab, ev.type) || !zoneOk(ab)) continue;

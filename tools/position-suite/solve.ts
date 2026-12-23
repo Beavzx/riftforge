@@ -108,12 +108,24 @@ function freeObjects(g: GameState, me: PlayerId, owner: PlayerId): { H: ObjId[];
   return { H: owner === me ? [] : pl.hand.filter(isFree), D: pl.mainDeck.filter(isFree), F, isFree };
 }
 
-/** The state with these objects holding these cards (shares everything else: engine states are never mutated). */
+/** The state with these objects holding these cards (shares everything else: engine states are never mutated). A play
+ *  in progress is answered by replaying it from its base state (engine ask.ts), so the base gets the same cards, as
+ *  src/ai/determinize.ts does. */
 function withCards(g: GameState, card: Map<ObjId, string>): GameState {
-  let objects: GameState['objects'] | null = null;
-  for (const [id, c] of card) if (c !== g.objects[id].cardId) { objects ??= { ...g.objects }; objects[id] = { ...g.objects[id], cardId: c }; }
-  return objects ? { ...g, objects } : g;
+  const swap = (objs: GameState['objects']): GameState['objects'] => {
+    let out: GameState['objects'] | null = null;
+    for (const [id, c] of card) if (objs[id] && c !== objs[id].cardId) { out ??= { ...objs }; out[id] = { ...objs[id], cardId: c }; }
+    return out ?? objs;
+  };
+  const objects = swap(g.objects);
+  const unit = g.ex.unit;
+  const baseObjects = unit ? swap(unit.base.objects) : null;
+  if (objects === g.objects && (!unit || baseObjects === unit.base.objects)) return g;
+  return { ...g, objects, ...(unit ? { ex: { ...g.ex, unit: { base: { ...unit.base, objects: baseObjects! }, actions: unit.actions } } } : {}) };
 }
+
+/** for tests */
+export const _internals = { withCards };
 
 // ---------------------------------------------------------------- one step
 

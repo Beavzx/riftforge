@@ -15,7 +15,7 @@ import { makeRng } from '../../../src/engine/rng.ts';
 import { puzzle } from '../core/puzzle.ts';
 import { fstateAt, liveEnv } from '../../../tools/position-suite/lib.ts';
 import { classify, fullEnv, MINE_DEFAULTS, solveCtx, type Classified } from '../../../tools/position-suite/mine.ts';
-import { prove, stopAfterHold, stopThisTurn } from '../../../tools/position-suite/solve.ts';
+import { _internals, prove, stopAfterHold, stopThisTurn } from '../../../tools/position-suite/solve.ts';
 import { twins } from '../../../tools/position-suite/twins.ts';
 
 const envMine = liveEnv(), envFull = fullEnv();
@@ -136,4 +136,20 @@ test('the proofs do not depend on which cards the hidden zones happen to hold', 
     const b = classify(determinize(hot.g, 0, rng, { known: true }), [], envMine, envFull, { ...OPTS, want: { W: true } });
     assert.deepEqual(b.W, a.W, `re-dealt world ${k}`);
   }
+});
+
+test('a constructed world reaches the engine inside a play in progress (the replay base gets the same cards)', () => {
+  // the engine answers an in-step decision by replaying the play from its base state: a world that only changed the
+  // current state's cards would be undone by the next answer
+  const g = rearm([], 3);
+  assert.ok(g.ex.unit, 'the prompt is inside a play');
+  const deck = g.players[1].mainDeck;
+  const a = deck[0], b = deck.find(id => g.objects[id].cardId !== g.objects[a].cardId)!;
+  const ca = g.objects[a].cardId, cb = g.objects[b].cardId;
+  const w = _internals.withCards(g, new Map([[a, cb], [b, ca]]));
+  assert.equal(w.objects[a].cardId, cb);
+  assert.equal(g.objects[a].cardId, ca, 'the original state is untouched');
+  const after = applyAction(w, { type: 'choose', player: 0, optionIds: ['no'] }).state;
+  assert.equal(after.objects[a].cardId, cb, 'the exchanged card survives the engine\'s replay of the play');
+  assert.equal(after.objects[b].cardId, ca);
 });

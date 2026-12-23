@@ -3,6 +3,8 @@
 //   InferenceClient (client.ts) — the Python inference server over a socket (torch or mock backend)
 //   UniformEvaluator           — in-process stand-in (uniform priors, value 0) for tests and dry runs
 //   HashEvaluator              — in-process stand-in whose answers depend on the position only (tests)
+//   CachingEvaluator           — wraps another one and remembers its last answers (selfplay.evalCache; default off)
+import { createHash } from 'node:crypto';
 import type { EncodedActions, Observation } from '../encode/index.ts';
 import { makeRng } from '../../engine/rng.ts';
 
@@ -54,4 +56,43 @@ export class HashEvaluator implements Evaluator {
     for (let i = 0; i < logits.length; i++) logits[i] = 2 * r() - 1;
     return { value: 2 * r() - 1, logits };
   }
+}
+
+const bytesOf = (a: Float32Array | Int32Array) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+/** A key for a request: everything the network is given (the observation's arrays, the encoded options) and the model
+ *  slot. Two requests with the same key get the same answer from the same weights. */
+export function requestKey(req: EvalRequest, slot: number): string {
+  const h = createHash('sha1');
+  h.update(`${slot}|${req.obs.version}|${req.obs.player}|${req.obs.nEntities}|${req.acts.n}|`);
+  for (const a of [req.obs.global, req.obs.entities, req.obs.cardIdx, req.acts.feats, req.acts.ptrIdx, req.acts.ptrRole, req.acts.ptrVal]) h.update(bytesOf(a));
+  return h.digest('latin1');
+}
+
+/** selfplay.evalCache N (default 0 = off): remembers the answers to the last N distinct requests and gives a repeated
+ *  request its earlier answer without asking the network again. The network sees only what the deciding player sees, so
+ *  a game repeats itself: the next decision's search starts in a position the last search already had evaluated, two
+ *  move orders reach the same position, and a search asks again for what the search before it asked (measured on step
+ *  280,500 at the live self-play settings: 16% of requests, all of them within the game's last 256;
+ *  docs/ai/search-targets-2026-12.md). The search is unchanged: it gets the answer it would have got, as long as the
+ *  network gives the same answer to the same request. Two things make that not exact on the live servers: the weights
+ *  behind a slot are reloaded while games run (a remembered answer can be from the weights before the reload, for at
+ *  most N requests), and a batched bf16 forward pass is not bit-for-bit repeatable. Requests for extra outputs
+ *  (EvalOptions.hid) are never remembered. With a deterministic evaluator a game is identical with and without it. */
+export class CachingEvaluator implements Evaluator {
+  hits = 0;
+  private mem = new Map<string, EvalResult>();
+  constructor(readonly inner: Evaluator, readonly size: number) {}
+  /** evaluations the inner evaluator served (the requests that reached the network) */
+  get count() { return this.inner.count; }
+  async evaluate(req: EvalRequest, slot = 0, opts?: EvalOptions): Promise<EvalResult> {
+    if (opts?.hid) return this.inner.evaluate(req, slot, opts);
+    const k = requestKey(req, slot);
+    const old = this.mem.get(k);
+    if (old) { this.hits++; this.mem.delete(k); this.mem.set(k, old); return old; }   // most recently used last
+    const r = await this.inner.evaluate(req, slot);
+    this.mem.set(k, r);
+    if (this.mem.size > this.size) this.mem.delete(this.mem.keys().next().value!);
+    return r;
+  }
+  close() { return this.inner.close?.(); }
 }

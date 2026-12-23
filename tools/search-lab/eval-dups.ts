@@ -9,13 +9,12 @@
 // evaluator's answers are passed through unchanged. Per game: requests; repeats inside the same search; repeats of an
 // earlier search of the same game, and how many of those would be found in a memory of the game's last K requests.
 import { appendFileSync, mkdirSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { dirname } from 'node:path';
 import type { PlayerId } from '../../src/engine/types.ts';
 import { makeRng } from '../../src/engine/rng.ts';
 import { loadResolved, maxTurnsAt } from '../../src/ai/selfplay/config.ts';
 import { InferenceClient } from '../../src/ai/selfplay/client.ts';
-import type { EvalOptions, EvalRequest, EvalResult, Evaluator } from '../../src/ai/selfplay/evaluator.ts';
+import { requestKey, type EvalOptions, type EvalRequest, type EvalResult, type Evaluator } from '../../src/ai/selfplay/evaluator.ts';
 import { FactoredEnv, type FState } from '../../src/ai/selfplay/factored-env.ts';
 import type { Choices, SearchEnv } from '../../src/ai/selfplay/env.ts';
 import { panelDeals } from '../../src/ai/selfplay/decks.ts';
@@ -25,14 +24,6 @@ import { deckByName, POOL_DECKS } from '../position-suite/lib.ts';
 const GEN_BASE_SEED = 300_000_000, GEN_DEAL_SEED = 20261223;
 
 function arg(n: string, d?: string) { const i = process.argv.indexOf(`--${n}`); return i >= 0 ? process.argv[i + 1] : d; }
-const bytes = (a: Float32Array | Int32Array) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
-export function requestKey(req: EvalRequest, slot: number): string {
-  const h = createHash('sha1');
-  h.update(String(slot)); h.update(String(req.obs.player)); h.update(String(req.acts.n));
-  for (const a of [req.obs.global, req.obs.entities, req.obs.cardIdx, req.acts.feats, req.acts.ptrIdx, req.acts.ptrRole, req.acts.ptrVal]) h.update(bytes(a));
-  return h.digest('base64');
-}
-
 const WINDOWS = [256, 1024, 4096, 16384];
 class Counting implements Evaluator {
   search = 0; total = 0; sameSearch = 0; earlier = 0; within = WINDOWS.map(() => 0); differ = 0;

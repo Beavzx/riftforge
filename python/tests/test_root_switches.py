@@ -40,3 +40,19 @@ def test_types(tmp_path):
     for bad in (-1, True, "2", float("nan"), None):
         with pytest.raises(ValueError, match="qShrink"):
             resolve(load_config(cfg_file, {**base, "evalSearch": {"qShrink": bad}}))
+
+
+def test_eval_cache(tmp_path):
+    """selfplay.evalCache: absent from resolved.json unless set; the other selfplay keys are written as before."""
+    cfg_file = ROOT / "config" / "train-epyc-3.yaml"
+    base = {"run": {"runsDir": str(tmp_path)}}
+    r = resolve(load_config(cfg_file, base))
+    assert r["selfplay"] == {"recordAux": True, "recordHidden": True}
+    s = resolve(load_config(cfg_file, {**base, "selfplay": {"evalCache": 4096}}))
+    assert s["selfplay"] == {"recordAux": True, "recordHidden": True, "evalCache": 4096}
+    plain = ROOT / "config" / "train.yaml"
+    assert "selfplay" not in resolve(load_config(plain, base))
+    assert resolve(load_config(plain, {**base, "selfplay": {"evalCache": 512}}))["selfplay"] == {"evalCache": 512}
+    for bad in (-1, True, 1.5, "4096"):
+        with pytest.raises(ValueError, match="evalCache"):
+            resolve(load_config(cfg_file, {**base, "selfplay": {"evalCache": bad}}))

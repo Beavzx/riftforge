@@ -3195,3 +3195,72 @@ in a scratch repository: no conflict).
   The repro (132 actions) is in `~/riftforge-evidence/2026-12-23/j6b-gate-first-run/`.
 
 <!-- END fragments -->
+
+## 2026-12-23: the position suite: positions whose answer the engine proved, and a tool that scores a net on them (branch `feat/position-suite`, not merged, nothing restarted)
+
+Why: today a search, filter or training change is judged by matches that take hours and resolve 3 to 9 points. The
+suite answers a narrower question in about a minute (the fast subset) or a few minutes (all of it): does a setting
+get right the positions where the answer is provable. `docs/ai/position-suite.md` has the categories, the method, the
+predictions written beforehand, the results and the findings; this entry is what was built.
+
+- **The suite** (`data/position-suite/suite-v1.json.gz`, 153 KB): 406 positions and 200 mirrored pairs from 312
+  recorded games, every one of the 20 pool decks as the decider. A position is a decision rebuilt by replay, with the
+  options that pass and fail and the reason in words. Nothing in an answer is strategy.
+  - `forced-win` (131): an option that wins this turn for certain, against options with no certain win.
+  - `avoid-loss` (73): an option after which the opponent wins for certain, against one shown not to lose.
+  - `dominated` (84): an answer that leaves another answer's position with less Energy, in a game that goes on
+    (Blade Dancer's re-arm with the legend ready and nobody able to act, "ready up to 2 runes" answered with fewer,
+    Hard Bargain's tax paid for a spell that is countered anyway).
+  - `value-won` (60) / `value-lost` (58): the sign of the value.
+  - mirrors (200): the same decision with the seats exchanged, built with the engine; value and top option must not
+    change.
+- **The proofs** (`tools/position-suite/solve.ts`, `twins.ts`): an exhaustive AND-OR search over the engine's moves.
+  Hidden cards are handled from the decider's side: every card the opponent could hold is given its plays, a hidden
+  card shown on the way (and a channelled rune) is followed through everything it could be, and "this option loses for
+  certain" lets the opponent use nothing hidden.
+- **Verified by a second route** (`verify.ts`): proofs re-run from the recorded state and from re-dealt states, and
+  checked against a plain full-information search in sampled worlds. Three holes were found and closed on the way,
+  each with a test: a world built inside a play did not reach the engine's replay base; cards named in the opponent's
+  own seen-card record were left out of what they could hold; and an answer after which the game is over was compared
+  (five Targon's Peak positions, taken out). Run `verify.ts` after any engine or env change;
+  `tests/ai/position-suite/suite.test.ts` fails first if a position no longer replays.
+- **The tool** (`scripts/position-suite.sh`, `tools/position-suite.ts`): scores checkpoints as raw policy and as
+  search at given simulation counts on its own single-thread CPU servers (GPU hidden, nice 19, ports from 48020), one
+  request in flight per server, so a rerun gives the same rows bit for bit. `--search` and `--env` put a search setting
+  or a move filter under test, `--seed` another search seed. Fast subset (50 positions, 12 mirrors, raw + 96
+  simulations): about one minute.
+- **Where the positions come from** (`gen.ts`, `mine.ts`, `build.ts`): 1,349 games played for the suite by steps
+  258,000 and 199,500 on CPU, recorded so every state rebuilds by replay (no network game already on disk can be
+  replayed: the live run keeps observations, the match outputs in `~/expert-pilot-runs/` and `~/riftforge-evidence/`
+  keep one summary line per game). Selection never looks at what a net played or thinks.
+- **Mirrors as a check of the engine and the encoder** (`mirror.ts`): a recorded game replayed with the seats
+  exchanged agrees with the original at every step, and the mirrored observation is exactly the original with the
+  battlefield-slot columns exchanged: `train.bfSwapProb` relabels a sample the way a real seat swap does.
+- **Results in one line each** (step 199,500 / step 258,000; the doc has the tables): policy tests 273 / 273 of 288
+  as raw policy, 271 / 269 at 96 simulations, 271 / 274 at 400; a random option 152; with the value negated 240; with
+  no network 188. The two nets can hardly be told apart on it, and both already pass 95% as raw policy: the suite is a
+  check that a change did not break something provable, not a measure of strength.
+- **Findings, reported and not fixed** (doc section 8):
+  - The search does worse than its own policy on dominated answers: step 258,000 79 of 84 raw, 76.5 on average over
+    six search seeds at 96 simulations (72 to 79); step 199,500 78 raw, 72.5 (70 to 74). The search's values for two
+    answers that differ by a rune differ by 0.06 on average, in either direction, and the root's rule makes 0.027 of
+    value outweigh a 79% prior at 96 simulations (0.011 at 400).
+  - Both nets' policies pay Hard Bargain's tax for a spell that is countered anyway (81% to 96%).
+  - A certain loss is chosen in 3 of 73 positions (step 258,000, 96 simulations); in two of them the search does not
+    find the opponent's forced win and values the certain loss above the alternatives.
+  - 12 of 191 won positions are valued as lost by each net. A queued extra turn (Time Warp) is not an input
+    (`ex.extraTurns` is read nowhere in `src/ai/encode`): at a prompt where every answer wins on the spot the net's
+    value for the winner is -0.59, and the search passes up the winning Time Warp with two of three seeds.
+  - The `clockwork` counter (an object id) reaches the net through `counter:other`; the newer net is the less
+    seat-symmetric one. No engine bug was found.
+- **First use, on the two options of `feat/poorer-twin-filter`** (doc section 10; run from an exported copy, nothing
+  merged): with both options off that branch gives today's rows exactly; `search.sameWorlds` lifts the dominated
+  category for step 199,500 (72.5 to 75.7 of 84, every seed above every seed of today's search) and not visibly for
+  step 258,000 (76.5 to 77.3); `env.hidePoorerTwins` hides the dominated answers in 42 of the 84 positions (Curator
+  of the Sands and Hard Bargain) and none of Blade Dancer's, by its design.
+- **Tests:** `tests/ai/position-suite/solve.test.ts` (8: the proofs on hand-built positions, including the dominated
+  and the not-dominated legend payment and the first two holes) and `suite.test.ts` (6, and 1 todo for the encoder
+  finding).
+- **No engine, env, search, encoder or training code changed.** New files only: `tools/position-suite.ts`,
+  `tools/position-suite/`, `scripts/position-suite.sh`, `data/position-suite/`, `tests/ai/position-suite/`,
+  `docs/ai/position-suite.md`.

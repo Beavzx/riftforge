@@ -47,6 +47,17 @@ dist/                     Built page: index.html + app.js + cards.json.
   `validateAction`).
 - `applyAction(state, action): { state, events }` — validates, then advances the game until the next
   Decision. Pure: never mutates input (structuredClone or immutable updates).
+  Search code may pass a third argument (2026-12, `docs/perf-2026-12.md`): `{ validated: true }` when it has just
+  called `validateAction` on this very state and action (the check is not run twice), and `{ noViewRecord: true }`
+  for states no player is ever shown (a search simulation: the view-alias record `ex.hid` is then not kept up to
+  date, so never make a view of such a state). Everything else calls it with two arguments.
+- Objects are added to and removed from `state.objects` only through `newObject()` / `dropObject()`, and a stand-in
+  object for the length of one check through `withProbeObject()` (`engine/state.ts`). Scans use `objectIds(g)`, a
+  kept list of the keys that those functions retire, in place of `for (const id in g.objects)`, and skip an id whose
+  object is gone; `tests/rules/object-lists.test.ts` fails if a key is written any other way.
+- Never copy `state.objects` by object spread, `Object.fromEntries` or `structuredClone`: it changes how V8 holds
+  every later copy and costs a fifth of the search's speed (`docs/perf-2026-12.md` 7.1;
+  `tests/ai/selfplay/objects-map-shape.test.ts`).
 - `getView(state, player): PlayerView` — redacted state for one player (hidden hand, deck order,
   facedown cards) — used by UI and networking.
 - All randomness through `state.rng`. Same setup + same action list ⇒ same game (replays, desync checks).

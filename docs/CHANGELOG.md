@@ -2924,3 +2924,62 @@ a move, a filter, a reward or the encoder (schema hash 3747784266 as before).
   (626 process-seconds for a net-against-net game, 402 against `searchai:strong`); the old line-up took 2.8 h on 8,
   longer than the 2.4 h between evals. Not measured for 20-deck games.
 - The runbook (what to check after the start, the predictions and the rollback) is in the commit message.
+
+## 2026-12-22: engine and self-play speed, same games (branch `perf/engine-2026-12`, not merged, nothing restarted)
+
+A self-play worker on this branch plays the same games 1.83 times as fast as on `main` when it is started with the new
+loader (wall time; 95% range 1.80 to 1.87; CPU time 1.72, 1.68 to 1.76), and 1.66 times as fast started with `tsx` as
+now (1.63 to 1.69). 12 interleaved rounds on the EPYC beside the live run, hash evaluator, one game at a time. With
+the real network (CPU servers, step 258,000, four games in flight) the worker's CPU time per game falls by a factor of
+1.70 (1.55 to 1.86, 3 rounds). Nothing changes a move, a filter, a reward, a search setting or the encoder (schema
+hash 3747784266 as before). The full account, with each change's gain, the reason it leaves every game the same, and
+the evidence, is `docs/perf-2026-12.md`.
+
+- **Identity.** Baselines recorded on `main` (d074c95) before any change. `tools/perf-golden.sh check` (664 games)
+  and the new `tools/perf-identity.sh check` (40 training games through the worker's path with epyc-3's
+  configuration: every step's whole state, every recorded position's shard bytes, the telemetry line) pass on every
+  engine commit. On the final tree also: the same 40 games with every state deep-frozen (no write to a state that
+  was handed over) and under tsx; 8 games with the real network; 664 golden games on fresh seeds; the test suite
+  with and without the list check (rules 3,041 of 3,041, cards 6,224 of 6,225 with the known todo, AI 315 of 317 in
+  an exported tree, the two being `git rev-parse` outside a checkout); the fuzzer (900 games, 127,891 actions, the
+  same on `main`).
+- **What changed in the engine** (each its own commit): record-like objects are copied by cloners compiled per key
+  list; the payment planner sorts runes from tables and skips a cost of nothing; ability lists, play rules and cost
+  modifiers are worked out once per read-only scope; the trigger scan passes over sources whose script does not
+  listen to the event; the hidden-zone record is updated instead of rebuilt and carried by reference through state
+  copies; object scans read a kept list of ids (`objectIds`) instead of `for (const id in g.objects)`; the list of
+  statics is kept per scope when it was plain to build.
+- **What changed in the search:** an action the factored layer has just validated is not validated again
+  (`applyAction(…, { validated: true })`), and simulations leave out the view-alias checkpoint
+  (`{ noViewRecord: true }`; states of the real game are stepped as before).
+- **New rule for engine code:** objects are added to and removed from `g.objects` only through `newObject()`,
+  `dropObject()` and `withProbeObject()` (`src/engine/state.ts`). `tests/rules/object-lists.test.ts` fails otherwise;
+  `RIFTFORGE_CHECK_OBJECT_IDS=1` checks the kept list at run time.
+- **Meeting the other branches** (doc, section 8; each checked on a scratch merge, 2026-12-23). The card-audit branch
+  (`audit/engine-cards-2026-12`, ce2bbfa) needs a two-line change: its `canPlayUnitTokenAt` writes a stand-in object
+  into `g.objects` directly and must go through `withProbeObject`; with that, the merge plays the audit branch's games
+  (664 golden, 40 self-play). `feat/poorer-twin-filter` (b0d1959) conflicts in `FactoredEnv.step`; with the resolution
+  in the doc the merge plays that branch's games with the new switch off and on (40 each). `site-next-1217` has three
+  hunks to resolve by hand (two import lines, and `planWith` in `payment.ts`); not done.
+- **`harness.tsLoader: fast`** (default `tsx`, so nothing changes until it is set): the launcher starts its Node
+  children with `tools/ts-fast.mjs`, tsx's transform without the `keepNames` wrapper around every function. Worth
+  1.10 on the finished branch (1.08 to 1.12). Needs Node 22.15 or newer.
+- **`selfplay.concurrentGames`** should go up with it (4 to 6): with four games in flight and a stand-in for the
+  evaluation wait a worker gets 1.40 times the evaluations per second, with six 1.69 times. Whether the one GPU
+  can answer that many was not measured (it was 88% busy at 8,600 evaluations a second on 2026-11-27; six games per
+  worker would ask for about 8,400).
+- **A trap, found and guarded:** how V8 holds `g.objects` (as a hash table, or as a record with 100+ properties)
+  decides a fifth of the worker's speed, and one object spread of an objects map on the search path flips it for the
+  whole process without changing any game. One of this pass's own changes did that (19% slower; it is gone).
+  `tests/ai/selfplay/objects-map-shape.test.ts` now asks V8 directly. Never copy an objects map by spread,
+  `Object.fromEntries` or `structuredClone`.
+- **Measured and taken out again** (doc 7.2): dealt worlds built around the real state, a kept list of the objects
+  themselves per engine call, `trackHidden` in one pass. Each made its own function cheaper in a profile and the
+  worker no faster.
+- **Tools:** `tools/perf-selfplay.ts` (the fixed workload: `--deep`, `--warmup`, `--latency`, `--window`,
+  `--cpuprofile`, `--freeze`), `tools/perf-identity.sh`, `tools/perf-ab.sh`, `tools/perf-rounds.sh` +
+  `tools/perf-rounds-report.mjs` (any number of trees in interleaved rounds, ratios with a 95% range),
+  `tools/perf-cpuprofile.ts`.
+- **Not done / not verified:** nothing was run on the GPU or through the launcher with the torch backend; the gain
+  on the live run is an estimate. The fast loader on a Node older than 22.15, the home PC, and the published page's
+  content security policy (for the compiled cloners) were not tried. The doc's section 8 has the full list.

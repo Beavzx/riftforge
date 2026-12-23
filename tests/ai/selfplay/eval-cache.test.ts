@@ -6,6 +6,7 @@
 //  3. requests for the hidden-card head's output are passed through and never remembered
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { FactoredEnv } from '../../../src/ai/selfplay/factored-env.ts';
 import { CachingEvaluator, HashEvaluator, requestKey, type EvalRequest, type EvalResult, type Evaluator } from '../../../src/ai/selfplay/evaluator.ts';
 import { DEFAULT_CAPS, DEFAULT_SEARCH, type SearchConfig } from '../../../src/ai/selfplay/config.ts';
@@ -71,4 +72,38 @@ test('requests for the hidden-card output are passed through', async () => {
   assert.equal((await c.evaluate(A, 0)).hid, undefined);
   await c.evaluate(A, 0);
   assert.equal(asked, 3); assert.equal(c.hits, 1);
+});
+
+test('the worker: off = no trace in its stats; on = it plays, and counts the requests it did not send', { timeout: 600_000 }, async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const ROOT = join(import.meta.dirname, '../../..');
+  const out: { stats: Record<string, number>; shards: string[] }[] = [];
+  for (const cache of [0, 4096]) {
+    const d = mkdtempSync(join(tmpdir(), 'worker-evalcache-'));
+    try {
+      const s = { ...DEFAULT_SEARCH, fullSims: 12, fastSims: 6, fullProb: 0.5, maxConsidered: 4 };
+      writeFileSync(join(d, 'resolved.json'), JSON.stringify({
+        runName: 't', runDir: d, repoRoot: ROOT, seed: 3,
+        decks: { mode: 'pool', allowMirror: true, pool: ['home-vex', 'home-mordekaiser'].map(n => join(ROOT, 'decks', n + '.json')) },
+        caps: { ...DEFAULT_CAPS, maxTurns: 8 }, search: s, evalSearch: s,
+        workers: { count: 1, concurrentGames: 1, gamesPerShard: 1, statsEverySec: 10 }, servers: { host: '127.0.0.1', ports: [1] },
+        env: { kind: 'factored', hideRuneActions: true }, target: { pointsShaping: 0 },
+        eval: { gamesPerOpponent: 2, opponents: ['bot'], concurrentGames: 1 },
+        ...(cache ? { selfplay: { evalCache: cache } } : {}),
+      }));
+      execFileSync(process.execPath, ['--import', 'tsx', join(ROOT, 'src/ai/selfplay/worker.ts'), '--run', d, '--id', '0', '--backend', 'inproc', '--games', '2'], { cwd: ROOT, stdio: 'pipe' });
+      const stats = JSON.parse(readFileSync(join(d, 'workers', 'w000.json'), 'utf8'));
+      out.push({ stats, shards: readdirSync(join(d, 'shards')).sort().map(f => { const b = readFileSync(join(d, 'shards', f)); return `${f} ${b.length} ${createHash('sha1').update(b).digest('hex').slice(0, 12)}`; }) });
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  }
+  const [off, on] = out;
+  assert.equal(off.stats.errors, 0); assert.equal(on.stats.errors, 0);
+  assert.ok(!('evalHits' in off.stats));
+  // (a worker's games are not repeatable from run to run, so the shards are not compared: test 1 compares a game)
+  assert.ok(off.shards.length > 0 && on.shards.length > 0);
+  assert.equal(on.stats.games, off.stats.games);
+  assert.ok(on.stats.evalHits > 0.03 * on.stats.evals, `evalHits ${on.stats.evalHits} of ${on.stats.evals} requests sent`);
 });

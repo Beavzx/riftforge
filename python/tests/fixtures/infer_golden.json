@@ -1,0 +1,43 @@
+{
+ "server": {
+  "forwards": 15,
+  "batches_sha": "3176adb4f4b9da22e65223a1d995363b77b79f1ca37a9970e2150c89030d9030",
+  "first": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6
+  ],
+  "sizes": [
+   61,
+   1,
+   2,
+   6,
+   54,
+   4,
+   5,
+   56,
+   3,
+   61,
+   2,
+   1
+  ],
+  "bytes_sha": [
+   "7a7edba2bf2bd164d83c468dbe29908cb63bc5d3cc65e3584871d210c0741821",
+   "b729ff11828377ab5e7134e7cf9e1177074fe6205680d7e65a9557567f6baf4b",
+   "281c94380afb3561b9dd149427149165e84704c3b3f0d3ee331c56968a4d0620",
+   "30cbda17b3534e5a0bbdb9d24cb3077dadbc568e76790db9e9df97b4be672fc9",
+   "aab91d8d020f04a190adb4a89fb8f808ecc3eed51fa240269a2b88ab0b0e52ce",
+   "18b4f12056194fd6796c093f8e5087020c32b7e104c19cc3f1ecf43061c4d182",
+   "76533c664914f1b632f734f6f1b82e6467c3bf400c2c045e09f8e6da8787493e"
+  ]
+ },
+ "resolved": {
+  "train.yaml": "86bd7ca67e0e25a7052337899c0e029c6183134ae224ad336dc75c99b96e29ec",
+  "train-epyc.yaml": "c27ea965879fba92a0ff899c49ea2b3fc2cd2ad587664d931e57e20d4b1f7e26",
+  "train-epyc-2.yaml": "83876366a327e0199413b0c19c1dded05722fad50d1bb24ff51d817b63128c77",
+  "train-epyc-3.yaml": "18a5e30a5df7554e89f46b10444839221d1eeed58189ac8320e25153b14e71ea"
+ }
+}

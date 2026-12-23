@@ -1,5 +1,7 @@
-"""The dashboard's readings of the eval files (2026-12-21): the deck panel's table (eval games only), the rolling
-17-eval average with its drift alarm, and the code version.
+"""The dashboard's readings of the eval files (2026-12-21): the deck panel's scores by deck (eval games only), the
+rolling 17-eval average with its drift alarm, and the code version. Since the redesign of 2026-12-23 the page shows
+them as the strength chapter's lines and figures (test_dashboard.py) and as the deck table's eval column
+(test_dashboard_decks.py); the readings themselves are unchanged.
 
 The alarm is checked against epyc-3's own history (python/tests/fixtures/epyc3-evals.json: every eval up to step
 257,000 and the run's change markers). The strategy review of 2026-12-21 says a drift alarm on the four-deck evals
@@ -17,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
 
 import riftzero.dashboard as dash  # noqa: E402
-from riftzero.dashboard import (DRIFT_LIMIT, DRIFT_MIN_REF, DRIFT_SLACK, DRIFT_WINDOW, code_summary, collect, deal_flips,  # noqa: E402
+from riftzero.dashboard import (DRIFT_LIMIT, DRIFT_MIN_REF, DRIFT_SLACK, DRIFT_WINDOW, code_summary, collect,  # noqa: E402
                                 drift_series, drift_summary, panel_summary, read_eval_files)
 from riftzero.elo import FIELDS, elo_from_score  # noqa: E402
 
@@ -272,26 +274,18 @@ def test_drift_summary_cuts_a_series_where_its_deals_change(tmp_path):
     assert by["epyc2"]["since"]["evals"] == 4 and by["epyc2"]["since"]["diff"] == pytest.approx(0.0)
     assert by["panel"]["ref"] is None and by["panel"]["points"][-1]["roll"] == pytest.approx(0.55)
     assert drift_summary([], [], []) == {"byOpponent": {}, "current": [], "alarms": []}
-    # collect(): the page's document carries the three new blocks, and stays serialisable
-    doc = collect(rd)
+    # collect(): the page's document carries them as the line-up's series, the deck table's eval column and the code
+    (rd / "events.jsonl").write_text(json.dumps(events[0]) + "\n")
+    doc = collect(rd, tmp_path / "no-guard.log", wait=True)
     json.dumps(doc)
-    assert doc["panel"]["byOpponent"]["panel"]["all"]["games"] == 8 and doc["drift"]["current"] == d["current"]
+    st = doc["strength"]
+    assert st["lineup"] == d["current"] and st["main"] == "panel" and st["panel"] == {"netStep": 199500, "decks": 3}
+    assert st["series"]["epyc2"]["drift"]["state"] == "ok" and st["series"]["epyc2"]["drift"]["marker"] == 18001
+    assert st["series"]["searchai:strong"]["from"] == 19500 and st["series"]["searchai:strong"]["drift"] == {"state": "none", "evals": 4}
+    assert [len(doc["history"]["series"][o]["points"]) for o in st["lineup"]] == [4, 16, 4]
+    ev = doc["decks"]["eval"]       # (this file's evals are dated by NOW, years from today: outside the page's 7-day window)
+    assert (ev["opponent"], ev["evals"], ev["fromStep"], ev["netStep"]) == ("panel", 4, 19500, 199500) and set(ev["byDeck"]) == set(DECKS)
     assert doc["code"] == {"start": None, "eval": None, "differs": False}
-
-
-def test_sign_test_never_pairs_different_panel_deals(tmp_path):
-    rd = tmp_path / "run"
-    eval_file(rd, 1500, 30, pair(0, 0, "home-azir", "home-vex", "W", "W"), 0)
-    eval_file(rd, 3000, 20, pair(0, 1, "home-azir", "pool-ezreal", "L", "L"), 1)
-    eval_file(rd, 4500, 10, pair(0, 1, "home-azir", "pool-ezreal", "W", "L"), 1)
-    a, b, c = (dash._eval_per_game(rd, s, "panel") for s in (1500, 3000, 4500))
-    assert set(a) == {("deal", 0, 0), ("deal", 0, 1)} and set(b) == set(c) == {("deal", 1, 0), ("deal", 1, 1)}
-    assert deal_flips(b, a) is None                       # same k, other deals: nothing to compare
-    assert deal_flips(c, b) == {"deals": 2, "better": 1, "worse": 0, "p": 1.0}
-    # fixed deals keep their game-number keys
-    (rd / "eval" / "step-6000.json").write_text(json.dumps({"step": 6000, "results": [
-        {"opponent": "epyc2", "perGame": [{"k": 0, "result": "W", "turns": 9}, {"k": 1, "result": "L", "turns": 9}]}]}))
-    assert dash._eval_per_game(rd, 6000, "epyc2") == {0: "W", 1: "L"}
 
 
 def test_code_summary(tmp_path):
@@ -308,13 +302,13 @@ def test_code_summary(tmp_path):
     eval_file(rd, 4500, 10, pair(0, 2, "home-azir", "home-vex", "W", "W"), 2, code={**c1, "dirty": True, "diff": "d" * 40})
     s = code_summary(rd, read_eval_files(rd))
     assert s["eval"]["step"] == 4500 and s["differs"] is True
-    assert collect(rd)["code"]["differs"] is True
+    assert collect(rd, tmp_path / "no-guard.log", wait=True)["code"]["differs"] is True
 
 
-def test_page_reads_the_new_blocks():
+def test_page_reads_these_blocks():
     page = (ROOT / "python" / "riftzero" / "dashboard.html").read_text()
-    for needle in ("renderDrift(DATA)", "renderPanel(DATA)", "d.drift", "d.panel", "d.code", 'id="driftGrid"', 'id="panelTable"',
-                   '{ key: "panel"'):
+    for needle in ("D.strength", "D.history", "D.decks", "D.code", ".drift", "K.eval", 'id="strengthChart"', 'id="figs"', 'id="deckTable"',
+                   'id="grid"', "renderStrength", "renderDecks"):
         assert needle in page, needle
 
 

@@ -3,1070 +3,833 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
 <title>Riftforge training</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- the fonts load without holding the page back; offline it falls back to the system faces named in the tokens -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marcellus&amp;family=Source+Sans+3:wght@400;600;700&amp;display=swap" media="print" onload="this.media='all'">
 <style>
-.viz-root {
+/* Riftforge training. Ground: arcane night (rune-blue, a little violet). Gold is the AI's own line and nothing else;
+   hextech teal and rune-blue carry the context lines and the controls; green / orange / red are status only.
+   Layout: one column of three chapters (stronger? healthy? which decks win?), each opening with its finding. */
+:root {
   color-scheme: light;
-  --page: #f9f9f9; --surface-1: #ffffff; --border: rgba(11,11,11,0.10);
-  --text-primary: #191919; --text-secondary: #666666;
-  --grid: #e7e7e7; --axis: #c2c2c2;
-  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #8e5bd8; --series-5: #c9a100;
-  --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d; --neutral: #9c9c9c;
-  --win: 37,125,224; --loss: 236,70,71;   /* rgb for the matchup washes (blue = row deck wins, red = loses) */
+  --ground: #eef0f6; --band: #e3e6f0; --raise: #ffffff; --rule: #c9cfe0; --grid: #d9ddea;
+  --ink: #141a2e; --ink-2: #4b5575; --ink-3: #5b6583;
+  --gold: #976b03; --teal: #008e82; --mist: #474fb6;
+  --gold-rgb: 151,107,3; --teal-rgb: 0,142,130; --mist-rgb: 71,79,182;
+  --good: #15803d; --warn: #b85c00; --crit: #c62a36;
+  --fury: #cf4a3a; --calm: #3f9560; --mind: #3a7fc4; --body: #d07a2c; --chaos: #8456c0; --order: #b99a1c;
+  --glow: rgba(71,79,182,0.10);
+  --display: "Marcellus", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --text: "Source Sans 3", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) .viz-root {
+  :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --page: #0b0b0b; --surface-1: #191919; --border: rgba(255,255,255,0.10);
-    --text-primary: #efefef; --text-secondary: #9c9c9c;
-    --grid: #303030; --axis: #474747;
-    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #a57ae6; --series-5: #d6b031;
-    --win: 51,140,237; --loss: 235,98,99;
+    --ground: #0b0f1d; --band: #10162a; --raise: #171f38; --rule: #283355; --grid: #1a2240;
+    --ink: #eef1fb; --ink-2: #aab4d2; --ink-3: #8690b3;
+    --gold: #bf9840; --teal: #3baca6; --mist: #707ed4;
+    --gold-rgb: 191,152,64; --teal-rgb: 59,172,166; --mist-rgb: 112,126,212;
+    --good: #4cc38a; --warn: #f29b4c; --crit: #f0616d;
+    --fury: #e0644f; --calm: #5fb47d; --mind: #5a9be0; --body: #e89a4d; --chaos: #a57ad8; --order: #dcc04f;
+    --glow: rgba(112,126,212,0.16);
   }
 }
-:root[data-theme="dark"] .viz-root {
+:root[data-theme="dark"] {
   color-scheme: dark;
-  --page: #0b0b0b; --surface-1: #191919; --border: rgba(255,255,255,0.10);
-  --text-primary: #efefef; --text-secondary: #9c9c9c;
-  --grid: #303030; --axis: #474747;
-  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #a57ae6; --series-5: #d6b031;
-  --win: 51,140,237; --loss: 235,98,99;
+  --ground: #0b0f1d; --band: #10162a; --raise: #171f38; --rule: #283355; --grid: #1a2240;
+  --ink: #eef1fb; --ink-2: #aab4d2; --ink-3: #8690b3;
+  --gold: #bf9840; --teal: #3baca6; --mist: #707ed4;
+  --gold-rgb: 191,152,64; --teal-rgb: 59,172,166; --mist-rgb: 112,126,212;
+  --good: #4cc38a; --warn: #f29b4c; --crit: #f0616d;
+  --fury: #e0644f; --calm: #5fb47d; --mind: #5a9be0; --body: #e89a4d; --chaos: #a57ad8; --order: #dcc04f;
+  --glow: rgba(112,126,212,0.16);
 }
 * { box-sizing: border-box; }
-body { margin: 0; }
-.viz-root { min-height: 100vh; background: var(--page); color: var(--text-primary);
-  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-header { max-width: 1400px; margin: 0 auto; padding: 20px 24px 8px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; }
-header h1 { font-size: 20px; font-weight: 600; margin: 0; }
-.meta { color: var(--text-secondary); }
-.chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); font-weight: 600; font-size: 13px; }
-.chip i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-.banner { max-width: 1352px; margin: 8px auto 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-1); display: none; }
-.banner.show { display: block; }
-main { max-width: 1400px; margin: 0 auto; padding: 12px 24px 40px; display: grid; gap: 16px; grid-template-columns: repeat(12, minmax(0, 1fr)); }
-.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; min-width: 0; }
-.s12 { grid-column: span 12; } .s6 { grid-column: span 6; } .s4 { grid-column: span 4; }
-@media (max-width: 1000px) { .s6, .s4 { grid-column: span 12; } }
-.card h2 { font-size: 15px; font-weight: 600; margin: 0; }
-.card .sub { color: var(--text-secondary); font-size: 13px; margin: 2px 0 10px; }
-.tiles { grid-column: span 12; display: grid; gap: 16px; grid-template-columns: minmax(0, 2fr) repeat(4, minmax(0, 1fr)); }
-.tile.hero { grid-row: span 2; }
-@media (max-width: 1100px) { .tiles { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); } .tile.hero { grid-column: 1 / -1; grid-row: auto; } }
-.tile .label { color: var(--text-secondary); font-size: 13px; }
-.tile .value { font-size: 26px; font-weight: 600; margin-top: 2px; }
-.tile .note { color: var(--text-secondary); font-size: 12px; margin-top: 2px; }
-.tile.hero .value { font-size: 48px; line-height: 1.1; }
-.tile.hero .split { display: flex; flex-wrap: wrap; gap: 12px 28px; margin-top: 8px; }
-.tile.hero .split > div { flex: 1 1 150px; min-width: 0; }
-.tile.warn { border-color: var(--warning); } .tile.crit { border-color: var(--critical); }
-.tile .warntext { color: var(--text-primary); font-weight: 600; }
-.temps { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 20px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
-.temps span { display: inline-flex; align-items: center; gap: 5px; }
-.temps small { font-size: 12px; font-weight: 400; color: var(--text-secondary); }
-.temps i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-.howto { color: var(--text-secondary); font-size: 12px; margin-top: 8px; }
-.howto b { font-weight: 600; }
-.evlabel { fill: var(--text-secondary); font-size: 10.5px; }
-details.more { margin-top: 0; color: var(--text-primary); font-size: 14px; }
-details.more > summary { cursor: pointer; font-size: 15px; font-weight: 600; }
-details.more > summary .sub { display: inline; font-weight: 400; margin-left: 6px; }
-.more-grid { display: grid; gap: 24px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 14px; }
-@media (max-width: 1000px) { .more-grid { grid-template-columns: minmax(0, 1fr); } }
-.more-grid h3 { font-size: 14px; font-weight: 600; margin: 0; }
-.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 6px; color: var(--text-secondary); font-size: 13px; }
-.legend span { display: inline-flex; align-items: center; gap: 6px; }
-.legend b { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
-.chart { position: relative; width: 100%; }
-.chart svg { display: block; width: 100%; overflow: visible; }
-.chart svg:focus { outline: 2px solid var(--series-1); outline-offset: 2px; border-radius: 4px; }
-.empty { color: var(--text-secondary); padding: 28px 0; text-align: center; }
-.tick { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
-.reflabel { fill: var(--text-secondary); font-size: 11px; }
-.endlabel { fill: var(--text-primary); font-size: 12px; font-weight: 600; }
-#tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface-1); color: var(--text-primary);
-  border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.15); display: none; min-width: 140px; }
-#tip .row { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-#tip b.k { width: 10px; height: 3px; border-radius: 2px; display: inline-block; }
-#tip .h { color: var(--text-secondary); margin-bottom: 4px; }
-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th { text-align: left; font-weight: 600; color: var(--text-secondary); padding: 6px 8px; border-bottom: 1px solid var(--grid); }
-td { padding: 6px 8px; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; }
-td.num, th.num { text-align: right; }
-td.cell { text-align: center; }
-details { margin-top: 8px; color: var(--text-secondary); font-size: 13px; }
-details table { margin-top: 6px; color: var(--text-primary); }
-.scroll { max-height: 320px; overflow: auto; }
-.glance h2 { font-size: 17px; }
-.glance-row { display: grid; grid-template-columns: 12px 84px minmax(0, 1fr); gap: 4px 10px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--grid); font-size: 15px; }
-.glance-row:first-of-type { border-top: 0; }
-.glance-row i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; transform: translateY(1px); }
-.glance-row b { font-weight: 600; }
-.glance-row .why { color: var(--text-secondary); font-size: 13px; }
-@media (max-width: 600px) { .glance-row { grid-template-columns: 12px minmax(0, 1fr); } .glance-row > span { grid-column: 2; } }
-.beh-grid { display: grid; gap: 24px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 10px; }
-@media (max-width: 1000px) { .beh-grid { grid-template-columns: minmax(0, 1fr); } }
-.beh-grid h3 { font-size: 14px; font-weight: 600; margin: 0; }
-.beh-grid .sub { margin-bottom: 6px; }
-.drift-grid { display: grid; gap: 20px 28px; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); margin-top: 6px; }
-.drift-grid h3 { font-size: 14px; font-weight: 600; margin: 0 0 2px; }
-.drift-state { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 8px; align-items: baseline; font-size: 13px; margin-top: 6px; }
-.drift-state i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; transform: translateY(1px); }
-.drift-state .why { color: var(--text-secondary); }
-td.sub2, span.sub2 { color: var(--text-secondary); }
-tr.pool td { font-weight: 600; border-bottom: 1px solid var(--axis); }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.5 var(--text); }
+.page { background: radial-gradient(1100px 560px at 82% -160px, var(--glow), transparent 70%) no-repeat; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px; }
+h1, h2 { font-family: var(--display); font-weight: 400; text-wrap: balance; margin: 0; letter-spacing: 0; }
+h1 { font-size: clamp(32px, 4.6vw, 52px); line-height: 1.08; }
+h2 { font-size: clamp(27px, 3.3vw, 38px); line-height: 1.14; }
+h3 { font: 600 17px/1.3 var(--text); margin: 0 0 8px; }
+p { margin: 0; }
+button, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; border-radius: 4px; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* masthead and the one status */
+.mast { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 18px 0 6px; }
+.brand { display: flex; align-items: baseline; gap: 10px; font: 400 22px/1 var(--display); }
+.brand::before { content: ""; width: 9px; height: 9px; background: var(--gold); transform: rotate(45deg) translateY(-3px); }
+.brand span { font: 400 16px/1 var(--text); color: var(--ink-2); }
+.pill { display: inline-flex; align-items: center; gap: 9px; padding: 7px 15px 7px 12px; border-radius: 999px; background: var(--raise); border: 1px solid var(--rule); }
+.pill i { width: 11px; height: 11px; border-radius: 50%; background: var(--ink-3); flex: none; }
+.pill.ok i { background: var(--good); }
+.pill.warn i, .pill.crit i { border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); width: 13px; height: 12px; }
+.pill.warn i { background: var(--warn); } .pill.crit i { background: var(--crit); }
+.pill.off i { border-radius: 2px; }
+.pill b { font-weight: 600; }
+.pill span { color: var(--ink-2); font-size: 14px; }
+.alerts { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.alerts li { padding: 9px 14px; background: var(--raise); border-left: 3px solid var(--warn); border-radius: 0 8px 8px 0; }
+.alerts li.crit { border-left-color: var(--crit); }
+.alerts li.lost { border-left-color: var(--ink-3); }
+
+/* chapters */
+.chapter { padding: 34px 0 44px; --surface: var(--ground); }
+.chapter.band { background: var(--band); --surface: var(--band); }
+.kicker { display: flex; align-items: center; gap: 9px; color: var(--ink-2); font-size: 16px; margin-bottom: 8px; }
+.kicker::before { content: ""; width: 22px; height: 2px; background: var(--gold); }
+.lede { color: var(--ink-2); font-size: 17px; max-width: 74ch; margin-top: 12px; }
+.lede b { color: var(--ink); font-weight: 600; }
+.note { color: var(--ink-2); font-size: 14px; max-width: 86ch; margin-top: 10px; }
+.broken { color: var(--crit); font-size: 14px; margin-top: 8px; }
+.broken:empty { display: none; }
+
+/* key figures */
+.figs { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 26px 34px; margin-top: 26px; }
+.fig { border-top: 2px solid var(--rule); padding-top: 12px; min-width: 0; }
+.fig-h { font-size: 15px; color: var(--ink-2); }
+.fig-h b { display: block; color: var(--ink); font-weight: 600; }
+.fig-h span { display: block; min-height: 22px; }
+.fig-nw { height: 74px; display: flex; align-items: flex-end; }
+.key { display: inline-block; width: 16px; height: 3px; border-radius: 2px; flex: none; }
+.fig-n { font-weight: 600; font-size: 44px; line-height: 1.1; padding-bottom: 3px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.fig.main .fig-n { font-size: 60px; padding-bottom: 0; }
+.fig-n small { font-size: 19px; font-weight: 400; color: var(--ink-2); }
+.fig-d { font-size: 14px; color: var(--ink-2); margin-top: 6px; }
+.fig-d b { color: var(--ink); font-weight: 600; }
+.fig-d.alarm { color: var(--ink); border-left: 3px solid var(--warn); padding-left: 8px; }
+/* a score with its 95% range on a shared scale: bar = the average's range, thin line = the latest eval's */
+.rb { position: relative; height: 52px; margin-top: 8px; }
+.rb::before { content: ""; position: absolute; left: 0; right: 0; top: 31px; height: 1px; background: var(--rule); }
+.rb .mid { position: absolute; top: 0; height: 31px; width: 1px; background: var(--ink-3); }
+.rb .mid::after { content: "50%"; position: absolute; top: 34px; left: -12px; font-size: 13px; line-height: 17px; color: var(--ink-3); }
+.rb .end { position: absolute; top: 34px; font-size: 13px; line-height: 17px; color: var(--ink-3); }
+.rb .end.l { left: 0; } .rb .end.r { right: 0; }
+.rb .avg { position: absolute; top: 5px; height: 8px; border-radius: 4px; opacity: 0.45; }
+.rb .dot { position: absolute; top: 3px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; border: 2px solid var(--surface); }
+.rb .one { position: absolute; top: 22px; height: 2px; background: var(--ink-3); }
+.rb .odot { position: absolute; top: 19px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: var(--surface); border: 2px solid var(--ink-2); }
+.next { margin-top: 18px; color: var(--ink-2); font-size: 15px; }
+
+/* controls and legends */
+.bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; margin-top: 26px; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--rule); border-radius: 10px; overflow: hidden; }
+.seg button { background: transparent; border: 0; border-right: 1px solid var(--rule); padding: 7px 14px; font-size: 15px; color: var(--ink-2); cursor: pointer; }
+.seg button:last-child { border-right: 0; }
+.seg button:hover { color: var(--ink); background: rgba(var(--teal-rgb), 0.10); }
+.seg button[aria-pressed="true"] { color: var(--ink); background: var(--raise); box-shadow: inset 0 -2px 0 var(--teal); font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--ink-2); font-size: 14px; }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+
+/* charts */
+.chart { margin: 12px 0 0; min-width: 0; }
+.chart svg { display: block; width: 100%; overflow: visible; outline-offset: 4px; }
+.chart .gr { stroke: var(--grid); stroke-width: 1; shape-rendering: crispEdges; }
+.chart .ax { stroke: var(--rule); stroke-width: 1; shape-rendering: crispEdges; }
+.chart .tk { fill: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+.chart .ref { stroke: var(--ink-3); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.chart .rk { fill: var(--ink); font-weight: 600; }
+.chart .lb { fill: var(--ink-2); font-size: 13px; }
+.chart .el { fill: var(--ink); font-size: 14px; font-weight: 600; }
+.chart .mk { stroke: var(--ink-3); stroke-width: 1; stroke-opacity: 0.55; shape-rendering: crispEdges; }
+.chart .mk.incident { stroke: var(--crit); stroke-opacity: 0.8; }
+.chart .mn { fill: var(--surface); stroke: var(--ink-3); stroke-width: 1; }
+.chart .mn.incident { stroke: var(--crit); }
+.chart .mt { fill: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.chart .cross { stroke: var(--ink-2); stroke-width: 1; shape-rendering: crispEdges; }
+.chart .empty, .empty { color: var(--ink-2); padding: 30px 0; }
+.marks { list-style: none; margin: 14px 0 0; padding: 0; columns: 3 290px; column-gap: 30px; font-size: 14px; color: var(--ink-2); }
+.marks li { break-inside: avoid; padding: 3px 0 3px 32px; position: relative; }
+.marks li b { position: absolute; left: 0; top: 3px; min-width: 23px; height: 23px; padding: 0 3px; border-radius: 12px; border: 1px solid var(--ink-3); text-align: center;
+  font: 600 13px/21px var(--text); color: var(--ink); font-variant-numeric: tabular-nums; }
+.marks li.incident b { border-color: var(--crit); }
+.marks li em { font-style: normal; color: var(--ink); }
+#tip { position: fixed; z-index: 5; display: none; pointer-events: none; max-width: 340px; background: var(--raise); color: var(--ink); border: 1px solid var(--rule);
+  border-radius: 8px; padding: 9px 12px; font-size: 14px; line-height: 1.4; box-shadow: 0 6px 22px rgba(5, 8, 20, 0.28); }
+#tip .th { color: var(--ink-2); margin-bottom: 4px; }
+#tip .tr { display: grid; grid-template-columns: 16px auto auto; gap: 0 8px; align-items: center; }
+#tip .tr b { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+#tip .tr em { grid-column: 2 / 4; font-style: normal; color: var(--ink-2); font-size: 13px; margin-bottom: 3px; }
+#tip .tm { color: var(--ink-2); margin-top: 4px; border-top: 1px solid var(--rule); padding-top: 4px; }
+
+/* details: table views, logs */
+details { margin-top: 14px; font-size: 15px; }
+summary { cursor: pointer; color: var(--ink-2); width: max-content; max-width: 100%; }
+summary:hover { color: var(--ink); }
+.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; }
+th { text-align: left; font-weight: 600; font-size: 14px; color: var(--ink-2); padding: 8px 10px; border-bottom: 1px solid var(--rule); vertical-align: bottom; }
+td { padding: 7px 10px; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; }
+th.r, td.r { text-align: right; }
+td.dim, .dim { color: var(--ink-3); }
+
+/* health */
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 22px 30px; margin-top: 24px; }
+.stat { border-top: 2px solid var(--rule); padding-top: 10px; min-width: 0; }
+.stat .lab { font-size: 15px; color: var(--ink-2); }
+.stat .val { font-size: 36px; font-weight: 600; line-height: 1.15; display: flex; align-items: flex-end; flex-wrap: wrap; gap: 4px 14px; }
+.stat .val svg { margin-bottom: 5px; }
+.stat .sub { font-size: 14px; color: var(--ink-2); margin-top: 2px; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.9fr); gap: 30px 36px; margin-top: 34px; }
+.kv { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 4px 9px; align-items: center; font-size: 15px; }
+.kv b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.kv span { color: var(--ink-2); }
+.meter-row { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 3px 12px; align-items: center; margin-bottom: 12px; }
+.meter-row .t { font-size: 15px; } .meter-row .t b { font-weight: 600; font-size: 20px; }
+.meter-row .d { grid-column: 2; font-size: 14px; color: var(--ink-2); }
+.meter { position: relative; height: 10px; border-radius: 5px; background: rgba(var(--teal-rgb), 0.20); }
+.meter i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; background: var(--teal); }
+.meter.warn { background: rgba(242, 155, 76, 0.22); } .meter.warn i { background: var(--warn); }
+.meter.crit { background: rgba(240, 97, 109, 0.22); } .meter.crit i { background: var(--crit); }
+.meter u { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--ink-2); }
+.facts { list-style: none; margin: 14px 0 0; padding: 0; font-size: 15px; color: var(--ink-2); display: grid; gap: 5px; }
+.facts li { padding-left: 18px; position: relative; }
+.facts li::before { content: ""; position: absolute; left: 0; top: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
+.facts li.warn::before, .facts li.crit::before { border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); width: 10px; height: 9px; }
+.facts li.warn::before { background: var(--warn); } .facts li.crit::before { background: var(--crit); } .facts li.plain::before { background: var(--ink-3); }
+.facts b { color: var(--ink); font-weight: 600; }
+
+/* decks */
+.cols2 { display: grid; grid-template-columns: minmax(0, 2.1fr) minmax(0, 1fr); gap: 30px 40px; margin-top: 34px; align-items: start; }
+.mxcol { order: 1; } .mucol { order: 2; }
+.decks { min-width: 860px; }
+.decks td { padding: 5px 10px; }
+.decks th.dk { width: 1%; } .decks td:first-child { padding-right: 20px; }
+.decks th.wr { min-width: 196px; } .decks th.r { width: 140px; white-space: nowrap; } .decks td.r { white-space: nowrap; } .decks th.evh { width: 270px; white-space: nowrap; }
+.decks tbody tr { cursor: pointer; }
+.decks tbody tr:hover td { background: rgba(var(--teal-rgb), 0.08); }
+.decks tr.sel td { background: rgba(var(--gold-rgb), 0.13); }
+.decks td:first-child, .decks th:first-child { position: sticky; left: 0; background: var(--ground); z-index: 1; white-space: nowrap; }
+.decks tbody tr:hover td:first-child { background: linear-gradient(rgba(var(--teal-rgb), 0.08), rgba(var(--teal-rgb), 0.08)), var(--ground); }
+.decks tr.sel td:first-child { background: linear-gradient(rgba(var(--gold-rgb), 0.13), rgba(var(--gold-rgb), 0.13)), var(--ground); box-shadow: inset 3px 0 0 var(--gold); }
+.decks tr.grey td { color: var(--ink-3); }
+.dm { display: inline-block; width: 7px; height: 7px; transform: rotate(45deg); margin-left: 5px; background: var(--ink-3); }
+.dm-fury { background: var(--fury); } .dm-calm { background: var(--calm); } .dm-mind { background: var(--mind); }
+.dm-body { background: var(--body); } .dm-chaos { background: var(--chaos); } .dm-order { background: var(--order); }
+.scale { display: flex; justify-content: space-between; font-weight: 400; font-size: 13px; color: var(--ink-3); margin-right: 62px; }
+.dvc { display: flex; align-items: center; gap: 10px; }
+.dvc b { width: 52px; text-align: right; font-weight: 600; flex: none; }
+.dv { position: relative; height: 18px; flex: 1; min-width: 110px; }
+.dv .mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--ink-3); }
+.dv .fill { position: absolute; top: 5px; height: 8px; background: var(--gold); border-radius: 0 4px 4px 0; }
+.dv .fill.neg { background: var(--mist); border-radius: 4px 0 0 4px; }
+.dv .wh { position: absolute; top: 8px; height: 2px; background: var(--ink); opacity: 0.75; }
+.ev { display: flex; align-items: center; gap: 9px; }
+.ev { white-space: nowrap; }
+.ev .rb { width: 96px; height: 16px; margin: 0; flex: none; } .ev .rb::before { content: none; } .ev .rb .mid { top: 1px; height: 14px; } .ev .rb .mid::after { content: none; }
+.ev .rb .one { top: 7px; background: var(--ink-2); } .ev .rb .odot { top: 4px; background: var(--ink); border-color: var(--surface); }
+.pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
+.pick select { background: var(--raise); border: 1px solid var(--rule); border-radius: 8px; padding: 6px 10px; }
+.mu { display: grid; grid-template-columns: minmax(84px, auto) minmax(0, 1fr) 50px 58px; gap: 5px 10px; align-items: center; font-size: 15px; font-variant-numeric: tabular-nums; }
+.mu .n { color: var(--ink-3); text-align: right; font-size: 14px; } .mu b { text-align: right; font-weight: 600; }
+.mu .h { font-size: 13px; color: var(--ink-3); }
+.mu .few { grid-column: 2 / 5; color: var(--ink-3); font-size: 14px; }
+.mx { border-collapse: separate; border-spacing: 2px; table-layout: fixed; width: 100%; min-width: 358px; font-size: 13px; }
+.mx th, .mx td { padding: 0; border: 0; }
+.mx th.c { height: 96px; vertical-align: bottom; text-align: center; font-weight: 400; color: var(--ink-2); }
+.mx th.c span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; font-size: 13px; line-height: 1; }
+.mx th.rw { text-align: right; padding-right: 8px; font-weight: 400; font-size: 14px; color: var(--ink); white-space: nowrap; cursor: pointer; position: sticky; left: 0; background: var(--ground); z-index: 1; }
+.mx th.rw.sel, .mx th.c.sel { font-weight: 700; }
+.mx td { height: 30px; text-align: center; border-radius: 3px; color: var(--ink); cursor: default; }
+.mx td.few { background: rgba(var(--mist-rgb), 0.05); color: var(--ink-3); }
+.mx td.me { background: transparent; color: var(--ink-3); }
+.mx td:hover, .mx td.on { outline: 2px solid var(--ink); outline-offset: -1px; }
+.swatches { display: inline-flex; gap: 2px; vertical-align: middle; margin: 0 6px; }
+.swatches i { width: 16px; height: 12px; border-radius: 2px; display: inline-block; }
+
+footer { padding: 26px 0 50px; color: var(--ink-2); font-size: 14px; }
+footer p { margin-top: 8px; max-width: 96ch; }
+footer select { background: var(--raise); border: 1px solid var(--rule); border-radius: 8px; padding: 4px 8px; }
+
+@media (max-width: 1000px) {
+  .cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .cols > :last-child { grid-column: 1 / -1; }
+  .cols2 { grid-template-columns: minmax(0, 1fr); } .mxcol, .mucol { order: 0; }
+}
+@media (max-width: 860px) {
+  .figs { grid-template-columns: minmax(0, 1fr); } .fig.main .fig-n { font-size: 54px; } .fig-nw { height: auto; min-height: 60px; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .wrap { padding: 0 16px; } .chapter { padding: 26px 0 34px; }
+  .cols { grid-template-columns: minmax(0, 1fr); } .stat .val { font-size: 30px; }
+  .seg button { padding: 7px 11px; }
+  .mx { border-spacing: 1px; } .mx td { height: 15px; border-radius: 2px; } .mx td span { display: none; }
+  .mx th.rw { font-size: 13px; padding-right: 5px; }
+}
 </style>
 </head>
 <body>
-<div class="viz-root">
-<header>
-  <h1 id="title">Riftforge training</h1>
-  <select id="runSel" title="Which run to show (default: the newest running one)" style="font:inherit;font-size:14px;padding:2px 6px;border-radius:6px;border:1px solid var(--grid);background:var(--surface,transparent);color:inherit"></select>
-  <span id="state" class="chip"><i></i><span>Loading…</span></span>
-  <span class="meta" id="meta"></span>
-</header>
-<div class="banner" id="banner"></div>
-<main>
-  <section class="card s12 glance">
-    <h2>How are we doing?</h2>
-    <div id="glanceRows"><div class="empty">Loading…</div></div>
-    <div class="howto"><b>How to read this:</b> green = going well, amber = worth a look, red = act now. <b>Strength</b> compares the latest eval with the previous one deal by deal (the same deals, seats swapped), so only deals whose result changed count; "noise" means a split a coin toss gives more than 1 time in 20. In a run with a deck panel it gives the average of the last 17 evals per opponent and the drift alarm instead (the panel's deals change from eval to eval). <b>Trend</b> fits a line through thousands of training games against the fixed opponent the run plays most (SearchAI in a main run, the frozen net in an exploiter run): z of 2 or more means confident, under 1 means no clear change.</div>
-  </section>
-
-  <div class="tiles" id="tiles"></div>
-
-  <section class="card s12">
-    <h2>Elo vs the fixed opponents</h2>
-    <div class="sub">Strength of each evaluated checkpoint against the rules bot and SearchAI, which never change (0 = even, −200 ≈ wins 24%, +200 ≈ wins 76%). Shaded = 95% range. Dashed lines = logged changes.</div>
-    <div class="legend" id="eloLegend"></div>
-    <div class="chart" id="eloChart"></div>
-    <div class="howto"><b>How to read this:</b> higher is better. A line that climbs over several evals is progress; one jump that stays inside the shaded range is noise.</div>
-  </section>
-
-  <section class="card s12" id="driftCard" style="display:none">
-    <h2>Eval scores: rolling average and drift alarm</h2>
-    <div class="sub" id="driftSub">Each eval's score (faint) and the average of the last 17 evals (bold), per opponent of the current line-up, for the latest 120 evals. The grey line is the level of the 17 evals before the newest logged change.</div>
-    <div class="drift-grid" id="driftGrid"></div>
-    <div class="howto"><b>How to read this:</b> one eval is noisy (about ±9 points at 120 games), so read the bold line. The alarm compares the evals since the newest change marker with the 17 evals before it: every eval below that level adds to a running total, every eval at or above it takes away, and the alarm is on while the total is over 5 (in units of one eval's noise). It is a prompt to look, not a verdict. For 120 games an eval (simulated, 2,000 runs): with no real change it still comes on in roughly 1 of 14 two-day stretches, a real drop of 5 points turns it on within two days 9 times in 10, and a drop of 2.5 points about half the time. A 40-game line needs a drop about 1.7 times as large for the same odds. A series needs 8 evals before a change marker to have a level to compare with.</div>
-  </section>
-
-  <section class="card s12" id="panelCard" style="display:none">
-    <h2 id="panelTitle">Pool panel by deck</h2>
-    <div class="sub" id="panelSub"></div>
-    <div id="panelTable" style="overflow-x:auto"></div>
-    <div class="howto"><b>How to read this:</b> eval games only, the net with the deck in the first column against the frozen net with every deck in turn (the panel's rotating schedule), both sides searching as in an eval. 50% = no better than the frozen net with that deck. A deck gets about 60 games a day (at ten evals a day), so a 48-hour cell carries about ±9 points and a week about ±5: read the week column for one deck, and the pool row for the run. "Change" is the last 48 h minus the 48 h before; for the pool row it comes with its standard error (deals as units).</div>
-  </section>
-
-  <section class="card s12">
-    <h2>Training games vs fixed opponents over time</h2>
-    <div class="sub" id="oppTimeSub">Win rate of the training games against each fixed opponent, in 4-hour bins. Shaded = 95% range. Dashed lines = logged changes.</div>
-    <div class="legend" id="oppTimeLegend"></div>
-    <div class="chart" id="oppTimeChart"></div>
-    <div class="howto"><b>How to read this:</b> a line that climbs from bin to bin is the net getting stronger against that opponent. The net's side uses exploration noise and mostly fast searches (the frozen net in an exploiter run searches fully on every move), so these sit below the eval score: read the slope, not the level. The newest bin is still filling up, so its band is wider.</div>
-  </section>
-
-  <section class="card s12" id="prevCard">
-    <h2 id="prevTitle">Beats previous checkpoint?</h2>
-    <div class="sub" id="prevSub">Each eval's score against "best", the checkpoint evaluated before it (a moving opponent, so not plotted as Elo). Bar = 95% range.</div>
-    <div class="chart" id="prevChart"></div>
-    <div class="howto" id="prevHow"><b>How to read this:</b> a dot above the 50% line means the new checkpoint beat the one before it. With 40 games most bars cross 50%, so treat it as a sanity check; the fixed opponents above are the progress measure.</div>
-  </section>
-
-  <section class="card s4">
-    <h2>Value loss</h2>
-    <div class="sub">How well the net predicts who wins (mean squared error, lower is better). Faint = raw, solid = smoothed.</div>
-    <div class="legend" id="vLegend"></div>
-    <div class="chart" id="vChart"></div>
-    <div class="howto"><b>How to read this:</b> watch the <b>new games</b> line (games the trainer hasn't learnt from yet): it should creep down; the frozen set is older games and moves more slowly. The training line far below them only shows the net remembering games it has trained on (and, with valueTargetQ, an easier target).<span id="vNote"></span></div>
-  </section>
-  <section class="card s4">
-    <h2>Policy loss</h2>
-    <div class="sub">Cross-entropy against the search's improved policy. Faint = raw, solid = smoothed.</div>
-    <div class="legend" id="pLegend"></div>
-    <div class="chart" id="pChart"></div>
-    <div class="howto"><b>How to read this:</b> lower = the net predicts the search's choice of move better. Watch the <b>new games</b> line: positions from games the trainer hasn't learnt from yet, scored against today's searches. The <b>frozen set</b> line uses the searches of the older nets that recorded it, so it <i>rises</i> as the net outgrows them: that is progress, not over-fitting. Memorising would show as training falling while the new-games line does not.</div>
-  </section>
-
-  <section class="card s4">
-    <h2>Self-play throughput</h2>
-    <div class="sub">Training positions generated per hour, over hours since the run started.</div>
-    <div class="chart" id="tChart"></div>
-    <div class="howto"><b>How to read this:</b> flat is healthy. Gaps are pauses or restarts; a lasting drop means slower games (engine, opponent mix) or fewer live workers.</div>
-  </section>
-  <section class="card s12">
-    <h2>Changes</h2>
-    <div class="sub" id="changesSub">Changes and incidents logged in the run's events.jsonl. The numbers match the dashed markers on the step charts.</div>
-    <div id="changes"></div>
-  </section>
-
-  <details class="card s12 more" id="more">
-    <summary>More detail<span class="sub">behaviour telemetry, training games by opponent, entropy, evals by deck, eval history, self-play matchups</span></summary>
-    <div class="more-grid">
-  <div style="grid-column:1/-1">
-    <h3>Training games vs fixed opponents</h3>
-    <div class="sub" id="oppSub">Self-play games where the net played a fixed opponent (selfplay.opponents), from the net's side, over the last 6 and 24 hours.</div>
-    <div class="chart" id="oppChart"></div>
-    <div class="howto"><b>How to read this:</b> the dot is the net's win rate, the bar is where the true rate most likely lies. Right of the 50% line = the net wins more than it loses. A 6 h dot left of the 24 h dot means it is getting worse.</div>
-    <div id="oppTable" style="overflow-x:auto"></div>
+<div class="page">
+  <div class="wrap">
+    <header class="mast">
+      <div class="brand">Riftforge <span id="runName">training</span></div>
+      <div class="pill off" id="pill" role="status"><i></i><b id="pillText">Loading</b><span id="pillWhen"></span></div>
+    </header>
+    <ul class="alerts" id="alerts"></ul>
   </div>
 
-  <div>
-    <h3>Policy entropy</h3>
-    <div class="sub">How spread out the net's move choices are. Faint = raw, solid = smoothed.</div>
-    <div class="chart" id="eChart"></div>
-    <div class="howto"><b>How to read this:</b> a slow fall means the net is getting more decisive. A drop to about 0 in the first hours means collapse: lower train.lr.</div>
-  </div>
-  <div>
-    <h3>Latest eval by the net's deck</h3>
-    <div class="sub" id="evalDeckSub">Wins-losses-draws for each deck the net played, per opponent.</div>
-    <div id="evalDeck"></div>
-  </div>
-
-  <div style="grid-column:1/-1">
-    <h3>Eval history</h3>
-    <div class="sub">Every eval, newest first. Games are played in pairs (same deal, seats swapped). Timeouts also count as draws.</div>
-    <div class="scroll" id="evalTable"></div>
-  </div>
-
-  <div id="behCard" style="display:none;grid-column:1/-1">
-    <h3>Behaviour</h3>
-    <div class="sub" id="behSub">How the net plays, from the workers' behaviour telemetry, in 4-hour bins: the net's seats (self-play and against fixed opponents). Dashed = a reference.</div>
-    <div class="beh-grid" id="behGrid"></div>
-    <div class="howto"><b>How to read this:</b> each chart says what good looks like. These count habits, not results: a habit moving the right way after a change is a sign the change works. Hover a point for the number of cases behind it.</div>
-  </div>
-
-
-      <div>
-        <h3>Deck win rate in self-play</h3>
-        <div class="sub">Non-mirror games, both sides the same net. Early on this only says which deck wins when both sides play badly.</div>
-        <div class="chart" id="deckChart"></div>
-        <div class="howto"><b>How to read this:</b> a bar past the 50% line means the net wins more often with that deck when it plays both sides; it says little about how strong the deck really is.</div>
+  <main>
+    <section class="chapter" aria-labelledby="finding">
+      <div class="wrap">
+        <p class="kicker">Is the AI getting stronger?</p>
+        <h1 id="finding">Reading the run</h1>
+        <p class="lede" id="lede"></p>
+        <div class="figs" id="figs"></div>
+        <p class="note" id="figsNote"></p>
+        <p class="next" id="nextEval"></p>
+        <div class="bar">
+          <div class="seg" id="rangeSeg" role="group" aria-label="Steps shown on the charts"></div>
+          <div class="legend" id="strengthLegend"></div>
+        </div>
+        <figure class="chart" id="strengthChart"></figure>
+        <ol class="marks" id="marks"></ol>
+        <p class="note" id="strengthNote"></p>
+        <details><summary>The evals as a table</summary><div class="scroll" id="evalTable"></div></details>
+        <p class="broken" id="strengthBroken"></p>
       </div>
-      <div>
-        <h3>Self-play matchups</h3>
-        <div class="sub">Row deck's win % against the column deck (n = games). Blue = row deck wins more, red = loses more.</div>
-        <div id="matrix" style="overflow-x:auto"></div>
+    </section>
+
+    <section class="chapter band" aria-labelledby="healthFinding">
+      <div class="wrap">
+        <p class="kicker">Is training healthy?</p>
+        <h2 id="healthFinding">Reading the run</h2>
+        <div class="stats" id="stats"></div>
+        <div class="cols">
+          <div><h3>Value loss</h3><div class="kv" id="valueKv"></div><figure class="chart" id="valueChart"></figure><p class="note" id="valueNote"></p></div>
+          <div><h3>Policy loss</h3><div class="kv" id="policyKv"></div><figure class="chart" id="policyChart"></figure><p class="note" id="policyNote"></p></div>
+          <div><h3>Machine and workers</h3><div id="meters"></div><p class="note" id="metersNote" style="margin:0"></p><ul class="facts" id="facts"></ul></div>
+        </div>
+        <p class="broken" id="healthBroken"></p>
       </div>
+    </section>
+
+    <section class="chapter" aria-labelledby="decksFinding">
+      <div class="wrap">
+        <p class="kicker">Which decks win?</p>
+        <h2 id="decksFinding">Reading the self-play games</h2>
+        <p class="lede" id="decksLede"></p>
+        <div id="decksBody">
+          <div class="bar"><div class="seg" id="windowSeg" role="group" aria-label="Games counted"></div><div class="legend" id="windowNote"></div></div>
+          <h3 style="margin-top:26px">Each deck</h3>
+          <div class="scroll" id="deckTable"></div>
+          <p class="note" id="deckNote"></p>
+          <div class="cols2">
+            <div class="mucol"><div class="pick"><h3 style="margin:0"><label for="deckSel">Matchups of</label></h3><select id="deckSel"></select></div><div class="mu" id="matchups"></div></div>
+            <div class="mxcol"><h3>Every matchup</h3><div class="scroll" id="grid"></div><p class="note" id="gridNote"></p></div>
+          </div>
+        </div>
+        <p class="broken" id="decksBroken"></p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <details><summary id="changesSummary">Every change to the run</summary><div class="scroll" id="changes"></div></details>
+      <p id="runFacts"></p>
+      <p id="sources">Every win rate on this page comes from this run's own self-play and eval games.</p>
+      <p id="foot"></p>
     </div>
-  </details>
-</main>
-<div id="tip"></div>
+  </footer>
 </div>
+<div id="tip" role="tooltip"></div>
 
 <script>
+(() => {
 "use strict";
-const OPP = [  // fixed slot per opponent: colour follows the entity
-  { key: "searchai", name: "SearchAI", color: "var(--series-1)" },
-  { key: "bot", name: "Rules bot", color: "var(--series-2)" },
-  { key: "best", name: "Previous best", color: "var(--series-3)" },
-  { key: "epyc2", name: "epyc-2 (frozen)", color: "var(--series-4)" },     // the anchor net, slot 3 (eval.anchor)
-  { key: "anchor", name: "Anchor (frozen)", color: "var(--series-4)" },
-  { key: "searchai:strong", name: "SearchAI strong", color: "var(--series-5)" },
-  { key: "panel", name: "Pool panel (frozen net)", color: "var(--series-3)" },   // eval.panel.net, slot 4; `best`'s colour: a line-up has one or the other
-];
-// names that depend on the run: the panel's frozen net is named by its step when the eval files give it
-const oppName = (d, key) => key === "panel" && d.panel && d.panel.net && d.panel.net.step != null ? `Pool panel (frozen step ${nf.format(d.panel.net.step)})`
-  : key === "best" ? bestName(d) : (OPP.find(o => o.key === key) || { name: key }).name;
-const oppColor = key => (OPP.find(o => o.key === key) || { color: "var(--series-1)" }).color;
-// the opponents of the newest eval, panel first (d.drift.current); [] before the first eval
-const LINEUP_ORDER = ["panel", "epyc2", "anchor", "searchai:strong", "searchai", "bot", "best"];
-const lineup = d => ((d.drift || {}).current || []).slice().sort((a, b) => (LINEUP_ORDER.indexOf(a) + 99) % 99 - (LINEUP_ORDER.indexOf(b) + 99) % 99);
-// "best" is a moving opponent in a normal run, but a fixed target when it never changes (exploiter runs)
-function frozenBest(d) {
-  const ev = d.evals.filter(e => e.opponent === "best" && e.bestStep != null);
-  return ev.length && ev.every(e => e.bestStep === ev[0].bestStep) && !ev.some(e => e.promoted) ? ev[0].bestStep : null;
-}
-const bestName = d => frozenBest(d) != null ? `Frozen net (step ${compact(frozenBest(d))})` : "Previous best";
-const SVGNS = "http://www.w3.org/2000/svg";
-let DATA = null;
-
-// ---------- formatting
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const nf = new Intl.NumberFormat("en-GB");
-function compact(v) {
-  const a = Math.abs(v);
-  if (a >= 1e6) return (v / 1e6).toFixed(a >= 1e7 ? 0 : 1).replace(/\.0$/, "") + "M";
-  if (a >= 1e4) return (v / 1e3).toFixed(a >= 1e5 ? 0 : 1).replace(/\.0$/, "") + "K";
-  return nf.format(Math.round(v));
-}
-const signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + nf.format(Math.abs(Math.round(v)));
-const fix = (v, d) => (v === null || v === undefined || !isFinite(v)) ? "—" : Number(v).toFixed(d);
-const pct = v => Math.round(100 * v) + "%";
-function dur(s) {
-  s = Math.max(0, Math.floor(s));
-  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
-  return d ? `${d}d ${h}h ${m}m` : h ? `${h}h ${m}m` : `${m}m ${s % 60}s`;
-}
-const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const short = d => String(d).replace(/^home-/, "");
+const num = v => v == null || !isFinite(v) ? "–" : nf.format(Math.round(v));
+const pct = (v, d = 0) => v == null || !isFinite(v) ? "–" : (100 * v).toFixed(d) + "%";
+const signed = v => v == null || !isFinite(v) ? "–" : (Math.round(v) > 0 ? "+" : Math.round(v) < 0 ? "−" : "") + nf.format(Math.abs(Math.round(v)));
+const fix = (v, d) => v == null || !isFinite(v) ? "–" : Number(v).toFixed(d);
+const big = v => v == null ? "–" : Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(1) + "M" : Math.abs(v) >= 1e4 ? Math.round(v / 1e3) + "k" : nf.format(Math.round(v));
+const kstep = v => v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 1 : 0).replace(/\.0$/, "") + "k" : String(v);
+const sci = v => v == null ? "–" : Number(v).toExponential(1).replace("e+", "e");
+const dur = s => { s = Math.max(0, Math.round(s)); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : m ? `${m} min` : `${s} s`; };
+const clock = t => new Date(t * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const day = t => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+const when = t => `${day(t)}, ${clock(t)}`;
+const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many || one + "s"}`;
+const bare = name => String(name).replace(/^(its|the) /, "");
+const COLORS = ["var(--gold)", "var(--teal)", "var(--mist)"];          // the line-up's first three lines, in this order
+const colorOf = i => COLORS[i] || "var(--ink-3)";
 
-// ---------- small svg helpers
-function el(tag, attrs, parent) {
-  const e = document.createElementNS(SVGNS, tag);
-  for (const k in attrs) e.setAttribute(k, attrs[k]);
-  if (parent) parent.appendChild(e);
-  return e;
+let D = null, failed = null, lastOk = 0;
+const prefs = { range: "100k", window: "24h", deck: null };
+try { Object.assign(prefs, JSON.parse(localStorage.getItem("riftforge.dash") || "{}")); } catch (e) { /* private mode */ }
+const savePrefs = () => { try { localStorage.setItem("riftforge.dash", JSON.stringify(prefs)); } catch (e) { /* private mode */ } };
+
+// write a part of the page only when its markup changes: a refresh that changes nothing touches nothing
+const shown = new Map();
+function put(id, html) {
+  if (shown.get(id) === html) return;
+  shown.set(id, html);
+  const el = $(id);
+  if (el) el.innerHTML = html;
 }
-function niceTicks(lo, hi, n) {
-  if (!(hi > lo)) { hi = lo + 1; }
-  const raw = (hi - lo) / Math.max(1, n), mag = Math.pow(10, Math.floor(Math.log10(raw)));
-  const step = [1, 2, 2.5, 5, 10].map(f => f * mag).find(s => s >= raw) || 10 * mag;
-  const t0 = Math.ceil(lo / step) * step, out = [];
-  for (let t = t0; t <= hi + step * 1e-9; t += step) out.push(+t.toFixed(10));
-  return out;
-}
-function ema(pts, w) {   // debiased exponential smoothing, like TensorBoard's slider
-  let acc = 0, wsum = 0;
-  return pts.map(p => { acc = acc * w + (1 - w) * p.y; wsum = wsum * w + (1 - w); return { x: p.x, y: acc / wsum }; });
+// one part failing must not blank the others
+function part(name, fn) {
+  try { fn(); put(name + "Broken", ""); }
+  catch (e) { console.error(name, e); put(name + "Broken", `This part of the page could not be drawn (${esc(e && e.message || e)}). The rest is unaffected.`); }
 }
 
 // ---------- tooltip
-const tip = document.getElementById("tip");
-function showTip(html, cx, cy) {
+const tip = $("tip");
+function showTip(html, x, y) {
   tip.innerHTML = html; tip.style.display = "block";
   const r = tip.getBoundingClientRect();
-  let x = cx + 14, y = cy + 14;
-  if (x + r.width > innerWidth - 8) x = cx - r.width - 14;
-  if (y + r.height > innerHeight - 8) y = cy - r.height - 14;
-  tip.style.left = x + "px"; tip.style.top = y + "px";
+  let left = x + 16, top = y + 16;
+  if (left + r.width > innerWidth - 8) left = Math.max(8, x - r.width - 16);
+  if (top + r.height > innerHeight - 8) top = Math.max(8, y - r.height - 16);
+  tip.style.left = left + "px"; tip.style.top = top + "px";
 }
 const hideTip = () => { tip.style.display = "none"; };
 
-// ---------- line chart: crosshair + tooltip, optional CI bands or per-point range bars (series.bars), markers, end
-// labels, reference lines, and change markers (o.events: [{n, x, label, kind}], dashed vertical lines with labels)
-function lineChart(host, o) {
-  host.innerHTML = "";
-  const all = o.series.flatMap(s => s.pts);
-  if (!all.length) { host.innerHTML = `<div class="empty">${esc(o.empty || "No data yet")}</div>`; return; }
-  const W = Math.max(280, host.clientWidth), H = o.height || 220;
-  let x0 = Math.min(...all.map(p => p.x)), x1 = Math.max(...all.map(p => p.x));
-  if (o.eventsExtend)   // sparse charts (evals): show changes made since the last point too
-    for (const e of o.events || []) if (e.x != null) { x0 = Math.min(x0, e.x); x1 = Math.max(x1, e.x); }
-  const evs = (o.events || []).filter(e => e.x != null && e.x >= x0 && e.x <= x1);
-  const m = { l: 50, r: o.endLabels ? 118 : 14, t: evs.length ? 30 : 10, b: o.xTitle ? 42 : 30 };
-  if (x1 === x0) { const w = Math.max(1, Math.abs(x0) * 0.1, o.xSpan || 0); x0 = Math.max(0, x0 - w); x1 = x0 + 2 * w; }
-  const ys = all.flatMap(p => [p.y, p.lo, p.hi]).concat((o.refs || []).map(r => r.y)).concat(o.series.flatMap(s => (s.raw || []).map(p => p.y)))
-    .filter(v => v !== undefined && v !== null && isFinite(v));
-  let y0 = Math.min(...ys), y1 = Math.max(...ys);
-  if (o.yMin !== undefined) y0 = Math.min(y0, o.yMin);
-  if (o.clamp) { y0 = Math.max(y0, o.clamp[0]); y1 = Math.min(y1, o.clamp[1]); }
-  const pad = (y1 - y0 || 1) * 0.08; y0 -= pad; y1 += pad;
-  if (o.yMin !== undefined) y0 = Math.max(y0, o.yMin);
-  const yt = niceTicks(y0, y1, 5); y0 = Math.min(y0, yt[0]); y1 = Math.max(y1, yt[yt.length - 1]);
-  const X = v => m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r);
-  const Y = v => m.t + (1 - (Math.min(y1, Math.max(y0, v)) - y0) / (y1 - y0)) * (H - m.t - m.b);
-  // direct end labels only when they don't collide (else the legend alone carries identity), and only then reserve room
-  const ends = o.endLabels ? o.series.filter(s => s.pts.length).map(s => ({ s, p: s.pts[s.pts.length - 1] })).sort((a, b) => Y(a.p.y) - Y(b.p.y)) : [];
-  const endsOk = ends.length > 0 && ends.every((e, i) => !i || Y(e.p.y) - Y(ends[i - 1].p.y) >= 15);
-  if (!endsOk) m.r = 14;
-  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", tabindex: 0, "aria-label": o.label || "chart" }, host);
-  for (const t of yt) {
-    el("line", { x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t), style: "stroke:var(--grid)", "stroke-width": 1, "shape-rendering": "crispEdges" }, svg);
-    el("text", { x: m.l - 8, y: Y(t) + 4, "text-anchor": "end", class: "tick" }, svg).textContent = (o.yFmt || compact)(t);
-  }
-  el("line", { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, style: "stroke:var(--axis)", "stroke-width": 1, "shape-rendering": "crispEdges" }, svg);
-  for (const t of niceTicks(x0, x1, Math.max(2, Math.floor((W - m.l - m.r) / 90))))
-    el("text", { x: X(t), y: H - m.b + 18, "text-anchor": "middle", class: "tick" }, svg).textContent = (o.xFmt || compact)(t);
-  if (o.xTitle) el("text", { x: W - m.r, y: H - 2, "text-anchor": "end", class: "tick" }, svg).textContent = o.xTitle;
-  for (const r of o.refs || []) {
-    if (r.y < y0 || r.y > y1) continue;
-    el("line", { x1: m.l, x2: W - m.r, y1: Y(r.y), y2: Y(r.y), style: "stroke:var(--axis)", "stroke-width": 1, "shape-rendering": "crispEdges" }, svg);
-    const left = r.align === "left";
-    el("text", { x: left ? m.l + 6 : W - m.r - 4, y: Y(r.y) - 5, "text-anchor": left ? "start" : "end", class: "reflabel" }, svg).textContent = r.label;
-  }
-  // change markers: one dashed line per step (events at the same step share it), labels in two rows, cut to fit
+// ---------- charts: an svg string per chart, drawn at its element's width
+const charts = {};
+function niceTicks(lo, hi, n) {
+  if (!(hi > lo)) hi = lo + 1;
+  const raw = (hi - lo) / Math.max(1, n), mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(f => f * mag).find(s => s >= raw) || 10 * mag, out = [];
+  for (let t = Math.ceil(lo / step - 1e-9) * step; t <= hi + step * 1e-9; t += step) out.push(+t.toFixed(10));
+  return out;
+}
+// o: { x: [x0, x1], height, yFmt, xFmt, clamp, ref: {y, tick}, marks: [{n, x, short, kind}], endRoom, tip(x),
+//      series: [{ color, width, line: [{x, y}], dots: [{x, y, lo, hi}], whiskers, faint, end }] }
+function drawChart(id, o) {
+  const host = $(id);
+  if (!host) return;
+  const [x0, x1] = o.x;
+  const inX = p => p.x >= x0 && p.x <= x1;
+  const series = o.series.map(s => ({ ...s, line: (s.line || []).filter(inX), dots: (s.dots || []).filter(inX) }));
+  const ys = [];
+  for (const s of series) { for (const p of s.line) ys.push(p.y); for (const p of s.dots) { ys.push(p.y); if (s.whiskers) ys.push(p.lo, p.hi); } }
+  if (!ys.length) { put(id, `<p class="empty">${esc(o.empty || "Nothing to draw yet.")}</p>`); delete charts[id]; return; }
+  const W = Math.max(280, Math.floor(host.getBoundingClientRect().width)), H = o.height || 300;
+  const ends = W >= 860 && series.some(s => s.end);
+  const marks = (o.marks || []).filter(e => e.x != null && e.x >= x0 && e.x <= x1);
+  const m = { l: 46, r: ends ? (o.endRoom || 150) : 14, t: marks.length ? 36 : 12, b: 30 };
+  let lo = Math.min(...ys), hi = Math.max(...ys);
+  if (o.ref && o.ref.y > lo - (hi - lo) && o.ref.y < hi + (hi - lo)) { lo = Math.min(lo, o.ref.y); hi = Math.max(hi, o.ref.y); }
+  const pad = (hi - lo || 0.1) * 0.08; lo -= pad; hi += pad;
+  if (o.clamp) { lo = Math.max(lo, o.clamp[0]); hi = Math.min(hi, o.clamp[1]); }
+  const yt = niceTicks(lo, hi, Math.max(3, Math.floor((H - m.t - m.b) / 56)));
+  lo = Math.min(lo, yt[0]); hi = Math.max(hi, yt[yt.length - 1]);
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const X = v => +(m.l + (v - x0) / (x1 - x0 || 1) * pw).toFixed(1), Y = v => +(m.t + (1 - (v - lo) / (hi - lo || 1)) * ph).toFixed(1);
+  const refY = o.ref && o.ref.y >= lo && o.ref.y <= hi ? Y(o.ref.y) : null;
+  let g = "";
+  for (const t of yt) g += `<line class="gr" x1="${m.l}" x2="${W - m.r}" y1="${Y(t)}" y2="${Y(t)}"/>`
+    + (refY != null && Math.abs(Y(t) - refY) < 14 ? "" : `<text class="tk" x="${m.l - 8}" y="${Y(t) + 4.5}" text-anchor="end">${esc(o.yFmt(t))}</text>`);
+  g += `<line class="ax" x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}"/>`;
+  const xt = niceTicks(x0, x1, Math.max(2, Math.floor(pw / 120))).filter(t => X(t) > m.l + 14 && X(t) < W - m.r - 14);
+  for (const t of xt) g += `<text class="tk" x="${X(t)}" y="${H - m.b + 19}" text-anchor="middle">${esc(o.xFmt(t))}</text>`;
+  if (o.xTitle) g += `<text class="tk" x="${m.l}" y="${H - m.b + 19}">${esc(o.xTitle)}</text>`;
+  // change markers: a hairline each and a numbered flag; markers that fall close together share one flag ("13–15");
+  // a lone marker's short label rides along where the next flag leaves room
   const groups = [];
-  for (const e of evs) { const g = groups[groups.length - 1]; if (g && g.x === e.x) g.items.push(e); else groups.push({ x: e.x, items: [e] }); }
-  const CH = 5.9, rowEnd = [-Infinity, -Infinity];
-  groups.forEach((g, gi) => {
-    const gx = X(g.x), crit = g.items.some(e => e.kind === "incident");
-    const nums = g.items.map(e => e.n).join(","), label = g.items.map(e => e.label).join(" / ");
-    const room = (gi + 1 < groups.length ? X(groups[gi + 1].x) : W) - gx - 10;
-    const maxChars = Math.floor(room / CH) - nums.length - 1;
-    const txt = maxChars >= 6 ? `${nums} ${label.length > maxChars ? label.slice(0, maxChars - 1) + "…" : label}` : nums;
-    const row = gx + 3 >= rowEnd[0] ? 0 : gx + 3 >= rowEnd[1] ? 1 : -1;
-    const yTop = row === 1 ? 22 : 11;
-    el("line", { x1: gx, x2: gx, y1: row < 0 ? m.t : yTop + 2, y2: H - m.b, style: `stroke:${crit ? "var(--critical)" : "var(--text-secondary)"}`,
-      "stroke-width": 1, "stroke-dasharray": "3 3", "stroke-opacity": 0.7, "shape-rendering": "crispEdges" }, svg);
-    if (row < 0) return;      // no room for even the number: the tooltip and the Changes table still list it
-    rowEnd[row] = gx + 3 + txt.length * CH + 6;
-    const t = el("text", { x: gx + 3, y: yTop, class: "evlabel" }, svg);
-    t.textContent = txt;
-    el("title", {}, t).textContent = g.items.map(e => `${e.n}. ${e.label}`).join("\n");
+  for (const e of marks) { const gx = X(e.x), q = groups[groups.length - 1];
+    if (q && gx - q.xs[q.xs.length - 1] < 30) { q.items.push(e); q.xs.push(gx); } else groups.push({ items: [e], xs: [gx] }); }
+  for (const q of groups) {
+    q.label = q.items.length > 1 ? `${q.items[0].n}–${q.items[q.items.length - 1].n}` : String(q.items[0].n);
+    q.half = Math.max(11, q.label.length * 4.2 + 6);
+    q.cx = Math.max(q.half + 1, Math.min(W - q.half - 1, (q.xs[0] + q.xs[q.xs.length - 1]) / 2));
+  }
+  groups.forEach((q, i) => {
+    const kind = q.items.some(e => e.kind === "incident") ? " incident" : "", a = q.xs[0], b = q.xs[q.xs.length - 1];
+    q.items.forEach((e, j) => { if (!j || q.xs[j] !== q.xs[j - 1]) g += `<line class="mk${e.kind === "incident" ? " incident" : ""}" x1="${q.xs[j]}" x2="${q.xs[j]}" y1="24" y2="${H - m.b}"/>`; });
+    if (b > a) g += `<line class="mk" x1="${a}" x2="${b}" y1="24.5" y2="24.5"/>`;
+    g += `<rect class="mn${kind}" x="${q.cx - q.half}" y="2" width="${2 * q.half}" height="22" rx="11"/><text class="mt" x="${q.cx}" y="17.5" text-anchor="middle">${esc(q.label)}</text>`;
+    const room = (i + 1 < groups.length ? groups[i + 1].cx - groups[i + 1].half - 8 : W - 2) - (q.cx + q.half + 6);
+    if (q.items.length === 1 && W >= 640 && q.items[0].short.length * 6.6 <= room) g += `<text class="lb" x="${q.cx + q.half + 6}" y="17.5">${esc(q.items[0].short)}</text>`;
   });
-  const path = pts => pts.map((p, i) => (i ? "L" : "M") + X(p.x).toFixed(1) + " " + Y(p.y).toFixed(1)).join("");
-  for (const s of o.series) {
-    if (s.bars) {   // separate measurements (e.g. each against a different opponent): a range bar per point, no line
-      for (const p of s.pts) if (p.lo != null && p.hi != null) {
-        el("line", { x1: X(p.x), x2: X(p.x), y1: Y(p.lo), y2: Y(p.hi), style: `stroke:${s.color}`, "stroke-width": 2, "stroke-opacity": 0.45 }, svg);
-        for (const v of [p.lo, p.hi]) el("line", { x1: X(p.x) - 4, x2: X(p.x) + 4, y1: Y(v), y2: Y(v), style: `stroke:${s.color}`, "stroke-width": 1.5, "stroke-opacity": 0.6 }, svg);
-      }
-      for (const p of s.pts) el("circle", { cx: X(p.x), cy: Y(p.y), r: 4.5, style: `fill:${s.color};stroke:var(--surface-1)`, "stroke-width": 2 }, svg);
-      continue;
-    }
-    const band = s.pts.filter(p => p.lo !== undefined && p.hi !== undefined);
-    if (band.length > 1) {
-      const d = band.map((p, i) => (i ? "L" : "M") + X(p.x) + " " + Y(p.hi)).join("") + band.slice().reverse().map(p => "L" + X(p.x) + " " + Y(p.lo)).join("") + "Z";
-      el("path", { d, style: `fill:${s.color}`, "fill-opacity": s.bandOpacity ?? 0.1 }, svg);
-    }
-    if (s.raw && s.raw.length > 1) el("path", { d: path(s.raw), fill: "none", style: `stroke:${s.color}`, "stroke-opacity": 0.3, "stroke-width": 1, "stroke-linejoin": "round" }, svg);
-    if (s.pts.length > 1) el("path", { d: path(s.pts), fill: "none", style: `stroke:${s.color}`, "stroke-width": s.width || 2, "stroke-linejoin": "round", "stroke-linecap": "round",
-      "stroke-opacity": s.opacity ?? 1, ...(s.dash ? { "stroke-dasharray": "5 4" } : {}) }, svg);
-    if (o.markers || s.markers || s.pts.length === 1)
-      for (const p of s.pts) el("circle", { cx: X(p.x), cy: Y(p.y), r: s.markers ? 3 : 4, style: `fill:${s.color};stroke:var(--surface-1)`, "stroke-width": s.markers ? 1.5 : 2, "fill-opacity": s.opacity ?? 1 }, svg);
-  }
-  if (endsOk) {
-    for (const e of ends) {
-      el("line", { x1: X(e.p.x) + 6, x2: X(e.p.x) + 14, y1: Y(e.p.y), y2: Y(e.p.y), style: `stroke:${e.s.color}`, "stroke-width": 2 }, svg);
-      el("text", { x: X(e.p.x) + 18, y: Y(e.p.y) + 4, class: "endlabel" }, svg).textContent = `${e.s.name} ${(o.yFmt || compact)(e.p.y)}`;
+  if (refY != null) g += `<line class="ref" x1="${m.l}" x2="${W - m.r}" y1="${refY}" y2="${refY}"/><text class="tk rk" x="${m.l - 8}" y="${refY + 4.5}" text-anchor="end">${esc(o.ref.tick)}</text>`;
+  const labels = [];
+  for (const s of series) {
+    const op = s.faint ? 0.3 : Math.max(0.28, Math.min(0.6, 24 / (s.dots.length || 1)));
+    if (s.whiskers && s.dots.length <= 90) for (const p of s.dots) g += `<line x1="${X(p.x)}" x2="${X(p.x)}" y1="${Y(p.lo)}" y2="${Y(p.hi)}" stroke="${s.color}" stroke-width="1.5" stroke-opacity="${op}"/>`;
+    for (const p of s.dots) g += s.faint ? `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="2" fill="${s.color}" fill-opacity="0.4"/>`
+      : `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="3.2" fill="${s.color}" fill-opacity="0.75" stroke="var(--surface)" stroke-width="1"/>`;
+    if (s.line.length > 1) g += `<path d="${s.line.map((p, i) => (i ? "L" : "M") + X(p.x) + " " + Y(p.y)).join("")}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" stroke-linejoin="round" stroke-linecap="round"/>`;
+    const last = s.line[s.line.length - 1];
+    if (last) {
+      g += `<circle cx="${X(last.x)}" cy="${Y(last.y)}" r="${s.width > 2 ? 5 : 4}" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/>`;
+      if (ends && s.end) labels.push({ y: Y(last.y), at: Y(last.y), x: X(last.x), text: s.end, color: s.color });
     }
   }
-  // hover / keyboard layer
-  const xs = [...new Set(all.map(p => p.x))].sort((a, b) => a - b);
-  const cross = el("line", { y1: m.t, y2: H - m.b, style: "stroke:var(--axis)", "stroke-width": 1, visibility: "hidden" }, svg);
-  const hit = el("rect", { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: "transparent" }, svg);
-  const at = (s, x) => s.pts.reduce((b, p) => (!b || Math.abs(p.x - x) < Math.abs(b.x - x)) ? p : b, null);
-  let idx = xs.length - 1;
-  const show = (i, cx, cy) => {
-    idx = Math.max(0, Math.min(xs.length - 1, i));
-    const x = xs[idx];
-    cross.setAttribute("x1", X(x)); cross.setAttribute("x2", X(x)); cross.setAttribute("visibility", "visible");
-    const tt = o.tipTitle ?? o.xTitle;
-    let h = `<div class="h">${esc((o.xTipFmt || o.xFmt || compact)(x))}${tt ? " " + esc(tt) : ""}</div>`;
-    for (const s of o.series) {
-      const p = at(s, x); if (!p) continue;
-      h += `<div class="row"><b class="k" style="background:${s.color}"></b>${esc(s.name)}: <strong>${esc((o.yTipFmt || o.yFmt || compact)(p.y))}</strong>${p.note ? " " + esc(p.note) : ""}</div>`;
-    }
-    // changes since the previous point (or at it)
-    const prevX = idx > 0 ? xs[idx - 1] : -Infinity;
-    for (const e of evs) if (e.x > prevX && e.x <= x)
-      h += `<div class="row"><b class="k" style="background:${e.kind === "incident" ? "var(--critical)" : "var(--text-secondary)"}"></b>${e.n}. ${esc(e.label)} <span style="color:var(--text-secondary)">(${e.step != null ? "step " + esc(compact(e.step)) : "step " + esc(compact(e.x))})</span></div>`;
-    if (cx === undefined) { const b = svg.getBoundingClientRect(); cx = b.left + X(x) * b.width / W; cy = b.top + m.t; }
-    showTip(h, cx, cy);
+  // names at the line ends; where two ends sit close, the labels move apart and a leader keeps them attached
+  labels.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < 18) labels[i].y = labels[i - 1].y + 18;
+  for (let i = labels.length - 1; i >= 0; i--) { const cap = (i === labels.length - 1 ? H - m.b - 4 : labels[i + 1].y - 18); if (labels[i].y > cap) labels[i].y = cap; }
+  const lx = W - m.r + 20;
+  for (const e of labels) g += `<path d="M${e.x + 7} ${e.at}L${lx - 6} ${e.y}" stroke="${e.color}" stroke-width="2" fill="none"/><text class="el" x="${lx}" y="${e.y + 5}">${esc(e.text)}</text>`;
+  g += `<line class="cross" x1="0" x2="0" y1="${m.t}" y2="${H - m.b}" visibility="hidden"/>`;
+  const xs = [...new Set(series.flatMap(s => (s.dots.length ? s.dots : s.line).map(p => p.x)))].sort((a, b) => a - b);
+  charts[id] = { W, X, xs, tip: o.tip, i: xs.length - 1 };
+  put(id, `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" tabindex="0" aria-label="${esc(o.label)}">${g}</svg>`);
+}
+function chartAt(id, i, cx, cy) {
+  const c = charts[id], host = $(id), svg = host && host.querySelector("svg");
+  if (!c || !svg || !c.xs.length) return;
+  c.i = Math.max(0, Math.min(c.xs.length - 1, i));
+  const x = c.xs[c.i], cross = svg.querySelector(".cross"), b = svg.getBoundingClientRect();
+  cross.setAttribute("x1", c.X(x)); cross.setAttribute("x2", c.X(x)); cross.setAttribute("visibility", "visible");
+  showTip(c.tip(x, c.i ? c.xs[c.i - 1] : -Infinity), cx == null ? b.left + c.X(x) * b.width / c.W : cx, cy == null ? b.top + 30 : cy);
+}
+function chartOff(id) { const svg = $(id) && $(id).querySelector("svg"); if (svg) svg.querySelector(".cross").setAttribute("visibility", "hidden"); hideTip(); }
+for (const id of ["strengthChart", "valueChart", "policyChart"]) {
+  const host = $(id);
+  host.addEventListener("pointermove", e => { const c = charts[id], svg = host.querySelector("svg"); if (!c || !svg) return;
+    const b = svg.getBoundingClientRect(), vx = (e.clientX - b.left) * c.W / b.width; let best = 0;
+    c.xs.forEach((x, i) => { if (Math.abs(c.X(x) - vx) < Math.abs(c.X(c.xs[best]) - vx)) best = i; });
+    chartAt(id, best, e.clientX, e.clientY); });
+  host.addEventListener("pointerleave", () => chartOff(id));
+  host.addEventListener("focusin", () => chartAt(id, (charts[id] || {}).i || 0));
+  host.addEventListener("focusout", () => chartOff(id));
+  host.addEventListener("keydown", e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); chartAt(id, (charts[id] || { i: 0 }).i + (e.key === "ArrowRight" ? 1 : -1)); } else if (e.key === "Escape") chartOff(id); });
+}
+function spark(vals) {   // the last hours of a count: a wash, a line, the newest point marked
+  if (vals.length < 2) return "";
+  const W = 132, H = 34, lo = 0, hi = Math.max(...vals) || 1, X = i => 2 + i * (W - 6) / (vals.length - 1), Y = v => H - 3 - (v - lo) / (hi - lo) * (H - 8);
+  const d = vals.map((v, i) => (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(v).toFixed(1)).join("");
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="games per hour over the last ${vals.length} hours"><path d="${d}L${X(vals.length - 1).toFixed(1)} ${H - 1}L2 ${H - 1}Z" fill="rgba(var(--teal-rgb),0.16)"/>`
+    + `<path d="${d}" fill="none" stroke="var(--teal)" stroke-width="2" stroke-linejoin="round"/><circle cx="${X(vals.length - 1).toFixed(1)}" cy="${Y(vals[vals.length - 1]).toFixed(1)}" r="3.5" fill="var(--teal)" stroke="var(--surface)" stroke-width="2"/></svg>`;
+}
+const seg = (id, items, cur) => put(id, items.map(([k, label]) => `<button type="button" data-k="${esc(k)}" aria-pressed="${k === cur}">${esc(label)}</button>`).join(""));
+
+// ---------- masthead: the one status
+function renderStatus() {
+  const A = D.attention, st = D.status || {};
+  put("runName", esc(D.run));
+  document.title = `${D.run} · Riftforge training`;
+  const lost = failed && Date.now() - lastOk > 70000;
+  const cls = lost ? "off" : A.level === "stopped" ? "off" : A.level;
+  const text = lost ? "Not connected" : A.level === "ok" ? "All good" : A.level === "stopped" ? (st.state === "error" ? "Stopped with an error" : st.state ? "Run stopped" : "Not started")
+    : `Needs attention${A.items.length > 1 ? ` (${A.items.length})` : ""}`;
+  $("pill").className = "pill " + cls;
+  put("pillText", esc(text));
+  put("pillWhen", esc(`updated ${new Date(D.now * 1000).toLocaleTimeString("en-GB")}`));
+  put("alerts", (lost ? [`<li class="lost">The page cannot reach the dashboard server (${esc(failed.message || failed)}). It shows the data of ${esc(clock(D.now))}. Is scripts/dashboard.sh still running?</li>`] : [])
+    .concat(A.items.map(it => `<li class="${esc(it.level)}">${esc(it.text)}</li>`)).join(""));
+}
+
+// ---------- is the AI getting stronger?
+const trendWord = z => z >= 2 ? "climbing" : z >= 1 ? "probably climbing" : z <= -2 ? "falling" : z <= -1 ? "probably falling" : "no clear trend";
+function coverage(s) {
+  const S = D.strength, pool = S.poolDecks;
+  const decks = !s.decks ? "" : pool && s.decks >= pool ? `all ${s.decks} decks` : pool ? `${s.decks} of the ${pool} decks` : `${s.decks} decks`;
+  return decks + (s.common ? `${decks ? ", " : ""}the ${s.common} games every eval has` : "");
+}
+function renderStrength() {
+  const S = D.strength, main = S.main && S.series[S.main], E = D.evalSchedule || {};
+  if (!main) {
+    put("finding", "No evals yet"); put("lede", E.nextStep != null ? `The first eval runs at about step ${esc(num(E.nextStep))}.` : "");
+    for (const id of ["figs", "figsNote", "nextEval", "strengthLegend", "strengthChart", "marks", "strengthNote", "evalTable", "rangeSeg"]) put(id, "");
+    return;
+  }
+  const a = main.avg, side = a.lo > 0.5 ? 1 : a.hi < 0.5 ? -1 : 0, cov = coverage(main), panelStep = S.main === "panel" && S.panel ? S.panel.netStep : null;
+  const on = main.decks ? ` on ${cov.split(",")[0]}` : "";
+  put("finding", esc(panelStep != null
+    ? (side ? `${signed(a.elo)} Elo${on} since step ${num(panelStep)}` : `Level with step ${num(panelStep)}${on}, within noise`)
+    : (side ? `${signed(a.elo)} Elo against ${main.name}` : `Level with ${main.name}, within noise`)));
+  const t = main.trend;
+  put("lede", `The net wins <b>${esc(pct(a.rate, 1))}</b> of its games against ${esc(main.name)}: ${esc(num(a.games))} games in the last ${esc(plural(a.evals, "eval"))}, `
+    + `95% range ${esc(pct(a.lo, 1))} to ${esc(pct(a.hi, 1))} (${esc(signed(a.eloLo))} to ${esc(signed(a.eloHi))} Elo).`
+    + (t ? ` Across its last ${esc(num(t.evals))} evals the trend is <b>${esc(signed(t.eloPer10k))} Elo per 10,000 steps</b> (95% range ${esc(signed(t.lo))} to ${esc(signed(t.hi))}): ${esc(trendWord(t.z))}.`
+         : ` A trend needs 8 evals of this series; it has ${esc(num(a.evals))}.`));
+
+  // the key figures: every line-up opponent on one scale
+  const keys = S.lineup, all = keys.map(k => S.series[k]);
+  const d0 = Math.min(0.4, Math.floor(10 * Math.min(...all.map(s => Math.min(s.avg.lo, s.latest.lo)))) / 10), pos = v => ((Math.max(d0, Math.min(1, v)) - d0) / (1 - d0) * 100).toFixed(2) + "%";
+  const wid = (lo, hi) => ((Math.min(1, hi) - Math.max(d0, lo)) / (1 - d0) * 100).toFixed(2) + "%";
+  put("figs", keys.map((k, i) => {
+    const s = S.series[k], v = s.avg, L = s.latest, dr = s.drift, c = colorOf(i);
+    const alarm = dr.state === "alarm" ? `<p class="fig-d alarm">Drift alarm since step ${esc(num(dr.alarmStep))}: the ${esc(plural(dr.sinceEvals, "eval"))} since the change at step ${esc(num(dr.marker))} average ${esc(pct(dr.sinceMean, 1))}, against ${esc(pct(dr.refMean, 1))} in the ${esc(num(dr.refEvals))} before it.</p>`
+      : dr.state === "recovered" ? `<p class="fig-d">The drift alarm came on at step ${esc(num(dr.alarmStep))} and has cleared.</p>` : "";
+    return `<div class="fig${i ? "" : " main"}" style="border-top-color:${c}">`
+      + `<div class="fig-h"><b>Against ${esc(s.name)}</b><span>${esc(coverage(s))}</span></div>`
+      + `<div class="fig-nw"><div class="fig-n">${esc(pct(v.rate, 1))}<small>${esc(signed(v.elo))} Elo</small></div></div>`
+      + `<div class="rb"><span class="mid" style="left:${pos(0.5)}"></span><span class="avg" style="left:${pos(v.lo)};width:${wid(v.lo, v.hi)};background:${c}"></span>`
+      + `<span class="dot" style="left:${pos(v.rate)};background:${c}"></span><span class="one" style="left:${pos(L.lo)};width:${wid(L.lo, L.hi)}"></span><span class="odot" style="left:${pos(L.rate)}"></span>`
+      + `<span class="end l">${esc(pct(d0))}</span><span class="end r">100%</span></div>`
+      + `<p class="fig-d">Average of the last ${esc(plural(v.evals, "eval"))}: ${esc(num(v.games))} games, 95% range <b>${esc(pct(v.lo, 1))} to ${esc(pct(v.hi, 1))}</b>.</p>`
+      + `<p class="fig-d">Latest eval, step ${esc(num(L.step))}${L.t ? ` (${esc(dur(D.now - L.t))} ago)` : ""}: <b>${esc(pct(L.rate))}</b> from ${esc(num(L.wins))} wins and ${esc(num(L.losses))} losses`
+      + `${L.draws ? ` and ${esc(plural(L.draws, "draw"))}` : ""}, range ${esc(pct(L.lo))} to ${esc(pct(L.hi))}.</p>${alarm}</div>`;
+  }).join(""));
+  put("figsNote", `Under each figure, on one scale: the bar and dot are the average with its 95% range, the thin line and ring the latest eval alone.`);
+  const r = E.running;
+  put("nextEval", r ? `The eval of step ${esc(num(r.step))} is running: ${esc(num(r.done))} of ${esc(num(r.total))} games played${r.eta != null ? `, about ${esc(dur(r.eta))} left` : ""}.`
+    : D.running && E.nextStep != null ? `Next eval at step ${esc(num(E.nextStep))}${E.startsIn == null ? "" : E.startsIn < 90 ? ", due now" : `, in about ${esc(dur(E.startsIn))}`}`
+      + `${E.lastDuration ? `; the last one took ${esc(dur(E.lastDuration))}` : ""}.` : "");
+  put("strengthLegend", `<span><i class="key" style="background:var(--ink-2)"></i>lines: the average of the last ${esc(num(main.window))} evals</span>`
+    + `<span>dots: single evals, the leading line's with their 95% range</span><span>dashed: 50%, level with the opponent</span>`);
+  renderStrengthChart();
+}
+function chartRange(first) {
+  const S = D.strength, H = D.history, steps = S.lineup.map(k => H.series[k]).filter(Boolean);
+  const x1 = Math.max(S.latestStep || 0, (D.training || {}).step || 0), start = Math.min(...steps.map(s => s.points[0][0]));
+  const x0 = prefs.range === "series" ? first : prefs.range === "all" ? start : Math.max(start, x1 - 100000);
+  return [x0, Math.max(x1, x0 + 1000)];
+}
+function renderStrengthChart() {
+  const S = D.strength, H = D.history;
+  if (!H || !S.main || !H.series[S.main]) return;
+  const mainPts = H.series[S.main].points, first = mainPts[0][0];
+  seg("rangeSeg", [["series", `Since step ${num(first)}`], ["100k", "Last 100k steps"], ["all", "Whole run"]], prefs.range);
+  const x = chartRange(first), marks = (H.events || []).map((e, i) => ({ n: i + 1, x: e.step, short: e.short, label: e.label, kind: e.kind, t: e.t }));
+  const lines = S.lineup.filter(k => H.series[k]).map((k, i) => {
+    const pts = H.series[k].points.map(p => ({ x: p[0], t: p[1], games: p[2], wins: p[3], losses: p[4], y: p[5], lo: p[6], hi: p[7], roll: p[8], alarm: p[9] }));
+    return { key: k, name: S.series[k].name, color: colorOf(i), width: i ? 1.75 : 2.6, whiskers: !i, faint: !!i, dots: pts, line: pts.map(p => ({ x: p.x, y: p.roll })),
+      short: S.series[k].short || bare(S.series[k].name), end: `${S.series[k].short || bare(S.series[k].name)} ${pct(S.series[k].avg.rate, 1)}`, byStep: new Map(pts.map(p => [p.x, p])) };
+  });
+  const host = $("strengthChart"), narrow = host.getBoundingClientRect().width < 640;
+  drawChart("strengthChart", {
+    x, series: lines, marks, height: narrow ? 300 : 400, clamp: [0, 1], endRoom: 190, ref: { y: 0.5, tick: "50%" },
+    yFmt: v => pct(v), xFmt: kstep, xTitle: "", label: "Eval score against each opponent of the line-up, by trainer step",
+    empty: "No evals in this range yet.",
+    tip: (step, prev) => {
+      const t = (lines.map(s => s.byStep.get(step)).find(p => p && p.t) || {}).t;
+      return `<div class="th">Step ${esc(num(step))}${t ? ` · ${esc(when(t))}` : ""}</div>` + lines.map(s => { const p = s.byStep.get(step); if (!p) return "";
+        return `<div class="tr"><i class="key" style="background:${s.color}"></i><span>${esc(s.short)}</span><b>${esc(pct(p.y, 1))}</b>`
+          + `<em>${esc(num(p.wins))}–${esc(num(p.losses))} of ${esc(num(p.games))}, range ${esc(pct(p.lo))} to ${esc(pct(p.hi))} · average ${esc(pct(p.roll, 1))}${p.alarm ? " · drift alarm on" : ""}</em></div>`; }).join("")
+        + marks.filter(e => e.x != null && e.x > prev && e.x <= step).map(e => `<div class="tm">${esc(e.n)} · ${esc(e.short)}</div>`).join("");
+    },
+  });
+  const inRange = marks.filter(e => e.x != null && e.x >= x[0] && e.x <= x[1]).reverse();
+  put("marks", inRange.map(e => `<li class="${esc(e.kind)}" title="${esc(e.label)}"><b>${esc(e.n)}</b><em>${esc(e.short)}</em> · step ${esc(num(e.x))}${e.t ? ` · ${esc(day(e.t))}` : ""}${e.kind === "incident" ? " · incident" : ""}</li>`).join(""));
+  const drift = S.lineup.map(k => S.series[k]), quiet = drift.filter(s => s.drift.state === "ok"), none = drift.filter(s => s.drift.state === "none");
+  const one = S.series[S.main].latest, sway = Math.round(50 * (one.hi - one.lo));
+  put("strengthNote", `One eval of ${esc(num(one.games))} games moves about ${esc(sway)} points either way by chance, so read the lines and the ranges, not single dots. `
+    + `Drift alarm: ${drift.some(s => s.drift.state === "alarm") ? "on (see above)" : quiet.length ? `quiet against ${esc(quiet.map(s => s.name).join(" and "))}` : "nothing to compare yet"}`
+    + (none.length ? `; ${esc(none.map(s => s.name).join(" and "))} ${none.length > 1 ? "have" : "has"} no level to compare with yet (it needs 8 evals before a change).` : "."));
+  const steps = [...new Set(lines.flatMap(s => s.dots.map(p => p.x)))].sort((a, b) => b - a).slice(0, 20);
+  put("evalTable", `<table><thead><tr><th>Step</th><th>When</th>${lines.map(s => `<th class="r">${esc(s.short)}</th>`).join("")}</tr></thead><tbody>` + steps.map(st => {
+    const t = (lines.map(s => s.byStep.get(st)).find(p => p && p.t) || {}).t;
+    return `<tr><td>${esc(num(st))}</td><td>${t ? esc(when(t)) : "–"}</td>` + lines.map(s => { const p = s.byStep.get(st);
+      return `<td class="r">${p ? `${esc(pct(p.y, 1))} <span class="dim">${esc(num(p.wins))}–${esc(num(p.losses))}</span>` : "–"}</td>`; }).join("") + "</tr>"; }).join("") + "</tbody></table>");
+}
+
+// ---------- is training healthy?
+const LOSS = [["heldOut", "Unseen held-out games", "vHeld", "pHeld"], ["fresh", "New positions before training", "vFresh", "pFresh"], ["training", "Training positions", "vTrain", "pTrain"]];
+function renderHealth() {
+  const T = D.training, A = D.attention, Hh = D.health || {}, temps = Hh.temps || {}, st = D.status || {}, hist = D.history || {};
+  const hours = (hist.throughput || []).map(p => p[1]), lastHour = hours.length ? hours[hours.length - 1] : null, gph = lastHour != null ? lastHour : T.gamesPerHour;
+  const hot = Object.entries(temps).filter(([, t]) => t.c != null).sort((a, b) => (b[1].c - b[1].limit) - (a[1].c - a[1].limit))[0];
+  const names = { ddr5: "DIMMs", cpu: "CPU", m2: "M.2 drive" };
+  put("healthFinding", esc(A.level === "ok" ? `Yes: ${num(T.workersAlive)} workers playing ${num(gph)} games an hour${hot ? `, ${names[hot[0]]} at ${hot[1].c} °C` : ""}`
+    : A.level === "stopped" ? `The run is stopped${st.updated ? ` (last status ${when(st.updated)})` : ""}`
+    : `Needs attention: ${A.items[0].text.replace(/\.$/, "")}`));
+  const share = T.totalSteps && T.step != null ? ` · ${pct(T.step / T.totalSteps)} of the ${num(T.totalSteps)}-step schedule` : "";
+  const stat = (lab, val, sub, extra) => `<div class="stat"><div class="lab">${esc(lab)}</div><div class="val">${esc(val)}${extra || ""}</div><div class="sub">${esc(sub)}</div></div>`;
+  put("stats", stat("Trainer step", num(T.step), `${T.stepsPerHour ? num(T.stepsPerHour) + " steps an hour" : "no steps in the last hour"}${share}`)
+    + stat("Games an hour", num(gph), lastHour != null ? `in the last full hour; the line is the last ${hours.length} hours` : "the launcher's rate over the last minute", spark(hours))
+    + stat("Positions trained on", big(T.positions), `${T.launch && T.launch.games != null ? num(T.launch.games) + " games since this launch" : ""}${T.launch && T.launch.t ? ` (${day(T.launch.t)}, ${clock(T.launch.t)})` : ""}`)
+    + stat("Learning rate", sci(T.lr), `${T.lrSchedule ? T.lrSchedule + " schedule" : ""}${T.reuse != null ? ` · each position used ${fix(T.reuse, 2)} times` : ""}`));
+  const L = T.loss || {};
+  for (const [which, id] of [["value", "valueKv"], ["policy", "policyKv"]])
+    put(id, LOSS.map(([k, label], i) => { const v = L[k]; return `<i class="key" style="background:${colorOf(i)}"></i><span>${esc(label)}</span><b>${esc(v && v[which] != null ? fix(v[which], 3) : "–")}</b>`; }).join(""));
+  const q = L.valueTargetQ, checks = (L.heldOut || L.fresh || {}).checks;
+  put("valueNote", `Mean squared error, lower is better; the figures cover about the last 2,000 steps${checks ? ` (${esc(num(checks))} checkpoints)` : ""}. Both unseen lines are scored against the game's result. `
+    + (q ? `The training line is scored against an easier target (${esc(fix(1 - q, 2))} × result + ${esc(fix(q, 2))} × search value) on positions the net has trained on, so it sits lower by construction.`
+         : `The training line is on positions the net has trained on, so it sits lower.`));
+  put("policyNote", `Cross-entropy against the search's choice of move, lower is better. The held-out games were recorded by older nets, so their targets are stale and that line rises as the net outgrows them; the new positions are the fair reading.`);
+  const T2 = Hh.exists && Hh.guardT != null;
+  put("meters", T2 ? ["ddr5", "cpu", "m2"].map(k => { const t = temps[k] || {}, base = 20, f = v => Math.max(0, Math.min(100, (v - base) / (t.limit - base) * 100)).toFixed(1) + "%";
+      return `<div class="meter-row"><div class="t"><b>${t.c == null ? "–" : esc(t.c) + "°"}</b></div><div class="meter ${esc(t.level === "ok" ? "" : t.level)}" title="${esc(names[k])}: ${esc(t.c)} °C now, limit ${esc(t.limit)} °C">`
+        + `${t.c == null ? "" : `<i style="width:${f(t.c)}"></i>`}${t.peak == null ? "" : `<u style="left:${f(t.peak)}"></u>`}</div>`
+        + `<div class="d">${esc(names[k])} · peak ${t.peak == null ? "–" : esc(t.peak) + "°"} in 24 h · limit ${esc(t.limit)}°</div></div>`; }).join("")
+    : `<p class="note" style="margin:0 0 6px">${Hh.exists ? "The thermal guard's log has no sensor lines yet." : `No thermal guard log on this machine (${esc(Hh.path || "")}).`}</p>`);
+  put("metersNote", T2 ? "The thermal guard stops the run when a reading reaches its limit. The tick on each bar is the day's peak." : "");
+  const E = D.errors || {}, Sv = D.servers || {}, launch = T.launch || {}, mem = Sv.gpuMem || {};
+  const fact = (cls, html) => `<li class="${cls}">${html}</li>`;
+  put("facts", [
+    T2 ? fact(D.running && !Hh.running ? "crit" : Hh.sensorsStale ? "warn" : "", `Thermal guard ${Hh.running ? "alive" : "<b>not running</b>"}: last line ${esc(dur(Hh.guardAge))} ago${Hh.alert ? ` · <b>${esc(Hh.alert)}</b>` : ""}`) : "",
+    T.workers ? fact(T.workersAlive < T.workers ? "warn" : "", `<b>${esc(num(T.workersAlive))} of ${esc(num(T.workers))}</b> workers alive, ${esc(plural(T.workerRestarts || 0, "restart"))} since this launch`) : "",
+    Sv.count ? fact(Sv.alive < Sv.count ? "warn" : "", `${esc(num(Sv.alive))} of ${esc(num(Sv.count))} inference servers answering${Sv.avgBatch != null ? `, mean batch ${esc(fix(Sv.avgBatch, 0))}` : ""}`
+      + (mem.freeMB != null && mem.totalMB ? ` · GPU memory ${esc(fix(mem.freeMB / 1024, 1))} of ${esc(fix(mem.totalMB / 1024, 1))} GB free` : "")) : "",
+    fact(E.last6h ? "crit" : E.last24h ? "warn" : "", `<b>${esc(plural(launch.errors || 0, "engine error"))}</b> since this launch` + (E.total ? `; ${esc(num(E.total))} in the whole run, the newest ${E.newestT ? "on " + esc(day(E.newestT)) : "undated"}` : "")),
+    launch.games ? fact("plain", `${esc(plural(launch.rollbacks || 0, "rollback"))} and ${esc(plural(launch.timeouts || 0, "timeout"))} in ${esc(num(launch.games))} games since this launch`) : "",
+  ].join(""));
+  renderLossCharts();
+}
+function renderLossCharts() {
+  const H = D.history, S = D.strength;
+  if (!H || !H.loss) return;
+  const Ls = H.loss, mainPts = S.main && H.series[S.main] ? H.series[S.main].points : null;
+  const steps = Ls.step, x1 = steps.length ? steps[steps.length - 1] : 0, x0all = steps.length ? steps[0] : 0;
+  const x = mainPts ? chartRange(mainPts[0][0]) : [x0all, Math.max(x1, x0all + 1)];
+  for (const [id, col, what] of [["valueChart", 2, "Value loss"], ["policyChart", 3, "Policy loss"]]) {
+    const lines = LOSS.map(([k, label], i) => { const line = []; steps.forEach((s, j) => { const v = Ls[LOSS[i][col]][j]; if (v != null) line.push({ x: s, y: v }); });
+      const last = line[line.length - 1]; return { name: label, color: colorOf(i), width: i ? 1.75 : 2.4, line, end: last ? fix(last.y, 3) : "", byStep: new Map(line.map(p => [p.x, p.y])) }; });
+    drawChart(id, { x, series: lines, height: 210, endRoom: 64, yFmt: v => fix(v, 2), xFmt: kstep, label: `${what} by trainer step: on unseen held-out games, on new positions before training, and on training positions`,
+      empty: "The trainer has not logged a loss yet.",
+      tip: step => `<div class="th">Around step ${esc(num(step))}</div>` + lines.map(s => s.byStep.has(step) ? `<div class="tr"><i class="key" style="background:${s.color}"></i><span>${esc(s.name)}</span><b>${esc(fix(s.byStep.get(step), 3))}</b></div>` : "").join("") });
+  }
+}
+
+// ---------- which decks win?
+const deckName = k => ((D.decks.info || {})[k] || {}).name || k;
+const pips = k => (((D.decks.info || {})[k] || {}).domains || []).map(d => `<i class="dm dm-${esc(String(d).toLowerCase())}" title="${esc(d)}"></i>`).join("");
+const half = rows => Math.min(0.5, Math.max(0.15, Math.ceil(20 * Math.max(0, ...rows.filter(r => r && r.rate != null).map(r => Math.max(Math.abs(r.lo - 0.5), Math.abs(r.hi - 0.5))))) / 20));
+function diverge(r, h) {   // a bar from 50% to the rate, with its 95% range, on a scale of 50% ± h
+  if (!r || r.rate == null) return `<div class="dv"><span class="mid"></span></div>`;
+  const p = v => Math.max(0, Math.min(100, 50 + (v - 0.5) / h * 50)), a = p(Math.min(0.5, r.rate)), b = p(Math.max(0.5, r.rate));
+  return `<div class="dv"><span class="fill${r.rate < 0.5 ? " neg" : ""}" style="left:${a.toFixed(1)}%;width:${(b - a).toFixed(1)}%"></span><span class="mid"></span>`
+    + `<span class="wh" style="left:${p(r.lo).toFixed(1)}%;width:${(p(r.hi) - p(r.lo)).toFixed(1)}%"></span></div>`;
+}
+function renderDecks() {
+  const K = D.decks;
+  if (!K) return;
+  const body = $("decksBody");
+  if (K.state !== "ready" || !K.windows.length) {
+    body.style.display = "none";
+    put("decksFinding", K.state === "loading" ? "Reading the self-play games" : "No self-play games by deck in this run");
+    put("decksLede", K.state === "loading" ? `${esc(num((K.progress || {}).read))} of ${esc(num((K.progress || {}).files))} worker files read. This takes about half a minute after the dashboard starts; the page fills in by itself.`
+      : "The deck tables need the workers' behaviour telemetry (telemetry.behaviour) or their stats files.");
+    return;
+  }
+  body.style.display = "";
+  // the chosen window; when it holds no games (a stopped run has none in its last 24 hours), the first one that does
+  const chosen = K.windows.find(x => x.key === prefs.window) || K.windows[0], w = chosen.games ? chosen : K.windows.find(x => x.games) || chosen, min = K.minGames;
+  seg("windowSeg", K.windows.map(x => [x.key, ({ "24h": "24 hours", "7d": "7 days", change: "Last change", all: "Whole run" })[x.key] || x.label]), w.key);
+  const order = w.decks.map((r, i) => i).sort((a, b) => (w.decks[b].rate == null ? -1 : w.decks[b].rate) - (w.decks[a].rate == null ? -1 : w.decks[a].rate) || deckName(w.names[a]).localeCompare(deckName(w.names[b])));
+  const ranked = order.filter(i => w.decks[i].rate != null), top = ranked[0], low = ranked[ranked.length - 1];
+  const span = `${w.key === "change" && w.marker ? `since the last change (${w.marker.short}, step ${num(w.marker.step)})` : w.label.toLowerCase()}`;
+  put("decksFinding", esc(!ranked.length ? "No deck has 50 self-play games in this window yet"
+    : ranked.length === 1 ? `${deckName(w.names[top])} wins ${pct(w.decks[top].rate, 1)} of its self-play games`
+    : `${deckName(w.names[top])} wins most in self-play, ${deckName(w.names[low])} least`));
+  put("decksLede", !w.games ? "No self-play games in this window yet." : `Self-play, both seats the same net, ${esc(span)}: ${esc(num(w.games))} games`
+    + (ranked.length > 1 ? `. ${esc(deckName(w.names[top]))} won <b>${esc(pct(w.decks[top].rate, 1))}</b> of its games against the other decks and ${esc(deckName(w.names[low]))} <b>${esc(pct(w.decks[low].rate, 1))}</b>` : "")
+    + (w.first.rate != null ? `. The player who goes first wins <b>${esc(pct(w.first.rate, 1))}</b> (${esc(num(w.first.n))} games that record it).` : "."));
+  put("windowNote", `<span>${esc(w.label)}${w.key === "change" && w.marker ? ` (${esc(w.marker.short)})` : ""}${w.fromT ? `: games from ${esc(when(w.fromT))}` : ""}`
+    + ` · ${esc(num(w.mirrorGames))} mirrors, left out of a deck's rate</span>`);
+
+  if (prefs.deck == null || !w.names.includes(prefs.deck)) prefs.deck = top != null ? w.names[top] : w.names[0];
+  const sel = w.names.indexOf(prefs.deck), Ev = K.eval, h = half(w.decks);
+  const firstNote = w.first.n && w.first.n < w.games ? ` Who went first is recorded for ${num(w.first.n)} of the ${num(w.games)} games.` : "";
+  const split = q => `${esc(pct(q.rate))} <span class="dim">${esc(num(q.n))}</span>`;       // a rate beside the games behind it
+  const evCell = k => { const e = Ev && Ev.byDeck[k]; if (!e || !e.games) return `<span class="dim">–</span>`;
+    if (e.games < Ev.minGames) return `<span class="dim">${esc(num(e.games))} games: too few</span>`;
+    const p = v => (100 * v).toFixed(1) + "%";
+    return `<div class="ev"><div class="rb"><span class="mid" style="left:50%"></span><span class="one" style="left:${p(e.lo)};width:${p(e.hi - e.lo)}"></span><span class="odot" style="left:${p(e.rate)}"></span></div>`
+      + `<span><b style="font-weight:600">${esc(pct(e.rate))}</b> <span class="dim">${esc(num(e.games))}</span></span></div>`; };
+  put("deckTable", `<table class="decks"><thead><tr><th class="dk">Deck</th><th class="wr">Self-play win rate<div class="scale"><span>${esc(pct(0.5 - h))}</span><span>50%</span><span>${esc(pct(0.5 + h))}</span></div></th>`
+    + `<th class="r">Games</th><th class="r">Wins going first</th><th class="r">Wins going second</th>${Ev ? `<th class="evh">Eval against ${esc(Ev.netStep != null ? "step " + num(Ev.netStep) : "the frozen net")}, last 7 days</th>` : ""}</tr></thead><tbody>`
+    + order.map(i => { const r = w.decks[i], k = w.names[i];
+      return `<tr data-deck="${esc(k)}" class="${i === sel ? "sel" : ""}${r.rate == null ? " grey" : ""}"><td>${esc(deckName(k))}${pips(k)}</td>`
+        + `<td><div class="dvc">${diverge(r, h)}<b>${r.rate == null ? "–" : esc(pct(r.rate, 1))}</b></div></td><td class="r${r.rate == null ? "" : " dim"}">${esc(num(r.n))}</td>`
+        + `<td class="r">${split(r.first)}</td><td class="r">${split(r.second)}</td>${Ev ? `<td>${evCell(k)}</td>` : ""}</tr>`; }).join("") + "</tbody></table>");
+  put("deckNote", `The bar runs from 50% to the deck's win rate; the thin line across its end is the 95% range. The grey number beside a rate is the games behind it. A deck or a split with fewer than ${esc(num(min))} games in the window is greyed and gets no rate.${esc(firstNote)}`
+    + (Ev ? ` The eval column is the net with that deck against ${esc(Ev.netStep != null ? "its frozen step-" + num(Ev.netStep) + " self" : "the frozen net")} playing every deck in turn (the last 7 days of panel evals, ${esc(num(Ev.pool.games))} games in all): `
+      + `50% means no better than the frozen net with that deck. Over all ${esc(num(Ev.evals))} panel evals the net scores ${esc(pct(Ev.first.rate))} going first (${esc(num(Ev.first.games))} games) and ${esc(pct(Ev.second.rate))} going second (${esc(num(Ev.second.games))}).` : ""));
+
+  put("deckSel", order.map(i => `<option value="${esc(w.names[i])}"${i === sel ? " selected" : ""}>${esc(deckName(w.names[i]))}</option>`).join(""));
+  const cells = w.grid[sel].map((c, j) => ({ c, j })).filter(x => x.j !== sel && x.c), hm = half(cells.map(x => x.c));
+  cells.sort((a, b) => (b.c.rate == null ? -1 : b.c.rate) - (a.c.rate == null ? -1 : a.c.rate) || b.c.n - a.c.n);
+  const mir = w.mirrors[sel];
+  put("matchups", `<span class="h">against</span><span class="h" style="display:flex;justify-content:space-between"><span>${esc(pct(0.5 - hm))}</span><span>50%</span><span>${esc(pct(0.5 + hm))}</span></span><span class="h" style="text-align:right">wins</span><span class="h" style="text-align:right">games</span>`
+    + (cells.length ? cells.map(({ c, j }) => `<span>${esc(deckName(w.names[j]))}</span>` + (c.rate == null ? `<span class="few">${esc(plural(c.n, "game"))}: too few for a rate</span>`
+        : `${diverge(c, hm)}<b>${esc(pct(c.rate))}</b><span class="n">${esc(num(c.n))}</span>`)).join("") : `<span class="few" style="grid-column:1/5">No games against another deck in this window.</span>`)
+    + (mir ? `<span>Mirror</span><span class="few">${mir.rate == null ? `${esc(plural(mir.n, "game"))}` : `the first player wins ${esc(pct(mir.rate))} of ${esc(num(mir.known))} games`}</span>` : ""));
+
+  const cellHtml = (i, j) => {
+    if (i === j) { const mm = w.mirrors[i]; return `<td class="me" data-i="${i}" data-j="${j}">${mm ? "<span>·</span>" : ""}</td>`; }
+    const c = w.grid[i][j];
+    if (!c) return `<td class="few" data-i="${i}" data-j="${j}"></td>`;
+    if (c.rate == null) return `<td class="few" data-i="${i}" data-j="${j}"><span>·</span></td>`;
+    const a = (0.05 + 0.5 * Math.min(1, Math.abs(c.rate - 0.5) / 0.25)).toFixed(3);
+    return `<td data-i="${i}" data-j="${j}" style="background:rgba(var(${c.rate >= 0.5 ? "--gold-rgb" : "--mist-rgb"}),${a})"><span>${Math.round(100 * c.rate)}</span></td>`;
   };
-  const nearest = cx => { const b = svg.getBoundingClientRect(); const vx = (cx - b.left) * W / b.width; let bi = 0;
-    xs.forEach((x, i) => { if (Math.abs(X(x) - vx) < Math.abs(X(xs[bi]) - vx)) bi = i; }); return bi; };
-  hit.addEventListener("mousemove", e => show(nearest(e.clientX), e.clientX, e.clientY));
-  hit.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
-  svg.addEventListener("keydown", e => {
-    if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); show(idx + (e.key === "ArrowRight" ? 1 : -1)); }
-    if (e.key === "Escape") { cross.setAttribute("visibility", "hidden"); hideTip(); }
-  });
-  svg.addEventListener("blur", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
-  if (o.table) host.insertAdjacentHTML("beforeend", o.table);
+  put("grid", `<table class="mx"><colgroup><col style="width:${innerWidth < 640 ? 78 : 104}px">${order.map(() => "<col>").join("")}</colgroup><thead><tr><th></th>`
+    + order.map(j => `<th class="c${j === sel ? " sel" : ""}" scope="col"><span>${esc(deckName(w.names[j]))}</span></th>`).join("") + "</tr></thead><tbody>"
+    + order.map(i => `<tr><th class="rw${i === sel ? " sel" : ""}" scope="row" data-deck="${esc(w.names[i])}">${esc(deckName(w.names[i]))}</th>${order.map(j => cellHtml(i, j)).join("")}</tr>`).join("") + "</tbody></table>");
+  const sw = [0.3, 0.4, 0.5, 0.6, 0.7].map(p => `<i title="${pct(p)}" style="background:rgba(var(${p >= 0.5 ? "--gold-rgb" : "--mist-rgb"}),${(0.05 + 0.5 * Math.min(1, Math.abs(p - 0.5) / 0.25)).toFixed(3)})"></i>`).join("");
+  put("gridNote", `The row deck's win rate against the column deck, in percent, decks ordered by win rate. 30%<span class="swatches">${sw}</span>70%: gold where the row deck wins more, blue where it loses more. `
+    + `A dot marks a matchup with fewer than ${esc(num(min))} games. Hover or tap a cell for its games and range.`);
+  gridCtx = { w, min };
 }
-
-// ---------- horizontal bar chart (one series), value at the tip, optional reference
-function barChart(host, rows, o) {
-  host.innerHTML = "";
-  if (!rows.length) { host.innerHTML = `<div class="empty">${esc(o.empty)}</div>`; return; }
-  const W = Math.max(280, host.clientWidth), bar = 18, gap = 14, m = { l: 110, r: 120, t: 6, b: 24 };
-  const H = m.t + m.b + rows.length * (bar + gap) - gap;
-  const X = v => m.l + v * (W - m.l - m.r);
-  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": o.label }, host);
-  for (const t of [0, 0.25, 0.5, 0.75, 1]) {
-    el("line", { x1: X(t), x2: X(t), y1: m.t, y2: H - m.b, style: `stroke:${t === 0 ? "var(--axis)" : "var(--grid)"}`, "stroke-width": 1, "shape-rendering": "crispEdges" }, svg);
-    el("text", { x: X(t), y: H - 6, "text-anchor": "middle", class: "tick" }, svg).textContent = pct(t);
-  }
-  rows.forEach((r, i) => {
-    const y = m.t + i * (bar + gap), w = Math.max(0, X(r.v) - X(0));
-    el("text", { x: m.l - 10, y: y + bar / 2 + 4, "text-anchor": "end", class: "tick", style: "fill:var(--text-primary);font-size:13px" }, svg).textContent = r.name;
-    if (w > 0) {   // 4px rounded data end, square at the baseline
-      const rr = Math.min(4, w);
-      el("path", { d: `M${X(0)} ${y}H${X(0) + w - rr}Q${X(0) + w} ${y} ${X(0) + w} ${y + rr}V${y + bar - rr}Q${X(0) + w} ${y + bar} ${X(0) + w - rr} ${y + bar}H${X(0)}Z`, style: "fill:var(--series-1)" }, svg);
-    }
-    el("text", { x: X(0) + w + 8, y: y + bar / 2 + 4, class: "tick", style: "fill:var(--text-primary);font-size:12px" }, svg).textContent = r.label;
-    const hitR = el("rect", { x: m.l, y: y - gap / 2, width: W - m.l - m.r, height: bar + gap, fill: "transparent" }, svg);
-    hitR.addEventListener("mousemove", e => showTip(`<div class="h">${esc(r.name)}</div>${esc(r.tip)}`, e.clientX, e.clientY));
-    hitR.addEventListener("mouseleave", hideTip);
-  });
-  if (o.ref !== undefined) {
-    el("line", { x1: X(o.ref), x2: X(o.ref), y1: m.t - 4, y2: H - m.b, style: "stroke:var(--text-secondary)", "stroke-width": 1, "shape-rendering": "crispEdges" }, svg);
-  }
-  if (o.table) host.insertAdjacentHTML("beforeend", o.table);
+let gridCtx = null;
+function gridTip(td) {
+  const { w } = gridCtx, i = +td.dataset.i, j = +td.dataset.j, a = esc(deckName(w.names[i])), b = esc(deckName(w.names[j]));
+  if (i === j) { const mm = w.mirrors[i]; return mm ? `<div class="th">${a} mirror</div>${esc(plural(mm.n, "game"))}` + (mm.rate != null ? `; the first player wins <b>${esc(pct(mm.rate, 1))}</b> of the ${esc(num(mm.known))} that record it (range ${esc(pct(mm.lo))} to ${esc(pct(mm.hi))})` : "") : `<div class="th">${a} mirror</div>no games`; }
+  const c = w.grid[i][j];
+  if (!c) return `<div class="th">${a} against ${b}</div>no games in this window`;
+  return `<div class="th">${a} against ${b}</div>` + (c.rate == null ? `${esc(plural(c.n, "game"))} (${esc(num(c.w))} won, ${esc(num(c.l))} lost): too few for a rate`
+    : `${a} wins <b>${esc(pct(c.rate, 1))}</b> of ${esc(num(c.n))} games (${esc(num(c.w))}–${esc(num(c.l))}), 95% range ${esc(pct(c.lo))} to ${esc(pct(c.hi))}`)
+    + (c.firstShare != null ? `<br><span class="dim">${a} went first in ${esc(pct(c.firstShare))} of them</span>` : "");
 }
+function pickDeck(k) { if (!k || k === prefs.deck) return; prefs.deck = k; savePrefs(); part("decks", renderDecks); }
+$("grid").addEventListener("pointermove", e => { const td = e.target.closest("td[data-i]"); if (td && gridCtx) showTip(gridTip(td), e.clientX, e.clientY); else hideTip(); });
+$("grid").addEventListener("pointerleave", hideTip);
+$("grid").addEventListener("click", e => { const th = e.target.closest("th[data-deck]"), td = e.target.closest("td[data-i]");
+  if (th) pickDeck(th.dataset.deck); else if (td && gridCtx) { showTip(gridTip(td), e.clientX, e.clientY); pickDeck(gridCtx.w.names[+td.dataset.i]); } });
+$("deckTable").addEventListener("click", e => { const tr = e.target.closest("tr[data-deck]"); if (tr) pickDeck(tr.dataset.deck); });
+$("deckSel").addEventListener("change", e => pickDeck(e.target.value));
+$("windowSeg").addEventListener("click", e => { const b = e.target.closest("button[data-k]"); if (b) { prefs.window = b.dataset.k; savePrefs(); part("decks", renderDecks); } });
+$("rangeSeg").addEventListener("click", e => { const b = e.target.closest("button[data-k]"); if (b) { prefs.range = b.dataset.k; savePrefs(); part("strength", renderStrengthChart); part("health", renderLossCharts); } });
+addEventListener("scroll", hideTip, { passive: true });
 
-function tableHtml(head, rows, numCols = []) {
-  return `<table><thead><tr>${head.map((h, i) => `<th${numCols.includes(i) ? ' class="num"' : ""}>${esc(h)}</th>`).join("")}</tr></thead><tbody>` +
-    rows.map(r => `<tr>${r.map((c, i) => `<td${numCols.includes(i) ? ' class="num"' : ""}>${esc(c)}</td>`).join("")}</tr>`).join("") + `</tbody></table>`;
+// ---------- the footer: every change, the run's setup
+function renderFoot() {
+  const H = D.history || {}, ev = H.events || [], C = D.code || {}, cfg = D.config || {};
+  put("changesSummary", esc(`Every change to the run (${ev.length})`));
+  put("changes", ev.length ? `<table><thead><tr><th class="r">No.</th><th class="r">Step</th><th>When</th><th>What changed</th></tr></thead><tbody>`
+    + ev.map((e, i) => `<tr><td class="r">${i + 1}</td><td class="r">${e.step != null ? esc(num(e.step)) : "–"}</td><td style="white-space:nowrap">${e.t ? esc(when(e.t)) : "–"}</td><td>${e.kind === "incident" ? "<b>Incident.</b> " : ""}${esc(e.label)}</td></tr>`).reverse().join("")
+    + "</tbody></table>" : `<p class="note">No changes logged. Append one JSON line per change to runs/${esc(D.run)}/events.jsonl (format in TRAINING.md).</p>`);
+  const w = cfg.opponents || {}, mix = Object.entries(w).filter(([, v]) => v > 0).map(([k, v]) => `${pct(v)} ${k === "self" ? "self-play" : k}`).join(", ");
+  const c0 = ((C.start || {}).code || {}).commit, c1 = ((C.eval || {}).code || {}).commit;
+  put("runFacts", esc([cfg.modelSize ? `Model ${cfg.modelSize}` : "", cfg.decks ? `${cfg.decks} decks in the pool` : "", mix ? `training games ${mix}` : "", cfg.evalEverySteps ? `an eval every ${num(cfg.evalEverySteps)} steps` : "",
+    c0 ? `started from code ${c0.slice(0, 7)}` + (C.differs && c1 ? `, the newest eval ran ${c1.slice(0, 7)} (the checkout changed in between)` : "") : ""].filter(Boolean).join(" · ")));
+  const runs = D.runs || [];
+  put("foot", esc(`Read from runs/${D.run}. The figures refresh every 30 seconds, the charts and deck tables every 5 minutes. Building this page's data took the server ${fix(D.serverMs, 1)} ms.`)
+    + (runs.length > 1 ? ` <label for="runSel">Another run:</label> <select id="runSel">${runs.map(r => `<option value="${esc(r.name)}"${r.name === D.run ? " selected" : ""}>${esc(r.name)}${r.running ? " (running)" : ""}</option>`).join("")}</select>` : ""));
 }
-const details = (summary, inner) => `<details><summary>${esc(summary)}</summary>${inner}</details>`;
-
-// ---------- page sections
-function renderHeader(d) {
-  const st = d.status || {};
-  document.getElementById("title").textContent = `Riftforge training · ${d.run}`;
-  document.title = `${d.run} · Riftforge training`;
-  const age = st.updated ? d.now - st.updated : null;
-  const running = d.running && st.state === "running";
-  const stale = running && age !== null && age > 120;
-  const chip = document.getElementById("state");
-  const [col, txt] = stale ? ["var(--warning)", "Not responding"] : running ? ["var(--good)", "Running"]
-    : st.state === "error" ? ["var(--critical)", "Stopped with an error"] : ["var(--neutral)", st.state ? "Stopped" : "Not started"];
-  chip.querySelector("i").style.background = col; chip.querySelector("span").textContent = txt;
-  const parts = [];
-  if (st.uptimeSec !== undefined) parts.push(`up ${dur(st.uptimeSec)}`);
-  if (d.config.modelSize) parts.push(`model ${d.config.modelSize}`);
-  if (d.decks.length) parts.push(d.decks.length > 8 ? `${d.decks.length} decks` : d.decks.map(short).join(" · "));
-  const C = d.code || {}, c0 = (C.start || {}).code || {};
-  if (c0.commit) parts.push(`code ${c0.commit.slice(0, 7)}${c0.dirty ? " + uncommitted changes" : ""}`);
-  parts.push(`updated ${new Date(d.now * 1000).toLocaleTimeString()}`);
-  document.getElementById("meta").textContent = parts.join("   ·   ");
-  const ban = document.getElementById("banner");
-  const msgs = [];
-  if (stale) msgs.push(`The run's status file is ${dur(age)} old: the launcher may have stopped or hung. Check the tmux session.`);
-  if (st.reason) msgs.push(`Launcher: ${st.reason}`);
-  if (d.errorGames) msgs.push(`${d.errorGames} self-play games hit an engine error (discarded; see runs/${d.run}/errors/).`);
-  const hl = d.health || {};
-  if (running && hl.exists && hl.guardT !== undefined && (!hl.running || hl.sensorsStale))
-    msgs.push(`Thermal guard not running or sensors stale (newest guard line ${dur(hl.guardAge)} old, sensors ${hl.sensorsAge != null ? dur(hl.sensorsAge) : "?"} old). Never run at full load without ~/thermal-guard.sh.`);
-  if (hl.alert) msgs.push(`Thermal guard: ${hl.alert}`);
-  const D = d.drift || {};
-  const byMarker = {};   // one sentence per change marker, naming every opponent in alarm since it
-  for (const k of D.alarms || []) { const r = (D.byOpponent[k] || {}).ref || {}; (byMarker[r.marker] = byMarker[r.marker] || []).push(oppName(d, k)); }
-  for (const [mk, names] of Object.entries(byMarker))
-    msgs.push(`Drift alarm (${names.join(", ")}): the evals since the change at step ${nf.format(Number(mk))} are running below the evals before it. See "Eval scores".`);
-  if (C.differs && C.eval) { const c1 = C.eval.code || {};
-    msgs.push(`The eval at step ${nf.format(C.eval.step)} ran code ${(c1.commit || "?").slice(0, 7)}${c1.dirty ? " + uncommitted changes" : ""}, but the run was started from ${(c0.commit || "?").slice(0, 7)}${c0.dirty ? " + uncommitted changes" : ""}: the checkout changed in between.`); }
-  ban.textContent = msgs.join("  "); ban.classList.toggle("show", msgs.length > 0);
-}
-
-const LEVEL_COLOR = { ok: "var(--good)", warn: "var(--warning)", crit: "var(--critical)", unknown: "var(--neutral)" };
-
-function healthTile(d) {
-  const h = d.health || {}, path = h.path || "~/thermal-guard.log";
-  const shell = (cls, value, note) => `<div class="card tile${cls}" title="${esc(`Thermal guard log: ${path}. Guard limits: DDR5 ${(h.limits || {}).ddr5} °C, CPU ${(h.limits || {}).cpu} °C, M.2 ${(h.limits || {}).m2} °C.`)}">`
-    + `<div class="label">Health (thermal guard)</div>${value}<div class="note">${note}</div></div>`;
-  if (!h.exists) return shell("", `<div class="value">—</div>`, esc(`No thermal guard log (${path}).`));
-  if (h.guardT === undefined) return shell("", `<div class="value">—</div>`, "The thermal guard log has no sensor lines yet.");
-  const T = h.temps || {}, names = { ddr5: "DDR5", cpu: "CPU", m2: "NVMe" };
-  const temps = `<div class="temps">` + ["ddr5", "cpu", "m2"].map(k => { const t = T[k] || { level: "unknown" };
-    return `<span><i style="background:${LEVEL_COLOR[t.level] || "var(--neutral)"}"></i><small>${names[k]}</small>${t.c == null ? "—" : t.c + "°"}</span>`; }).join("") + `</div>`;
-  const hot = ["ddr5", "cpu", "m2"].filter(k => T[k] && (T[k].level === "warn" || T[k].level === "crit"));
-  const ok = h.running && !h.sensorsStale;
-  let note = ok ? `Guard running · sensors ${dur(h.sensorsAge)} old` : `<span class="warntext">⚠ Thermal guard not running / sensors stale</span> · guard line ${dur(h.guardAge)} old, sensors ${h.sensorsAge != null ? dur(h.sensorsAge) : "?"} old`;
-  if (hot.length) note += ` · ${hot.map(k => `${names[k]} ${T[k].level === "crit" ? "at" : "near"} its ${T[k].limit} °C limit`).join(", ")}`;
-  if (h.alert) note += ` · <span class="warntext">${esc(h.alert)}</span>`;
-  const crit = hot.some(k => T[k].level === "crit") || /LIMIT/.test(h.alert || "");
-  return shell(crit ? " crit" : (!ok || hot.length || h.alert) ? " warn" : "", temps, note);
-}
-
-// train.valueTargetQ > 0: the training value loss is against (1 - q) z + q · search value, an easier target, so it
-// drops at the change and can't be compared across it. The held-out (unseen games) loss is always scored against z.
-function qNote(vs, long) {
-  const q = vs && vs.valueTargetQ;
-  if (!q) return "";
-  const target = `${fix(1 - q, 2).replace(/0$/, "")} z + ${fix(q, 2).replace(/0$/, "")} q`, since = vs.qSinceStep != null ? ` since step ${nf.format(vs.qSinceStep)}` : "";
-  return long
-    ? ` Since the training target is blended with the search value (${target})${since}, the training line drops there for that reason alone and can't be compared across it; the unseen-games line is always scored against the game result.`
-    : ` (target ${target}${since}: not comparable across it; compare the unseen-games loss only)`;
-}
-
-function renderTiles(d) {
-  const st = d.status || {}, sp = st.selfplay || {}, M = d.metrics, last = M[M.length - 1];
-  const sa = d.evals.filter(e => e.opponent === "searchai"), lastSa = sa[sa.length - 1];
-  const tiles = [];
-  const every = (d.config.ckptEverySteps || 500) * (d.config.evalEveryCheckpoints || 3);
-  const tile = (label, value, note) => tiles.push(`<div class="card tile"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div><div class="note">${esc(note || "")}</div></div>`);
-  const vs = d.valueSummary || {}, fr = vs.fresh, hv = fr || vs.held, hvPrev = fr ? vs.freshPrev : vs.heldPrev;
-  tile("Value loss, unseen games", hv ? fix(hv.v_mse, 3) : "—", hv
-    ? (fr ? "new games · " : "") + `corr ${fix(hv.v_corr, 2)} · step ${compact(hv.step)}` + (hvPrev ? ` · previous ${fix(hvPrev.v_mse, 3)}` : "")
-      + (fr && vs.held ? ` · frozen set ${fix(vs.held.v_mse, 3)}` : "") + ` · training loss ${fix(vs.trainSmoothed, 2)}` + qNote(vs)
-    : `No held-out measurement yet: the trainer logs one at each checkpoint (train.holdoutEvery).` + (vs.trainSmoothed != null ? ` Training loss ${fix(vs.trainSmoothed, 2)} flatters: it includes memorised games.` + qNote(vs) : ""));
-  const cur = lineup(d), pp = ((d.panel || {}).byOpponent || {}).panel;
-  if (pp && pp.last48.games) tile("Pool panel, last 48 h", pct(pp.last48.rate), `${pp.last48.wins}-${pp.last48.losses}-${pp.last48.draws} vs the frozen net on all ${d.panel.decks.length} decks`
-    + (pp.last48.se != null ? ` · ±${fix(100 * pp.last48.se, 1)} (1 standard error)` : "") + (pp.prev48.games ? ` · 48 h before ${pct(pp.prev48.rate)}` : ""));
-  if (!cur.length || cur.includes("searchai")) tile("Elo vs SearchAI", lastSa ? signed(lastSa.elo) : "—", lastSa
-    ? `95% range ${signed(lastSa.lo)} to ${signed(lastSa.hi)} · ${lastSa.wins}-${lastSa.losses}-${lastSa.draws} at step ${compact(lastSa.step)}${sa.length > 1 ? ` · previous ${signed(sa[sa.length - 2].elo)}` : ""}`
-    : `First eval at about step ${compact(every)} (every ${d.config.evalEveryCheckpoints || 3} checkpoints)`);
-  // the frozen anchor (epyc-3: epyc-2's final net): 50% = no better than where the run started
-  const an = d.evals.filter(e => e.opponent === "epyc2" || e.opponent === "anchor"), lastAn = an[an.length - 1];
-  if (lastAn) tile("Score vs epyc-2 (frozen)", pct(lastAn.score), `${lastAn.wins}-${lastAn.losses}-${lastAn.draws} at step ${compact(lastAn.step)}`
-    + (lastAn.scoreLo != null ? ` · 95% ${pct(lastAn.scoreLo)}–${pct(lastAn.scoreHi)}` : "") + (an.length > 1 ? ` · previous ${pct(an[an.length - 2].score)}` : ""));
-  tile("Trainer step", last ? compact(last.step) : "0", last ? `${compact(last.samples_per_s || 0)} samples/s · reuse ${fix(last.reuse, 2)}` : `waiting for ${compact(d.config.minPositions || 10000)} positions`);
-  const es = d.evalSchedule || {}, clock = s => new Date((d.now + s) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  if (es.running) {
-    const r = es.running, opp = Object.entries(r.byOpponent).map(([o, n]) => `${o} ${n}/${(r.gamesByOpponent || {})[o] ?? r.gamesPerOpponent}`).join(" · ");
-    tile("Eval running", `${r.done}/${r.total} games`, `step ${compact(r.step)} · ` + (r.eta != null ? `about ${dur(r.eta)} left (≈${clock(r.eta)})${r.weighted ? "" : " · rough: no earlier eval to calibrate"}` : "measuring pace…") + ` · ${opp}`);
-  } else if (es.nextStep !== undefined && d.running && (d.status || {}).state === "running") {
-    const when = es.startsIn == null ? "—" : es.startsIn < 60 ? "due now" : `in ${dur(es.startsIn)}`;
-    tile("Next eval", when, `step ${compact(es.nextStep)} (trainer ${compact(es.trainerStep)}` + (es.stepsPerHour ? `, ${compact(es.stepsPerHour)} steps/h` : "") + `)` + (es.startsIn != null && es.startsIn >= 60 ? ` · starts ≈${clock(es.startsIn)}` : "") + (es.lastDuration ? ` · last eval took ${dur(es.lastDuration)}` : ""));
-  }
-  tile("Games / hour", st.gamesPerSec !== undefined ? compact(st.gamesPerSec * 3600) : "—", `${compact(sp.games || 0)} games since this launch`);
-  tile("Positions", compact(last ? Math.max(last.positions_seen || 0, sp.positions || 0) : sp.positions || 0), `${compact(sp.timeouts || 0)} timeouts · ${compact(sp.errors || 0)} errors`);
-  tile("Workers", st.workers ? `${st.workersAlive}/${st.workers}` : "—", `${st.workerRestarts || 0} restarts` + (d.servers[0] ? ` · GPU batch ${fix(d.servers[0].avgBatch, 1)}` : ""));
-  tiles.push(healthTile(d));
-  document.getElementById("tiles").innerHTML = tiles.join("");
-}
-
-// change markers for the step charts, numbered as in the Changes table
-const eventMarks = d => (d.events || []).map((e, i) => ({ n: i + 1, x: e.step, label: e.label, kind: e.kind }));
-const legendHtml = items => items.map(([name, color, dashed]) => dashed
-  ? `<span><b style="height:0;background:none;border-top:2px dashed ${color}"></b>${esc(name)}</span>` : `<span><b style="background:${color}"></b>${esc(name)}</span>`).join("");
-// change markers for the time charts (x = hours since timeOrigin), numbered as in the Changes table
-const timeMarks = (d, t0) => (d.events || []).map((e, i) => ({ n: i + 1, x: e.t != null ? (e.t - t0) / 3600 : null, step: e.step, label: e.label, kind: e.kind }));
-
-function renderElo(d) {
-  const fixed = OPP.filter(o => o.key !== "best");          // "best" moves with every eval: see renderPrev
-  const evals = d.evals.filter(e => fixed.some(o => o.key === e.opponent));
-  const present = fixed.filter(o => evals.some(e => e.opponent === o.key));
-  document.getElementById("eloLegend").innerHTML = legendHtml(present.map(o => [oppName(d, o.key), o.color]))
-    + (d.events && d.events.length ? `<span><b style="height:0;background:none;border-top:1.5px dashed var(--text-secondary)"></b>change</span><span><b style="height:0;background:none;border-top:1.5px dashed var(--critical)"></b>incident</span>` : "");
-  const series = present.map(o => ({ name: oppName(d, o.key), color: o.color, pts: evals.filter(e => e.opponent === o.key)
-    .map(e => ({ x: e.step, y: e.elo, lo: e.lo, hi: e.hi, note: `(${e.wins}-${e.losses}-${e.draws}${e.timeouts ? `, ${e.timeouts} timeouts` : ""})` })) }));
-  const rows = evals.slice().reverse().map(e => [compact(e.step), (OPP.find(o => o.key === e.opponent) || { name: e.opponent }).name, `${e.wins}-${e.losses}-${e.draws}`, signed(e.elo), `${signed(e.lo)} to ${signed(e.hi)}`]);
-  lineChart(document.getElementById("eloChart"), {
-    series, height: 280, markers: true, endLabels: true, clamp: [-800, 800], yFmt: signed, xTitle: "trainer step", xSpan: 1000,
-    refs: [{ y: 0, label: "even", align: "left" }], label: "Elo against the fixed eval opponents over trainer steps",
-    events: eventMarks(d), eventsExtend: true,
-    empty: "No evals yet. The first one runs after a few checkpoints; this chart fills in from there.",
-    table: rows.length ? details("Table view", tableHtml(["Step", "Opponent", "W-L-D", "Elo", "95% range"], rows, [0, 3])) : "",
-  });
-}
-
-// ---------- eval scores: rolling average and drift alarm (d.drift: python/riftzero/dashboard.py drift_series)
-const pts1 = v => (v >= 0 ? "+" : "−") + fix(Math.abs(100 * v), 1);
-function driftState(d, key, D) {
-  const row = (level, mark, text, why) => `<div class="drift-state"><i style="background:${LEVEL_COLOR[level]}"></i><span><b>${mark}</b> ${text}${why ? ` <span class="why">${why}</span>` : ""}</span></div>`;
-  const past = (D.past || []).length ? `Earlier alarms: ${D.past.map(a => `step ${nf.format(a.step)} (after the change at step ${nf.format(a.marker)})`).join(", ")}.` : "";
-  if (!D.ref) return row("unknown", "No alarm yet.", `${D.points.length} eval${D.points.length === 1 ? "" : "s"} in this series; it needs 8 before a change marker to have a level to compare with.`, past);
-  const r = D.ref, sn = D.since, m = `the change at step ${nf.format(r.marker)}`;
-  const cmp = sn ? `the ${sn.evals} eval${sn.evals === 1 ? "" : "s"} since ${m} average <b>${fix(100 * sn.mean, 1)}%</b> against ${fix(100 * r.mean, 1)}% in the ${r.evals} before it (${pts1(sn.diff)} points, ${fix(Math.abs(sn.z), 1)} standard errors)`
-    : `no eval since ${m} yet; the ${r.evals} before it average ${fix(100 * r.mean, 1)}%`;
-  const total = `Running total ${fix(D.cusum, 1)} (alarm above ${fix(D.limit, 0)}).`;
-  if (D.alarm) return row("crit", "▼ Drifting down:", cmp + `. Alarm since step ${nf.format(D.alarmStep)}.`, `${total} ${past}`);
-  if (D.alarmStep != null) return row("warn", "Recovered:", cmp + `. The alarm was on from step ${nf.format(D.alarmStep)} and has cleared.`, `${total} ${past}`);
-  return row("ok", "✓ No drift:", cmp + ".", `${total} ${past}`);
-}
-function renderDrift(d) {
-  const D = d.drift || {}, by = D.byOpponent || {}, keys = lineup(d).filter(k => by[k] && by[k].points.length);
-  document.getElementById("driftCard").style.display = keys.length ? "" : "none";
-  if (!keys.length) return;
-  const grid = document.getElementById("driftGrid"), ids = keys.join("|");
-  if (grid.dataset.keys !== ids) {
-    grid.innerHTML = keys.map((k, i) => `<div><h3 id="drift-h-${i}"></h3><div class="chart" id="drift-c-${i}"></div><div id="drift-s-${i}"></div></div>`).join("");
-    grid.dataset.keys = ids;
-  }
-  const marks = eventMarks(d), SHOW = 120;   // evals drawn per chart: the long view is the Elo chart above
-  keys.forEach((k, i) => {
-    const S = by[k], P = S.points.slice(-SHOW), W = S.window, last = P[P.length - 1];
-    document.getElementById(`drift-h-${i}`).textContent = `${oppName(d, k)}: ${pct(last.roll)} over the last ${last.rollN} eval${last.rollN === 1 ? "" : "s"}`
-      + (S.common ? ` (on the ${S.common} games every eval has)` : "");
-    const roll = P.filter(p => p.rollN >= Math.min(5, W)).map(p => ({ x: p.step, y: p.roll, note: `(this eval ${fix(100 * p.score, 1)}% of ${p.games}${p.alarm ? "; drift alarm on" : ""})` }));
-    const rows = P.slice(-25).reverse().map(p => [compact(p.step), fix(100 * p.score, 1) + "%", String(p.games), fix(100 * p.roll, 1) + "%", p.cusum == null ? "—" : fix(p.cusum, 1), p.alarm ? "on" : ""]);
-    lineChart(document.getElementById(`drift-c-${i}`), {
-      series: [{ name: `average of ${W} evals`, color: oppColor(k), pts: roll.length ? roll : P.map(p => ({ x: p.step, y: p.roll })), raw: P.map(p => ({ x: p.step, y: p.score })) }],
-      height: 210, clamp: [0, 1], yFmt: pct, yTipFmt: v => fix(100 * v, 1) + "%", xTitle: "trainer step", xSpan: 1000,
-      refs: S.ref ? [{ y: S.ref.mean, label: "" }] : [],   // the level before the newest change; its number is in the line below the chart
-      events: marks.filter(e => e.x != null && e.x >= Math.max(S.from, P[0].step)), label: `eval score against ${oppName(d, k)}: each eval and the average of the last ${W}`,
-      table: details("Table view (latest 25 evals)", tableHtml(["Step", "Score", "Games", `Average of ${W}`, "Running total", "Alarm"], rows, [0, 1, 2, 3, 4])),
-    });
-    document.getElementById(`drift-s-${i}`).innerHTML = driftState(d, k, S);
-  });
-}
-
-// ---------- the deck panel: eval games only, by the net's deck (d.panel: dashboard.py panel_summary)
-function renderPanel(d) {
-  const P = d.panel, card = document.getElementById("panelCard");
-  card.style.display = P ? "" : "none";
-  if (!P) return;
-  const by = P.byOpponent, main = by.panel ? "panel" : Object.keys(by)[0], M = by[main], others = Object.keys(by).filter(k => k !== main);
-  document.getElementById("panelTitle").textContent = `Pool panel by deck: the net against ${main === "panel" ? (P.net && P.net.step != null ? `the frozen net of step ${nf.format(P.net.step)}` : "the frozen net") : oppName(d, main)}`;
-  const cov = M.pairings && M.pairings.of ? ` The last ${M.pairings.of} deals of the schedule covered ${M.pairings.seen} of ${M.pairings.of} pairings.` : "";
-  document.getElementById("panelSub").textContent = `${P.evals} panel eval${P.evals === 1 ? "" : "s"} since step ${nf.format(P.fromStep)}, ${nf.format(M.all.games)} games.`
-    + ` Going first the net scores ${M.first.games ? pct(M.first.rate) : "—"} (n=${compact(M.first.games)}), going second ${M.second.games ? pct(M.second.rate) : "—"} (n=${compact(M.second.games)}).` + cov;
-  const cell = r => r && r.games ? `${pct(r.rate)} <span class="sub2">${r.wins}-${r.losses}-${r.draws}</span>` : `<span class="sub2">—</span>`;
-  const wk = r => r && r.games ? `${pct(r.rate)} <span class="sub2">${pct(r.lo)}–${pct(r.hi)}, n=${r.games}</span>` : `<span class="sub2">—</span>`;
-  const chg = (a, b, se) => a && b && a.games >= 10 && b.games >= 10 ? `${pts1(a.rate - b.rate)}${se ? ` <span class="sub2">±${fix(100 * se, 1)}</span>` : ""}` : `<span class="sub2">—</span>`;
-  const head = ["Net's deck", "Last 48 h", "48 h before", "Change (points)", "Last 7 days (95% range)", "Whole series", ...others.map(o => `vs ${oppName(d, o)}, 7 days`)];
-  const poolSe = M.last48.se != null && M.prev48.se != null ? Math.sqrt(M.last48.se ** 2 + M.prev48.se ** 2) : null;
-  const line = (name, R, cls, se, extra) => `<tr${cls ? ` class="${cls}"` : ""}><td>${esc(name)}</td><td class="num">${cell(R.last48)}</td><td class="num">${cell(R.prev48)}</td>`
-    + `<td class="num">${chg(R.last48, R.prev48, se)}</td><td class="num">${wk(R.week)}</td><td class="num">${cell(R.all)}</td>${extra.map(x => `<td class="num">${wk(x)}</td>`).join("")}</tr>`;
-  const decks = Object.keys(M.byDeck).sort((a, b) => { const x = M.byDeck[a].week, y = M.byDeck[b].week; return (x.games ? x.rate : 2) - (y.games ? y.rate : 2); });
-  const deckName = dk => String(dk).replace(/^(home|pool)-/, "");
-  document.getElementById("panelTable").innerHTML = `<table><thead><tr>${head.map((h, i) => `<th${i ? ' class="num"' : ""}>${esc(h)}</th>`).join("")}</tr></thead><tbody>`
-    + line(`All ${P.decks.length || decks.length} decks`, M, "pool", poolSe, others.map(o => by[o].week))
-    + decks.map(dk => line(deckName(dk), M.byDeck[dk], "", null, others.map(o => (by[o].byDeck[dk] || {}).week))).join("") + `</tbody></table>`;
-}
-
-function renderPrev(d) {
-  const best = OPP.find(o => o.key === "best");
-  const ev = d.evals.filter(e => e.opponent === "best" && e.scoreLo != null);
-  const pts = ev.map(e => ({ x: e.step, y: e.score, lo: e.scoreLo, hi: e.scoreHi,
-    note: `(${e.wins}-${e.losses}-${e.draws}${e.bestStep != null ? ` vs step ${compact(e.bestStep)}` : ""}; 95% ${pct(e.scoreLo)}–${pct(e.scoreHi)})` }));
-  const rows = ev.slice().reverse().map(e => [compact(e.step), e.bestStep != null ? compact(e.bestStep) : "—", `${e.wins}-${e.losses}-${e.draws}`, pct(e.score), `${pct(e.scoreLo)}–${pct(e.scoreHi)}`]);
-  document.getElementById("prevCard").style.display = ev.length ? "" : "none";
-  if (!ev.length) return;
-  const fb = frozenBest(d);
-  document.getElementById("prevTitle").textContent = fb != null ? `Score vs the frozen net (step ${compact(fb)})` : "Beats previous checkpoint?";
-  if (fb != null) document.getElementById("prevHow").innerHTML = "<b>How to read this:</b> both sides search fully here (unlike the training games), so this is the real measure. 80 games give about ±11 points: a single dot in the high 50s can be noise; around 65% or a steady climb is an exploit.";
-  if (fb != null) document.getElementById("prevSub").textContent = "Each eval's score against the frozen target net (the same deals each time, seats swapped). Bar = 95% range. Well above 50% and staying there = the run has found a reliable way to beat it.";
-  const host = document.getElementById("prevChart"), wide = host.clientWidth >= 560;
-  lineChart(host, {
-    series: [{ name: fb != null ? "score vs the frozen net" : "score vs previous", color: best.color, pts, bars: true }], height: 190, clamp: [0, 1], xTitle: "trainer step", xSpan: 1000,
-    yFmt: pct, yTipFmt: v => fix(100 * v, 1) + "%", refs: [{ y: 0.5, label: !wide ? "50% = even" : fb != null ? "50% = no better than the frozen net" : "50% = no better than the previous checkpoint", align: "left" }],
-    label: "score against the previous checkpoint at each eval", events: eventMarks(d), eventsExtend: true,
-    empty: "No evals against the previous checkpoint yet.",
-    table: rows.length ? details("Table view", tableHtml(["Step", "Previous (best)", "W-L-D", "Score", "95% range"], rows, [0, 1, 3])) : "",
-  });
-}
-
-function renderLosses(d) {
-  const M = d.metrics, evs = eventMarks(d);
-  // extra: measured series drawn as one point per checkpoint measurement (wherever the logged value changes):
-  //   fresh_* = new games scored before the trainer saw them (train.freshCheck), held_* = the frozen held-out set
-  const one = (id, key, refs, empty, extra, legendId) => {
-    const raw = M.filter(r => r[key] != null).map(r => ({ x: r.step, y: r[key] }));
-    const sm = ema(raw, 0.9);
-    const tail = raw.slice(-40).reverse().map((p, i) => [compact(p.x), fix(p.y, 4), fix(sm[sm.length - 1 - i].y, 4)]);
-    const measured = (extra || []).map(e => {
-      const pts = [];
-      for (const r of M) if (r[e.key] != null && (!pts.length || pts[pts.length - 1].y !== r[e.key])) pts.push({ x: r.step, y: r[e.key] });
-      return { ...e, pts };
-    }).filter(e => e.pts.length);
-    const series = [{ name: measured.length ? "training" : "smoothed", color: "var(--series-1)", pts: sm, raw }];
-    for (const e of measured) series.push({ name: e.name, color: e.color, pts: e.pts });
-    if (legendId) document.getElementById(legendId).innerHTML = measured.length
-      ? legendHtml([...measured.map(e => [e.legend, e.color]), ["training batches: partly memorised", "var(--series-1)"]]) : "";
-    lineChart(document.getElementById(id), {
-      series, refs, height: 200, xTitle: "step", endLabels: measured.length > 0, events: evs,
-      yFmt: v => fix(v, 2), yTipFmt: v => fix(v, 3), label: key, empty,
-      table: raw.length ? details("Table view (latest 40)", tableHtml(["Step", "Training (raw)", "Training (smoothed)"], tail, [0, 1, 2])
-        + measured.map(e => tableHtml(["Step", e.name], e.pts.slice(-20).reverse().map(p => [compact(p.x), fix(p.y, 4)]), [0, 1])).join("")) : "",
-    });
-  };
-  const wait = `Waiting for the trainer (it starts after ${compact(d.config.minPositions || 10000)} positions).`;
-  document.getElementById("vNote").textContent = qNote(d.valueSummary, true);
-  const NEW = "var(--series-2)", FROZEN = "var(--series-3)";
-  one("vChart", "loss_value", [{ y: 1.0, label: "1.0 = learnt nothing" }], wait, [
-    { key: "fresh_v_mse", name: "new games", color: NEW, legend: "new games, before training on them: the honest number" },
-    { key: "held_v_mse", name: "frozen set", color: FROZEN, legend: "frozen held-out games (older play)" }], "vLegend");
-  one("pChart", "loss_policy", [], wait, [
-    { key: "fresh_pi_ce", name: "new games", color: NEW, legend: "new games, before training on them: the honest number" },
-    { key: "held_pi_ce", name: "frozen set", color: FROZEN, legend: "frozen set: stale targets (rises as the net improves)" }], "pLegend");
-  one("eChart", "policy_entropy", [], wait);
-}
-
-function renderChanges(d) {
-  const E = d.events || [], host = document.getElementById("changes");
-  if (!E.length) { host.innerHTML = `<div class="empty">No changes logged. Append one JSON line per change to runs/${esc(d.run)}/events.jsonl (format in TRAINING.md).</div>`; return; }
-  host.innerHTML = tableHtml(["#", "Step", "When", "Kind", "What"], E.map((e, i) => [String(i + 1), e.step != null ? nf.format(e.step) : "—",
-    e.t ? new Date(e.t * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—",
-    e.kind, e.label]), [0, 1]);
-}
-
-function renderThroughput(d) {
-  const M = d.metrics.filter(r => r.t && r.positions_seen != null);
-  const pts = [];
-  if (M.length > 1) {
-    const t0 = M[0].t;
-    let j = 0;
-    for (let i = 1; i < M.length; i++) {
-      while (j < i - 1 && M[i].t - M[j].t > 1800) j++;          // window of about 30 minutes
-      const dt = M[i].t - M[j].t, dp = M[i].positions_seen - M[j].positions_seen;
-      const gap = M[i].t - M[i - 1].t > 1800;                   // a pause: don't bridge it
-      if (gap) { j = i; continue; }
-      if (dt >= 300 && dp >= 0) pts.push({ x: (M[i].t - t0) / 3600, y: dp / dt * 3600 });
-    }
-  }
-  lineChart(document.getElementById("tChart"), {
-    series: [{ name: "positions/hour", color: "var(--series-1)", pts }], height: 200, xTitle: "hours", yMin: 0,
-    xFmt: v => fix(v, Number.isInteger(v) ? 0 : 1), xTipFmt: v => fix(v, 2), label: "positions per hour",
-    empty: "Shown once the trainer has logged for a few minutes.",
-  });
-}
-
-function renderDecks(d) {
-  const per = {};
-  for (const [k, [a, b, dr]] of Object.entries(d.matchups)) {
-    const [x, y] = k.split(" vs ");
-    if (x === y) continue;
-    for (const [n, w] of [[x, a], [y, b]]) { per[n] = per[n] || { w: 0, g: 0 }; per[n].w += w; per[n].g += a + b + dr; }
-  }
-  const rows = Object.entries(per).map(([n, v]) => ({ name: short(n), v: v.g ? v.w / v.g : 0, label: `${pct(v.g ? v.w / v.g : 0)} · n=${compact(v.g)}`, tip: `${v.w} wins in ${v.g} non-mirror games` }))
-    .sort((a, b) => b.v - a.v);
-  barChart(document.getElementById("deckChart"), rows, { ref: 0.5, label: "deck win rate in self-play", empty: "No finished self-play games yet.",
-    table: rows.length ? details("Table view", tableHtml(["Deck", "Win %", "Games"], rows.map(r => [r.name, pct(r.v), r.label.split("n=")[1]]), [1, 2])) : "" });
-
-  const decks = (d.decks.length ? d.decks : Object.keys(per)).slice();
-  const cell = (r, c) => {
-    if (r === c) { const k = `${r} vs ${r}`, v = d.matchups[k]; return `<td class="cell" style="color:var(--text-secondary)">mirror${v ? ` (n=${v[0] + v[1] + v[2]})` : ""}</td>`; }
-    const flip = r > c, k = flip ? `${c} vs ${r}` : `${r} vs ${c}`, v = d.matchups[k];
-    if (!v) return `<td class="cell" style="color:var(--text-secondary)">—</td>`;
-    const n = v[0] + v[1] + v[2], w = flip ? v[1] : v[0], p = n ? w / n : 0.5;
-    const a = (Math.min(1, Math.abs(p - 0.5) * 2) * 0.35).toFixed(3);
-    return `<td class="cell" style="background:rgba(var(${p >= 0.5 ? "--win" : "--loss"}),${a})">${pct(p)} <span style="color:var(--text-secondary)">(n=${n})</span></td>`;
-  };
-  document.getElementById("matrix").innerHTML = decks.length && Object.keys(d.matchups).length
-    ? `<table><thead><tr><th>Row deck vs</th>${decks.map(c => `<th style="text-align:center">${esc(short(c))}</th>`).join("")}</tr></thead><tbody>` +
-      decks.map(r => `<tr><td><strong>${esc(short(r))}</strong></td>${decks.map(c => cell(r, c)).join("")}</tr>`).join("") + `</tbody></table>`
-    : `<div class="empty">No finished self-play games yet.</div>`;
-}
-
-function renderEvalDeck(d) {
-  const L = d.evalLatest, host = document.getElementById("evalDeck");
-  if (!L) { host.innerHTML = `<div class="empty">No evals yet.</div>`; return; }
-  document.getElementById("evalDeckSub").textContent = `Eval at step ${compact(L.step)}: wins-losses-draws for each deck the net played, per opponent.`;
-  const opps = OPP.filter(o => L.byOpponent[o.key]);
-  const decks = d.decks.length ? d.decks : [...new Set(Object.values(L.byOpponent).flatMap(m => Object.keys(m).map(k => k.split(" vs ")[0])))];
-  const rows = decks.map(dk => [short(dk), ...opps.map(o => {
-    let w = 0, l = 0, dr = 0, any = false;
-    for (const [k, v] of Object.entries(L.byOpponent[o.key])) if (k.split(" vs ")[0] === dk) { any = true; w += v[0]; l += v[1]; dr += v[2]; }
-    return any ? `${w}-${l}-${dr}` : "—";
-  })]);
-  host.innerHTML = tableHtml(["Net's deck", ...opps.map(o => o.name)], rows);
-}
-
-function renderEvalTable(d) {
-  const rows = d.evals.slice().reverse().map(e => [compact(e.step), (OPP.find(o => o.key === e.opponent) || { name: e.opponent }).name,
-    `${e.wins}-${e.losses}-${e.draws}`, e.timeouts == null ? "—" : String(e.timeouts), fix(e.score, 3), signed(e.elo), `${signed(e.lo)} to ${signed(e.hi)}`,
-    new Date(e.time).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })]);
-  document.getElementById("evalTable").innerHTML = rows.length
-    ? tableHtml(["Step", "Opponent", "W-L-D", "Timeouts", "Score", "Elo", "95% range", "When"], rows, [0, 3, 4, 5])
-    : `<div class="empty">No evals yet.</div>`;
-}
-
-// ---------- training games vs fixed opponents: win rate with its 95% range per opponent and window (dot + range bar)
-function renderOpponents(d) {
-  const O = d.opponents || {}, by = O.byOpponent || {}, wins = O.windows || [6, 24], wt = O.weights || {};
-  const chart = document.getElementById("oppChart"), table = document.getElementById("oppTable");
-  const share = Object.entries(wt).filter(([k, v]) => k !== "self" && v > 0);
-  const nameOf = k => (OPP.find(o => o.key === k) || { name: k }).name;
-  document.getElementById("oppSub").textContent = "Self-play games where the net played a fixed opponent, from the net's side, over the last 6 and 24 hours. "
-    + (share.length ? `Configured: ${share.map(([k, v]) => `${nameOf(k)} ${fix(100 * v, 1)}%`).join(", ")} of games. ` : "")
-    + "Win rate counts a draw or timeout as half a win, like the eval score. Bar = 95% range; vertical line = 50%.";
-  const opps = OPP.filter(o => by[o.key]).concat(Object.keys(by).filter(k => !OPP.some(o => o.key === k)).map(k => ({ key: k, name: k, color: "var(--neutral)" })));
-  const rows = [];
-  for (const o of opps) for (const h of wins) { const r = by[o.key][String(h)]; if (r) rows.push({ o, h, r }); }
-  if (!rows.some(x => x.r.games)) {
-    chart.innerHTML = `<div class="empty">${share.length ? "No games against fixed opponents finished in the last 24 hours yet."
-      : "None configured: self-play only. Set selfplay.opponents.weights to mix in games against the previous best, the rules bot or SearchAI (TRAINING.md)."}</div>`;
-    table.innerHTML = ""; return;
-  }
-  chart.innerHTML = "";
-  const W = Math.max(280, chart.clientWidth), narrow = W < 560, bar = 8, gap = 18, m = { l: 130, r: narrow ? 16 : 170, t: 6, b: 24 };
-  const H = m.t + m.b + rows.length * (bar + gap) - gap + 6;
-  const X = v => m.l + v * (W - m.l - m.r);
-  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": "win rate against each fixed opponent, last 6 and 24 hours" }, chart);
-  for (const t of [0, 0.25, 0.5, 0.75, 1]) {
-    el("line", { x1: X(t), x2: X(t), y1: m.t, y2: H - m.b, style: `stroke:${t === 0.5 ? "var(--axis)" : "var(--grid)"}`, "stroke-width": 1, "shape-rendering": "crispEdges" }, svg);
-    el("text", { x: X(t), y: H - 6, "text-anchor": "middle", class: "tick" }, svg).textContent = pct(t);
-  }
-  rows.forEach(({ o, h, r }, i) => {
-    const y = m.t + 3 + i * (bar + gap), cy = y + bar / 2;
-    el("text", { x: m.l - 10, y: cy + 4, "text-anchor": "end", class: "tick", style: "fill:var(--text-primary);font-size:13px" }, svg).textContent = `${o.name} · ${h} h`;
-    if (r.games) {
-      const x0 = X(r.lo), x1 = X(r.hi);
-      el("rect", { x: x0, y, width: Math.max(2, x1 - x0), height: bar, rx: 4, style: `fill:${o.color}`, "fill-opacity": 0.3 }, svg);
-      el("circle", { cx: X(r.rate), cy, r: 5, style: `fill:${o.color};stroke:var(--surface-1)`, "stroke-width": 2 }, svg);
-    }
-    if (!narrow) el("text", { x: W - m.r + 10, y: cy + 4, class: "tick", style: "fill:var(--text-primary);font-size:12px" }, svg).textContent =
-      r.games ? `${pct(r.rate)} · ${r.wins}-${r.losses}-${r.draws} · n=${compact(r.games)}` : "no games";   // narrow: the table below carries the values
-    const hitR = el("rect", { x: 0, y: y - gap / 2, width: W, height: bar + gap, fill: "transparent" }, svg);
-    hitR.addEventListener("mousemove", e => showTip(`<div class="h">vs ${esc(o.name)}, last ${h} h</div>` + (r.games
-      ? `Win rate <strong>${fix(100 * r.rate, 1)}%</strong> (95% range ${fix(100 * r.lo, 0)}–${fix(100 * r.hi, 0)}%)<br>${r.wins}-${r.losses}-${r.draws} in ${r.games} games`
-        + (r.timeouts ? ` (${r.timeouts} timeouts)` : "") + (r.avgTurns != null ? `<br>${fix(r.avgTurns, 1)} turns per game` : "")
-        + (r.errors ? `<br>${r.errors} errors (not counted)` : "")
-      : "No games in this window"), e.clientX, e.clientY));
-    hitR.addEventListener("mouseleave", hideTip);
-  });
-  table.innerHTML = tableHtml(["Opponent", "Window", "Win rate", "95% range", "W-L-D", "Games", "Timeouts", "Errors", "Turns/game"],
-    rows.map(({ o, h, r }) => [o.name, `last ${h} h`, r.games ? `${fix(100 * r.rate, 1)}%` : "—", r.games ? `${fix(100 * r.lo, 0)}–${fix(100 * r.hi, 0)}%` : "—",
-      `${r.wins}-${r.losses}-${r.draws}`, String(r.games), String(r.timeouts), String(r.errors), fix(r.avgTurns, 1)]), [2, 5, 6, 7, 8]);
-}
-
-// ---------- "How are we doing?": strength (evals, deal by deal), trend (training games vs SearchAI), health
-const SA_NAMES = { "searchai": "SearchAI", "searchai:strong": "strong SearchAI", "searchai:4x": "4× SearchAI" };
-const glanceRow = (level, label, html) => `<div class="glance-row"><i style="background:${LEVEL_COLOR[level] || "var(--neutral)"}"></i><b>${esc(label)}</b><span>${html}</span></div>`;
-const ago = s => s < 60 ? "just now" : `${dur(s).replace(/ \d+s$/, "")} ago`;
-
-// a deal-by-deal comparison in words: "same as last eval (won 4 it lost, lost 6 it won: noise)"
-function flipText(f, what) {
-  const real = f.p < 0.05, up = f.better > f.worse;
-  return `${!real ? "same as" : up ? "better than" : "worse than"} ${what} (won ${f.better} it lost, lost ${f.worse} it won: ${real ? `real, p = ${fix(f.p, 3)}` : "noise"})`;
-}
-
-// a run whose newest eval has no default SearchAI (epyc-3 with the deck panel): per opponent of the line-up, the
-// average of its last 17 evals and its drift alarm. Deal-by-deal sign tests need the same deals at every eval.
-function lineupStrength(d) {
-  const D = d.drift || {}, by = D.byOpponent || {}, keys = lineup(d).filter(k => by[k] && by[k].points.length);
-  if (!keys.length) return glanceRow("unknown", "Strength", "No evals yet.");
-  let level = "ok";
-  const parts = keys.map(k => {
-    const S = by[k], last = S.points[S.points.length - 1];
-    let t = `vs ${esc(oppName(d, k))} <b>${pct(last.roll)}</b> over ${last.rollN} eval${last.rollN === 1 ? "" : "s"} (latest ${pct(last.score)} at step ${nf.format(last.step)})`;
-    if (S.alarm) { t += `, <b>drifting down</b> since the change at step ${nf.format(S.ref.marker)}`; level = k === keys[0] ? "crit" : level === "crit" ? "crit" : "warn"; }
-    else if (S.since && S.ref) t += `, ${pts1(S.since.diff)} points against the ${S.ref.evals} evals before the change at step ${nf.format(S.ref.marker)}`;
-    return t;
-  });
-  if (!keys.some(k => by[k].ref)) level = "unknown";
-  return glanceRow(level, "Strength", parts.join(" · ") + ` <span class="why">(averages of the last ${D.byOpponent[keys[0]].window} evals; red = the drift alarm is on for the first opponent, amber = for another)</span>`);
-}
-
-function strengthLine(d) {
-  const S = (d.glance || {}).strength || {}, by = S.byOpponent || {}, sa = by.searchai;
-  const cur = lineup(d);
-  if (cur.length && !cur.includes("searchai")) return lineupStrength(d);
-  if (!sa) return glanceRow("unknown", "Strength", "No eval against SearchAI yet.");
-  const L = sa.latest, parts = [`vs SearchAI <b>${pct(L.score)}</b> (${L.wins}–${L.losses}${L.draws ? `–${L.draws}` : ""}), Elo <b>${signed(L.elo)}</b> at step ${nf.format(L.step)}`];
-  let level = "ok";
-  if (sa.vsPrev) {
-    parts.push(flipText(sa.vsPrev, `the step ${nf.format(sa.prev.step)} eval`));
-    if (sa.vsPrev.p < 0.05 && sa.vsPrev.worse > sa.vsPrev.better) level = "warn";
-  } else if (sa.prev) parts.push(`last eval ${pct(sa.prev.score)} (no deal-by-deal results to compare)`);
-  else parts.push(sa.inSeries ? "first eval of this series" : "no comparable earlier eval");
-  if (sa.best && sa.best.step === L.step) parts.push(`best so far in this series`);
-  else if (sa.best) {
-    let b = `best so far ${pct(sa.best.score)} at step ${nf.format(sa.best.step)}`;
-    if (sa.vsBest && (!sa.prev || sa.best.step !== sa.prev.step)) b += `, latest ${flipText(sa.vsBest, "that one")}`;
-    parts.push(b);
-    if (sa.vsBest && sa.vsBest.p < 0.05 && sa.vsBest.worse > sa.vsBest.better) level = "crit";
-  }
-  for (const k of ["searchai:strong", "searchai:4x"]) if (by[k]) parts.push(`${SA_NAMES[k]} ${pct(by[k].latest.score)}, Elo ${signed(by[k].latest.elo)}`
-    + (by[k].best && by[k].best.step !== by[k].latest.step ? ` (best ${pct(by[k].best.score)} at step ${nf.format(by[k].best.step)})` : ""));
-  const fb = frozenBest(d), bev = d.evals.filter(e => e.opponent === "best");
-  if (fb != null && bev.length) { const L2 = bev[bev.length - 1]; parts.unshift(`vs the frozen net <b>${pct(L2.score)}</b> (${L2.wins}–${L2.losses}${L2.draws ? `–${L2.draws}` : ""})`
-    + (L2.scoreLo != null ? `, 95% ${pct(L2.scoreLo)}–${pct(L2.scoreHi)}` : "") + ` at step ${nf.format(L2.step)}`); }
-  const why = S.seriesFrom ? ` <span class="why">(eval series since step ${nf.format(S.seriesFrom)}: earlier evals used other deals)</span>` : "";
-  return glanceRow(level, "Strength", parts.join(" · ") + why);
-}
-
-function trendClause(t) {
-  return t ? `${trend_words(t.z)}, ${t.eloPerHour >= 0 ? "+" : "−"}${fix(Math.abs(t.eloPerHour), 1)} Elo/h (z ${fix(t.z, 1)}, ${compact(t.n)} games)` : "not enough games";
-}
-function trend_words(z) { return z >= 2 ? "<b>improving (confident)</b>" : z >= 1 ? "<b>probably improving</b>" : z <= -1 ? "<b>falling</b>" : "<b>flat</b>"; }
-
-function trendLine(d) {
-  const T = (d.glance || {}).trend || {}, by = T.byOpponent || {};
-  const key = ["searchai", "best", "bot"].filter(k => by[k] && by[k].games).sort((a, b) => by[b].games - by[a].games)[0] || null;
-  if (!key) return glanceRow("unknown", "Trend", "No training games against a fixed opponent yet (selfplay.opponents).");
-  const o = by[key], name = key === "searchai" ? "SearchAI" : key === "bot" ? "the rules bot" : frozenBest(d) != null ? "the frozen net" : "the previous best";
-  const w = (r, h) => r && r.games ? `<b>${pct(r.rate)}</b> last ${h} h (n=${compact(r.games)})` : `no games in the last ${h} h`;
-  const parts = [`Training games vs ${name}: ${w(o.last4, 4)}, ${w(o.last24, 24)}`];
-  const main = T.since && o.trendSince ? o.trendSince : o.trendAll;
-  if (T.since) parts.push(`since the change at step ${T.since.step != null ? nf.format(T.since.step) : "?"} (${ago(d.now - T.since.t)}): ${trendClause(o.trendSince)}`);
-  parts.push(`whole run: ${trendClause(o.trendAll)}`);
-  const level = !main ? "unknown" : main.z >= 1 ? "ok" : main.z <= -1 ? "crit" : "warn";
-  return glanceRow(level, "Trend", parts.join(" · "));
-}
-
-function healthLine(d) {
-  const H = (d.glance || {}).health || {};
-  const parts = [`${H.errors ? `<b>${compact(H.errors)}</b>` : "0"} engine errors` + (H.errorsRecent ? ` (<b>${H.errorsRecent} in the last 6 h</b>)` : H.newestError ? ` (newest ${ago(d.now - H.newestError)})` : "")];
-  if (H.workers) parts.push(`workers ${H.workersAlive}/${H.workers}`);
-  parts.push(H.ckptAge != null ? `last checkpoint ${ago(H.ckptAge)}` : "no checkpoint yet");
-  if (H.ddr5 != null) parts.push(`DDR5 max ${H.ddr5} °C`);
-  if (H.guardRunning != null) parts.push(H.guardRunning ? "thermal guard running" : "<b>thermal guard not running</b>");
-  if (H.level === "stopped") parts.push("run stopped");
-  const why = (H.reasons || []).length ? ` <span class="why">(${esc(H.reasons.join(", "))})</span>` : "";
-  return glanceRow(H.level === "stopped" ? "unknown" : H.level, "Health", parts.join(" · ") + why);
-}
-
-function renderGlance(d) {
-  document.getElementById("glanceRows").innerHTML = strengthLine(d) + trendLine(d) + healthLine(d);
-}
-
-// ---------- time charts: x = hours since the run's first event or game; bins aligned to the clock
-function timeOrigin(d) {
-  const ts = (d.events || []).map(e => e.t).filter(t => t != null);
-  const T = (d.glance || {}).trend || {};
-  if (T.t0 != null) ts.push(T.t0);
-  for (const b of ((d.behaviour || {}).bins || []).slice(0, 1)) ts.push(b.t);
-  return ts.length ? Math.min(...ts) : d.now;
-}
-function binX(d, t0, start, hours) { return ((start + Math.min(hours * 3600, d.now - start) / 2) - t0) / 3600; }
-function binTip(t0, hours) {
-  const f = s => new Date(s * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
-  return x => { const w = hours * 3600, s = Math.floor((t0 + x * 3600) / w) * w; return `${f(s)}–${new Date((s + w) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`; };
-}
-
-function renderOppTime(d) {
-  const T = (d.glance || {}).trend || {}, by = T.byOpponent || {}, hours = T.binHours || 4, t0 = timeOrigin(d);
-  const lines = [{ key: "searchai", name: "SearchAI", color: "var(--series-1)", width: 2.5, bandOpacity: 0.14 },
-    { key: "best", name: bestName(d), color: "var(--series-3)", width: 2.5, bandOpacity: 0.14 },
-    { key: "bot", name: "Rules bot", color: "var(--series-2)", width: 1.5, opacity: 0.6, bandOpacity: 0.05 }].filter(o => by[o.key] && by[o.key].games >= 200);
-  const series = lines.map(o => ({ ...o, markers: true, pts: by[o.key].bins.filter(b => b.games >= 20).map(b => ({ x: binX(d, t0, b.t, hours), y: b.rate, lo: b.lo, hi: b.hi,
-    note: `(${b.wins}-${b.losses}${b.draws ? "-" + b.draws : ""}, n=${b.games})` })) }));
-  document.getElementById("oppTimeLegend").innerHTML = legendHtml(lines.map(o => [o.name, o.color]));
-  const sa = by.searchai;
-  if (sa && sa.trendAll) document.getElementById("oppTimeSub").innerHTML = `Win rate of the training games against each fixed opponent, in ${hours}-hour bins (draws count half). Shaded = 95% range. Dashed lines = logged changes. `
-    + `SearchAI trend: whole run ${trendClause(sa.trendAll)}` + (T.since ? `; since the last change ${trendClause(sa.trendSince)}.` : ".");
-  const rows = lines.flatMap(o => by[o.key].bins.slice().reverse().map(b => [binTip(0, hours)(b.t / 3600 + 0.01), o.name, `${b.wins}-${b.losses}-${b.draws}`, String(b.games), b.games ? pct(b.rate) : "—", b.games ? `${pct(b.lo)}–${pct(b.hi)}` : "—"]));
-  lineChart(document.getElementById("oppTimeChart"), {
-    series, height: 240, clamp: [0, 1], yFmt: pct, yTipFmt: v => fix(100 * v, 1) + "%", xTitle: "hours since the run started", tipTitle: "",
-    xFmt: v => fix(v, Number.isInteger(v) ? 0 : 1), xTipFmt: binTip(t0, hours), refs: [{ y: 0.5, label: "50%", align: "left" }],
-    events: timeMarks(d, t0), label: "training-game win rate against the fixed opponents over time",
-    empty: "No fixed opponent has 200 training games yet (selfplay.opponents).",
-    table: rows.length ? details("Table view", tableHtml(["Bin", "Opponent", "W-L-D", "Games", "Win rate", "95% range"], rows, [3, 4])) : "",
-  });
-}
-
-// ---------- behaviour: one small chart per habit, the net's seats (solid) and a reference (dashed)
-const BEH = [
-  { id: "fdPer", title: "Attacks into a facedown card, per game", key: "fdPerGame", ref: { who: "searchai", key: "fdPerGame", name: "SearchAI's seats" }, fmt: v => fix(v, 2), n: r => `${compact(r.fdMoves)} attacks in ${compact(r.seats)} seat-games`,
-    good: "SearchAI's line (dashed) makes about half as many. A difference is a question to look into, not a verdict: some decks attack on purpose.", how: "Moves into a battlefield holding an opposing facedown card, per seat-game." },
-  { id: "fdConq", title: "…and the share that conquer", key: "fdConquer", ref: { who: "searchai", key: "fdConquer", name: "SearchAI's seats" }, fmt: pct, n: r => `of ${compact(r.fdMoves)} attacks`,
-    good: "SearchAI's line (dashed) for reference. Whether attacking into facedown cards pays off depends on the deck and the board.", how: "Of those attacks, the share where the attacker took the battlefield that turn." },
-  { id: "azir", title: "Azir: runes in play at its turn 8", key: "azirRunes8", ref: { who: "nn", key: "otherRunes8", name: "the other decks (net)" }, fmt: v => fix(v, 1), n: (r, k) => `${compact(k === "otherRunes8" ? r.otherN : r.azirN)} games that reached turn 8`,
-    good: "Azir next to the other decks' average. Fewer runes isn't a mistake by itself: it depends on what they were spent on.", how: "Average runes in play at the end of the deck's 8th own turn (games that got that far)." },
-  { id: "gloom", title: "Vex: Gloomist \"draw 1\" accepted", key: "gloomistAccept", ref: { who: "searchai", key: "gloomistAccept", name: "SearchAI's seats" }, fmt: pct, n: r => `of ${compact(r.gloomistN)} offers`,
-    good: "SearchAI always draws. With the Gloomist filter on (stage 2), the draw is taken automatically when 10+ cards are left.", how: "Share of Vex's free legend draws the player took." },
-  { id: "mordAdds", title: "Mordekaiser: standalone Adds per game", key: "mordAddsPerGame", ref: { who: "searchai", key: "mordAddsPerGame", name: "SearchAI's seats" }, fmt: v => fix(v, 2), n: r => `${compact(r.mordN)} Mordekaiser seat-games`,
-    good: "With the idle-Add filter on (stage 2), Adds are only offered when something could spend them; watch whether the count changes.", how: "Add abilities activated on their own (not bare runes), per Mordekaiser seat-game." },
-  { id: "mordUnspent", title: "Mordekaiser: share of Added resources unspent", key: "mordUnspent", ref: { who: "searchai", key: "mordUnspent", name: "SearchAI's seats" }, fmt: pct, n: r => `of ${compact(r.mordRes)} resources added`,
-    good: "An upper estimate. Unspent resources can still be part of a plan, so compare before and after the stage-2 marker rather than aiming for 0.", how: "Of the resources those Adds put in the pool, the share still there at the end of the turn (an upper estimate)." },
-];
-
-function renderBehaviour(d) {
-  const B = d.behaviour, card = document.getElementById("behCard");
-  if (!B || !B.bins.length) { card.style.display = "none"; return; }
-  card.style.display = "";
-  const hours = B.binHours || 4, t0 = timeOrigin(d), grid = document.getElementById("behGrid");
-  if (grid.children.length !== BEH.length) grid.innerHTML = BEH.map(c => `<div><h3>${esc(c.title)}</h3><div class="sub">${esc(c.how)}</div>`
-    + `<div class="legend" id="beh-${c.id}-legend"></div><div class="chart" id="beh-${c.id}"></div><div class="howto"><b>Reading it:</b> ${esc(c.good)}</div></div>`).join("");
-  for (const c of BEH) {
-    const pts = (who, key) => B.bins.filter(b => b[who] && b[who][key] != null).map(b => ({ x: binX(d, t0, b.t, hours), y: b[who][key], note: `(${c.n(b[who], key)})` }));
-    const net = pts("nn", c.key), ref = pts(c.ref.who, c.ref.key);
-    const series = [{ name: c.key === "azirRunes8" ? "Azir (net)" : "net", color: "var(--series-1)", pts: net, markers: true }];
-    if (ref.length) series.push({ name: c.ref.name, color: "var(--text-secondary)", pts: ref, dash: true, width: 1.5 });
-    document.getElementById(`beh-${c.id}-legend`).innerHTML = legendHtml(series.map(s => [s.name, s.color, s.dash]));
-    const pctChart = c.fmt === pct;
-    lineChart(document.getElementById(`beh-${c.id}`), {
-      series, height: 170, yFmt: c.fmt, yTipFmt: pctChart ? v => fix(100 * v, 1) + "%" : c.fmt, ...(pctChart ? { clamp: [0, 1] } : {}), yMin: 0,
-      xTitle: "hours since the run started", tipTitle: "", xFmt: v => fix(v, Number.isInteger(v) ? 0 : 1), xTipFmt: binTip(t0, hours),
-      events: timeMarks(d, t0), label: c.title, empty: "Not enough cases yet.",
-    });
-  }
-}
+$("foot").addEventListener("change", e => { if (e.target.id !== "runSel") return; const u = new URL(location.href); u.searchParams.set("run", e.target.value); history.replaceState(null, "", u); D = null; shown.clear(); refresh(true); });
 
 function render() {
-  if (!DATA) return;
-  renderHeader(DATA); renderGlance(DATA); renderTiles(DATA); renderElo(DATA); renderDrift(DATA); renderPanel(DATA); renderOppTime(DATA); renderBehaviour(DATA); renderOpponents(DATA); renderPrev(DATA); renderLosses(DATA);
-  renderThroughput(DATA); renderEvalDeck(DATA); renderChanges(DATA); renderEvalTable(DATA); renderDecks(DATA);
+  if (!D) return;
+  part("status", renderStatus); part("strength", renderStrength); part("health", renderHealth);
+  if (D.decks) part("decks", renderDecks);
+  part("foot", renderFoot);
 }
-// "More detail" is collapsed: its charts have no width until opened, so draw them again then
-document.getElementById("more").addEventListener("toggle", () => { if (DATA && document.getElementById("more").open) render(); });
 
-async function refresh() {
+// ---------- data: the light document every 30 s, the heavy parts (chart series, deck tables) every 5 minutes
+let busy = false, ticks = 0;
+async function refresh(slow) {
+  if (busy) return;
+  busy = true;
+  let again = false;
   try {
-    const want = new URLSearchParams(location.search).get("run");
-    const r = await fetch("api/data" + (want ? `?run=${encodeURIComponent(want)}` : ""), { cache: "no-store" });
-    if (!r.ok) throw new Error(r.status);
-    DATA = await r.json();
-    const sel = document.getElementById("runSel"), runs = DATA.runs || [];
-    sel.style.display = runs.length > 1 ? "" : "none";
-    const opts = runs.map(x => `<option value="${esc(x.name)}"${x.name === DATA.run ? " selected" : ""}>${esc(x.name)}${x.running ? " (running)" : ""}</option>`).join("");
-    if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; }   // don't reset an open picker every 30 s
-    render();   // the previous render stays on screen until new data is in: no flash
-  } catch (e) {
-    const ban = document.getElementById("banner");
-    ban.textContent = `Can't reach the dashboard server (${e.message || e}). Is scripts/dashboard.sh still running? Showing the last data.`;
-    ban.classList.add("show");
-  }
+    const q = new URLSearchParams(), want = new URLSearchParams(location.search).get("run");
+    if (want) q.set("run", want);
+    if (!slow && D && D.history) q.set("fast", "1");
+    const r = await fetch("api/data?" + q, { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const doc = await r.json();
+    D = D && D.run === doc.run ? Object.assign(D, doc) : doc;
+    failed = null; lastOk = Date.now();
+    // a new eval has landed, or the deck games are still being read: fetch the heavy parts again
+    again = !D.history || D.strength.latestStep !== D.history.latestStep ? 0 : D.decks && D.decks.state === "loading" ? 4000 : false;
+  } catch (e) { failed = e; }
+  busy = false;
+  render();
+  if (again !== false) setTimeout(() => refresh(true), again);
 }
-document.getElementById("runSel").addEventListener("change", e => {
-  const u = new URL(location.href); u.searchParams.set("run", e.target.value); history.replaceState(null, "", u); DATA = null; refresh();
-});
-let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(render, 150); });
-refresh(); setInterval(refresh, 30000);
+setInterval(() => { if (!document.hidden) refresh(++ticks % 10 === 0); }, 30000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(true); });
+let raf = 0;
+new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { if (!D) return; part("strength", renderStrengthChart); part("health", renderLossCharts); if (D.decks) part("decks", renderDecks); }); }).observe($("strengthChart"));
+refresh(true);
+})();
 </script>
 </body>
 </html>

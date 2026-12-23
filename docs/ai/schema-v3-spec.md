@@ -428,7 +428,9 @@ independent of the rest of v3 and was not built.
 ## 9. Fixed outside the schema: counters that hold object numbers
 
 Branch `fix/counter-object-ids` (from main; its own changelog fragment). A counter is a count: `clockwork` becomes 1
-and which legend animates the gear moves to the gear's memory (`<gear>#<epoch>:clockworkBy`); `replaced` likewise.
+and which legend animates the gear moves to `g.ex.memo['__clockworkBy:<gear>']`; `replaced` likewise
+(`__replaced:<token>`). Its test fails on main; the position suite's seat-symmetry todo for Lady of Clockwork becomes
+a passing test.
 The game does not change. The observation changes on exactly the rows that carried an object number: seat 1's
 Orianna positions then read what seat 0's always read (1 + the gear's Might, over 10), which the net was trained on.
 It is independent of v3 and can go with any restart. **If both branches merge**, the v2 golden of this branch must

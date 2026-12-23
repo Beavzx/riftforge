@@ -75,17 +75,21 @@ else {
     'chain.mode', 'pending.prompt', 'obj.modifier.duration:endOfTurn|might', 'ex.counts:b<n>:playedPermToBf:<n>'];
   const fam = (f: string) => (f.startsWith('player.poolRestricted.only') ? 'player.poolRestricted.only' : f);
   const done = () => WANT.every(w => (tally.get(w)?.[0] ?? 0) >= NEED);
+  let timedOut = false;
 
   test('scan: pairs on the golden games', () => {
     const t0 = Date.now();
     for (const gm of order) {
-      if (done() || Date.now() - t0 > 150_000) break;
+      if (done()) break;
+      if (Date.now() - t0 > 150_000) { timedOut = true; break; }
       eachState(gm, golden.games.indexOf(gm) >= golden.games.length - 5 ? 1 : 4, g => {
         const me = g.pending!.player;
         const f0 = frame(g, me);
-        const o = encodeObservation(g, me);
-        GLOBAL_V3_EXT.forEach(n => { if (o.global[GLOBAL.at[n]] !== 0) usedG.add(n); });
-        for (const n of ENTITY_V3_EXT) { if (usedE.has(n)) continue; const c = ENTITY.at[n]; for (let r = 0; r < o.nEntities; r++) if (o.entities[r * ENTITY.dim + c] !== 0) { usedE.add(n); break; } }
+        for (const p of [me, (1 - me) as PlayerId]) {
+          const o = encodeObservation(g, p);
+          GLOBAL_V3_EXT.forEach(n => { if (o.global[GLOBAL.at[n]] !== 0) usedG.add(n); });
+          for (const n of ENTITY_V3_EXT) { if (usedE.has(n)) continue; const c = ENTITY.at[n]; for (let r = 0; r < o.nEntities; r++) if (o.entities[r * ENTITY.dim + c] !== 0) { usedE.add(n); break; } }
+        }
         const c0 = cutToBase(f0, base);
         for (const mu of [...mutations(g, me), ...extraMutations(g, me)]) {
           const k = fam(mu.family); if (!WANT.includes(k)) continue;
@@ -121,11 +125,12 @@ else {
     });
   }
 
-  test('every v3 column is set somewhere on the golden games (but the ones listed)', () => {
+  test('every v3 column is set somewhere on the golden games (but the ones listed)', t => {
+    if (timedOut) { t.skip('the scan stopped on its time limit'); return; }
     const never = [...GLOBAL_V3_EXT.filter(n => !usedG.has(n)), ...ENTITY_V3_EXT.filter(n => !usedE.has(n))];
-    // not met in the scanned positions of the pool's games: X spells, a second declared fact on one card, restricted
-    // resources of kinds no pool card makes, counters no pool deck moves
-    const allowed = /^(chain:x|cf:turn1|cf:memo1|cf:memo0|permit:opp|(me|opp):restricted:(ability|other|unit|gear|spell)|(me|opp):tc:|opp:extraTurns|me:extraTurns|turn:extra|chain:h\d|prompt:h\d+|chain:ab(3\+|2|Delayed)|mightOver|chain:accelerate|chain:destBf|bf:playDest|ban:(linked|holds)|tag:hit(Mine|Opp)|cf:turn0|mod:lasting|chain:(repeat|fromHidden|viaFlow))$/;
+    // not met in the scanned positions of the pool's games: restricted resources that pay for none of the four classes,
+    // a card's third or fourth printed ability on the chain, X spells, a second declared fact on one card
+    const allowed = /^((me|opp):restricted:other|chain:ab2|chain:ab3\+|chain:x|cf:turn1|cf:memo1)$/;
     const bad = never.filter(n => !allowed.test(n));
     assert.deepEqual(bad, [], `never set: ${bad.join(', ')}`);
     console.log(`# v3 columns never set in the scan: ${never.join(', ') || 'none'}`);

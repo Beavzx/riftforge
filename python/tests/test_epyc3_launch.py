@@ -139,10 +139,11 @@ def test_epyc3_configs():
     assert tr["auxWeights"] == {} and cfg["model"]["cardIdDropout"] == 0.1 and cfg["model"]["aux"] == 6
     assert cfg["selfplay"]["recordAux"] is True
     # hidden-card head (spec §5.5): labels recorded and head present at launch, loss weight 0 (a staged switch)
-    assert cfg["selfplay"]["recordHidden"] is True and r["selfplay"] == {"recordAux": True, "recordHidden": True}
+    assert cfg["selfplay"]["recordHidden"] is True and r["selfplay"] == {"recordAux": True, "recordHidden": True, "evalCache": 4096}
     assert cfg["model"]["hid"] == 2 and tr["hidWeight"] == 0.2
     # everything else as epyc-2
     e2 = resolve(load_config(ROOT / "config" / "train-epyc-2.yaml"))
+    # selfplay.evalCache 4096 since restart 1b (2026-12-23): the cache of a worker's last network answers
     # restart 1 (2026-12-23, the engine speed pass): six games in flight per worker, was four as epyc-2
     assert r["workers"]["concurrentGames"] == 6 and e2["workers"]["concurrentGames"] == 4
     for k in ("caps", "workers", "servers", "env", "target", "telemetry", "harness"):

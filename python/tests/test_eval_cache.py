@@ -15,9 +15,9 @@ def test_eval_cache(tmp_path):
     cfg_file = ROOT / "config" / "train-epyc-3.yaml"
     base = {"run": {"runsDir": str(tmp_path)}}
     r = resolve(load_config(cfg_file, base))
-    assert r["selfplay"] == {"recordAux": True, "recordHidden": True}
-    s = resolve(load_config(cfg_file, {**base, "selfplay": {"evalCache": 4096}}))
-    assert s["selfplay"] == {"recordAux": True, "recordHidden": True, "evalCache": 4096}
+    assert r["selfplay"] == {"recordAux": True, "recordHidden": True, "evalCache": 4096}   # on in epyc-3 since restart 1b
+    s = resolve(load_config(cfg_file, {**base, "selfplay": {"evalCache": 0}}))
+    assert s["selfplay"] == {"recordAux": True, "recordHidden": True}
     plain = ROOT / "config" / "train.yaml"
     assert "selfplay" not in resolve(load_config(plain, base))
     assert resolve(load_config(plain, {**base, "selfplay": {"evalCache": 512}}))["selfplay"] == {"evalCache": 512}

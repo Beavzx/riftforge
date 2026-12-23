@@ -26,7 +26,7 @@ import { makeRng } from '../../src/engine/rng.ts';
 import { determinize } from '../../src/ai/determinize.ts';
 import { RollbackError } from '../../src/ai/selfplay/env.ts';
 import type { FactoredEnv, FState } from '../../src/ai/selfplay/factored-env.ts';
-import { fstateAt, liveEnv, loadSuite, positionPrint, sha, suiteStates, SUITE_FILE, type FChoices, type Suite, type SuitePosition } from './lib.ts';
+import { fstateAt, liveEnv, loadSuite, positionPrint, readJsonl, sha, suiteStates, SUITE_FILE, type FChoices, type Suite, type SuitePosition } from './lib.ts';
 import { fullEnv, hasExtraPoints, solveCtx } from './mine.ts';
 import { playForced, prove, stopAfterHold, stopThisTurn, type Proof, type Verdict } from './solve.ts';
 import { split, settled, twins } from './twins.ts';
@@ -192,6 +192,9 @@ export function verifyPosition(p: SuitePosition, g: GameState, decks: [string, s
   return problems;
 }
 
+/** What a verification is a verification of: the position and its claim. A result only counts for the same claim. */
+export const claimOf = (p: SuitePosition): string => sha(`${p.id}|${p.category}|${p.good.join(',')}|${p.bad.join(',')}|${p.value}|${p.strength ?? ''}|${JSON.stringify(p.proof.dominatedBy ?? {})}`, 12);
+
 export function verifySuite(suite: Suite, positions: SuitePosition[], o: VerifyOpts, log: (p: SuitePosition, problems: string[], ms: number) => void): number {
   const envMine = liveEnv(suite.env), envFull = fullEnv();
   const states = suiteStates(suite, positions);
@@ -211,14 +214,17 @@ async function main() {
   const subset = arg('subset', 'all');
   const o: VerifyOpts = { budget: Number(arg('budget', String(VERIFY_DEFAULTS.budget))), carriers: Number(arg('carriers', String(VERIFY_DEFAULTS.carriers))),
     worlds: Number(arg('worlds', String(VERIFY_DEFAULTS.worlds))), playOn: Number(arg('play-on', String(VERIFY_DEFAULTS.playOn))) };
-  const ps = suite.positions.filter(p => subset !== 'fast' || p.fast).filter((_, i) => i % sn === sk);
+  // --done a.jsonl,b.jsonl: results of earlier runs; a position whose claim was already checked is not checked again
+  const done0 = new Set<string>();
+  for (const f of (arg('done') ?? '').split(',').filter(Boolean)) for (const r of readJsonl<{ claim?: string }>(f)) if (r.claim) done0.add(r.claim);
+  const ps = suite.positions.filter(p => subset !== 'fast' || p.fast).filter(p => !done0.has(claimOf(p))).filter((_, i) => i % sn === sk);
   const out = arg('out');
   if (out) writeFileSync(out, '');
   const t0 = performance.now();
   let done = 0;
   const bad = verifySuite(suite, ps, o, (p, problems, ms) => {
     done++;
-    if (out) appendFileSync(out, JSON.stringify({ id: p.id, category: p.category, ok: !problems.length, problems, ms: Math.round(ms) }) + '\n');
+    if (out) appendFileSync(out, JSON.stringify({ id: p.id, claim: claimOf(p), category: p.category, ok: !problems.length, problems, ms: Math.round(ms) }) + '\n');
     if (problems.length) console.log(`[verify] ${p.id} (${p.category}): ${problems.join('; ')}`);
     else if (done % 20 === 0) console.log(`[verify ${sk}/${sn}] ${done}/${ps.length} checked, ${((performance.now() - t0) / 1000).toFixed(0)}s`);
   });

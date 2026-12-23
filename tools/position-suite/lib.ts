@@ -9,7 +9,7 @@ import { gunzipSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyAction, createGame } from '../../src/engine/index.ts';
-import type { Action, GameState, PlayerId } from '../../src/engine/types.ts';
+import type { Action, DeckList, GameState, PlayerId } from '../../src/engine/types.ts';
 import { startKnownTracking } from '../../src/engine/known.ts';
 import { chars } from '../../src/engine/chars.ts';
 import { factor, isAction, type FactorOptions, type FNode } from '../../src/ai/env/factored.ts';
@@ -29,6 +29,12 @@ export function deckByName(name: string): NamedDeck {
   if (!d) DECKS.set(name, d = loadDeckFile(join(ROOT, 'decks', `${name}.json`)));
   return d;
 }
+/** Decklists that come with a suite file take the place of the checkout's files of the same name: the suite's games
+ *  replay with the lists they were played with, whatever happens to decks/ later. */
+export function registerDecks(decks: Record<string, DeckList>): void {
+  for (const [name, deck] of Object.entries(decks)) DECKS.set(name, { name, deck });
+}
+
 /** The 20 decks of config/train-epyc-3.yaml, in its order. */
 export const POOL_DECKS = ['home-azir', 'home-vex', 'home-rek-sai', 'home-mordekaiser', 'pool-viktor', 'pool-ornn', 'pool-fiora',
   'pool-kha-zix', 'pool-akali', 'pool-evelynn', 'pool-ezreal', 'pool-irelia', 'pool-kai-sa', 'pool-kennen', 'pool-lillia',
@@ -239,6 +245,8 @@ export interface Suite {
   /** the env the positions were verified under (the live run's filters) */
   env: EnvFilters;
   note: string;
+  /** the decklists the games were played with (by name) */
+  decks?: Record<string, DeckList>;
   games: Record<string, GameRec>;
   positions: SuitePosition[];
   /** decisions (any stage of a game) that are scored together with the same decision in the mirrored game: the seats
@@ -252,7 +260,9 @@ export const SUITE_FILE = join(ROOT, 'data', 'position-suite', 'suite-v1.json.gz
 
 export function loadSuite(file: string = SUITE_FILE): Suite {
   const raw = file.endsWith('.gz') ? gunzipSync(readFileSync(file)).toString('utf8') : readFileSync(file, 'utf8');
-  return JSON.parse(raw) as Suite;
+  const suite = JSON.parse(raw) as Suite;
+  if (suite.decks) registerDecks(suite.decks);
+  return suite;
 }
 
 /** Rebuild the game state of every position (one replay per game). */

@@ -23,11 +23,11 @@ import { dirname } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type { PlayerId } from '../../src/engine/types.ts';
 import { encodeObservation } from '../../src/ai/encode/index.ts';
-import { fstateAt, liveEnv, LIVE_FILTERS, positionPrint, readJsonl, replayMany, sha, type Category, type FChoices, type GameRec, type MirrorPosition, type Suite, type SuitePosition } from './lib.ts';
+import { deckByName, fstateAt, liveEnv, LIVE_FILTERS, positionPrint, readJsonl, replayMany, sha, type Category, type FChoices, type GameRec, type MirrorPosition, type Suite, type SuitePosition } from './lib.ts';
 import { MirrorDiverged, mirrorOptions, mirrorReplay, slotSwapEqual } from './mirror.ts';
 import type { Cand } from './mine.ts';
 import type { TwinResult } from './twins.ts';
-import { codes, worldCodes } from './verify.ts';
+import { claimOf, codes, worldCodes } from './verify.ts';
 
 function arg(n: string, d?: string) { const i = process.argv.indexOf(`--${n}`); return i >= 0 ? process.argv[i + 1] : d; }
 
@@ -110,7 +110,8 @@ function main() {
   let verified: Set<string> | null = null;
   if (arg('verified')) {
     verified = new Set();
-    for (const f of arg('verified')!.split(',')) for (const r of readJsonl<{ id: string; ok: boolean; problems: string[] }>(f)) { if (r.ok) verified.add(r.id); else problems.set(r.id, r.problems); }
+    // a result counts for the claim it checked (verify.ts claimOf), so a position re-classified since is not let in on an old check
+    for (const f of arg('verified')!.split(',')) for (const r of readJsonl<{ id: string; claim: string; ok: boolean; problems: string[] }>(f)) { if (r.ok) verified.add(r.claim); else problems.set(r.claim, r.problems); }
   }
 
   // ---- select (a fixed order: by game id, ply, path)
@@ -188,8 +189,8 @@ function main() {
   }
 
   // ---- verification results
-  const final = verified ? positions.filter(p => verified!.has(p.id)) : positions;
-  if (verified) for (const p of positions) if (!verified.has(p.id)) console.log(`[build] dropped ${p.id} (${p.category}): ${problems.get(p.id)?.join('; ') ?? 'not verified'}`);
+  const final = verified ? positions.filter(p => verified!.has(claimOf(p))) : positions;
+  if (verified) for (const p of positions) if (!verified.has(claimOf(p))) console.log(`[build] dropped ${p.id} (${p.category}): ${problems.get(claimOf(p))?.join('; ') ?? 'not verified'}`);
 
   // ---- the fast subset: about 50, every category, the deciders' decks in turn
   const fastWant: Record<Category, number> = { 'forced-win': 14, 'avoid-loss': 14, dominated: 10, 'value-won': 6, 'value-lost': 6 };
@@ -254,6 +255,7 @@ function main() {
 
   const suite: Suite = { version: 1, created: arg('date', new Date().toISOString().slice(0, 10))!, env: LIVE_FILTERS,
     note: 'Positions whose answer the engine proved (docs/ai/position-suite.md). Rebuilt by replay: never edit by hand; after an engine or env change run tools/position-suite/verify.ts.',
+    decks: Object.fromEntries([...new Set(Object.values(outGames).flatMap(r => r.decks))].sort().map(n => [n, deckByName(n).deck])),
     games: outGames, positions: final, ...(mirrors.length ? { mirrors } : {}) };
   mkdirSync(dirname(out), { recursive: true });
   const json = JSON.stringify(suite);

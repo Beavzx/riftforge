@@ -390,7 +390,7 @@ def per_game(meta, sc, sel=None) -> dict:
 
 def cmd_pergame(a) -> None:
     bundle = Path(a.bundle).resolve()
-    out = bundle / "probe"
+    out = bundle / a.probe
     sets = load_sets(bundle)
     pg = out / "pergame"
     pg.mkdir(parents=True, exist_ok=True)
@@ -430,6 +430,7 @@ def main(argv=None) -> None:
     p.add_argument("--out", default=None); p.add_argument("--threads", type=int, default=0); p.add_argument("--batch", type=int, default=384)
     p.add_argument("--limit-files", type=int, default=0, help="score only the first N files of each set (timing runs; use --out)")
     p = sub.add_parser("pergame"); p.add_argument("--bundle", required=True)
+    p.add_argument("--probe", default="probe", help="the probe scores' directory inside the bundle")
     a = ap.parse_args(argv)
     {"sets": cmd_sets, "late": cmd_late, "score": cmd_score, "pergame": cmd_pergame}[a.cmd](a)
 

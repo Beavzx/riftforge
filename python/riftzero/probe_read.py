@@ -9,7 +9,9 @@
     python -m riftzero.probe_read p3      --bundle B        # harm: the gap and the unseen error across the arms
     python -m riftzero.probe_read armgames --bundle B       # per-game CSVs of riftzero.score's own arm scores (B/ab/per-game)
     python -m riftzero.probe_read trim    --bundle B        # which stage-2 arms the written trim rules keep
+    python -m riftzero.probe_read rep     --bundle B        # R: the same arm trained on the CPU and on the GPU
     python -m riftzero.probe_read all     --bundle B        # every table that has its inputs, into B/probe/tables/*.md
+    (--ab ab-gpu --probe probe-gpu reads the GPU window's set)
 
 Definitions (docs/ai/value-s8-protocol.md fixes them before any counted number):
   value error      mean (v - z)^2 over positions, z the game's result from the side to act
@@ -41,8 +43,11 @@ STAGE_BINS = ((0, 4), (4, 8), (8, 12), (12, 999))
 # ---------------------------------------------------------------------------------------------------------------------
 
 class B:
-    def __init__(self, bundle: str | Path):
+    def __init__(self, bundle: str | Path, ab: str = "ab", probe: str = "probe"):
+        """`ab` / `probe`: the arms' directory and the probe scores' directory inside the bundle (the GPU window's set
+        is ab-gpu / probe-gpu). The sets are the bundle's own in both cases."""
         self.dir = Path(bundle).resolve()
+        self.ab, self.pdir = self.dir / ab, self.dir / probe
         self.man = json.loads((self.dir / "manifest.json").read_text())
         self.sets = load_sets(self.dir)
         self.t_live = float(self.man["t_live"])
@@ -58,7 +63,7 @@ class B:
 
     def meta(self, s: str) -> dict:
         if s not in self._meta:
-            f = self.dir / "probe" / "meta" / f"{s}.npz"
+            f = self.pdir / "meta" / f"{s}.npz"
             if f.exists():
                 m = dict(np.load(f))
                 m["key"] = game_keys(m)
@@ -73,7 +78,7 @@ class B:
         return self._meta[s]
 
     def _file(self, name: str, s: str, blank: str) -> Path:
-        return self.dir / "probe" / "scores" / name / f"{s}.{blank}.npz"
+        return self.pdir / "scores" / name / f"{s}.{blank}.npz"
 
     def has(self, name: str, s: str, blank: str = "none") -> bool:
         if self._file(name, s, blank).exists():
@@ -94,7 +99,7 @@ class B:
         return sc
 
     def names(self) -> list[str]:
-        return sorted(p.name for p in (self.dir / "probe" / "scores").glob("*") if p.is_dir())
+        return sorted(p.name for p in (self.pdir / "scores").glob("*") if p.is_dir())
 
 
 def gsum(key: np.ndarray, x: np.ndarray, sel: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
@@ -171,7 +176,7 @@ def snapshots(b: B, arm: str = "baseline") -> list[tuple[int, str]]:
     out = []
     for n in b.names():
         if n.startswith(arm + "@f") and b.has(n, "test"):
-            j = json.loads((b.dir / "probe" / "scores" / n / "ckpt.json").read_text())
+            j = json.loads((b.pdir / "scores" / n / "ckpt.json").read_text())
             out.append((int(j["step"]), n))
     return sorted(out)
 
@@ -229,12 +234,12 @@ def cmd_early(b: B, a) -> int:
         ri = pair_row(b, name, "init"); rl = pair_row(b, lv[1], "init")
         r["v_mse_init"] = ri["v_mse_ref"]
         r["rms_v_arm_from_init"], r["rms_v_live_from_init"] = ri["rms_v_apart"], rl["rms_v_apart"]
-    r["weights"] = weight_move(b, b.dir / "ab" / "ckpt" / f"{name}.pt", b.dir / "live-ckpts" / f"step_{lv[0]}.pt")
+    r["weights"] = weight_move(b, b.ab / "ckpt" / f"{name}.pt", b.dir / "live-ckpts" / f"step_{lv[0]}.pt")
     ok_v = abs(r["v_mse_diff"]) <= 0.010
     ok_w = 0.5 <= r["weights"]["ratio"] <= 2.0
     r["checks"] = {"|unseen value error apart| <= 0.010": bool(ok_v), "weight move ratio in [0.5, 2]": bool(ok_w)}
     r["pass"] = bool(ok_v and ok_w)
-    (b.dir / "ab" / "early-check.json").write_text(json.dumps(r, indent=1, default=float))
+    (b.ab / "early-check.json").write_text(json.dumps(r, indent=1, default=float))
     print(f"[early] {name} (step {step}) against live step {lv[0]} on {r['games']} unseen games: value error {f4(r['v_mse_a'])} "
           f"against {f4(r['v_mse_ref'])}, apart {fd(r['v_mse_diff'], r['v_mse_diff_ci'])}; policy CE apart "
           f"{fd(r['pi_ce_diff'], r['pi_ce_diff_ci'])}; weights moved {r['weights']['arm_from_init']:.3f} against "
@@ -277,7 +282,7 @@ def t_free(b: B) -> str:
            "game it is still playing, so every game is unseen to v0); `q` is the search's value. Both against the result z.\n"]
     rows = []
     for s in ("test", "tw", "late", "frozen"):
-        if s not in b.sets or not (b.dir / "probe" / "meta" / f"{s}.npz").exists():
+        if s not in b.sets or not (b.pdir / "meta" / f"{s}.npz").exists():
             continue
         m = b.meta(s)
         ok = np.isfinite(m["v0"])
@@ -297,7 +302,7 @@ def t_free(b: B) -> str:
                       "live.pt", "live.pt minus v0"], rows))
     # by the hour of arrival, test and tw side by side (v0 only: is the held-out sample like the games trained on?)
     rows = []
-    if all((b.dir / "probe" / "meta" / f"{s}.npz").exists() for s in ("test", "tw")):
+    if all((b.pdir / "meta" / f"{s}.npz").exists() for s in ("test", "tw")):
         mt, mw = b.meta("test"), b.meta("tw")
         for lo in range(0, 24, 4):
             row = [f"{lo}-{lo + 4} h"]
@@ -372,7 +377,7 @@ def t_p1(b: B, name: str = "live") -> str:
 
 def dose_table(b: B, arm: str, s: str = "tw") -> dict | None:
     """Per game of set s (training files): draws, positions, when it entered and whether it is still in the window."""
-    dz, dj = b.dir / "ab" / "dose" / f"{arm}.npz", b.dir / "ab" / "dose" / f"{arm}.json"
+    dz, dj = b.ab / "dose" / f"{arm}.npz", b.ab / "dose" / f"{arm}.json"
     if not dz.exists() or s not in b.sets:
         return None
     d, j = dict(np.load(dz)), json.loads(dj.read_text())
@@ -504,7 +509,7 @@ def t_p2(b: B, arm: str = "baseline") -> str:
 # ---------------------------------------------------------------------------------------------------------------------
 
 def arms_scored(b: B, need_set: str | None = "twW") -> list[str]:
-    arms = [p.stem for p in sorted((b.dir / "ab" / "arms").glob("*.json")) if (b.dir / "ab" / f"{p.stem}.npz").exists()]
+    arms = [p.stem for p in sorted((b.ab / "arms").glob("*.json")) if (b.ab / f"{p.stem}.npz").exists()]
     arms = [a for a in arms if a != "live"]
     order = {"baseline": 0}
     arms.sort(key=lambda a: (order.get(a, 1), a))
@@ -617,7 +622,7 @@ def t_arms(b: B) -> str:
     # arms the arms files judge against another arm (B2 against B1, D1 against A1, the simulated blitz arms)
     rows = []
     for a in arms:
-        ref = json.loads((b.dir / "ab" / "arms" / f"{a}.json").read_text()).get("reference_arm")
+        ref = json.loads((b.ab / "arms" / f"{a}.json").read_text()).get("reference_arm")
         if not ref or ref == "baseline" or not b.has(ref, "test"):
             continue
         row = [a, ref]
@@ -640,13 +645,66 @@ def t_arms(b: B) -> str:
     return "\n".join(out) + "\n"
 
 
+def t_rep(bc: B, bg: B) -> str:
+    """The same arm trained twice: on the CPU in 32-bit floats (bc) and on the GPU in the live trainer's own mixed
+    precision (bg). Same data, same batches, different rounding: how far apart two runs of one arm land."""
+    rows = []
+    sets = [s for s in ("test", "late") if s in bc.sets]
+    both = [a for a in arms_scored(bc, need_set=None) if (bg.ab / f"{a}.npz").exists()]
+    for a in both:
+        row = [a]
+        for s in sets:
+            if not (bc.has(a, s) and bg.has(a, s)):
+                row += ["-", "-", "-"]
+                continue
+            m = bc.meta(s)
+            q = Ratio(m["key"], None, 6001)
+            C, G = bc.score(a, s), bg.score(a, s)
+            ec, bcb = q.of(se2(m, C)); eg, bgb = q.of(se2(m, G))
+            cc, bcc = q.of(C["ce"]); cg, bgc = q.of(G["ce"])
+            row += [f"{f4(ec)} / {f4(eg)}", fd(eg - ec, pct(bgb - bcb)), fd(cg - cc, pct(bgc - bcc))]
+        rows.append(row)
+    if not rows:
+        return ""
+    head = ["arm"]
+    for s in sets:
+        head += [f"value error, {s}: CPU run / GPU run", f"{s}: GPU minus CPU, value error", f"{s}: GPU minus CPU, policy CE"]
+    out = ["## R. The same arm trained twice (CPU run, GPU run)\n",
+           "Both runs start from init.pt and draw the same batches; they differ in arithmetic only (32-bit floats on the CPU, "
+           "the live trainer's bf16 mixed precision on the GPU). Both are scored by the same CPU scorer. The by-game interval "
+           "covers which test games were drawn, not what a third run would do: the differences in this table are themselves "
+           "the sample of run-to-run spread.\n", table(head, rows), ""]
+    # each arm's difference from its own run's baseline, side by side
+    rows = []
+    if "baseline" in both:
+        for a in both:
+            if a == "baseline":
+                continue
+            row = [a]
+            for s in sets:
+                if not all(x.has(n, s) for x in (bc, bg) for n in (a, "baseline")):
+                    row += ["-", "-"]
+                    continue
+                m = bc.meta(s)
+                q = Ratio(m["key"], None, 6002)
+                for x in (bc, bg):
+                    ea, ba = q.of(se2(m, x.score(a, s))); er, br = q.of(se2(m, x.score("baseline", s)))
+                    row += [fd(ea - er, pct(ba - br))]
+            rows.append(row)
+        head = ["arm"]
+        for s in sets:
+            head += [f"{s}: arm minus baseline, CPU run", f"{s}: arm minus baseline, GPU run"]
+        out += ["Unseen value error, each arm against the baseline of its own run:\n", table(head, rows), ""]
+    return "\n".join(out) + "\n"
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # riftzero.score's own per-game output, and the stage-2 trim
 # ---------------------------------------------------------------------------------------------------------------------
 
 def cmd_armgames(b: B, a) -> int:
     from .score import load_scores
-    ab = b.dir / "ab"
+    ab = b.ab
     out = ab / "per-game"
     out.mkdir(exist_ok=True)
     n = 0
@@ -673,7 +731,7 @@ def cmd_armgames(b: B, a) -> int:
 
 def trim(b: B) -> dict:
     """Stage 2 as the protocol's trim rules keep it, from summary.json (stage 1 scored)."""
-    s = json.loads((b.dir / "ab" / "summary.json").read_text())["arms"]
+    s = json.loads((b.ab / "summary.json").read_text())["arms"]
     d = lambda arm, k: s[arm]["test"][k]["diff"]   # noqa: E731
     run = {"C1_lr3e5": True, "C2_lr2e4": True, "E1_hid0": True}
     why = {}
@@ -689,13 +747,21 @@ def trim(b: B) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="riftzero.probe_read")
-    ap.add_argument("cmd", choices=["early", "curves", "free", "arms", "p1", "p2", "p3", "armgames", "trim", "all"])
+    ap.add_argument("cmd", choices=["early", "curves", "free", "arms", "p1", "p2", "p3", "rep", "armgames", "trim", "all"])
+    ap.add_argument("--ab", default="ab", help="the arms' directory inside the bundle (ab-gpu for the GPU window's set)")
+    ap.add_argument("--probe", default="probe", help="the probe scores' directory inside the bundle (probe-gpu)")
     ap.add_argument("--bundle", required=True)
     ap.add_argument("--snap", default=None)
     ap.add_argument("--net", default="live", help="p1: the scored net")
     ap.add_argument("--arm", default="baseline", help="p2: the arm whose dose log is read")
     a = ap.parse_args(argv)
-    b = B(a.bundle)
+    b = B(a.bundle, a.ab, a.probe)
+    if a.cmd == "rep":
+        text = t_rep(B(a.bundle), B(a.bundle, "ab-gpu", "probe-gpu"))
+        (b.dir / "probe-gpu" / "tables").mkdir(parents=True, exist_ok=True)
+        (b.dir / "probe-gpu" / "tables" / "rep.md").write_text(text)
+        print(text)
+        return 0
     if a.cmd == "early":
         return cmd_early(b, a)
     if a.cmd == "armgames":
@@ -705,7 +771,7 @@ def main(argv=None) -> int:
         return 0
     todo = {"curves": lambda: t_curves(b), "free": lambda: t_free(b), "arms": lambda: t_arms(b), "p1": lambda: t_p1(b, a.net), "p2": lambda: t_p2(b, a.arm),
             "p3": lambda: t_p3(b)}
-    out = b.dir / "probe" / "tables"
+    out = b.pdir / "tables"
     out.mkdir(parents=True, exist_ok=True)
     for k in (todo if a.cmd == "all" else [a.cmd]):
         try:

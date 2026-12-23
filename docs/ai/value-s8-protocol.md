@@ -311,3 +311,68 @@ the position, which more results average out only slowly.
 150,000 positions after a trainer start are not held out, so `late` has a gap of about an hour there. Also from the
 coordinator: the GPU is now what limits the live run (91-98% busy at 10:06 UTC), so the CPU these arms take costs the
 live run less than the 6% measured on 7 December.
+
+## 11. The GPU window (added 2026-12-23 15:10 UTC; no arm had finished and no arm's score had been seen)
+
+Jonathon approved pausing the live run for offline tests. This job has the box's one GPU (RTX 3060 Ti, 8 GB) for about
+12 hours from about 10:30 UTC on 24 December. What had been seen when this was written: the reference (`live.pt` on the
+2,000 test games: value error 0.6113, policy loss 0.6955) and the CPU run's early check (baseline snapshot against the
+live checkpoint at step 267,000: value error apart +0.0010, interval -0.0015 to +0.0033; weights moved 3.335 against
+3.332 from `init.pt`; pass). The CPU baseline was at step 3,750 of about 16,100.
+
+**What the window is for.** At the CPU's pace (0.27 steps a second an arm with two arms running, slower than the 0.36
+measured alone) stage 1 ends at about 21:00 on 24 December, and the probes, the simulated blitz arms and stage 2 would
+take about 70 hours more. On the GPU an arm should take well under two hours (the live trainer did 4.4 steps a second
+on this card while sharing it with the inference servers; *write-up*, review section 5.3). So:
+
+- **The CPU run** goes on and finishes stage 1 as written above (baseline, A1, A2, B1, B2: the instrument the rules
+  were written for). Its later phases are not run on the CPU if the window covers them: when the CPU run reaches its
+  blitz phase and the window has scored the blitz arms and stage 2's unconditional arms, the window's script writes
+  the CPU run's STOP file. If the window does not cover them, the CPU run goes on as planned.
+- **The GPU** (`scripts/j3/gpu-window.sh`, arms into `<bundle>/ab-gpu`) trains, from one queue, up to two arms at a
+  time: its own baseline first and alone, then B2, A1, NH_blitz4, E1, NQ_quarter_games, NQ_blitz4,
+  NQ_quarter_positions, C1, A2, C2, A3 and D1 (by section 3's trim rule, on this set), B1. An arm is not started if
+  it cannot finish before the stop. The same code as the CPU run (`abtrain.py`, the arms files: unchanged since
+  457d6f0); on a GPU it uses bf16 mixed precision and TF32, which is what the live trainer uses.
+- **The idle CPU cores** (the live run is paused) do the probe scoring, up to three processes of 24 threads: the
+  `late` set, P1 on `live.pt`, P2 / P3 / T0 for the CPU run's finished arms, and every GPU arm as it finishes (into
+  `<bundle>/probe-gpu`). Everything is scored by the same CPU scorer in 32-bit floats, whatever trained it.
+- **Stops.** Nothing touches the GPU before `~/riftforge-evidence/2026-12-24-gpu-window/GO` exists and every other
+  process has let go of it. A CUDA smoke on a 70-file slice first. The GPU baseline's first snapshot against the live
+  checkpoint of the same step (as section 3's early check), and the finished GPU baseline within 0.005 of `live.pt`:
+  either failing stops the GPU arms. A hard stop at the window's hours (default 11.5, never over 12): every process is
+  killed and `DONE` is written once none of them has the GPU open. It also leaves at once if the live trainer or an
+  inference server of `runs/epyc-3` appears.
+
+**The GPU set is its own set.** A GPU arm is judged against the GPU baseline (or its named reference in the GPU set)
+by the rules of sections 4 and 10. Stage 2 and the simulated blitz arms will exist on the GPU only.
+
+**Stage 1 will exist twice** (CPU in 32-bit floats, GPU in the live trainer's arithmetic; the same data and the same
+batches). That is a replication the plan did not have, and a first look at how far two runs of one arm land apart,
+which the by-game interval does not cover (it covers which test games were drawn). Reading rules, fixed now:
+
+- An arm of stage 1 **meets rule S** only if it meets it in both sets. Met in one set and, in the other, the same sign
+  with at least half the bar (-0.005): **met once, not confirmed**; say so and do not adopt on it. Otherwise **not met**.
+- **Run-to-run spread** = the largest |GPU run minus CPU run| in unseen value error over the arms trained twice
+  (table R of `probe_read rep`). A difference of a GPU-only arm (stage 2, blitz) from its reference that is smaller
+  than twice that spread is reported as **inside the run-to-run spread**, whatever its by-game interval says.
+- If the two baselines differ by more than 0.005 in unseen value error, the two sets are not comparable: each is read
+  alone and the report says so first.
+
+**Predictions.**
+
+| What | Prediction | Range (about 80%) |
+|---|---|---|
+| GPU speed, one arm alone | 6 steps a second | 3.5 to 10 (a full arm in 27 to 77 minutes) |
+| Two arms at once fit in 8 GB | yes | 80% |
+| GPU baseline minus `live.pt`, unseen value error | within 0.003 | 85% within 0.005 |
+| GPU baseline minus CPU baseline, unseen value error | 0.002 apart | 0 to 0.005 |
+| Run-to-run spread over the arms trained twice | 0.004 | 0.002 to 0.008 |
+| The queue finishes inside the window | all but D1 | 60% everything, 30% all but D1 or B1 |
+
+If the spread comes out near the top of that range, rule S's bar of 0.010 is only two or three spreads wide, and a
+single run of an arm cannot carry an adoption on its own; that would be a finding about the instrument.
+
+**What is not tested by it.** The GPU arms' data pacing follows positions as before; only the arithmetic differs. A
+replicate here shares its batches with the CPU run, so the spread it shows is a floor: runs with different batch
+draws would differ at least as much.

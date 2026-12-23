@@ -378,10 +378,13 @@ states beyond those 21 games. The launcher was (section 3).
 
 The coordinator does the restart. Nothing below was done by this review.
 
-**What to deploy.** `integration/perf-2026-12` is `main` (138a254) with the branch and this review's tests merged;
-its `src` is byte for byte the tree checked in section 3 (9cba174). `git merge --ff-only integration/perf-2026-12`
-in `~/riftforge` puts it on `main`. If the audit goes out at the same restart, use
-`integration/perf-audit-2026-12` (section 7) instead; its `src` is b8aca61.
+**What to deploy.** `integration/perf-2026-12` is `main` with the branch and this review's tests merged; its `src`
+is byte for byte the tree checked in section 3 (9cba174). `main` moved from 138a254 to d7874d3 while the review
+ran (the dashboard, the process kit and the position suite; nothing under `src`, `decks` or `config`), and the
+integration branches were brought up to it, so `git merge --ff-only integration/perf-2026-12` in `~/riftforge`
+puts it on `main`. If `main` has moved again, merge instead; the only conflict so far has been
+`docs/CHANGELOG.md` (keep both sides), and `git rev-parse HEAD:src` must still print 9cba174…. If the audit goes out at the same restart, use
+`integration/perf-audit-2026-12` (section 7) instead; its `src` is b8aca61….
 
 **Before.** Figures of the live run on 23 December at 02:33 UTC, step 276,550 (from `runs/epyc-3/status.json`,
 `metrics.jsonl` and `servers/s*.json`; this review's seven processes were running at nice 19 during the last hour):

@@ -35,12 +35,25 @@ export interface NetGameOptions {
 }
 
 /** A FactoredEnv that also writes down every engine action the GAME applies. Only playGame steps through this object;
- *  the agents search on a plain env of their own, so nothing a search tries is recorded. */
+ *  the agents search on a plain env of their own, so nothing a search tries is recorded.
+ *  playGame can go back to an earlier state of the game: a play that turns out to have no legal way to finish (two
+ *  Deflect units picked for one spell, no set containing both payable) is backed out of, up to the choice that began
+ *  it. `actions` is always the path to the state the game is in: each state remembers how many actions led to it, and
+ *  an action applied to an earlier state drops what had followed that state. (Until 2026-12-24 the dropped actions
+ *  stayed in the list, and such a game's record did not replay.) */
 export class RecordingEnv extends FactoredEnv {
   actions: Action[] = [];
-  override applyAction(s: FState, a: Action, key?: string): FState {
-    const next = super.applyAction(s, a, key);   // throws on a rollback: nothing is recorded then
+  private led = new WeakMap<GameState, number>();
+  override root(g: GameState): FState {
+    if (!this.led.has(g)) this.led.set(g, this.actions.length);
+    return super.root(g);
+  }
+  override applyAction(s: FState, a: Action, key?: string, validated?: boolean): FState {
+    const next = super.applyAction(s, a, key, validated);   // throws on a rollback: nothing is recorded then
+    const n = this.led.get(s.g) ?? this.actions.length;
+    this.actions.length = n;
     this.actions.push(a);
+    this.led.set(next.g, n + 1);
     return next;
   }
 }

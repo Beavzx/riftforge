@@ -3,14 +3,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { createGame, applyAction } from '../../../src/engine/index.ts';
+import { createGame, applyAction, getLegalActions } from '../../../src/engine/index.ts';
 import type { GameSetup } from '../../../src/engine/types.ts';
 import { UniformEvaluator } from '../../../src/ai/selfplay/evaluator.ts';
 import { DEFAULT_CAPS } from '../../../src/ai/selfplay/config.ts';
 import { loadDeckFile, type NamedDeck } from '../../../src/ai/selfplay/decks.ts';
 import { isRuneAction } from '../../../src/ai/selfplay/factored-env.ts';
 import { RECORD_FORMAT } from '../../../src/net/record.ts';
-import { playNetGame } from '../../../tools/net-game.ts';
+import { playNetGame, RecordingEnv } from '../../../tools/net-game.ts';
+import { TRAINING_FILTERS } from '../../../src/ai/selfplay/nn-evaluator.ts';
 import { defaultCpuThreads, serverEnv } from '../../../tools/coach-server.ts';
 import { normalizeRecord, review } from '../../../tools/review.ts';
 import { cardDb, ROOT } from '../../../tools/sim-lib.ts';
@@ -48,6 +49,30 @@ test('net-game: the record holds every engine action of the game and replays to 
   const r = review({ ...rec, actions: rec.actions.slice(0, 40) }, 0, 'low', 2);
   assert.ok(r.stats.analysed > 0);
   assert.deepEqual(r.game.names, record.names);
+});
+
+test('net-game: the recorded actions are the path to the state the game is in, also after playGame goes back to an earlier state', () => {
+  const env = new RecordingEnv({}, TRAINING_FILTERS);
+  const g0 = createGame({ seed: 3, cardDb: cardDb(), battlefieldSelection: 'random', firstPlayer: 0, enforceBanlist: false,
+    players: DECKS.map(d => ({ name: d.name, deck: d.deck })) } as GameSetup);
+  const first = (g: typeof g0) => getLegalActions(g, g.pending!.player).filter(a => a.type !== 'concede' && a.type !== 'cancel');
+  const s0 = env.root(g0);
+  const a1 = first(s0.g)[0];
+  const s1 = env.applyAction(s0, a1);
+  const [a2, a3] = [first(s1.g)[0], first(s1.g).at(-1)!];
+  const s2 = env.applyAction(s1, a2);
+  const a4 = first(s2.g)[0];
+  env.applyAction(s2, a4);
+  assert.deepEqual(env.actions, [a1, a2, a4]);
+  // back to s1 (playGame does this when a play it began has no legal way to finish): what followed s1 is gone
+  const s3 = env.applyAction(s1, a3);
+  assert.deepEqual(env.actions, [a1, a3]);
+  env.applyAction(s3, first(s3.g)[0]);
+  assert.equal(env.actions.length, 3);
+  // and the list replays to that state
+  let g = g0;
+  for (const a of env.actions) g = applyAction(g, a).state;
+  assert.equal(g.actionCount, 3);
 });
 
 test('net-game: a net seat without an evaluator is refused; two engine bots need none', async () => {

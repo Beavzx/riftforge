@@ -187,6 +187,9 @@ export interface Difference {
   situation: string;
   line?: { by: string; label: string; turn: number }[];
   note?: string;
+  /** the policy head's weight before any search on the move played (null: not among its options), on the net's move
+   *  and on the option it rated highest (tools/review.ts policyOf) */
+  policy?: { played: number | null; best: number; top: { label: string; prior: number }; options: number };
 }
 
 /** The same net's choice turning up at several decisions. */
@@ -263,7 +266,7 @@ export function differencesOf(rec: GameRecord, player: PlayerId, rp: Replayed, r
     all.push({
       index: d.index, turn: d.turn, kind: d.kind, played: d.played.label, net: d.best.label, rank: d.rank, options: d.options ?? d.candidates.length,
       best, mine, cost: d.cost, relative: best > 0 ? Math.min(1, d.cost / best) : 0, later, situation: d.situation,
-      ...(d.expectedLine.length ? { line: d.expectedLine } : {}), ...(d.note ? { note: d.note } : {}),
+      ...(d.expectedLine.length ? { line: d.expectedLine } : {}), ...(d.note ? { note: d.note } : {}), ...(d.policy ? { policy: d.policy } : {}),
     });
   }
   return all.sort((x, y) => y.cost - x.cost || x.index - y.index);
@@ -407,6 +410,11 @@ export function reviewLastMarkdown(doc: ReviewLastDoc, o: { mode?: NumberMode; t
       L.push(`### ${k + 1}. Turn ${d.turn}. You: **${d.played}**. The net: **${d.net}**`);
       L.push('');
       L.push(`- ${d.rank !== null ? `Your move was the net's ${ordinal(d.rank)} choice of ${d.options}. ` : ''}${costLine(d)}`);
+      if (d.policy) {
+        const po = d.policy;
+        L.push(`- Before any search the net's policy put ${po.played === null ? 'no weight on your move (it is not among its options)' : `${pct(po.played)} on your move`} and ${pct(po.best)} on the move it chose after searching`
+          + (po.top.prior > po.best + 1e-9 && (po.played === null || po.top.prior > po.played + 1e-9) ? `; its highest was ${pct(po.top.prior)} on ${po.top.label}` : '') + ` (${po.options} options).`);
+      }
       if (d.later) L.push('- You made the net\'s move later in the same turn, so this is about the order.');
       if (d.note) L.push(`- Note: ${d.note}`);
       L.push('- The position, as you saw it:');

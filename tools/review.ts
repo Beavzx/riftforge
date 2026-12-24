@@ -12,23 +12,29 @@
 // cost of a move = estimated win probability of the best candidate minus that of the move played. Writes
 // <out>.json (everything) and <out>.md (a summary meant to be read, or pasted into a chat with Claude).
 //
-// WITH THE TRAINED NET (the hand-tuned evaluation stays the default when neither option is given):
+// WITH THE TRAINED NET (the hand-tuned evaluation stays the default when no option below is given):
+//   node --import tsx tools/review.ts game.json --evaluator net --run runs/epyc-3 --which step_307000 [--device cpu]
 //   node --import tsx tools/review.ts game.json --net runs/<bundle or run> [--sims 800] [--device auto|gpu|cpu]
 //   node --import tsx tools/review.ts game.json --net path/to/step_19250.pt
 //   node --import tsx tools/review.ts game.json --server [host:]port [--slot best|latest|eval] [--step N] [--sims 800]
 // --net starts an inference server for that checkpoint (tools/coach-server.ts: its own directory and a free port),
 // reviews, and stops it again by PID. --server uses one that is already running. Then the win chances are the net's
 // search value (calibrated, data/nn-calibration.json), each decision lists the net's ranking of the options and where
-// your move ranked, and a decision made of several sub-choices is one move. More options:
+// your move ranked, and a decision made of several sub-choices is one move. Each listed difference also shows the
+// policy head's weight on both moves before any search.
+// --evaluator heuristic|net names the evaluator outright (default heuristic; --net or --server alone still mean net).
+// --run <dir> --which step_N|latest|best|eval serves <dir>/ckpt/<which>.pt (default latest: what the run's own servers
+// hold; the file's "model" weights are the averaged ones the run publishes). When the run's config.json names another
+// encoder schema than this process has (RIFTFORGE_SCHEMA), the tool starts itself again with the run's. More options:
 //   --sims N          simulations per decision (default 800 on a GPU, 64 on the CPU)
 //   --procs N         analyse in N processes (default: half the cores, at most 8; 1 on the CPU)
 //   --concurrent N    decisions in flight per process (default 4)
 //   --line-sims N     simulations per move of the net's line for the listed mistakes (default sims / 8, 8 to 96; 0 = no line)
 //   --server-port N, --gpu N, --threads N, --python path, --step N (with a run directory: ckpt/step_N.pt)
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createGame, applyAction, getLegalActions } from '../src/engine/index.ts';
 import type { Action, CardDef, DeckList, GameSetup, GameState, PlayerId } from '../src/engine/types.ts';
 import { SearchAI, fastPolicy } from '../src/ai/index.ts';
@@ -37,7 +43,7 @@ import { analyseNet, netLine, publicState, NET_DEFAULT_SIMS, type NetAnalysis, t
 import { loadNNCalibration, calibrate, matchupPrior, type NNCalibration } from '../src/ai/coach/nn-calibration.ts';
 import { NNCoach } from '../src/ai/selfplay/nn-evaluator.ts';
 import { SLOT_BEST, SLOT_EVAL, SLOT_LATEST } from '../src/ai/selfplay/client.ts';
-import { schemaHash, KNOWN_TRACKING } from '../src/ai/encode/index.ts';
+import { schemaHash, KNOWN_TRACKING, SCHEMA_VERSION } from '../src/ai/encode/index.ts';
 import { startKnownTracking } from '../src/engine/known.ts';
 import { startServer, type Device, type Served } from './coach-server.ts';
 import { isMana } from '../src/ai/core/policy.ts';
@@ -127,6 +133,10 @@ export interface ReviewedDecision {
   bestAction?: Action; valueBefore?: number;
   /** the move played, also when it could not be scored (`played` is null then) */
   playedLabel?: string;
+  /** the policy head's weight, before any search, on (the first sub-choice of) the move played, on the net's choice,
+   *  and on the option it rated highest (one evaluation of the network from the reviewed seat). null: the move played
+   *  is not in the net's option list */
+  policy?: { played: number | null; best: number; top: { label: string; prior: number }; options: number };
 }
 
 /** What a net review was made with (Review.settings.net). */
@@ -308,9 +318,19 @@ function reviewable(rec: GameRecord, player: PlayerId, start?: GameState): { job
   return { jobs, final: g, first };
 }
 
+/** The policy head's weights a net analysis carries: on the move played, on the net's choice, on its top-rated option. */
+export function policyOf(an: NetAnalysis): ReviewedDecision['policy'] | undefined {
+  if (an.candidates.length < 2) return undefined;
+  const choice = an.candidates.find(c => c.choice), mine = an.candidates.find(c => c.included);
+  const top = an.candidates.reduce((m, c) => c.prior > m.prior ? c : m);
+  if (!choice) return undefined;
+  return { played: mine ? mine.prior : null, best: choice.prior, top: { label: top.label, prior: top.prior }, options: an.candidates.length };
+}
+
 function netDecision(index: number, an: NetAnalysis): ReviewedDecision {
   const pl = an.played, best = an.best;
   const searched = an.candidates.filter(c => c.winProb !== null);
+  const policy = policyOf(an);
   return {
     index, turn: an.turn, kind: an.decision.kind, prompt: an.decision.prompt,
     played: pl && pl.winProb !== null ? { label: pl.label, winProb: pl.winProb, score: pl.score ?? 0 } : null,
@@ -325,6 +345,7 @@ function netDecision(index: number, an: NetAnalysis): ReviewedDecision {
     ...(an.early ? { early: true } : {}),
     ...(pl && pl.steps.length > 1 ? { steps: pl.steps } : {}),
     source: an.source, sims: an.sims, ...(best ? { bestAction: best.action } : {}), valueBefore: an.evalNow, ...(pl ? { playedLabel: pl.label } : {}),
+    ...(policy ? { policy } : {}),
   };
 }
 
@@ -549,6 +570,7 @@ function netMarkdown(r: Review): string {
     L.push(`- ${span} (marked *): there the two decklists and who goes first predict the result as well as the net does (Brier ${f.early.brierDecksFirst.toFixed(3)} against ${f.early.brierNet.toFixed(3)} on the test games), so a win chance is mostly the matchup, not the position. Costs still compare moves in the same position.`
       + (m ? ` In the net's own games ${n.decks[P].name} won ${pct(m.winRate)} against ${n.decks[Q].name} (${m.games} games)` + (fp && fp.winRate !== null ? `, and the player going first won ${pct(fp.winRate)} (here: ${fp.seat === P ? 'you' : 'the opponent'}).` : '.') : ''));
   }
+  if (r.mistakes.some(m => m.policy)) L.push(`- "Policy before search" is the weight the net's policy head puts on a move from one look at the position, before any simulation (all options sum to 100%). The win chances come from the search; a move the policy rates low and the search rates high is one the net itself only finds by looking ahead.`);
   L.push(`- The opponent's cards in a "net's line" are guesses (sampled from their decklist), and so is any card you draw in it. The net says how good a move is, not why: the labels only describe what a move does.`);
   for (const w of n.warnings) L.push(`- Caution: ${w}`);
   L.push('');
@@ -579,6 +601,12 @@ function netMarkdown(r: Review): string {
     L.push(`- Win chance before your move: ${wpTxt(m.winProbBefore, m.valueBefore)}${m.early ? '* (mostly the matchup at this stage)' : ''}${gap ? `. Without search the net's value head said ${pct(m.staticWinProb!)}: looking ahead changed the picture` : ''}`);
     L.push(`- You played: **${m.played?.label ?? m.playedLabel ?? '?'}** (win chance after: ${m.played ? wpTxt(m.played.winProb, m.played.score) : '?'}${m.rank ? `; ranked ${m.rank} of ${m.options} by the net` : ''})`);
     L.push(`- Net preferred: **${m.best?.label ?? '?'}** (${m.best ? wpTxt(m.best.winProb, m.best.score) : '?'})`);
+    if (m.policy) {
+      const po = m.policy, first = m.steps ? ' (the first sub-choice of each move)' : '';
+      const topToo = po.top.prior > po.best + 1e-9 && (po.played === null || po.top.prior > po.played + 1e-9);
+      L.push(`- Policy before search${first}: ${po.played === null ? 'your move is not among its options' : `${pct(po.played)} on your move`}, ${pct(po.best)} on the net's`
+        + (topToo ? `; its highest was ${pct(po.top.prior)} on ${po.top.label}` : '') + ` (${po.options} options)`);
+    }
     if (m.steps) {
       L.push(`- This decision has ${m.steps.length} sub-choices; your move left the net's at:`);
       for (const st of m.steps.filter(x => x.cost > 0)) L.push(`  - "${st.prompt}": you ${st.played}, net ${st.best} (cost ${pct1(st.cost)})`);
@@ -619,10 +647,40 @@ function netMarkdown(r: Review): string {
   return L.join('\n') + '\n';
 }
 
+/** Which evaluator a command line asks for, and for a net the checkpoint to serve.
+ *  --evaluator heuristic (the default when nothing names a net) | net. A net is named by --run <dir> with --which
+ *  step_N | latest | best | eval (default latest: the file the run's own servers hold), by --net, or by --server.
+ *  `schema`: the encoder schema the run's config.json names, when it has one. */
+export function evaluatorChoice(a: { evaluator?: string; net?: string; server?: string; run?: string; which?: string }):
+  { evaluator: 'heuristic' | 'net'; net?: string; runName?: string; schema?: number } {
+  const named = a.net !== undefined || a.server !== undefined || a.run !== undefined;
+  if (a.evaluator !== undefined && a.evaluator !== 'heuristic' && a.evaluator !== 'net') throw new Error(`--evaluator must be heuristic or net (got ${a.evaluator})`);
+  const evaluator = a.evaluator ?? (a.net !== undefined || a.server !== undefined ? 'net' : 'heuristic');
+  if (evaluator === 'heuristic') {
+    if (a.evaluator === 'heuristic' && (a.net !== undefined || a.server !== undefined)) throw new Error('--evaluator heuristic with --net or --server: give one evaluator');
+    if (a.which !== undefined || (a.run !== undefined && a.evaluator === undefined)) throw new Error('--run / --which name a net: add --evaluator net');
+    return { evaluator };
+  }
+  if (!named) throw new Error('--evaluator net needs the net: --run <run dir> [--which step_N|latest|best|eval], --net <checkpoint | dir> or --server [host:]port');
+  if (a.run === undefined) {
+    if (a.which !== undefined) throw new Error('--which needs --run <run dir>');
+    return { evaluator, ...(a.net !== undefined ? { net: a.net } : {}) };
+  }
+  if (a.net !== undefined || a.server !== undefined) throw new Error('--run with --net or --server: name the net once');
+  const which = a.which ?? 'latest';
+  if (!/^(step_\d+|latest|best|eval)$/.test(which)) throw new Error(`--which must be step_<N>, latest, best or eval (got ${which})`);
+  const dir = resolve(a.run), file = join(dir, 'ckpt', `${which}.pt`);
+  if (!existsSync(file)) throw new Error(`--run ${a.run} --which ${which}: no ${file}`);
+  let schema: number | undefined;
+  try { const s = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).encoder?.schema; if (s === 1 || s === 2) schema = s; } catch { /* a bundle without a config: the server checks the schema */ }
+  return { evaluator, net: file, runName: dir.replace(/[/\\]+$/, '').split(/[/\\]/).pop(), ...(schema !== undefined ? { schema } : {}) };
+}
+
 const SLOTS: Record<string, number> = { latest: SLOT_LATEST, best: SLOT_BEST, eval: SLOT_EVAL };
 const USAGE = `usage: tools/review.ts <game.json> [--player 0|1] [--budget low|medium|high] [--top 5] [--out review]
        tools/review.ts --sim <seed> [--decks a.json,b.json] [--you bot|ai] [--opp ai|bot] [--save-record g.json]
-  with the trained net (default: the hand-tuned evaluation):
+  with the trained net (default: the hand-tuned evaluation; --evaluator heuristic|net says it outright):
+       --evaluator net --run <run dir> [--which step_N|latest|best|eval] [--device auto|gpu|cpu]
        --net <checkpoint.pt | run or bundle dir> [--step N] [--device auto|gpu|cpu] [--server-port N] [--gpu N] [--threads N] [--python path]
        --server [host:]port [--slot best|latest|eval] [--step N] [--run-name name]
        [--sims 800] [--procs N] [--concurrent 4] [--line-sims N]`;
@@ -663,8 +721,15 @@ async function main() {
   }
   const player = Number(arg('player', String(rec.you ?? 0))) as PlayerId;
   const out = arg('out', 'review')!;
-  const netArg = arg('net'), serverArg = arg('server');
-  if (!netArg && !serverArg) {
+  const ev = evaluatorChoice({ evaluator: arg('evaluator'), net: arg('net'), server: arg('server'), run: arg('run'), which: arg('which') });
+  if (ev.schema !== undefined && ev.schema !== SCHEMA_VERSION && !arg('worker')) {
+    // the encoder layout is fixed when the process starts: the same command again, with the run's schema
+    console.error(`[review] ${arg('run')} is an encoder schema ${ev.schema} run: starting again with RIFTFORGE_SCHEMA=${ev.schema}`);
+    const again = spawnSync(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: 'inherit', env: { ...process.env, RIFTFORGE_SCHEMA: String(ev.schema) } });
+    process.exit(again.status ?? 1);
+  }
+  const netArg = ev.net, serverArg = arg('server');
+  if (ev.evaluator === 'heuristic') {
     const r = review(rec, player, budget, top, s => console.error(s));
     writeFileSync(`${out}.json`, JSON.stringify(r, null, 1));
     writeFileSync(`${out}.md`, toMarkdown(r));
@@ -692,7 +757,7 @@ async function main() {
     const m = /([^/\\]+)[/\\]ckpt[/\\][^/\\]+$/.exec(served.checkpoint);
     // a bare checkpoint file has no run name of its own: it is the calibrated checkpoint when the file is the same
     Object.assign(info, { step: served.step, device: served.device, checkpoint: served.checkpoint, sha256: served.sha256, slot,
-      run: arg('run-name') ?? m?.[1] ?? (served.sha256 === cal.checkpoint.sha256 ? cal.checkpoint.run : undefined) });
+      run: arg('run-name') ?? ev.runName ?? m?.[1] ?? (served.sha256 === cal.checkpoint.sha256 ? cal.checkpoint.run : undefined) });
   } else {
     const m = /^(?:(.+):)?(\d+)$/.exec(serverArg!);
     if (!m) throw new Error('--server wants [host:]port');

@@ -42,7 +42,9 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option $1"; exit 1;;
   esac
 done
-PY=.venv/bin/python; [ -x "$PY" ] || PY=python3
+# the interpreter: RIFTFORGE_PYTHON if set, else this checkout's .venv, else python3. It needs torch to read the hold-out
+# ledger from the live checkpoint; without torch the ledger is ignored (a note on stderr) and only the time rule is used
+PY=${RIFTFORGE_PYTHON:-.venv/bin/python}; [ -x "$PY" ] || PY=python3
 RUN=$(cd "$RUN" && pwd)
 NAME=$(basename "$RUN")
 if [ -n "$SHARDS" ]; then SHARDS=$(cd "${SHARDS/#\~/$HOME}" && pwd); else SHARDS="$RUN/shards"; fi

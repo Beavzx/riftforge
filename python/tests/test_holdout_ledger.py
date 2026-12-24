@@ -287,8 +287,11 @@ def _fake_run(tmp_path: Path, starts_h: list[float], state: dict | None):
 
 
 def _bundle(run: Path, out: Path) -> dict:
+    # the script reads the ledger with torch: it gets this test's interpreter, not whatever the checkout has (a git
+    # worktree without a .venv link fell back to the system python3, which has no torch, and the ledger was ignored)
     r = subprocess.run(["bash", str(ROOT / "tools" / "make-ab-bundle.sh"), str(run), "--train-hours", "2", "--pre-hours", "2",
-                        "--out", str(out), "--no-tar", "--start-margin-hours", "1"], capture_output=True, text=True, cwd=ROOT)
+                        "--out", str(out), "--no-tar", "--start-margin-hours", "1"], capture_output=True, text=True, cwd=ROOT,
+                       env={**os.environ, "RIFTFORGE_PYTHON": sys.executable})
     assert r.returncode == 0, r.stdout + r.stderr
     man = json.loads((out / "ab-fake-300" / "manifest.json").read_text())
     man["stdout"] = r.stdout

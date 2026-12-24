@@ -1157,10 +1157,14 @@ def main(argv=None):
                     if sc:
                         raw = summarize_scores(*sc[1], prefix="held_raw_", stages=False)
                         held = {**summarize_scores(*sc[0]), **{f"held_raw_{k}": raw[f"held_raw_{k}"] for k in RAW_KEYS}}
-                if bfswap is not None or lo.aux_on:   # held_bfswap_absdiff, held_aux_r2_* on the published weights
+                # the extra readings only join a base reading (held_n ...): with weight averaging on the base needs 512
+                # held-out positions and held_hid only 100, so a young run's checkpoint with 100-511 of them used to
+                # make `held` a dict without held_n and the print below raised KeyError, ending the trainer (review R3,
+                # 2026-12-24: found by a CPU dry run of a fresh schema-v3 run with emaDecay and hidWeight on)
+                if "held_n" in held and (bfswap is not None or lo.aux_on):   # held_bfswap_absdiff, held_aux_r2_* on the published weights
                     held = {**held, **held_extras(pub_model, recs, schema.max_entities, dev, amp, hide_cols, bfswap,
                                                   lo.aux_on and model_has_aux(pub_model))}
-                if lo.hid_on and model_has_hid(pub_model):   # held_hid_*: the hidden-card head on the published weights
+                if "held_n" in held and lo.hid_on and model_has_hid(pub_model):   # held_hid_*: the hidden-card head on the published weights
                     held = {**held, **held_hid(pub_model, recs, schema.max_entities, dev, amp, hide_cols, hid_cols)}
                 if fresh_acc is not None:
                     fresh_new = fresh_acc.summary()

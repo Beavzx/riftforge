@@ -242,3 +242,12 @@ search at 48, 64 and 192 simulations, 8 repeats with noise and 4 without (24 and
 Prediction, all 1,200 positions, target value minus today's 96 (own mix in brackets): 48: -0.006 (-0.004); 64: -0.003
 (-0.0015); 192: +0.004 (+0.002). Move without noise: 48: -0.007; 64: -0.004; 192: +0.004. Evaluations: 52%, 66%, 195%.
 This is a measurement, not a fix: nothing passes or fails on it. What it is for is in section 9.
+
+## 4e. After the counted read: four exploratory arms (2026-12-24 16:20 UTC)
+
+Written after the five counted fixes were read on all 1,200 positions (section 6). Only the three switches together
+passed, and its parts did not pass one by one. To see which parts carry it, and whether the part that costs
+evaluations (`spendBudget`) is needed, four more arms run on the same 1,200 positions (`plans/parts.json`):
+`sameWorlds` + `qShrink` 2, `spendBudget` + `qShrink` 2, `sameWorlds` + `spendBudget`, and `qShrink` 2 alone. These
+were chosen after seeing counted results: they are exploratory, no rule of section 3 is applied to them, and they are
+reported as such.

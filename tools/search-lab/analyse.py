@@ -232,6 +232,32 @@ def offline(pos, ref, arms, base, out):
     print(f"   (check: the recomputed base target differs from the recorded one by at most {worst:.4f} in any option)")
     out['offline'] = res
 
+def bydeck(pos, ref, arms, base, base_e, out):
+    """One line per decider's deck, in the games' own mix of its two strata: nats, retest, and what the search adds."""
+    print(f"\n6. BY DECK (own mix of the deck's decisions): KL_inf and agreement of '{base}'; reference value of the move of '{base_e}' minus the policy's top option")
+    print(f"{'deck':<18}{'n':>4}{'KL_inf':>18}{'same top':>10}{'move - prior top':>22}")
+    res = {}
+    for deck in sorted({p['deck'] for p in pos.values()}):
+        ids = [i for i in arms[base] if pos[i]['deck'] == deck]
+        if not ids: continue
+        w = [pos[i]['w'] for i in ids]; kls = []; same = []; gain = []; wg = []
+        for i in ids:
+            rs = arms[base][i]; pri = softmax(rs[0]['lg']); R = len(rs)
+            if R >= 4:
+                h = R // 2
+                k8 = kl(np.mean([r['pol'] for r in rs[:2 * h]], axis=0), pri)
+                k4 = 0.5 * (kl(np.mean([r['pol'] for r in rs[:h]], axis=0), pri) + kl(np.mean([r['pol'] for r in rs[h:2 * h]], axis=0), pri))
+                kls.append(2 * k8 - k4)
+            else: kls.append(float('nan'))
+            tops = [int(np.argmax(r['pol'])) for r in rs]
+            same.append(np.mean([tops[a] == tops[b] for a in range(R) for b in range(a + 1, R)]) if R > 1 else np.nan)
+            if i in ref and i in arms.get(base_e, {}):
+                Rf = Ref(ref[i]); gain.append(float(np.mean([Rf.q[r['c']] for r in arms[base_e][i]])) - Rf.q[int(np.argmax(pri))]); wg.append(pos[i]['w'])
+        m, se = mean_se(kls, w); ms, _ = mean_se(same, w); mg, sg = mean_se(gain, wg) if gain else (float('nan'), float('nan'))
+        res[deck] = {'n': len(ids), 'KL_inf': [m, se], 'same top': ms, 'gain': [mg, sg]}
+        print(f"{deck:<18}{len(ids):>4}{fmt(m, se, 3):>18}{ms:>10.3f}{fmt(mg, sg):>22}")
+    out['by deck'] = res
+
 def refcheck(pos, ref, arms, name768, out):
     """The flat reference against itself (its two halves) and against the brief's reference (3 x 768, no noise)."""
     per = {}
@@ -257,7 +283,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--positions', required=True); ap.add_argument('--flat'); ap.add_argument('--rows', required=True)
     ap.add_argument('--base', default='base'); ap.add_argument('--base-eval', default='base-e'); ap.add_argument('--ref768', default='')
-    ap.add_argument('--json'); ap.add_argument('--offline', action='store_true'); ap.add_argument('--brief', action='store_true')
+    ap.add_argument('--json'); ap.add_argument('--offline', action='store_true'); ap.add_argument('--brief', action='store_true'); ap.add_argument('--decks', action='store_true')
     args = ap.parse_args()
     global BRIEF; BRIEF = args.brief
     pos, ref, arms = load(args)
@@ -274,6 +300,7 @@ def main():
             versus(pos, ref, arms, args.base, [a for a in noise if not a.startswith('base')], out, 'move')
         if args.base_eval in arms: versus(pos, ref, arms, args.base_eval, [a for a in plain if not a.startswith('base')], out, 'move')
         if args.offline and args.base in arms: offline(pos, ref, arms, args.base, out)
+    if args.decks and args.base in arms: bydeck(pos, ref, arms, args.base, args.base_eval, out)
     if args.json: json.dump(out, open(args.json, 'w'), indent=1)
 
 if __name__ == '__main__':

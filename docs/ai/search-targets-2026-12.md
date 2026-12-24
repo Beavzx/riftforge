@@ -361,6 +361,21 @@ Nine or more options first (141 and 406 positions), then all positions.
   sharper one is no better: today's sigma is where this yardstick puts the optimum. (On the 1,200 the recomputation
   differs from the recorded target in a few positions with a rolled-back option, so the clean 400 are quoted.)
 
+**The parts of the arm that passed** (section 4e: chosen after the counted read, exploratory, no rule applied; all
+1,200 positions, arm minus today's search):
+
+| Arm | Eval move, 9+ | Eval move, all | Eval move, own mix | Target, 9+ | Evaluations |
+|---|---|---|---|---|---|
+| all three (counted) | +0.0031 ± 0.0013 | +0.0017 ± 0.0006 | +0.0010 ± 0.0004 | +0.0011 ± 0.0007 | 1.04 |
+| `sameWorlds` + `qShrink` 2 | +0.0024 ± 0.0013 | +0.0013 ± 0.0006 | +0.0008 ± 0.0004 | +0.0003 ± 0.0007 | 1.00 |
+| `spendBudget` + `qShrink` 2 | +0.0017 ± 0.0009 | +0.0007 ± 0.0004 | +0.0002 ± 0.0002 | +0.0013 ± 0.0006 | 1.04 |
+| `sameWorlds` + `spendBudget` | +0.0012 ± 0.0009 | +0.0010 ± 0.0005 | +0.0006 ± 0.0004 | -0.0007 ± 0.0007 | 1.04 |
+| `qShrink` 2 | +0.0011 ± 0.0009 | +0.0006 ± 0.0003 | +0.0002 ± 0.0002 | +0.0004 ± 0.0006 | 1.00 |
+
+No part carries the gain; each adds a thousandth or so at wide decisions and they add up. The pair that costs no
+evaluation (`sameWorlds` + `qShrink` 2) has about three quarters of the gain of all three. It was not put through
+the suite gate.
+
 ### 6.5 The suite gate
 
 `scripts/position-suite.sh`'s scorer on step 280,500, `--subset all`, 96 simulations (`suite/tally.txt`). Dominated:
@@ -510,6 +525,7 @@ section 4d next to the results.
   them (`python/tests/test_root_switches.py`).
 - To run the arm that passed, as an in-run A/B arm or in an eval: `search` (and `evalSearch`, which inherits it)
   gets `sameWorlds: true, spendBudget: true, qShrink: 2`. Expect about 4% more network evaluations per search.
+  The variant with no extra evaluations is `sameWorlds: true, qShrink: 2` (exploratory, section 6.4).
 - Tools: `tools/search-lab.ts` (capture / run / flat), `tools/search-lab/analyse.py`, `suite-gate.sh`,
   `suite-tally.ts`, `eval-dups.ts`, `batch.sh`, `servers.sh`, `guarded.sh`, `status.sh`; `tools/search-match.ts`
   (a paired match for a search setting; written, type-checked, never run).

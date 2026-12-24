@@ -412,7 +412,7 @@ positions; none of it counted (`dev/analysis-1.json` and the tables printed by `
 | `maxConsidered` 8 | +0.0005 ± 0.0017 | +0.0013 ± 0.0019 | |
 | `qShrink` 1 / 2 / 4 / 8 | -0.0005 / +0.0007 / +0.0008 / +0.0006, each ± 0.0009 to 0.0016 | -0.0004 / +0.0005 / +0.0009 / -0.0002 | |
 | `qShrink` 4 or `cScale` 0.25 at 64 simulations | -0.0015 ± 0.0019 / -0.0070 ± 0.0021 | -0.0026 ± 0.0028 / -0.0039 ± 0.0026 | neither recovers what 64 simulations lose |
-| the three switches, `qShrink` 2, or `maxConsidered` 8, at 24 simulations (against 24) | +0.0027 / +0.0013 / +0.0025 | not run without noise | none beyond 2 SE |
+| the three switches, `qShrink` 2, or `maxConsidered` 8, at 24 simulations (against 24) | +0.0027 / +0.0013 / +0.0025 | not run without noise | differences of two rows, each ± about 0.003 |
 
 ## 8. Proven wins
 
@@ -423,12 +423,55 @@ between +0.99 and +1.00, and one line the net cannot see (the queued extra turn 
 question). Two levers were looked at and neither is one:
 
 - `qRescale` (the root's values stretched to their own range, so a gap of 0.007 counts) takes no more certain wins
-  (129 and 128) and costs 6.75 ± 0.66 dominated answers of 84 and 0.003 of target value: stretching small gaps
+  (129 and 128) and costs 6.75 ± 0.66 dominated answers of 84 and 0.002 of target value: stretching small gaps
   stretches the noise between near-equal answers as much as the gap that mattered.
 - A rule that lets an exact game result outrank a network value would need the tree to keep "this line ends the game,
   won, in every dealt world, with no decision of the opponent on the way". In a tree shared by all dealt worlds that
   bookkeeping is neither small nor obviously sound, and what it would repair is two positions of 131 in which the
   net is winning anyway. I did not build it.
+
+## 9. Inference: what a simulation buys, and requests that need not be made
+
+Since restart 1 the GPU is the live run's limit (the coordinator read it at 91% to 98% busy on 23 December).
+
+### 9.1 Repeated requests
+
+Six self-play games of step 280,500 at the live settings (deals 42000 to 42005, 37,761 network requests, CPU;
+`tools/search-lab/eval-dups.ts`, `dups/dups.jsonl`): 16.3% of the requests ask for a position the same game already
+had evaluated (13.9% to 19.1% by game). 4.7% repeat a request of the same search (two move orders reach one position)
+and 11.6% repeat one of an earlier search (the next decision's search starts where the last one already looked).
+Every repeat was within the game's last 256 requests, and the server gave the same value both times in every case.
+`selfplay.evalCache` (a worker remembers its last N answers; a game is identical with and without it under a
+deterministic evaluator) came out of this; the coordinator took it onto main as 9f9fdc5 on 23 December. What it saves
+on the live servers is for the live run's own counters to say (`evalHits` in the worker stats); six games on CPU is a
+small sample.
+
+### 9.2 The simulation curve
+
+Today's search at other budgets, minus today's 96, all 1,200 counted positions (own mix in brackets). Predictions of
+section 4d next to the results.
+
+| Simulations | Evaluations | Target, predicted | Target | Eval move, predicted | Eval move |
+|---|---|---|---|---|---|
+| 24 | 27% | | -0.0094 ± 0.0010 (-0.0068) | | -0.0092 ± 0.0014 (-0.0067) |
+| 48 | 52% | -0.006 (-0.004) | -0.0051 ± 0.0007 (-0.0035) | -0.007 | -0.0046 ± 0.0008 (-0.0036) |
+| 64 | 66% | -0.003 (-0.0015) | -0.0035 ± 0.0006 (-0.0025) | -0.004 | -0.0021 ± 0.0007 (-0.0018) |
+| 96 | 100% | | 0 | | 0 |
+| 192 | 201% | +0.004 (+0.002) | +0.0048 ± 0.0005 (+0.0029) | +0.004 | +0.0041 ± 0.0008 (+0.0025) |
+
+- **A doubling of simulations is worth about +0.003 in the games' own mix**, for the target and for the move alike,
+  and the same from 24 to 48, 48 to 96 and 96 to 192: no sign of flattening in this range. At nine or more options
+  it is about +0.007.
+- **The three switches together** (+0.0010 ± 0.0004 on the eval move, own mix) are worth about a third of a doubling,
+  a quarter more simulations, for 4% more evaluations.
+- **What a target is worth by budget**, as its reference value above the raw policy's own mix (own mix; 96
+  simulations: +0.0194): 24 simulations 65% of that, 48 simulations 82%, 64 simulations 87%, 192 simulations 115%.
+  Self-play runs 42 simulations a move today (a quarter of the moves at 96, the rest at 24), 57% of them in the
+  recorded searches. Recorded searches at 64 would be 34 a move, 19% fewer, with targets worth 87% each; whether
+  more games with slightly weaker targets train better than fewer with stronger ones is not something this lab can
+  say. It is a question for the in-run arm or for a training arm, and it is named here as a candidate, not a
+  recommendation.
+- No setting tried at 64 simulations recovers what 64 loses (section 7).
 
 ## 10. What was not verified, and what a figure here does not mean
 

@@ -168,3 +168,49 @@ smoke test of the tools on four throw-away games, all `wide`: KL_2 0.41, KL extr
 
 Also measured on the way, outside the protocol's question: how many network requests of a self-play game repeat a
 request the game already made (`tools/search-lab/eval-dups.ts`, six games on deals 42000 to 42005; section 9).
+
+## 4b. Amendment: the fixes that are counted (2026-12-24 13:50 UTC, before any counted file was read)
+
+**What happened first.** `pipeline-1.sh` skipped every second step on 2026-12-23: `servers.sh stop` returned before its
+servers had exited, so the next step found its port in use. The reference, the null arm, `grid1` and `grid3` ran;
+today's search, the planted fault, `grid2`, and on the counted set today's search and `ref768` did not. Found on
+2026-12-24 13:26 UTC when the job was resumed; `servers.sh` now waits, and `pipeline-1b.sh` runs the skipped steps.
+Nothing was read from the counted set in between (its reference and null arm are on disk, unread).
+
+**The development set as read at 13:45** (200 positions, 60 of them with nine or more options; `grid2` and the planted
+fault still running; `~/riftforge-evidence/2026-12-23/j11-search/dev/analysis-1.json`). Not a result:
+
+- KL_inf 0.138 ± 0.019 in the games' own mix (0.257 at nine or more options, 0.170 at two to eight). One target is
+  0.303 from the policy; 0.166 of that (55%) changes from search to search. Two searches agree on the target's top
+  option 82% of the time (61% at nine or more options).
+- Under the reference, own mix, relative to the raw policy's mix: the policy's top option +0.0078, the move of the
+  96-simulation eval search +0.0125, the target +0.0097 ± 0.0021, the reference's best +0.0206.
+- Stop checks: the null arm is -0.0011 ± 0.0012 from `base-e` (passes); the reference's best is 0.023 above the
+  policy's top option, about five standard errors (passes); the planted fault is still to run.
+- No setting beat today's search by two standard errors anywhere. Nine or more options, target / move without noise:
+  `sameWorlds` -0.0002 ± 0.0041 / +0.0059 ± 0.0040; `spendBudget` +0.0034 ± 0.0018 / +0.0008 ± 0.0009; `qShrink` 4
+  +0.0013 ± 0.0046 / +0.0041 ± 0.0057. `cScale` 0.1 is worse on the target by more than two standard errors in every
+  group (-0.018 ± 0.006 at nine or more), and a target recomputed with `cScale` 0.25 from today's searches is worse
+  by -0.0055 ± 0.0012 over all positions. Today's search at 64 simulations: target -0.0028 ± 0.0017, move -0.0042 ±
+  0.0024 over all positions; at 48: -0.0067 ± 0.0020 and -0.0073 ± 0.0026.
+
+**Counted fixes** (five, one more than section 5 allowed, because the coordinator asked for `cScale` 0.25 as an arm
+after the protocol was written; ten comparisons at two standard errors will give about one false "beyond 2 SE" in two
+runs of this size, so a pass is believed only if the development set has the same sign):
+
+| Arm (noise / no noise) | Setting | Prediction, nine or more options (about 120 positions) |
+|---|---|---|
+| `sw`, `sw-e` | `sameWorlds` | target 0 ± 0.004; move +0.003; does not pass |
+| `sb`, `sb-e` | `spendBudget` | target +0.002 (60% that it is positive, 25% beyond 2 SE); move +0.001; does not pass |
+| `ks4`, `ks4-e` | `qShrink` 4 | target 0 ± 0.004, move +0.002; does not pass; agreement on the top option up 2 points |
+| `cs025`, `cs025-e` | `cScale` 0.25 | target below today's by more than 2 SE over all positions (about -0.005); move -0.002, not beyond 2 SE |
+| `all3`, `all3-e` | `sameWorlds` + `spendBudget` + `qShrink` 2 | target +0.002, move +0.003; 20% that either is beyond 2 SE |
+
+Each: 8 repeats with noise, 4 without, 96 simulations (`plans/fix.json`). The suite gate (section 3) runs on the same
+five, on today's search, and on `qRescale` with `cScale` 0.1 for information (the existing lever for positions where
+every option is worth nearly the same; section 8).
+
+**The match.** By section 3 a match follows only a pass. If nothing passes, as predicted, I do not expect a CPU match
+inside this job's 8 processes to change the decision: the largest plausible effect here (about +0.002 a move, a third
+of what going from 64 to 96 simulations is worth) is too small for 800 games to see, and the in-run arm sees it in a
+day. I will say so and not run it, unless the coordinator lends processes for a larger one.

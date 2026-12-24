@@ -215,6 +215,9 @@ class Server:
                     k = 0.5 ** (every / LEN_HIST_HALF_LIFE)
                     self.len_hist = [x * k for x in self.len_hist]
                     s["lenHist"] = [round(x, 1) for x in self.len_hist]
+                more = getattr(self.backend, "stats", None)   # the backend's own readings (fast paths); usually none
+                if callable(more):
+                    s.update(more())
                 mem = await self.gpu_mem()
                 if mem:
                     s["gpuMem"] = mem

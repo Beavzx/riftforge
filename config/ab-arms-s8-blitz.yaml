@@ -33,3 +33,14 @@ arms:
               note: "a quarter of the games in full, plus 4 value-only rows from each of the other games: 4 times the results"}
   NH_blitz4: {stage: N, rule: S, keepGames: 0.5, valueOnlyRows: 4, ref: B2_half_games, train: {policyLossValidRows: true},
               note: "half the games in full (the same games as B2), plus 4 value-only rows from each of the other games: twice the results"}
+  # ---- instrument arms, added 2026-12-24 13:50 UTC inside the GPU window (protocol section 12), before any arm other
+  #      than the two baselines had been scored. They change nothing that matters and ask how far two runs of one arm
+  #      land apart. Their names start with N only so that scripts/j3/gpu-window.sh, already running, reads them from
+  #      this file. A1_vsf025 is S8's arm, repeated unchanged so that Nrep_A1 can name it as its reference.
+  A1_vsf025: {stage: 1, rule: S, train: {valueSampleFrac: 0.25}, note: "S8's arm, unchanged: the reference of Nrep_A1"}
+  Nrep_baseline: {stage: N, train: {lr: 3.000003e-4},
+                  note: "the baseline again: the learning rate is higher by one part in a million, which changes the last bits of every update and nothing else"}
+  Nrep_A1: {stage: N, ref: A1_vsf025, train: {valueSampleFrac: 0.25, lr: 3.000003e-4},
+            note: "A1 again, perturbed the same way"}
+  Nfp32_baseline: {stage: N, train: {ampDtype: fp32},
+                   note: "the baseline in 32-bit floats on the GPU (no bf16 autocast; TF32 matmuls stay on): is the CPU baseline's better value a matter of precision?"}

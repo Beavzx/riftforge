@@ -376,3 +376,60 @@ single run of an arm cannot carry an adoption on its own; that would be a findin
 **What is not tested by it.** The GPU arms' data pacing follows positions as before; only the arithmetic differs. A
 replicate here shares its batches with the CPU run, so the spread it shows is a floor: runs with different batch
 draws would differ at least as much.
+
+## 12. The CPU run stopped at validity; three instrument arms (added 2026-12-24 13:50 UTC, inside the GPU window)
+
+**What had been seen when this was written:** the two baselines and nothing else. No other arm of either set had been
+scored.
+
+| Baseline | Unseen value error (2,000 test games, 64,677 positions) | Minus `live.pt` (0.6113) | By-game 95% interval of that difference | Policy loss (`live.pt` 0.6955) |
+|---|---|---|---|---|
+| CPU run, 32-bit floats, finished 01:57 on 24 December | 0.6061 | -0.0051 | -0.0130 to +0.0027 | 0.6973 |
+| GPU run, bf16 (the live trainer's arithmetic), finished 13:42 | 0.6139 | +0.0026 | -0.0058 to +0.0104 | 0.6974 |
+
+- **The CPU run stopped itself by the rule** (the baseline 0.0051 from `live.pt`, 0.0001 over the bar) and killed A1 at
+  step 15,750 of about 16,100. By the rule as written no CPU arm counts. A1's snapshots survive (the last at 15/16 of
+  the day).
+- **The GPU baseline passed** the same rule and the early check (+0.0007, interval -0.0017 to +0.0029), so the GPU set
+  is now the only full set, and stage 1 will not exist twice as section 11 expected.
+- **Two predictions of mine were wrong.** The by-game interval of a difference between two trained nets is about
+  ±0.008 on these 2,000 games, not ±0.004 to ±0.007. And the two baselines are 0.0078 apart, outside my 0 to 0.005.
+  Section 11's rule applies: the two sets are not comparable and each is read alone.
+- **What that means for the rules.** The validity bar of 0.005 is smaller than what 2,000 test games can resolve
+  between two nets (the CPU baseline's interval includes zero), and rule S's bar of 0.010 is about one interval
+  half-width. The `late` set (335 more files, about 2,680 games) is therefore not an extra any more: differences are
+  reported on the test set, as the rules say, and on test and `late` pooled, and the report gives both for every arm.
+
+**The question this section adds:** are the two baselines apart because 32-bit training gives a better value than
+bf16, or because any two runs of one arm land this far apart? Three arms in the GPU queue, after C2 and before the
+conditional arms, in `config/ab-arms-s8-blitz.yaml` (the running script reads arms whose names start with N from that
+file; the file in the frozen checkout was replaced by this commit's, whose other arms are unchanged):
+
+| Arm | What | Reads on |
+|---|---|---|
+| `Nrep_baseline` | the baseline again, learning rate higher by one part in a million (the last bits of every update differ, nothing else) | the GPU baseline |
+| `Nrep_A1` | A1 again, perturbed the same way | A1 of the GPU set |
+| `Nfp32_baseline` | the baseline in 32-bit floats on the GPU (`ampDtype: fp32`; may not fit the card's memory, in which case it is reported as not run) | the GPU baseline |
+
+**Reading rules.**
+
+- **Run-to-run spread** (replaces section 11's definition, which needed arms trained on both devices): the larger of
+  |`Nrep_baseline` minus baseline| and |`Nrep_A1` minus A1| in unseen value error, on test and `late` pooled.
+  A GPU arm's difference from its reference that is smaller than twice that spread is reported as **inside the
+  run-to-run spread**, whatever its by-game interval says.
+- **A1's effect twice:** A1 minus baseline and `Nrep_A1` minus `Nrep_baseline`. Rule S is **met** for A1 only if both
+  meet it; one meets it and the other has the same sign with at least half the bar: **met once, not confirmed**.
+- **Precision:** `Nfp32_baseline` lower than the GPU baseline by more than twice the spread, with its by-game interval
+  (pooled) below zero: **32-bit training gives a better value**, and that becomes a candidate setting with its own cost
+  (time and memory on the card) to be measured. Within twice the spread: **the CPU baseline's 0.0078 is run-to-run
+  spread, not precision**.
+- The CPU set is reported for what it has (its baseline, the dose log, the probes on its baseline, A1's 15/16
+  snapshot against the baseline's 15/16 snapshot), marked as a set that stopped at validity.
+
+**Predictions.** `Nrep_baseline` against the baseline: 0.004 apart (0.001 to 0.009). `Nrep_A1` against A1: the same.
+`Nfp32_baseline` minus the GPU baseline: -0.001 (-0.008 to +0.006); I give 25% to "32-bit training gives a better
+value" and 30% to the arm not fitting in memory. A1's two readings of its effect differ by 0.004 (0.001 to 0.010).
+
+**Cost.** About 36 minutes each for the two replicates and about an hour for the 32-bit arm, inside the window's
+hours (the queue would otherwise have ended about 4.4 hours before the hard stop). The hard stop and the `DONE` file
+are unchanged.

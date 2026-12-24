@@ -15,6 +15,12 @@ PY=$ROOT/.venv/bin/python
 if [ "$CMD" = stop ]; then
   [ -f "$DIR/server.pids" ] || exit 0
   while read -r p; do kill "$p" 2>/dev/null || true; done < "$DIR/server.pids"
+  # wait until they are gone: the next step may start servers on the same ports at once (on 2026-12-23 it did not
+  # wait, every second step of a pipeline found its port in use and was skipped)
+  for ((t = 0; t < 60; t++)); do
+    alive=0; while read -r p; do kill -0 "$p" 2>/dev/null && alive=1; done < "$DIR/server.pids"
+    [ "$alive" = 0 ] && break; sleep 0.5
+  done
   rm -f "$DIR/server.pids"; exit 0
 fi
 CKPT=${3:?checkpoint}; PORT=${4:?first port}; N=${5:?servers}; THREADS=${6:-1}; RUN=${7:-$HOME/riftforge/runs/epyc-3}
@@ -39,6 +45,7 @@ PYEOF
 : > "$DIR/server.pids"
 for ((k = 0; k < N; k++)); do
   P=$((PORT + k))
+  for ((t = 0; t < 30; t++)); do (exec 3<>"/dev/tcp/127.0.0.1/$P") 2>/dev/null || break; sleep 1; done
   if (exec 3<>"/dev/tcp/127.0.0.1/$P") 2>/dev/null; then echo "port $P is in use"; exit 1; fi
   CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=$THREADS MKL_NUM_THREADS=$THREADS OPENBLAS_NUM_THREADS=$THREADS PYTHONPATH="$ROOT/python" \
     setsid nice -n 19 "$PY" -m riftzero.infer_server --run "$B" --port "$P" --host 127.0.0.1 --backend torch > "$DIR/logs/server-$P.log" 2>&1 &

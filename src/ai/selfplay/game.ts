@@ -158,22 +158,29 @@ export async function playGame<S>(o: {
   captureErrorState?: boolean;
   /** called for every undone pick the result counts in `rollbacks`; reads only, the game is unchanged */
   onRollback?: (n: RollbackNote) => void;
+  /** Play on from this state instead of creating a game (the coach's play-outs from a recorded deal,
+   *  tools/coach-playout.ts). The state is used as it is: its seen-card memory and manualPay are the caller's.
+   *  `decks`, `seed` and `firstPlayer` then only label the result. Absent = a new game, as always. */
+  start?: GameState;
 }): Promise<GameResult> {
   const t0 = performance.now();
   const names: [string, string] = [o.decks[0].name, o.decks[1].name];
   // env.legendPayment: search agents whose own decklist can produce an Add source the auto-payer skips (Mordekaiser's
   // legend, Gold) choose how to pay (a 'payment' decision per paid cost, forced auto unless that source saves a rune);
   // other seats and engine bots keep the auto-payer
-  const mp = o.env.payChoice ? o.agents.map((a, i) => !a.autoPay && deckHasSkippedAddSource(o.decks[i].deck, cardDb())) : undefined;
+  const mp = o.env.payChoice && !o.start ? o.agents.map((a, i) => !a.autoPay && deckHasSkippedAddSource(o.decks[i].deck, cardDb())) : undefined;
   const manualPay = mp?.some(x => x) ? mp : undefined;
   const base = { decks: names, repro: { seed: o.seed, decks: names, firstPlayer: o.firstPlayer, ...(manualPay ? { manualPay } : {}) } };
   let g: GameState;
   try {
-    g = createGame({ seed: o.seed, cardDb: cardDb(), battlefieldSelection: 'random', firstPlayer: o.firstPlayer, enforceBanlist: false,
-      players: [{ name: names[0], deck: o.decks[0].deck }, { name: names[1], deck: o.decks[1].deck }], ...(manualPay ? { manualPay } : {}) });
-    // seen-card memory (src/engine/known.ts): on in schema-v2 processes (its kn:* columns), off otherwise (v1 games are
-    // byte-identical to before); `trackKnown` overrides
-    if (o.trackKnown ?? KNOWN_TRACKING) startKnownTracking(g);
+    if (o.start) g = o.start;
+    else {
+      g = createGame({ seed: o.seed, cardDb: cardDb(), battlefieldSelection: 'random', firstPlayer: o.firstPlayer, enforceBanlist: false,
+        players: [{ name: names[0], deck: o.decks[0].deck }, { name: names[1], deck: o.decks[1].deck }], ...(manualPay ? { manualPay } : {}) });
+      // seen-card memory (src/engine/known.ts): on in schema-v2 processes (its kn:* columns), off otherwise (v1 games are
+      // byte-identical to before); `trackKnown` overrides
+      if (o.trackKnown ?? KNOWN_TRACKING) startKnownTracking(g);
+    }
   } catch (e) {
     return { ...base, winner: null, status: 'error', turns: 0, actions: 0, decisions: 0, points: [0, 0], victoryScore: 8, error: `createGame: ${(e as Error).message}`, ms: performance.now() - t0 };
   }

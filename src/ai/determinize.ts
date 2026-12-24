@@ -3,7 +3,9 @@
 // their unseen cards (the decklist is treated as known, as in open-decklist events), the decider's own main
 // deck is reshuffled, rune decks are reshuffled, and the engine RNG is reseeded (so future shuffles/random
 // effects are not foreseen). The same permutation is applied to the replay unit base (ex.unit.base), because
-// in-step decisions are applied by replaying from that base.
+// in-step decisions are applied by replaying from that base. Battlefield picks the other players made before the
+// deciding player's own (hidden and simultaneous; kept in the replay unit's recorded actions) are redrawn too
+// (withoutPrivatePicks).
 //
 // Seen-card memory (engine/known.ts, state.ex.known; present in schema-v2 games): with `opts.known` (search.knownCards,
 // default off) every card the deciding player knows stays where they know it: an exact deck position keeps its card, the
@@ -22,7 +24,7 @@
 // is the same multiset: only which unseen cards land in hand / facedown vs the deck changes; the deck gets the rest in a
 // uniform random order. With `opts.known` the known cards stay put first and only the rest is weighted (p_c is then
 // conditioned on the known copies). λ 0 or no predictions: exactly the deal without it (same rng draws).
-import type { GameState, ObjId, PlayerId } from '../engine/types.ts';
+import type { Action, GameState, ObjId, PlayerId } from '../engine/types.ts';
 import type { KnownEntry } from '../engine/known.ts';
 import { zoneInstance } from '../engine/hidden-ids.ts';
 import { objectIds, objectList } from '../engine/state.ts';
@@ -34,6 +36,13 @@ export interface DeterminizeOptions {
   known?: boolean;
   /** weighted deal of the other players' hidden hand / facedown cards (search.hidDeal; absent or lambda 0 = off) */
   hid?: HidDeal | null;
+  /** The coach (src/ai/coach/analyse.ts publicState): instead of resampling, put every group of cards `p` cannot tell
+   *  apart into a FIXED order (sorted) and give the state a fixed RNG (seed 1). With `known`, the cards p knows stay
+   *  where p knows them first, as in the random deal. The result is the same for every real state `p` could be in with
+   *  what they have seen, so anything computed from it cannot depend on hidden cards. `r` is not called and `hid` is
+   *  ignored. It is not a world to play out as it is (the opponent "holds" the first cards of the alphabet): searches
+   *  resample from it as usual. */
+  canonical?: boolean;
 }
 
 /** Hidden-card predictions for the weighted deal: per card id, the probability that one unseen copy of that card is in
@@ -56,7 +65,11 @@ function applyPerm(g: GameState, perm: Map<ObjId, string>): void {
   for (const [id, cid] of perm) { const o = g.objects[id]; if (o) o.cardId = cid; }
 }
 
+/** Set only while `determinize(..., { canonical: true })` runs (synchronous): every shuffle becomes a sort. */
+let CANON = false;
+
 function shuffled<T>(xs: T[], r: () => number): T[] {
+  if (CANON) return xs.slice().sort();
   const a = xs.slice();
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a;
@@ -76,6 +89,11 @@ function copyOwn(rest: object, exRest: Partial<GameState['ex']>): GameState {
 }
 
 export function determinize(real: GameState, p: PlayerId, r: () => number, opts: DeterminizeOptions = {}): GameState {
+  if (opts.canonical) { CANON = true; try { return deal(real, p, () => 0, { known: opts.known }); } finally { CANON = false; } }
+  return deal(real, p, r, opts);
+}
+
+function deal(real: GameState, p: PlayerId, r: () => number, opts: DeterminizeOptions): GameState {
   // shallow-share immutable parts the same way the engine's own clone does
   const { cards, log, ex, ...rest } = real;
   const { unit, lastEvents, ...exRest } = ex;
@@ -89,7 +107,7 @@ export function determinize(real: GameState, p: PlayerId, r: () => number, opts:
     base = copyOwn(rest2, exRest2);
     base.cards = c2; base.log = l2.slice(); base.ex.lastEvents = []; base.ex.unit = u2 ?? null;
     void le2;
-    g.ex.unit = { base, actions: unit.actions };
+    g.ex.unit = { base, actions: withoutPrivatePicks(real, p, unit.actions, r) };
   } else g.ex.unit = null;
 
   const revealed = shownTo(real, p);
@@ -130,11 +148,33 @@ export function determinize(real: GameState, p: PlayerId, r: () => number, opts:
   applyPerm(g, perm);
   if (base) applyPerm(base, perm);
   if (real.ex.known) { syncKnown(g, p, K); if (base?.ex.known) syncKnown(base, p, Kb); }
-  const seed = Math.floor(r() * 2 ** 31);
+  const seed = CANON ? 1 : Math.floor(r() * 2 ** 31);
   // The replay base keeps its RNG: in-step answers are applied by replaying the unit from the base, and a
   // different RNG there would rewrite what already happened. Only quiescent states get a fresh RNG.
   if (!base) g.rng = seedToState(seed);
   return g;
+}
+
+/**
+ * Battlefield picks made before `p`'s own are hidden from `p` (battlefieldSelection 'choose': the picks are private and
+ * simultaneous, src/engine/turn.ts chooseBattlefields). The engine asks the players in turn order and keeps the earlier
+ * answers only as the replay unit's recorded actions until everyone has chosen; an answer names a set-aside battlefield
+ * object, and that object's id gives its card away (the objects are created in decklist order, and decklists are open).
+ * Replayed as recorded, every world would hold the other player's TRUE pick. So while `p`'s own pick is pending, each
+ * earlier pick of another player is dealt like any other hidden card: a uniform draw from that player's candidates
+ * (canonical: the first one), and the world replays a pick the player could have made.
+ * Any other state gets its actions back unchanged and `r` is not called (self-play and evals use 'random', where the
+ * engine never asks: their deals are exactly as before).
+ */
+function withoutPrivatePicks(real: GameState, p: PlayerId, actions: Action[], r: () => number): Action[] {
+  const d = real.pending;
+  if (!d || d.kind !== 'chooseBattlefield' || d.player !== p) return actions;
+  return actions.map(a => {
+    if (a.type !== 'choose' || a.player === p || a.optionIds.length !== 1) return a;
+    const cands = real.ex.setAsideBattlefields[a.player] ?? [];
+    if (cands.length < 2 || !cands.includes(a.optionIds[0])) return a;
+    return { ...a, optionIds: [cands[CANON ? 0 : Math.min(cands.length - 1, Math.floor(r() * cands.length))]] };
+  });
 }
 
 /** The object ids whose card identity `determinize(real, p, r)` may change: the ids it resamples (own main deck, the
@@ -142,11 +182,7 @@ export function determinize(real: GameState, p: PlayerId, r: () => number, opts:
  *  `p` can see), never from a determinisation, so it is safe to use when keying a search tree (mcts.ts edgeKeys 'card').
  *  Mirrors the id selection of determinize() exactly; tests/ai/selfplay/edge-keys.test.ts checks it against it. */
 export function resampledIds(real: GameState, p: PlayerId, opts: DeterminizeOptions = {}): Set<ObjId> {
-  const revealed = new Set(real.ex.revealed);
-  if (real.pending && real.pending.player === p) {
-    for (const o of real.pending.options ?? []) for (const id of o.objIds ?? []) revealed.add(id);
-    if (real.pending.source) revealed.add(real.pending.source);
-  }
+  const revealed = shownTo(real, p);
   const out = new Set<ObjId>();
   for (const pl of real.players) {
     if (pl.id === p) { for (const id of pl.mainDeck) if (!revealed.has(id)) out.add(id); }
@@ -172,7 +208,24 @@ function shownTo(s: GameState, p: PlayerId): Set<ObjId> {
     for (const o of s.pending.options ?? []) for (const id of o.objIds ?? []) revealed.add(id);
     if (s.pending.source) revealed.add(s.pending.source);
   }
+  for (const id of lookedAtBy(s, p)) revealed.add(id);
   return revealed;
+}
+
+/** The deck cards `p` is looking at right now, on an engine that keeps a look open until its effect ends (the
+ *  website's engine: its src/engine/looks.ts records them in ex.looks, and its own determinize keeps them in place the
+ *  same way). There p sees every card of the look, also those a decision does not offer. This checkout's engine has no
+ *  such record, so here the list is always empty; the coach runs on the website's engine for website games
+ *  (tools/engine-root.mjs), and a search must not re-deal what the player is looking at. */
+function lookedAtBy(s: GameState, p: PlayerId): ObjId[] {
+  const looks = (s.ex as { looks?: { player: PlayerId; owner: PlayerId; objs: ObjId[]; epochs: number[] }[] }).looks;
+  if (!looks?.length) return [];
+  const out: ObjId[] = [];
+  for (const L of looks) {
+    if (L.player !== p) continue;
+    L.objs.forEach((id, i) => { const o = s.objects[id]; if (o && o.zone === 'mainDeck' && o.owner === L.owner && (o.epoch ?? 0) === L.epochs[i]) out.push(id); });
+  }
+  return out;
 }
 
 const isHideable = (real: GameState, cid: string) => !!real.cards[cid]?.keywords?.some(k => k.startsWith('Hidden'));

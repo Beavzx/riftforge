@@ -169,7 +169,10 @@ smoke test of the tools on four throw-away games, all `wide`: KL_2 0.41, KL extr
 Also measured on the way, outside the protocol's question: how many network requests of a self-play game repeat a
 request the game already made (`tools/search-lab/eval-dups.ts`, six games on deals 42000 to 42005; section 9).
 
-## 4b. Amendment: the fixes that are counted (2026-12-24 13:50 UTC, before any counted file was read)
+## 4b. Amendment: the fixes that are counted (2026-12-24, before any counted file was read)
+
+(The clock times in the headings of sections 4b to 4e were written from memory and run a few minutes late; the
+commits carry the real ones: 1191d6c, 62e66e8, 53cae0d and the commit of 4e.)
 
 **What happened first.** `pipeline-1.sh` skipped every second step on 2026-12-23: `servers.sh stop` returned before its
 servers had exited, so the next step found its port in use. The reference, the null arm, `grid1` and `grid3` ran;
@@ -251,3 +254,142 @@ evaluations (`spendBudget`) is needed, four more arms run on the same 1,200 posi
 `sameWorlds` + `qShrink` 2, `spendBudget` + `qShrink` 2, `sameWorlds` + `spendBudget`, and `qShrink` 2 alone. These
 were chosen after seeing counted results: they are exploratory, no rule of section 3 is applied to them, and they are
 reported as such.
+
+## 6. Results (2026-12-24)
+
+Step 280,500, CPU fp32. Counted positions come from 180 self-play games played here at the live settings on 23
+December (deals 41000 to 41179): the first 400 (141 with nine or more options) and an extension of 800 (265 with nine
+or more), 1,200 in all. Searches were run 23 December 14:30 to 24 December 17:50 UTC. Values are reference values
+(section 2), ± one standard error over positions. "Own mix" is the re-weighting to the games' own mix of decisions.
+Files: `~/riftforge-evidence/2026-12-23/j11-search/` (`cnt/`, `cnt2/`, `all/analysis-*.txt`, `suite/tally.txt`).
+
+### 6.1 The answer
+
+- **The target is half signal and half noise, and the signal half points the right way.** One 96-simulation target
+  is 0.309 nats from the raw policy (own mix, 1,200 positions); 0.151 ± 0.010 of that is still there in the mean of
+  many searches and 0.158 (51%) changes from search to search. Two searches agree on the target's top option 81.5% of
+  the time (68% at nine or more options, 90% at two). Under the reference the target is worth +0.0194 ± 0.0017 more
+  than the policy's own mix, more than the policy's top option (+0.0108), and about as much as the move the search
+  plays (+0.0199).
+- **By the review's rule the net is at the line**: 0.151 ± 0.010 nats against the 0.15 above which "more games pay"
+  (0.169 ± 0.018 on the first 400). At nine or more options it is 0.304 ± 0.021, at two options 0.096 ± 0.016. So the
+  policy still has something to learn from this search at wide decisions and little at narrow ones.
+- **The small fixes do almost nothing.** Of five counted settings one passes the rule of section 3: the three
+  switches together (`sameWorlds` + `spendBudget` + `qShrink` 2) improve the move the eval search plays at nine or
+  more options by +0.0031 ± 0.0013 (1,200 positions; +0.0035 ± 0.0014 on the first 400) and by +0.0010 ± 0.0004 in the
+  games' own mix, for 4% more evaluations. That is about a seventh of what going from 24 to 96 simulations buys. None
+  of its parts passes alone.
+- **A softer root (`cScale` 0.25) makes the training target worse**: -0.0053 ± 0.0005 over all positions (ten standard
+  errors), a fifth of everything the target adds to the policy, and it makes the noisy self-play move worse by the
+  same amount. It is the best setting on the suite's dominated answers (+1.0 ± 0.44 positions of 84). Both are true:
+  the suite counts a flip between two answers one rune apart as a failure, and such a flip costs almost no value,
+  while a softer root gives up the part of the search that is right.
+- **Simulations are what moves the yardstick** (section 9), and the cheapest gain found in this job is not in the
+  search at all: 16% of a self-play game's network requests repeat an earlier request (`selfplay.evalCache`).
+
+### 6.2 The instrument
+
+- **The reference against itself and against 3 x 768.** A reference value has a standard error of 0.021 per option.
+  Its two halves agree on the best option in 76% of positions (own mix, 1,200; 55% at nine or more options, where the top
+  two are 0.03 apart). Against the brief's reference on the first 400: the correlation of the two sets of option values
+  is 0.87 within a position (options with 24 or more visits in the 768 searches); the 768 searches' top option is
+  0.005 below the flat reference's top in the flat reference's values, and the flat top is 0.006 below the 768 top in
+  the 768 searches' values. The two references tell the same story to within half a hundredth.
+- **Null arm** (today's eval search with other seeds, first 400): +0.0012 ± 0.0012 over all positions, +0.0016 ±
+  0.0016 at nine or more options. Within two standard errors, and a warning about size: a difference of 0.002 to 0.003
+  at nine or more options is what two runs of the same search can show on 141 positions.
+- **Planted fault** (`cScale` -1, development set): -0.229 ± 0.023. **The reference's best option** is 0.0145 above
+  the raw policy's top option (own mix, 1,200; ± 0.0020, seven standard errors).
+
+### 6.3 S13: the predictions of section 4 against what happened
+
+| Quantity | Predicted (range) | First 400 | All 1,200 | |
+|---|---|---|---|---|
+| KL_inf, own mix | 0.20 (0.12 to 0.30) | 0.169 ± 0.018 | 0.151 ± 0.010 | in range, below the point |
+| KL_inf, `wide` / `other` | 0.28 / 0.17 | 0.287 / 0.138 | 0.302 / 0.114 | held for `wide`; `other` below |
+| One target's KL (KL_1), own mix | 0.33 (0.22 to 0.45) | 0.348 | 0.309 | held |
+| Share of KL_1 that changes between searches | 40% (25% to 55%) | 51% | 51% | in range, above the point |
+| Two `base` searches agree on the top option | 80% (72% to 88%) | 80.7% | 81.5% | held |
+| Two eval searches play the same move | 80% | 78.7% (null arm) | | held |
+| Eval move minus the policy's top option | +0.015 (0.005 to 0.03) | +0.0084 sample, +0.0078 own mix | +0.0112, +0.0091 | in range, below the point |
+| The same at 24 simulations | +0.008 (0 to 0.02) | -0.0014, -0.0002 | +0.0020, +0.0024 | the first 400 at the bottom of the range |
+| Target minus the policy's mix | +0.02, beyond 2 SE | +0.0211 ± 0.0023 | +0.0226 ± 0.0016 | held |
+| Verdict | mostly signal (60% repeats), 0.15 nats or more | 49% repeats; 0.169 | 49%; 0.151 | half and half; at the line |
+
+Value given up, own mix, 1,200 positions (the reference's best option = 0): the raw policy's top option -0.0145, the
+24-simulation eval move -0.0121, the 96-simulation eval move -0.0054. By number of options: at nine or more the policy's
+top option gives up 0.027 and the 96-simulation move 0.016; at two options 0.012 and 0.001.
+
+By deck (60 positions each, own mix of the deck's decisions; `all/analysis-base.txt`): KL_inf runs from 0.084 ±
+0.023 (Rengar), 0.094 (Lillia), 0.096 (Irelia) to 0.228 ± 0.049 (Fiora), 0.247 (Kennen) and 0.254 ± 0.074 (Evelynn).
+Agreement on the top option is 76% to 90% for every deck. The standard errors are a quarter to a third of the values,
+so the order of the middle fourteen decks is not established. Telemetry of this kind diagnoses; it is no reason to
+treat a deck differently.
+
+### 6.4 The fixes: predictions of section 4b against what happened
+
+Arm minus today's search. "Target": the noise arm's target (what is trained on). "Move": the eval search's move.
+Nine or more options first (141 and 406 positions), then all positions.
+
+| Arm | Predicted, 9+ | Target 9+, first 400 | Target 9+, 1,200 | Move 9+, first 400 | Move 9+, 1,200 | Target all, 1,200 | Move all, 1,200 | Evaluations |
+|---|---|---|---|---|---|---|---|---|
+| `sameWorlds` | target 0, move +0.003, no pass | -0.0012 ± 0.0009 | -0.0014 ± 0.0007 | +0.0030 ± 0.0013 | +0.0007 ± 0.0009 | -0.0005 ± 0.0004 | +0.0007 ± 0.0006 | 1.00 |
+| `spendBudget` | target +0.002, move +0.001, no pass | +0.0006 ± 0.0004 | +0.0005 ± 0.0003 | 0.0000 ± 0.0008 | +0.0007 ± 0.0004 | +0.0003 ± 0.0001 | +0.0002 ± 0.0002 | 1.04 |
+| `qShrink` 4 | target 0, move +0.002, no pass | +0.0014 ± 0.0012 | +0.0009 ± 0.0008 | +0.0025 ± 0.0015 | +0.0017 ± 0.0011 | +0.0002 ± 0.0003 | +0.0008 ± 0.0004 | 1.00 |
+| `cScale` 0.25 | target about -0.005 over all positions, beyond 2 SE; move -0.002 | -0.0058 ± 0.0013 | -0.0074 ± 0.0011 | +0.0006 ± 0.0028 | -0.0005 ± 0.0015 | -0.0053 ± 0.0005 | -0.0007 ± 0.0007 | 1.00 |
+| all three (`qShrink` 2) | target +0.002, move +0.003; 20% beyond 2 SE | +0.0004 ± 0.0009 | +0.0011 ± 0.0007 | +0.0035 ± 0.0014 | +0.0031 ± 0.0013 | +0.0004 ± 0.0004 | +0.0017 ± 0.0006 | 1.04 |
+
+- **`sameWorlds`: not passed.** On the first 400 its move was beyond two standard errors (+0.0030 ± 0.0013), which
+  the rule of section 3 would have passed. The extension gave -0.0006 ± 0.0012 and the 1,200 together +0.0007 ±
+  0.0009; by section 4c that is not a pass. Its target is slightly worse at nine or more options in both sets
+  (-0.0014 ± 0.0007 together). The null arm moved by half as much on the same 141 positions.
+- **`spendBudget`: no pass, consistently just above zero** (target over all 1,200 positions +0.0003 ± 0.0001; the
+  noisy move at nine or more options +0.0011 ± 0.0004). A real effect of about a thousandth at wide decisions for 4%
+  more evaluations overall (up to 9% more simulations where there are nine to sixteen options).
+- **`qShrink` 4: no difference seen.** Two searches agree on the target's top option 78.5% of the time against 76.9%.
+- **`cScale` 0.25: fails as predicted** on the target, and on the move with noise (-0.0052 ± 0.0006 over all
+  positions). The eval move is not visibly changed (-0.0007 ± 0.0007).
+- **All three together: passes.** The eval move at nine or more options is +0.0035 ± 0.0014 on the first 400, +0.0030
+  ± 0.0018 on the extension and +0.0031 ± 0.0013 together; over all 1,200 positions +0.0017 ± 0.0006, own mix +0.0010 ±
+  0.0004. The move with noise at nine or more options +0.0017 ± 0.0008, the target +0.0011 ± 0.0007. Nothing is below
+  today's search in the two-to-eight group. The development set had the same sign (+0.0031 ± 0.0038). I had given
+  this 20%.
+- A target recomputed from today's own searches with another sigma or shrink, the search and its move untouched
+  (first 400, relative to today's target): `cScale` 0.5 -0.0019 ± 0.0003, 0.25 -0.0054 ± 0.0007, 0.1 -0.0108 ±
+  0.0012; `cVisit` 20 -0.0011 ± 0.0002, 0 -0.0032 ± 0.0005; `qShrink` 1 to 4 within ± 0.0002, 16 -0.0013 ± 0.0003;
+  `qRescale` with `cScale` 0.1 -0.0024 ± 0.0006; `cScale` 2 +0.0001 ± 0.0003. Every softer target is worse and a
+  sharper one is no better: today's sigma is where this yardstick puts the optimum. (On the 1,200 the recomputation
+  differs from the recorded target in a few positions with a rolled-back option, so the clean 400 are quoted.)
+
+### 6.5 The suite gate
+
+`scripts/position-suite.sh`'s scorer on step 280,500, `--subset all`, 96 simulations (`suite/tally.txt`). Dominated:
+12 search seeds; forced-win and avoid-loss: 2 seeds. The raw policy passes 78 of 84 dominated positions.
+
+| Setting | Dominated, mean of 12 (of 84) | Minus today's, seed by seed | Right priors broken per seed | Forced-win (of 131) | Avoid-loss (of 73) |
+|---|---|---|---|---|---|
+| today's search | 77.08 (75 to 79) | | 3.75 | 129, 129 | 70, 71 |
+| `sameWorlds` | 78.00 (76 to 80) | +0.92 ± 0.79 | 2.75 | 129, 129 | 71, 70 |
+| `spendBudget` | 76.75 (74 to 79) | -0.33 ± 0.26 | 4.00 | 129, 129 | 70, 71 |
+| `qShrink` 4 | 76.67 (74 to 79) | -0.42 ± 0.23 | 3.92 | 129, 129 | 70, 70 |
+| `cScale` 0.25 | 78.08 (77 to 79) | +1.00 ± 0.44 | 1.17 | 128, 128 | 70, 70 |
+| all three | 77.92 (76 to 80) | +0.83 ± 0.75 | 2.58 | 129, 129 | 71, 70 |
+| `qRescale`, `cScale` 0.1 | 70.33 (66 to 73) | -6.75 ± 0.66 | 12.42 | 129, 128 | 71, 70 |
+
+- No counted fix lowers the suite by the rule of section 3. The prediction for `sameWorlds` (about +1 dominated
+  position) held, within its noise.
+- The newer net's search is one position below its raw policy on dominated answers (77.08 against 78); for step
+  258,000 it was two and a half (suite doc, finding 1). `dom-46c763` still fails with every seed, for today's
+  search, for `cScale` 0.25 and for the three switches together.
+- `qRescale` breaks twelve right priors a seed and repairs no forced win: it is not a lever for won positions.
+
+### 6.6 Verdicts by the rules of section 3
+
+- **Signal or noise:** neither "mostly". 49% of a target's distance from the policy repeats (the rule's line is
+  half), and the target is better than the policy by more than ten standard errors.
+- **The review's rule:** 0.151 ± 0.010 nats, at the 0.15 line; 0.30 at wide decisions. More games still teach the
+  policy at wide decisions; at two or three options there is little left at this budget.
+- **Fixes:** the three switches together pass. `sameWorlds`, `spendBudget` and `qShrink` 4 alone: no difference seen.
+  `cScale` 0.25: fails.
+- **The match:** not run, agreed with the coordinator on 24 December (the effect is below what 1,600 games see;
+  the in-run arm is the test).

@@ -342,21 +342,22 @@ export function reportMarkdown(r: Report): string {
     const h = s.scores.heuristic, n = s.scores.net, v = s.scores.netValue, d = s.netVsHeuristic, dv = s.netVsValue;
     L.push(`| ${s.label} | ${s.games} | ${s.rows} | ${f3(h.brier)} | ${f3(n.brier)} | ${sgn(d.brier)} (${sgn(d.brierLo)} to ${sgn(d.brierHi)}) | ${f3(h.auc)} | ${f3(n.auc)} | ${sgn(d.auc)} (${sgn(d.aucLo)} to ${sgn(d.aucHi)}) | ${f3(v.brier)} | ${sgn(dv.brier)} (${sgn(dv.brierLo)} to ${sgn(dv.brierHi)}) |`);
   }
-  const all = r.slices.find(s => s.tag === 'all');
-  if (all) {
+  for (const tag of ['all', 'searched']) {
+    const sl = r.slices.find(s => s.tag === tag);
+    if (!sl) continue;
     L.push('');
-    L.push(`Reliability, all rows (${all.rows} rows of ${all.games} games): mean estimate → observed win rate (rows).`);
+    L.push(`Reliability, ${sl.label} (${sl.rows} rows of ${sl.games} games): mean estimate → observed win rate (rows).`);
     L.push('');
     L.push('| Band | Heuristic | Net | Net, value head alone |');
     L.push('|---|---|---|---|');
     for (let k = 0; k < 10; k++) {
       const lo = k / 10;
       const cellOf = (sc: Scores) => { const b = sc.bins.find(x => Math.abs(x.lo - lo) < 1e-9); return b ? `${pc(b.predicted)} → ${pc(b.observed)} (${b.n})` : '-'; };
-      L.push(`| ${k * 10}-${k * 10 + 10}% | ${cellOf(all.scores.heuristic)} | ${cellOf(all.scores.net)} | ${cellOf(all.scores.netValue)} |`);
+      L.push(`| ${k * 10}-${k * 10 + 10}% | ${cellOf(sl.scores.heuristic)} | ${cellOf(sl.scores.net)} | ${cellOf(sl.scores.netValue)} |`);
     }
     L.push('');
-    L.push(`Other scores, all rows: log-loss ${f3(all.scores.heuristic.logLoss)} heuristic, ${f3(all.scores.net.logLoss)} net (0.693 = always 50%); accuracy ${pc(all.scores.heuristic.accuracy)}, ${pc(all.scores.net.accuracy)}; `
-      + `mean band gap ${pts(all.scores.heuristic.ece)}, ${pts(all.scores.net.ece)} points; uncalibrated value head: Brier ${f3(all.scores.netRaw.brier)}.`);
+    L.push(`Other scores, ${sl.label}: log-loss ${f3(sl.scores.heuristic.logLoss)} heuristic, ${f3(sl.scores.net.logLoss)} net (0.693 = always 50%); accuracy ${pc(sl.scores.heuristic.accuracy)}, ${pc(sl.scores.net.accuracy)}; `
+      + `mean band gap ${(100 * sl.scores.heuristic.ece).toFixed(1)}, ${(100 * sl.scores.net.ece).toFixed(1)} points; win rate of the rows ${pc(sl.scores.net.base)}; uncalibrated value head: Brier ${f3(sl.scores.netRaw.brier)}.`);
   }
   L.push('');
   L.push('Lost positions: rows where the estimate is at most the threshold. "Gap" = observed win rate minus mean estimate, in points (positive: too sure of the loss).');

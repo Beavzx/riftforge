@@ -428,3 +428,83 @@ Writing that test found that a record made by `tools/net-game.ts` did not replay
 play (an action applied, then the game returned to the state before it): the backed-out actions stayed in the record.
 `RecordingEnv` now keeps the path to the current state. `playNetGame` already refused to return such a record, so
 none was ever reviewed; the games were lost instead.
+
+### Is the net's win chance better than the heuristic's? (2026-12-24)
+
+Written up in `docs/ai/coach-net-heldout.md`, with the prediction made before the first row; the tool's whole output is
+`docs/ai/coach-net-heldout-report.md`. In short:
+
+- 240 new games on seeds 9,100,000 to 9,100,239 (80 net against net, 80 net against SearchAI, 40 SearchAI against
+  SearchAI, 40 net at 96 simulations against the net at 16), the 20 pool decks, epyc-3 step 307,161, played on
+  2026-12-24 after the checkpoint was written and outside the run: no checkpoint has trained on them. 34,576 rows,
+  one whenever the turn, player or decision kind changes at a quiet decision; 18,692 of them have more than one
+  option and are searched (96 simulations), which is what a review analyses.
+- Both coaches were asked for the win chance of the position as it stands, each as its review prints it
+  (`analyse().winProbNow`; `analyseNet().winProbNow`, through `netPosition`).
+
+| Searched rows | Games | Rows | Brier: heuristic | Brier: net | net − heuristic (95%, whole games resampled) | AUC: heuristic | AUC: net |
+|---|---|---|---|---|---|---|---|
+| all | 240 | 18,692 | 0.180 | 0.114 | -0.066 (-0.080 to -0.051) | 0.816 | 0.921 |
+| net against net | 80 | 6,829 | 0.172 | 0.110 | -0.062 (-0.089 to -0.034) | 0.835 | 0.928 |
+| net against SearchAI | 80 | 5,862 | 0.205 | 0.104 | -0.100 (-0.123 to -0.076) | 0.766 | 0.935 |
+| SearchAI against SearchAI | 40 | 2,618 | 0.169 | 0.172 | +0.003 (-0.030 to +0.044) | 0.834 | 0.834 |
+| net against the net at 16 simulations | 40 | 3,383 | 0.164 | 0.097 | -0.067 (-0.091 to -0.043) | 0.850 | 0.945 |
+| turns 0-3 | 240 | 1,306 | 0.260 | 0.244 | -0.017 (-0.040 to +0.009) | 0.520 | 0.646 |
+| turns 4-7 | 240 | 5,057 | 0.251 | 0.154 | -0.097 (-0.119 to -0.074) | 0.637 | 0.857 |
+| turns 8-11 | 240 | 7,266 | 0.152 | 0.096 | -0.056 (-0.073 to -0.039) | 0.869 | 0.944 |
+| turns 12+ | 196 | 5,063 | 0.129 | 0.068 | -0.062 (-0.083 to -0.038) | 0.908 | 0.972 |
+
+- Reliability on the searched rows: the heuristic's 10% bands are off by 6.9 points on average, the net's by 2.0.
+  A position the heuristic calls 25% was won 39% of the time; one it calls 35%, 49%.
+- Lost positions on the searched rows: where the heuristic said 20% or less (11.6% on average, 4,298 rows) the
+  player won 17.4%, so it was too sure of the loss by 5.9 points, most of it on turns 4-7 (17% said, 35% won) and
+  in the net's games against SearchAI. Where the net said 20% or less (6.4%, 4,807 rows) the player won 5.1%.
+- The heuristic is not clearly ahead anywhere; the SearchAI mirror is a tie.
+- **A win chance assumes both seats play on as this net does.** Where SearchAI stood at 80% or more by the net's
+  count (216 rows in 16 games) it won 27% of the time: its opponent beat it 78 times in 80. A reader weaker than the
+  net should read a good position the same way. Costs compare two moves in one position and are not affected.
+- Not shown: that the net's *costs* predict what is lost (J8, F-057); anything at 800 or 64 simulations; games with a
+  person in a seat; a calibration fitted on this checkpoint (the file is step 258,000's).
+
+The default of `tools/review.ts` stays the hand-tuned evaluation (it needs no checkpoint and no server). With a
+checkpoint at hand the evidence is for `--evaluator net`. Whether to make that the default is left to the coordinator
+and Jonathon.
+
+### Tests
+
+- `tests/ai/coach/coach-net.test.ts` (8): `evaluatorChoice` (defaults, each way to name a net, each refusal); the
+  policy weights of a review are its rows' own priors and each listed difference prints them after "Net preferred",
+  with the review's four sections unchanged; `netPosition` equals `analyseNet`'s `winProbNow`, `evalNow`,
+  `staticWinProb` and `source` at every third decision of a game, and `heuristicPosition` equals `analyse`'s; the
+  held-out schedule (240 games: 80 / 80 / 40 / 40, seats and first player balanced, the 20 pool decks); the scores on
+  rows with known answers (AUC with ties, bands, both tails, the paired resampling); the row rule; a game played,
+  saved, scored and reported end to end with the stand-in net; and the command itself with the mock backend
+  (`--evaluator net --run <dir> --which step_7` from a schema-1 process on a schema-2 run, the server stopped by PID,
+  a missing checkpoint refused before anything starts, no option and `--evaluator heuristic` giving the hand-tuned
+  review).
+- `tests/ai/coach/coach-net-known.test.ts` (2, schema 2; re-runs itself in a child process from schema 1): above.
+- `tests/ai/coach/net-game.test.ts` (+1): `RecordingEnv` after a return to an earlier state.
+- `tests/ai/coach/review-last-cli.test.ts` (+1): an engine without `objectIds` / `objectList` still carries the AI
+  layer. `review-last.test.ts`: the policy line appears once per listed difference in percent mode and never in
+  ranks mode.
+- The coach folder, `tests/ai/selfplay/nn-coach.test.ts`, `record-search-values.test.ts` and
+  `tests/ai/encode/leak.test.ts` together: see the pre-merge table in the changelog fragment.
+
+### What is left
+
+- **J8's question is untouched**: whether a stated cost predicts what is lost. This job checked the win chance of a
+  position, not the gap between two moves.
+- **The review's default budgets are unchecked**: 800 simulations on a GPU, 64 on the CPU. The comparison and the
+  calibration are at 96.
+- **`data/nn-calibration-v2.json` is step 258,000's.** A review with a later checkpoint prints the caution. Refitting
+  needs the run's hold-out shards (`tools/calibrate-nn.py`), which this job was told not to read.
+- **`data/coach-net-noise.json` is from epyc-2** (and one website game at 800). The "within search noise" mark of
+  `tools/review.ts` at 96 simulations uses the epyc-2 figure (4.0 points at the 90th percentile).
+- **No GPU run.** Everything here ran on the CPU, by instruction.
+- **`CLAUDE.md` still says** the coach's win chance is the calibrated heuristic, that step 3 is open, and that the
+  battlefield-pick leak is open for search. This branch does not edit `CLAUDE.md`. The closing conditions of
+  `docs/open-findings.md` F-010 and F-062 name a merge of `feat/review-last`; this branch contains it.
+- **The website's engine and `main`'s have drifted.** `review-last` works on `~/riftforge-site` again through two
+  stand-ins in the hook; the durable fix is `main`'s engine on the website branch.
+- **The page does not pass the bot's seen-card memory** (CLAUDE.md's note on the website). That is the page's own
+  path, not this tool's: a record reviewed here is replayed with the memory on.

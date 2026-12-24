@@ -1,6 +1,7 @@
 // Batch B8 card scripts: legends, battlefields, rules-modifying statics, replacement effects, resource
 // abilities and bespoke "weird" cards. Owned by scripting agent B8. Helpers: src/cards/helpers/B8.ts.
 // Engine gaps are listed in docs/dsl-requests.md (entries "B8-*"); cards that still need one say so below.
+import { declareFact } from '../../engine/facts.ts';
 import {
   card, spell, when, onPlay, onHold, activated, mana, statik, selfMight, anthem, replacement, costModDyn, playRule,
   movePermission, rule, grantable, delayedAbility, atStartOfBeginning, atStartOfMain, atEndOfTurn, whenYouConquer,
@@ -406,6 +407,7 @@ card('sfd-195-221', "When you choose a friendly unit, you may exhaust me and pay
 
 // Prodigal Explorer — every chosen enemy unit/gear counts (RJ#2744 / RJ#92a house ruling, lead decision).
 const explorerKey = (ctx: Ctx) => `explorer:${ctx.controller}`;
+declareFact('sfd-199-221', { store: 'turnFacts', key: 'B8:explorer:{controller}', kind: 'count', cap: 4, vis: 'public' });
 card('sfd-199-221', "[T]: [Reaction] — Draw 1. Use only if you've chosen enemy units and/or gear twice this turn with spells or unit abilities.", [
   activated('[T]', E.draw(1), { timing: 'reaction', if: ctx => fact(ctx, explorerKey(ctx)) >= 2, text: 'Draw 1' }),
   listen('targeted', (ev, ctx) => {

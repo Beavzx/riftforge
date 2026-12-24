@@ -5,6 +5,7 @@
 //                                            data/card-effect-features.json / card-text-embeddings.json are missing)
 //   tsx tools/encode-schema.ts --frames N -> also python/tests/fixtures/frames.bin (N length-prefixed RFO1 frames, v1)
 //   RIFTFORGE_SCHEMA=2 tsx tools/encode-schema.ts   -> only the v2 files
+//   RIFTFORGE_SCHEMA=3 tsx tools/encode-schema.ts   -> only python/riftnet/schema-v3.json (schema v3 uses the v2 card table)
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -17,6 +18,14 @@ const ix = cardIndex();
 writeFileSync(CARD_INDEX_FILE, JSON.stringify({ note: 'ENCODE: append-only card order for the learned embedding (index = position + 2). Never reorder or delete.', ids: ix.ids }, null, 0) + '\n');
 const py = join(ROOT, 'python/riftnet'); mkdirSync(py, { recursive: true });
 
+if (SCHEMA_VERSION === 3) {
+  // schema v3 (docs/ai/schema-v3-spec.md, a prototype): the v2 static table as it is, further global / entity columns
+  const s = schema(); const st = staticTable();
+  if (!Buffer.from(st.rows.buffer, st.rows.byteOffset, st.rows.byteLength).equals(readFileSync(join(py, 'card_table-v2.f32')))) throw new Error('card_table-v2.f32 is stale: run RIFTFORGE_SCHEMA=2 tsx tools/encode-schema.ts first');
+  writeFileSync(join(py, 'schema-v3.json'), JSON.stringify({ ...s, cards: { ...s.cards, ids: ix.ids, tableFile: 'card_table-v2.f32' } }, null, 1) + '\n');
+  console.log(`schema v3 ${s.schemaHash}: global ${s.global.dim}, entity ${s.entity.dim}, action ${s.action.dim}, ptrs ${s.maxPtrs}, cards ${st.nRows} x ${st.dim} (the v2 table)`);
+  process.exit(0);
+}
 if (SCHEMA_VERSION === 2) {
   const s = schema() as ReturnType<typeof schema> & { cards: { tableSha256: string } }; const st = staticTable();
   writeFileSync(join(py, 'schema-v2.json'), JSON.stringify({ ...s, cards: { ...s.cards, ids: ix.ids, tableFile: 'card_table-v2.f32' } }, null, 1) + '\n');
@@ -57,3 +66,8 @@ const r = spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import
 if (r.status === 0) { process.stdout.write(r.stdout); process.stderr.write(r.stderr); }
 else if (/Error: schema v2 needs/.test(r.stderr)) console.warn(`WARNING: python/riftnet/schema-v2.json not written: ${/Error: (schema v2 needs [^\n]*)/.exec(r.stderr)![1]}`);
 else { process.stderr.write(r.stdout + r.stderr); process.exit(r.status ?? 1); }
+// schema v3 likewise (needs the v2 table just written)
+if (r.status === 0) {
+  const r3 = spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url)], { env: { ...process.env, RIFTFORGE_SCHEMA: '3' }, encoding: 'utf8' });
+  process.stdout.write(r3.stdout); process.stderr.write(r3.stderr); if (r3.status !== 0) process.exit(r3.status ?? 1);
+}

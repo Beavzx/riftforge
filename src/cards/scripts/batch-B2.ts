@@ -1,6 +1,7 @@
 // Batch B2 card scripts (equipment / gear / activated abilities). Owned by scripting agent B2.
 // Card text is looked up from TX (copied verbatim from data/cards.json `text`); behaviour follows the
 // `reminderText` where parentheses carry rules. Keyword-only cards are registered with no abilities.
+import { declareFact } from '../../engine/facts.ts';
 import {
   card, spell, onPlay, deathknell, onAttack, onConquer, atStartOfBeginning, atStartOfMain, whenUnitDies,
   activated, mana, statik, selfMight, anthem, rule, replacement, asPlay, grantable, delayedAbility, when, mode, cost, pay, dep,
@@ -512,6 +513,7 @@ def('unl-045-219', [
 ]);
 // The List — "As you play this, name a tag." (the name is kept on the permanent)
 const listTag = (ctx: Ctx) => ctx.memo<string>(ctx.abilitySource ?? ctx.self, 'namedTag');
+declareFact('unl-138-219', { store: 'memo', key: '{self}:namedTag', kind: 'tag', vis: 'public' });
 def('unl-138-219', [
   asPlay(ctx => { ctx.data.namedTag = ctx.nameTag('The List: name a tag'); }, { text: 'As you play this, name a tag.' }),
   activated('[T]', E.might(0, -2), { targets: [harmUnit('Give a unit with the named tag -2 Might this turn', (c, id) => { const t = listTag(c); return !!t && c.hasTag(id, t); })], text: '[T]: Give a unit with the named tag -2 [S] this turn.' }),

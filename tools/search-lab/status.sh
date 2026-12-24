@@ -2,7 +2,7 @@
 # SEARCH LAB: where a detached lab run stands. Reads only.   tools/search-lab/status.sh [evidence dir]
 E=${1:-$HOME/riftforge-evidence/2026-12-23/j11-search}
 echo "now $(date -u +%H:%M) UTC; lab processes: $(pgrep -f "$E" | wc -l)"
-for f in "$E"/logs/pipeline-*.log "$E"/logs/match*.log; do [ -e "$f" ] && { echo "== $(basename "$f")"; grep -E "stage|finished|done|not ok|fatal|ERROR|thermal" "$f" | tail -n 6; }; done
+for f in "$E"/logs/pipeline-*.log "$E"/logs/match*.log; do [ -e "$f" ] && { echo "== $(basename "$f")"; grep -E "^20.*(stage|finished|done)|not ok|fatal|ERROR|thermal|in use" "$f" | cut -c1-110 | tail -n 6; }; done
 echo "games: dev $(cat "$E"/games/dev-*.jsonl 2>/dev/null | wc -l)/60, counted $(cat "$E"/games/cnt-*.jsonl 2>/dev/null | wc -l)/180"
 for d in dev cnt; do
   [ -d "$E/$d" ] || continue

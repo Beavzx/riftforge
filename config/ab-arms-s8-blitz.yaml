@@ -1,0 +1,46 @@
+# A simulated "blitz" test on the S8 bundle (job J3, 2026-12-23; protocol: docs/ai/value-s8-protocol.md section 10).
+# The question, from idea N1 of reports/Ideas beyond the plan 2026-12-23.md: do extra independent game results, given
+# to the value as a few value-only rows per game, lower the value error on unseen games?
+#
+# No blitz game exists yet, so the bundle's own games stand in for them: an arm trains in full on a share of the games
+# (policy and value, as B2 does) and gets the REST of the games as 4 value-only rows each (the observation and the
+# result, no policy target). Against the same arm without those rows it has 2 or 4 times as many independent results
+# for 6% or 37% more rows. The stand-in games were played with the full search, so this is the kindest case for the
+# idea: real no-search games can only be a noisier source. A null here is strong; a pass says "build the generator".
+#
+# Run after stage 1 of config/ab-arms-s8.yaml on the same bundle, by scripts/j3/run-s8.sh (phase `blitz`), the same way
+# (CPU, nice 19, 12 threads an arm). B2_half_games below is S8's own arm, repeated only so that NH_blitz4 can name it
+# as its reference: it is not run again (an arm already scored is skipped).
+#
+# Steps follow positions, so the quarter arms take about a quarter of the baseline's steps and the window is sized to
+# span the same hours of play. train.policyLossValidRows: true in every new arm: the policy loss is averaged over the
+# rows that have a policy target, so value-only rows do not thin it (the bundle has 0.07% such rows already, measured
+# on 6,708 positions of 25 training files, so for B2, which runs with the flag off, the difference is that small).
+#
+# Rule S of the S8 header, against the named reference: unseen value error lower by 0.010 or more, the by-game 95%
+# interval wholly below 0, policy loss not higher by more than 0.003.
+defaults:
+  start: resume
+  sampling: stream
+arms:
+  B2_half_games: {stage: 1, keepGames: 0.5, ref: B1_half_positions, note: "S8's arm, unchanged: the reference of NH_blitz4"}
+  B1_half_positions: {stage: 1, keepPositions: 0.5, note: "S8's arm, unchanged"}
+  NQ_quarter_games: {stage: N, keepGames: 0.25, train: {policyLossValidRows: true},
+                     note: "a quarter of the games, all their positions: the reference of the two arms below"}
+  NQ_quarter_positions: {stage: N, keepPositions: 0.25, ref: NQ_quarter_games, train: {policyLossValidRows: true},
+                         note: "every game, a quarter of its positions: 4 times the results for the same rows, policy targets included (B1 against B2 at a wider ratio)"}
+  NQ_blitz4: {stage: N, rule: S, keepGames: 0.25, valueOnlyRows: 4, ref: NQ_quarter_games, train: {policyLossValidRows: true},
+              note: "a quarter of the games in full, plus 4 value-only rows from each of the other games: 4 times the results"}
+  NH_blitz4: {stage: N, rule: S, keepGames: 0.5, valueOnlyRows: 4, ref: B2_half_games, train: {policyLossValidRows: true},
+              note: "half the games in full (the same games as B2), plus 4 value-only rows from each of the other games: twice the results"}
+  # ---- instrument arms, added 2026-12-24 13:50 UTC inside the GPU window (protocol section 12), before any arm other
+  #      than the two baselines had been scored. They change nothing that matters and ask how far two runs of one arm
+  #      land apart. Their names start with N only so that scripts/j3/gpu-window.sh, already running, reads them from
+  #      this file. A1_vsf025 is S8's arm, repeated unchanged so that Nrep_A1 can name it as its reference.
+  A1_vsf025: {stage: 1, rule: S, train: {valueSampleFrac: 0.25}, note: "S8's arm, unchanged: the reference of Nrep_A1"}
+  Nrep_baseline: {stage: N, train: {lr: 3.000003e-4},
+                  note: "the baseline again: the learning rate is higher by one part in a million, which changes the last bits of every update and nothing else"}
+  Nrep_A1: {stage: N, ref: A1_vsf025, train: {valueSampleFrac: 0.25, lr: 3.000003e-4},
+            note: "A1 again, perturbed the same way"}
+  Nfp32_baseline: {stage: N, train: {ampDtype: fp32},
+                   note: "the baseline in 32-bit floats on the GPU (no bf16 autocast; TF32 matmuls stay on): is the CPU baseline's better value a matter of precision?"}

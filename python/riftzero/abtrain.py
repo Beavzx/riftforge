@@ -30,6 +30,13 @@ when scoring, §4.4 check 4), start, sampling, and:
   ref            the arm this one is compared with, without inheriting its settings (base does both)
   keepPositions  f in (0, 1]: of every game keep a random f of its positions (S8 arm B1: fewer lessons per game)
   keepGames      f in (0, 1]: keep a random f of the games, with all their positions (S8 arm B2: fewer games)
+  valueOnlyRows  k > 0, with keepGames < 1: a game that keepGames drops still gives k of its positions (chosen at
+                 random) as value-only rows: the observation and the result, an all-zero policy target and the policy
+                 flag cleared, as selfplay.opponents.bestValueTargets writes them. The kept games are the same games
+                 as without the key. This stands in for extra independent game results that cost almost nothing (the
+                 "blitz games" idea N1 of reports/Ideas beyond the plan 2026-12-23.md), with search-played games as
+                 the stand-in. Use train.policyLossValidRows: true with it, so the rows do not thin the policy loss.
+                 meanGamePositions (default 32.3, the bundle's test set) sizes the window for the kept share.
 The two thinning keys apply to the pre-window and the training shards, never to the test set, and are decided per
 game from (run seed, shard file name, game id), so an arm is reproducible. They need the shard v2 game ids
 (selfplay.recordAux). With stream sampling the window's capacity is scaled by the kept share, so the window spans the
@@ -41,6 +48,15 @@ The hidden-card loss (train.hidWeight > 0, as epyc-3 runs since 2026-12-04) is t
 batches carry the hidden-card targets and the head's term is in the loss. Before 2026-12-21 it was not wired in, so
 an arm on a bundle whose config had hidWeight > 0 stopped at its first step, and every epyc-3 arm had to set
 hidWeight 0, which is not what the live trainer does.
+
+Two readings that change nothing about the training (job J3, 2026-12-23; the weights are the same with them on or off):
+  --snap-files N   after every N training shard files (and the steps they allow), save the published weights as
+                   <out>/ckpt/<arm>@f<files>.pt. The baseline's snapshots are compared with the live run's own
+                   checkpoints at the same step (the early validity check, hours before the arm ends), and every
+                   arm's give its curve over the day.
+  --dose-log       count how often each game's positions were drawn into a batch (stream sampling only) and write
+                   <out>/dose/<arm>.npz: per game its part (0 pre-window, 1 training), file index, game id, positions kept,
+                   draws, the first and last step that drew it, and where it entered the window (probe P2).
 """
 from __future__ import annotations
 
@@ -57,17 +73,18 @@ import numpy as np
 import torch
 
 from .config import deep_merge
-from .dataset import BadStepGuard, hid_cols_of, make_batch
+from .dataset import BadStepGuard, ReplayWindow, hid_cols_of, make_batch
 from .model import RiftNet, batch_to_torch
 from .schema import load_schema
 from .score import (bundle_files, ensure_aux, held_out_cards, hide_cols_of, read_records, save_scores,
                     score_checkpoint_sets)
 from .train import (AMP, BfSwap, LossOpts, WeightEMA, apply_lr_config, apply_model_opts, batch_extras_to_torch,
                     build_optimizer, ckpt_layout_names, compute_losses, forward_train, layout_mults, layout_names,
-                    load_optimizer_state, lr_lambda, make_window, model_has_aux, model_has_hid)
+                    load_optimizer_state, lr_lambda, make_window, model_has_aux, model_has_hid, per_position_cap)
 
 ARM_KEYS = {"train", "model", "base", "rule", "static", "heldOutCards", "start", "sampling", "stage", "note", "trainSample",
-            "ref", "keepPositions", "keepGames"}
+            "ref", "keepPositions", "keepGames", "valueOnlyRows", "meanGamePositions"}
+FLAG_POLICY = 2   # shard v2 trailer: the record has a policy target (dataset.py)
 NEW_MODULES = ("glob_x", "ent_x", "act_x", "static_x", "aux_head", "hid_head")   # may be missing from init.pt
 
 
@@ -120,11 +137,20 @@ def keep_fraction(spec: dict, key: str) -> float:
     return float(f)
 
 
-def thin_records(recs: list, file_name: str, seed: int, keep_positions: float = 1.0, keep_games: float = 1.0) -> list:
+def value_only(r):
+    """The record as a value-only row: same observation and result, no policy target."""
+    import dataclasses
+    return dataclasses.replace(r, pi=np.zeros_like(r.pi), flags=int(r.flags or 0) & ~FLAG_POLICY)
+
+
+def thin_records(recs: list, file_name: str, seed: int, keep_positions: float = 1.0, keep_games: float = 1.0,
+                 value_only_rows: int = 0) -> list:
     """S8's sampling arms on one shard file's records (whole games, in order). keep_games f: each game stays with
     probability f, all its positions with it. keep_positions f: of each game of n positions a random round(f n) stay
     (f n rounded up or down at random, so the kept share is f on average), in their order. Decided from (seed, file
-    name) and the game's id, never from the order files are read in. Both at 1 return the list itself."""
+    name) and the game's id, never from the order files are read in. Both at 1 return the list itself.
+    value_only_rows k > 0: a game keep_games drops gives min(k, n) of its positions as value-only rows (value_only);
+    which games are kept does not change (the keep decision is the game generator's first draw either way)."""
     if keep_positions >= 1.0 and keep_games >= 1.0:
         return recs
     if any(getattr(r, "game_id", None) is None or r.game_id < 0 for r in recs):
@@ -134,9 +160,14 @@ def thin_records(recs: list, file_name: str, seed: int, keep_positions: float = 
     for i, r in enumerate(recs):
         games.setdefault(int(r.game_id), []).append(i)
     keep: list[int] = []
+    vo: set[int] = set()
     for gid, idx in games.items():
         rng = np.random.default_rng([int(seed), zlib.crc32(file_name.encode()), gid & 0xFFFFFFFF, 0x4B454550])
         if keep_games < 1.0 and rng.random() >= keep_games:
+            if value_only_rows > 0:
+                pick = sorted(rng.choice(idx, size=min(int(value_only_rows), len(idx)), replace=False).tolist())
+                keep.extend(pick)
+                vo.update(pick)
             continue
         if keep_positions < 1.0:
             x = keep_positions * len(idx)
@@ -144,7 +175,7 @@ def thin_records(recs: list, file_name: str, seed: int, keep_positions: float = 
             idx = sorted(rng.choice(idx, size=k, replace=False).tolist()) if k > 0 else []
         keep.extend(idx)
     keep.sort()
-    return [recs[i] for i in keep]
+    return [value_only(recs[i]) if i in vo else recs[i] for i in keep]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -213,11 +244,87 @@ def build_model(ck: dict, spec: dict, schema, table: np.ndarray, sdim: int, star
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# the dose log: how often each game was drawn (probe P2)
+# ---------------------------------------------------------------------------------------------------------------------
+
+class DoseWindow(ReplayWindow):
+    """ReplayWindow that also knows which game sits in each slot and counts the draws per game. `_push` and `sample`
+    do exactly what the parent's do, in the same order and with the same generator calls, so an arm trains on the same
+    batches with the log on or off (python/tests/test_ab_j3.py checks the weights)."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.slot_game = np.full(self.capacity, -1, np.int32)
+        self.pending: np.ndarray | None = None      # game index of each record of the next _push
+        self.draws = np.zeros(0, np.int64)          # per game: draws, first / last step that drew it (-1: never)
+        self.first = np.zeros(0, np.int64)
+        self.last = np.zeros(0, np.int64)
+        self.step = 0                               # the caller sets it before sample()
+
+    def grow(self, n_games: int) -> None:
+        k = n_games - len(self.draws)
+        if k > 0:
+            self.draws = np.concatenate([self.draws, np.zeros(k, np.int64)])
+            self.first = np.concatenate([self.first, np.full(k, -1, np.int64)])
+            self.last = np.concatenate([self.last, np.full(k, -1, np.int64)])
+
+    def _push(self, recs: list) -> None:
+        keys = self.pending
+        if keys is None or len(keys) != len(recs):
+            raise RuntimeError("DoseWindow._push: set `pending` (one game index per record) first")
+        cap = self.capacity
+        for r, k in zip(recs, keys.tolist()):
+            if len(self.buf) < cap:
+                self.slot_game[len(self.buf)] = k
+                self.buf.append(r)
+            else:
+                if len(self.uses):
+                    self.uses[self._head] = 0
+                self.slot_game[self._head] = k
+                self.buf[self._head] = r
+                self._head = (self._head + 1) % cap
+        self.pending = None
+
+    def sample(self, batch_size: int):
+        idx = self.rng.integers(0, len(self.buf), size=batch_size)
+        if self.per_position_cap <= 0 or len(self.buf) >= self.capacity:
+            picked = idx
+        else:
+            got = self._capped(idx, batch_size)
+            if got is None:
+                return None
+            picked = np.asarray(got, np.int64)
+        g = self.slot_game[picked]
+        np.add.at(self.draws, g, 1)
+        never = g[self.first[g] < 0]
+        self.first[never] = self.step
+        self.last[g] = self.step
+        return [self.buf[i] for i in picked.tolist()]
+
+
+def game_indices(recs: list, next_index: int) -> tuple[np.ndarray, list[tuple[int, int]]]:
+    """Game index of each record of one shard file (whole games in order; a game id is unique within a file), counting
+    on from `next_index`; and (game id, positions) per new game."""
+    out = np.zeros(len(recs), np.int32)
+    seen: dict[int, int] = {}
+    games: list[tuple[int, int]] = []
+    for i, r in enumerate(recs):
+        gid = int(getattr(r, "game_id", -1) or 0)
+        k = seen.get(gid)
+        if k is None:
+            k = seen[gid] = len(games)
+            games.append((gid, 0))
+        games[k] = (gid, games[k][1] + 1)
+        out[i] = next_index + k
+    return out, games
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # training
 # ---------------------------------------------------------------------------------------------------------------------
 
 def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: int | None = None,
-              log_every: int = 200) -> dict:
+              log_every: int = 200, snap_files: int = 0, dose_log: bool = False) -> dict:
     cfg = json.loads((bundle / "config.json").read_text())
     cfg = deep_merge(cfg, {"train": spec.get("train") or {}, "model": spec.get("model") or {}})
     tc, mc = cfg["train"], cfg["model"]
@@ -240,6 +347,15 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     hid_cols = hid_cols_of(schema) if lo.hid_on else None   # batches carry the hidden-card targets, as in the live trainer
     keep_pos, keep_games = keep_fraction(spec, "keepPositions"), keep_fraction(spec, "keepGames")
     kept_share = keep_pos * keep_games
+    vo_rows = spec.get("valueOnlyRows", 0) or 0
+    if isinstance(vo_rows, bool) or not isinstance(vo_rows, int) or vo_rows < 0:
+        raise SystemExit(f"[abtrain] valueOnlyRows must be a whole number >= 0 (got {vo_rows!r})")
+    if vo_rows:
+        if keep_games >= 1.0 or keep_pos < 1.0:
+            raise SystemExit("[abtrain] valueOnlyRows needs keepGames < 1 and no keepPositions (the rows come from the games keepGames drops)")
+        if not lo.pi_valid_rows:
+            raise SystemExit("[abtrain] valueOnlyRows needs train.policyLossValidRows: true (value-only rows must not thin the policy loss)")
+        kept_share = keep_games + (1.0 - keep_games) * min(1.0, vo_rows / float(spec.get("meanGamePositions", 32.3)))
     model.to(dev)
     amp = AMP.get(tc.get("ampDtype", "bf16")) if dev.type == "cuda" else None
     scaler = torch.amp.GradScaler("cuda", enabled=(amp is torch.float16))
@@ -263,7 +379,8 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
           f"groups {'1' if layout is None else ', '.join(f'{k} x{m:g}' for k, m, _ in layout)}, on {dev}"
           + (f", hidden-card loss x{lo.hid_weight:g}" if lo.hid_on else "")
           + (f", keeping {keep_pos:g} of each game's positions" if keep_pos < 1 else "")
-          + (f", keeping {keep_games:g} of the games" if keep_games < 1 else ""), flush=True)
+          + (f", keeping {keep_games:g} of the games" if keep_games < 1 else "")
+          + (f", {vo_rows} value-only rows from each of the other games" if vo_rows else ""), flush=True)
 
     hide = hide_cols_of(cfg, schema)
     bs, reuse, clip = int(tc["batchSize"]), float(tc["maxSampleReuse"]), float(tc["gradClip"])
@@ -276,18 +393,41 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     if sampling == "stream" and kept_share < 1.0:
         # a thinned arm: the window holds the same hours of play as the live one, not the same number of positions
         wtc = {**tc, "replayPositions": max(int(tc["batchSize"]), int(round(int(tc["replayPositions"]) * kept_share)))}
-    window = make_window(bundle / "shards" / ".none", wtc, schema.schema_hash, seed=seed)
+    if dose_log:
+        if sampling != "stream":
+            raise SystemExit("[abtrain] --dose-log needs stream sampling")
+        kw = {"per_position_cap": per_position_cap(wtc)} if per_position_cap(wtc) > 0 else {}
+        window = DoseWindow(bundle / "shards" / ".none", int(wtc["replayPositions"]), schema.schema_hash, seed=seed, **kw)
+    else:
+        window = make_window(bundle / "shards" / ".none", wtc, schema.schema_hash, seed=seed)
     thinned = {"read": 0, "kept": 0}
+    # the dose log's game table: one row per game of the pre-window and the training shards, in the order pushed
+    dose = {k: [] for k in ("part", "file", "game_id", "positions", "push_pos", "push_step")} if dose_log else None
+    dose_files: dict[str, list[str]] = {"pre": [], "train": []}
+    pushed = {"n": 0}
 
-    def load(f) -> list:
+    def load(f, part: str = "train") -> list:
         recs = read_records(f, schema.schema_hash)
-        kept = thin_records(recs, Path(f).name, seed, keep_pos, keep_games)
+        kept = thin_records(recs, Path(f).name, seed, keep_pos, keep_games, vo_rows)
         thinned["read"] += len(recs)
         thinned["kept"] += len(kept)
+        if dose is not None:
+            fi = len(dose_files[part])
+            dose_files[part].append(Path(f).name)
+            keys, games = game_indices(kept, len(dose["game_id"]))
+            at = pushed["n"]
+            for gid, n in games:
+                dose["part"].append(0 if part == "pre" else 1); dose["file"].append(fi); dose["game_id"].append(gid)
+                dose["positions"].append(n); dose["push_pos"].append(at); dose["push_step"].append(steps)
+                at += n
+            pushed["n"] += len(kept)
+            window.grow(len(dose["game_id"]))
+            window.pending = keys
         return kept
+    steps = 0
     pre_recs: list = []
     for f in bundle_files(bundle, "pre"):
-        recs = load(f)
+        recs = load(f, "pre")
         if sampling == "live":
             pre_recs.extend(recs)
         else:
@@ -321,6 +461,8 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     def step_once() -> bool:
         """One step; False when the window cannot give a batch now (perPositionCap: every record at its cap)."""
         nonlocal steps, samples
+        if dose is not None:
+            window.step = steps
         recs = draw(bs)
         if recs is None:
             return False
@@ -374,6 +516,22 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     def done() -> bool:
         return max_steps is not None and steps >= max_steps
 
+    snaps: list[dict] = []
+
+    def snapshot(n_files: int) -> None:
+        """The published weights as they are now (a reading: nothing of the training state is touched)."""
+        pub_now = ema.model if ema is not None else model
+        (out / "ckpt").mkdir(parents=True, exist_ok=True)
+        tag = f"{name}@f{n_files:05d}"
+        tmp_s = out / "ckpt" / f".{tag}.pt.tmp"
+        torch.save({"model": pub_now.state_dict(), "model_cfg": pub_now.cfg, "schema_hash": schema.schema_hash,
+                    "step": int(ck.get("step", 0) or 0) + steps, "time": time.time(),
+                    "ab": {"arm": name, "steps": steps, "samples": samples, "positions": arrived, "files": n_files,
+                           "init_step": ck.get("step"), "snapshot": True}}, tmp_s)
+        tmp_s.replace(out / "ckpt" / f"{tag}.pt")
+        snaps.append({"files": n_files, "steps": steps, "positions": arrived, "sec": time.time() - t0})
+        print(f"[abtrain] {name}: snapshot {tag}.pt at step {steps} ({arrived} positions, {(time.time() - t0) / 60:.1f} min)", flush=True)
+
     if sampling == "uniform":
         for f in files:
             recs = load(f)
@@ -383,7 +541,7 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
             if not step_once():
                 break
     else:
-        for f in files:
+        for fi, f in enumerate(files):
             recs = load(f)
             if sampling == "live":
                 new_recs.extend(recs)
@@ -395,6 +553,8 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
                     break
             if done():
                 break
+            if snap_files > 0 and (fi + 1) % snap_files == 0 and fi + 1 < len(files):
+                snapshot(fi + 1)
     train_sec = time.time() - t0
     pub = ema.model if ema is not None else model
     out.mkdir(parents=True, exist_ok=True)
@@ -410,12 +570,25 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     tmp.replace(out / "ckpt" / f"{name}.pt")
     print(f"[abtrain] {name}: {steps} steps on {arrived} positions ({samples / max(1, arrived):.2f} samples per position) "
           f"in {train_sec / 60:.1f} min", flush=True)
+    if dose is not None:
+        (out / "dose").mkdir(parents=True, exist_ok=True)
+        tmp_d = out / "dose" / f".{name}.tmp.npz"
+        np.savez_compressed(tmp_d, part=np.asarray(dose["part"], np.int8), file_index=np.asarray(dose["file"], np.int32),
+                            game_id=np.asarray(dose["game_id"], np.int64), positions=np.asarray(dose["positions"], np.int32),
+                            push_pos=np.asarray(dose["push_pos"], np.int64), push_step=np.asarray(dose["push_step"], np.int64),
+                            draws=window.draws, first_step=window.first, last_step=window.last)
+        tmp_d.replace(out / "dose" / f"{name}.npz")
+        (out / "dose" / f"{name}.json").write_text(json.dumps({
+            "arm": name, "steps": steps, "samples": samples, "batch": bs, "window_capacity": int(wtc["replayPositions"]),
+            "pushed_positions": pushed["n"], "value_sample_frac": lo.value_sample_frac, "files": dose_files}, indent=0))
+        print(f"[abtrain] {name}: dose log {out / 'dose' / (name + '.npz')} ({len(dose['game_id'])} games, "
+              f"{int(window.draws.sum())} draws)", flush=True)
     if kept_share < 1.0:
         print(f"[abtrain] {name}: kept {thinned['kept']} of {thinned['read']} positions read "
               f"({thinned['kept'] / max(1, thinned['read']):.4f}; window {int(wtc['replayPositions'])})", flush=True)
     return {"model": pub, "schema": schema, "cfg": cfg, "steps": steps, "samples": samples, "positions": arrived,
-            "train_sec": train_sec, "amp": amp, "bfswap": bfswap if bfswap.ok else None,
-            "thinned": dict(thinned, keepPositions=keep_pos, keepGames=keep_games) if kept_share < 1.0 else None}
+            "train_sec": train_sec, "amp": amp, "bfswap": bfswap if bfswap.ok else None, "snapshots": snaps,
+            "thinned": dict(thinned, keepPositions=keep_pos, keepGames=keep_games, valueOnlyRows=vo_rows) if kept_share < 1.0 else None}
 
 
 def main(argv=None) -> None:
@@ -430,6 +603,8 @@ def main(argv=None) -> None:
     ap.add_argument("--train-sample", type=int, default=20000, help="training positions scored for the memorising gap")
     ap.add_argument("--no-score", action="store_true")
     ap.add_argument("--log-every", type=int, default=200)
+    ap.add_argument("--snap-files", type=int, default=0, help="save the published weights after every N training shard files")
+    ap.add_argument("--dose-log", action="store_true", help="count the draws per game into <out>/dose/<arm>.npz")
     a = ap.parse_args(argv)
     bundle = Path(a.bundle).resolve()
     out = Path(a.out).resolve() if a.out else bundle / "ab"
@@ -444,9 +619,10 @@ def main(argv=None) -> None:
         dev = torch.device("cpu")
     else:
         raise SystemExit("[abtrain] CUDA is not available to torch (pass --cpu for a CPU dry run)")
-    r = train_arm(bundle, a.arm, spec, out, dev, a.max_steps, a.log_every)
+    r = train_arm(bundle, a.arm, spec, out, dev, a.max_steps, a.log_every, a.snap_files, a.dose_log)
     info = {"arm": a.arm, "rule": spec.get("rule"), "reference_arm": spec.get("reference_arm"), "spec": spec,
             "steps": r["steps"], "samples": r["samples"], "positions": r["positions"], "train_sec": r["train_sec"],
+            **({"snapshots": r["snapshots"]} if r.get("snapshots") else {}),
             **({"thinned": r["thinned"]} if r.get("thinned") else {})}
     if not a.no_score:
         t0 = time.time()

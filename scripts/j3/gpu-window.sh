@@ -240,8 +240,10 @@ gpu_phase() {
   if early_check; then say "early check (GPU set) passed"; else stopped || say "early check (GPU set) FAILED (see $AB/early-check.json): the GPU arms stop"; gpu_stop; wait $pa; return 1; fi
   local two=1
   if [ -z "$FAKE" ]; then
-    gpy -c 'import torch; f, t = torch.cuda.mem_get_info(0); print(f"{(t - f) / 2**30:.2f} {f / 2**30:.2f}")' > "$W/logs/vram.txt" 2>&1
-    read -r used free < "$W/logs/vram.txt" || true
+    # stdout only, and the last line only: on this box torch warns "Can't initialize NVML" on stderr (driver and library
+    # versions differ), and on 2026-12-24 that warning was read as the numbers (the decision came out the same by luck)
+    gpy -W ignore -c 'import torch; f, t = torch.cuda.mem_get_info(0); print(f"{(t - f) / 2**30:.2f} {f / 2**30:.2f}")' > "$W/logs/vram.txt" 2> "$W/logs/vram.err"
+    read -r used free < <(grep -E '^[0-9.]+ [0-9.]+$' "$W/logs/vram.txt" | tail -1) || true
     say "GPU memory with one arm training: ${used:-?} GiB used, ${free:-?} GiB free (the reading itself takes about 0.3)"
     python3 -c "import sys; u, f = float(sys.argv[1]), float(sys.argv[2]); sys.exit(0 if f >= u + 0.8 else 1)" "${used:-9}" "${free:-0}" || two=0
   fi

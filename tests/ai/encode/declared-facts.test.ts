@@ -13,7 +13,7 @@ import { allDeclaredFacts, FACT_SLOTS } from '../../../src/engine/facts.ts';
 
 const PINNED = [
   'rad-015-167|counts|B7:akaliMoves:{self}|count|cap 2|public|turn0',
-  'rad-070-167|counts|b6:playedPermToBf:{controller}|flag|cap -|public|turn0',
+  'rad-070-167|counts|playedToBf:{controller}|flag|cap -|public|turn0',   // the engine's counter (restart-2 tree: the audit made the card read it)
   'sfd-199-221|turnFacts|B8:explorer:{controller}|count|cap 4|public|turn0',
   'unl-138-219|memo|{self}:namedTag|tag|cap -|public|memo0',
 ];

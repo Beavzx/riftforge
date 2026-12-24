@@ -72,7 +72,7 @@ else {
   const NEED = 6;
   const WANT = ['ex.extraTurns', 'player.poolRestricted.only', 'ex.turnFacts:B<n>:explorer:<n>', 'ex.memo:<o>#<n>:namedTag', 'obj.modifier.duration:endOfTurn|addKeywords',
     'chain.viaFlow', 'chain.repeat', 'chain.pendingDestination', 'ex.usage:playsCompleted:<n>', 'ex.chainOpener.byTrigger', 'ex.playPermissions', 'ex.links', 'chain.abilityKey',
-    'chain.mode', 'pending.prompt', 'obj.modifier.duration:endOfTurn|might', 'ex.counts:b<n>:playedPermToBf:<n>'];
+    'chain.mode', 'pending.prompt', 'obj.modifier.duration:endOfTurn|might', 'ex.counts:playedToBf:<n>'];
   const fam = (f: string) => (f.startsWith('player.poolRestricted.only') ? 'player.poolRestricted.only' : f);
   const done = () => WANT.every(w => (tally.get(w)?.[0] ?? 0) >= NEED);
   let timedOut = false;
@@ -106,7 +106,10 @@ else {
   // facts the engine keeps in typed fields: every v2-blind pair must differ under v3
   for (const k of ['ex.extraTurns', 'player.poolRestricted.only', 'obj.modifier.duration:endOfTurn|addKeywords', 'obj.modifier.duration:endOfTurn|might', 'chain.viaFlow',
     'chain.repeat', 'chain.pendingDestination', 'ex.usage:playsCompleted:<n>', 'ex.chainOpener.byTrigger', 'chain.abilityKey', 'chain.mode', 'pending.prompt',
-    'ex.turnFacts:B<n>:explorer:<n>']) {
+    'ex.turnFacts:B<n>:explorer:<n>',
+    // review R3, restart-2 tree: rad-070-167's discount reads the engine's playedToBf count (engine audit 2026-12), so the
+    // pair is that count (me:tc:playedToBf, and cf:turn0 on the card's rows); the tracker's own key is no longer a fact
+    'ex.counts:playedToBf:<n>']) {
     test(`pair: ${k}: a v2 alias, told apart by v3 in every pair`, () => {
       const [blind, seen] = tally.get(k) ?? [0, 0];
       assert.ok(blind > 0, `no v2-blind pair of ${k} was found on the golden games`);
@@ -116,7 +119,7 @@ else {
   // facts shown on a row only when that row is known to the observer (a named tag on the permanent that named it, a
   // permission on the permitted card, a link on the banished card and its holder, a declared fact on the declaring
   // card's row): some pairs must differ; the others are the cases §4 lists as not shown
-  for (const k of ['ex.memo:<o>#<n>:namedTag', 'ex.playPermissions', 'ex.links', 'ex.counts:b<n>:playedPermToBf:<n>']) {
+  for (const k of ['ex.memo:<o>#<n>:namedTag', 'ex.playPermissions', 'ex.links']) {
     test(`pair: ${k}: a v2 alias, told apart by v3 where the row is known`, () => {
       const [blind, seen] = tally.get(k) ?? [0, 0];
       assert.ok(blind > 0, `no v2-blind pair of ${k} was found on the golden games`);

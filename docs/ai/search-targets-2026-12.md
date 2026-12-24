@@ -393,3 +393,80 @@ Nine or more options first (141 and 406 positions), then all positions.
   `cScale` 0.25: fails.
 - **The match:** not run, agreed with the coordinator on 24 December (the effect is below what 1,600 games see;
   the in-run arm is the test).
+
+## 7. The development grid, for the record
+
+200 development positions (60 with nine or more options), 4 repeats an arm, arm minus today's search over all
+positions; none of it counted (`dev/analysis-1.json` and the tables printed by `analyse.py` on `dev/`).
+
+| Setting | Target | Eval move | |
+|---|---|---|---|
+| 192 simulations | +0.0071 ± 0.0022 | +0.0065 ± 0.0021 | twice the evaluations |
+| 64 simulations | -0.0028 ± 0.0017 | -0.0042 ± 0.0024 | 66% |
+| 48 simulations | -0.0067 ± 0.0020 | -0.0073 ± 0.0026 | 52% |
+| 24 simulations | -0.0137 ± 0.0030 | -0.0066 ± 0.0031 | 28% |
+| `cScale` 0.5 / 0.25 / 0.1 | -0.0026 ± 0.0010 / -0.0065 ± 0.0017 / -0.0111 ± 0.0024 | -0.0027 ± 0.0015 / -0.0022 ± 0.0027 / -0.0053 ± 0.0032 | |
+| `cScale` 0.25 + `sameWorlds` | -0.0065 ± 0.0021 | -0.0022 ± 0.0026 | |
+| `cVisit` 10 | -0.0030 ± 0.0012 | -0.0009 ± 0.0021 | |
+| `qRescale`, `cScale` 0.1 | -0.0023 ± 0.0014 | -0.0005 ± 0.0013 | |
+| `maxConsidered` 8 | +0.0005 ± 0.0017 | +0.0013 ± 0.0019 | |
+| `qShrink` 1 / 2 / 4 / 8 | -0.0005 / +0.0007 / +0.0008 / +0.0006, each ± 0.0009 to 0.0016 | -0.0004 / +0.0005 / +0.0009 / -0.0002 | |
+| `qShrink` 4 or `cScale` 0.25 at 64 simulations | -0.0015 ± 0.0019 / -0.0070 ± 0.0021 | -0.0026 ± 0.0028 / -0.0039 ± 0.0026 | neither recovers what 64 simulations lose |
+| the three switches, `qShrink` 2, or `maxConsidered` 8, at 24 simulations (against 24) | +0.0027 / +0.0013 / +0.0025 | not run without noise | none beyond 2 SE |
+
+## 8. Proven wins
+
+Not built. What the suite says about step 280,500 at 96 simulations: 129 of 131 certain wins are taken with both
+seeds (the raw policy takes 125), by today's search and by every counted fix alike; `cScale` 0.25 takes 128. The suite
+doc explains the misses of step 258,000: positions where every option is worth nearly +1 and the prior decides
+between +0.99 and +1.00, and one line the net cannot see (the queued extra turn is not in the observation, a schema
+question). Two levers were looked at and neither is one:
+
+- `qRescale` (the root's values stretched to their own range, so a gap of 0.007 counts) takes no more certain wins
+  (129 and 128) and costs 6.75 ± 0.66 dominated answers of 84 and 0.003 of target value: stretching small gaps
+  stretches the noise between near-equal answers as much as the gap that mattered.
+- A rule that lets an exact game result outrank a network value would need the tree to keep "this line ends the game,
+  won, in every dealt world, with no decision of the opponent on the way". In a tree shared by all dealt worlds that
+  bookkeeping is neither small nor obviously sound, and what it would repair is two positions of 131 in which the
+  net is winning anyway. I did not build it.
+
+## 10. What was not verified, and what a figure here does not mean
+
+- **No strength was measured.** Everything in sections 6 and 7 is a value under a reference built from the same net
+  searching deeper. It cannot see an error the net's value makes at every depth. The paired match was not run (agreed
+  with the coordinator); the in-run arm is the strength test.
+- **One net** (step 280,500), **one day's games** (180 for the counted sets, 60 for development), CPU inference in
+  fp32 where the live run serves bf16.
+- **Standard errors are over positions**; the 1,200 counted positions come from 180 games, 6.7 a game, and positions
+  of one game are not independent. The extension is not a second experiment: it shares the games.
+- **Multiplicity.** Five fixes, two measures, several groups: about one "beyond 2 SE" in twenty is expected by
+  chance. `sameWorlds` on the first 400 was probably that. The one pass (the three switches together) is 2.4 standard
+  errors on 1,200 positions, with the same sign in the development set and in both counted sets; it would not
+  survive a strict correction for ten comparisons.
+- **The target value is a one-step measure.** It does not see what a sharper or flatter learned prior does to the
+  next search, nor how target noise interacts with the optimiser. Only training can.
+- **The reference is noisy per position** (0.021 per option); differences between arms are unbiased because the
+  reference's seeds are independent of the arms', but "the reference's best option" is known only to that precision.
+- **Root noise.** Noise arms use the same Gumbel draws in every arm; with `sameWorlds` or `spendBudget` the worlds
+  dealt after those draws differ.
+- **`spendBudget` and `qShrink` have never run in a game** outside the unit tests; `sameWorlds` ran in the suite and
+  in the lab only. No self-play worker has run with any of them.
+- **Not run for this branch:** the full test suite, the fuzzer, `scripts/premerge.sh`. No engine file changed.
+  `npx tsc -p .` shows only the three known `sharp` errors; `tests/ai/**` 310 pass, 1 todo (run on 23 December,
+  before the merge of 9f9fdc5; the files touched since are tools and this document).
+
+## 11. What exists, in the code's terms
+
+- `src/ai/selfplay/mcts.ts`, Gumbel root only, all absent by default and then result-for-result the search of main
+  0b1e972 (`tests/ai/selfplay/root-switches.test.ts`, 104 golden searches recorded in a worktree of main):
+  - `search.sameWorlds: true`: simulation k of every candidate of a halving phase is dealt from the same seed.
+  - `search.spendBudget: true`: the last halving phase runs the simulations the earlier phases' rounding left.
+  - `search.qShrink: k`: an option's Q is (N q + k v_mix) / (N + k) in the halving, the choice and the target.
+  - `Mcts.flat`: the reference instrument; nothing in play or self-play calls it.
+- `python/riftzero/config.py` type-checks the three keys; they are absent from `resolved.json` unless a config names
+  them (`python/tests/test_root_switches.py`).
+- To run the arm that passed, as an in-run A/B arm or in an eval: `search` (and `evalSearch`, which inherits it)
+  gets `sameWorlds: true, spendBudget: true, qShrink: 2`. Expect about 4% more network evaluations per search.
+- Tools: `tools/search-lab.ts` (capture / run / flat), `tools/search-lab/analyse.py`, `suite-gate.sh`,
+  `suite-tally.ts`, `eval-dups.ts`, `batch.sh`, `servers.sh`, `guarded.sh`, `status.sh`; `tools/search-match.ts`
+  (a paired match for a search setting; written, type-checked, never run).

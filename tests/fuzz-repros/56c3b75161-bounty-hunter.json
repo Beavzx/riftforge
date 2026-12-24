@@ -1,0 +1,1104 @@
+{
+ "hash": "56c3b75161",
+ "signature": "legal-rollback|listed activate rolled back: cannot pay A|",
+ "kind": "legal-rollback",
+ "message": "listed activate rolled back: cannot pay A",
+ "cards": [
+  "Bounty Hunter"
+ ],
+ "cardIds": [
+  "ogn-267-298"
+ ],
+ "spec": {
+  "seed": 790212,
+  "decks": [
+   {
+    "legend": "rad-141-167",
+    "champion": "rad-112-167",
+    "main": [
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-013-298",
+     "ogn-013-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298"
+    ],
+    "runes": [
+     "rad-r01",
+     "rad-r01",
+     "rad-r01",
+     "rad-r01",
+     "rad-r01",
+     "rad-r01",
+     "rad-r01",
+     "rad-r05",
+     "rad-r05",
+     "rad-r05",
+     "rad-r05",
+     "rad-r05"
+    ],
+    "battlefields": [
+     "ogn-286-298",
+     "ogn-276-298",
+     "rad-164-167"
+    ]
+   },
+   {
+    "legend": "ogn-267-298",
+    "champion": "ogn-193-298",
+    "main": [
+     "ogn-175-298",
+     "unl-121-219",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-133-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "sfd-134-221",
+     "sfd-134-221",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ven-085-166",
+     "ven-085-166",
+     "ven-085-166",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-172-298",
+     "ogn-172-298",
+     "ogn-172-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298",
+     "ogn-175-298"
+    ],
+    "runes": [
+     "rad-r04",
+     "rad-r04",
+     "rad-r04",
+     "rad-r04",
+     "rad-r04",
+     "rad-r05",
+     "rad-r05",
+     "rad-r05",
+     "rad-r05",
+     "rad-r05",
+     "rad-r05",
+     "rad-r05"
+    ],
+    "battlefields": [
+     "unl-215-219",
+     "ogn-290-298",
+     "unl-207-219"
+    ]
+   }
+  ],
+  "policies": [
+   "random",
+   "chaos"
+  ],
+  "manualPay": [
+   false,
+   true
+  ],
+  "battlefieldSelection": "choose",
+  "dense": false,
+  "validateDecks": false
+ },
+ "actions": [
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": [
+    "o57"
+   ]
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "o113"
+   ]
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "first"
+   ]
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "o63",
+    "o60"
+   ]
+  },
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": [
+    "o3",
+    "o6"
+   ]
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o102",
+   "abilityIndex": 950
+  },
+  {
+   "type": "playCard",
+   "player": 1,
+   "obj": "o61"
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "auto"
+   ]
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o101",
+   "abilityIndex": 950
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o101",
+   "abilityIndex": 951
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "endTurn",
+   "player": 1
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o44",
+   "abilityIndex": 951
+  },
+  {
+   "type": "playCard",
+   "player": 0,
+   "obj": "o5",
+   "destination": "base"
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o45",
+   "abilityIndex": 951
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o43",
+   "abilityIndex": 951
+  },
+  {
+   "type": "endTurn",
+   "player": 0
+  },
+  {
+   "type": "endTurn",
+   "player": 1
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o47",
+   "abilityIndex": 950
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o46",
+   "abilityIndex": 950
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o46",
+   "abilityIndex": 951
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o47",
+   "abilityIndex": 951
+  },
+  {
+   "type": "move",
+   "player": 0,
+   "units": [
+    "o5"
+   ],
+   "to": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o104",
+   "abilityIndex": 951,
+   "payment": {
+    "exhaust": [
+     "o102",
+     "o104"
+    ],
+    "recycle": [
+     "o104"
+    ]
+   }
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o102",
+   "abilityIndex": 950
+  },
+  {
+   "type": "playCard",
+   "player": 1,
+   "obj": "o64"
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "manual"
+   ],
+   "data": {
+    "exhaust": [
+     "o103"
+    ],
+    "recycle": [
+     "o102",
+     "o103"
+    ]
+   }
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o1",
+   "abilityIndex": 0
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": [
+    "1"
+   ]
+  },
+  {
+   "type": "endTurn",
+   "player": 0
+  },
+  {
+   "type": "playCard",
+   "player": 1,
+   "obj": "o68"
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "manual"
+   ],
+   "data": {
+    "exhaust": [
+     "o105"
+    ],
+    "recycle": []
+   }
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o106",
+   "abilityIndex": 951,
+   "payment": {
+    "exhaust": [],
+    "recycle": [
+     "o105"
+    ]
+   }
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o105",
+   "abilityIndex": 951
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "endTurn",
+   "player": 1
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o48",
+   "abilityIndex": 950
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o48",
+   "abilityIndex": 951
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o1",
+   "abilityIndex": 0
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o49",
+   "abilityIndex": 950
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o49",
+   "abilityIndex": 951
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": [
+    "0"
+   ]
+  },
+  {
+   "type": "endTurn",
+   "player": 0
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o107",
+   "abilityIndex": 951,
+   "payment": {
+    "exhaust": [
+     "o108",
+     "o107"
+    ],
+    "recycle": []
+   }
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o108",
+   "abilityIndex": 950
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o108",
+   "abilityIndex": 951,
+   "payment": {
+    "exhaust": [],
+    "recycle": []
+   }
+  },
+  {
+   "type": "endTurn",
+   "player": 1
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o50",
+   "abilityIndex": 951
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o1",
+   "abilityIndex": 0
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o51",
+   "abilityIndex": 951
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": [
+    "1"
+   ]
+  },
+  {
+   "type": "endTurn",
+   "player": 0
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o109",
+   "abilityIndex": 950
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o110",
+   "abilityIndex": 951
+  },
+  {
+   "type": "playCard",
+   "player": 1,
+   "obj": "o70",
+   "destination": "base"
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "manual"
+   ],
+   "data": {
+    "exhaust": [],
+    "recycle": []
+   }
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o109",
+   "abilityIndex": 951
+  },
+  {
+   "type": "endTurn",
+   "player": 1
+  },
+  {
+   "type": "endTurn",
+   "player": 0
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o112",
+   "abilityIndex": 950
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o111",
+   "abilityIndex": 950
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o111",
+   "abilityIndex": 951
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o112",
+   "abilityIndex": 951,
+   "payment": {
+    "exhaust": [],
+    "recycle": []
+   }
+  },
+  {
+   "type": "endTurn",
+   "player": 1
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o53",
+   "abilityIndex": 950
+  },
+  {
+   "type": "endTurn",
+   "player": 0
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o101",
+   "abilityIndex": 950
+  },
+  {
+   "type": "endTurn",
+   "player": 1
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o45",
+   "abilityIndex": 950
+  },
+  {
+   "type": "endTurn",
+   "player": 0
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o103",
+   "abilityIndex": 950
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o102",
+   "abilityIndex": 951
+  },
+  {
+   "type": "playCard",
+   "player": 1,
+   "obj": "o69",
+   "destination": "base"
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "manual"
+   ],
+   "data": {
+    "exhaust": [
+     "o101",
+     "o104"
+    ],
+    "recycle": []
+   }
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o103",
+   "abilityIndex": 951
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o104",
+   "abilityIndex": 951
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o101",
+   "abilityIndex": 951
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o45",
+   "abilityIndex": 951
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o43",
+   "abilityIndex": 951
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "0"
+   ]
+  },
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": [
+    "o10"
+   ]
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o58",
+   "abilityIndex": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "endTurn",
+   "player": 1
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o46",
+   "abilityIndex": 950
+  },
+  {
+   "type": "playCard",
+   "player": 0,
+   "obj": "o5",
+   "destination": "base"
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o47",
+   "abilityIndex": 951
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o46",
+   "abilityIndex": 951
+  },
+  {
+   "type": "endTurn",
+   "player": 0
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o106",
+   "abilityIndex": 951,
+   "payment": {
+    "exhaust": [
+     "o105"
+    ],
+    "recycle": []
+   }
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o105",
+   "abilityIndex": 951
+  },
+  {
+   "type": "move",
+   "player": 1,
+   "units": [
+    "o69"
+   ],
+   "to": 1
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o70",
+   "abilityIndex": 900
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "manual"
+   ],
+   "data": {
+    "exhaust": [],
+    "recycle": []
+   }
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "endTurn",
+   "player": 1
+  },
+  {
+   "type": "playCard",
+   "player": 0,
+   "obj": "o17",
+   "destination": "base"
+  },
+  {
+   "type": "move",
+   "player": 0,
+   "units": [
+    "o5"
+   ],
+   "to": 0
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "endTurn",
+   "player": 0
+  },
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": [
+    "0"
+   ]
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o48",
+   "abilityIndex": 951
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o49",
+   "abilityIndex": 951
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o58",
+   "abilityIndex": 0
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "o5"
+   ]
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "auto"
+   ]
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o107",
+   "abilityIndex": 950
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o107",
+   "abilityIndex": 951,
+   "payment": {
+    "exhaust": [],
+    "recycle": []
+   }
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "endTurn",
+   "player": 1
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o1",
+   "abilityIndex": 0
+  },
+  {
+   "type": "activate",
+   "player": 0,
+   "obj": "o51",
+   "abilityIndex": 951
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "choose",
+   "player": 0,
+   "optionIds": [
+    "1"
+   ]
+  },
+  {
+   "type": "move",
+   "player": 0,
+   "units": [
+    "o17"
+   ],
+   "to": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "move",
+   "player": 0,
+   "units": [
+    "o5"
+   ],
+   "to": "base"
+  },
+  {
+   "type": "endTurn",
+   "player": 0
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o110",
+   "abilityIndex": 950
+  },
+  {
+   "type": "playCard",
+   "player": 1,
+   "obj": "o71"
+  },
+  {
+   "type": "choose",
+   "player": 1,
+   "optionIds": [
+    "manual"
+   ],
+   "data": {
+    "exhaust": [
+     "o109"
+    ],
+    "recycle": [
+     "o110",
+     "o109"
+    ]
+   }
+  },
+  {
+   "type": "pass",
+   "player": 1
+  },
+  {
+   "type": "pass",
+   "player": 0
+  },
+  {
+   "type": "activate",
+   "player": 1,
+   "obj": "o58",
+   "abilityIndex": 0
+  }
+ ],
+ "original": {
+  "seed": 790212,
+  "steps": 240,
+  "turn": 21,
+  "policies": [
+   "random",
+   "chaos"
+  ]
+ },
+ "minimized": {
+  "actions": 156,
+  "deckCards": 8,
+  "ms": 31046
+ },
+ "found": "2026-12-24T13:42:16.781Z",
+ "count": 1,
+ "note": "bounty-hunter",
+ "triage": {
+  "owner": "engine",
+  "status": "fixed",
+  "ref": "E1-bounty-hunter",
+  "note": "Bounty Hunter's \"[T]: Give a unit [Ganking] this turn.\" was listed while the only unit on the board was the opponent's Pouty Poro (Deflect) and the player had no rune to recycle for the [A]: accepted, then undone (\"cannot pay A\"). Found by the pre-merge gate of feat/inference-throughput (seed 790212) on a tree without the engine audit. Same signature and same general cause as 56c3b75161.json (Orb of Regret): canActivate did not ask whether some mandatory target can be paid for. Fixed by the audit's 879c172; this record fails on main 93b44c8 and passes on feat/obs-keys 7fd5dd7, with the same state before the last action on both (sha1 of the JSON b77edc205ad3). The rule for every card of the pool: tests/cards/audit/listed-activations-payable.test.ts."
+ }
+}

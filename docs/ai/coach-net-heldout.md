@@ -47,3 +47,22 @@ Differences get a 95% interval from a bootstrap over games (2,000 resamples, the
 What would change the recommendation ("keep the heuristic as the default until the evidence says otherwise"): the
 net's interval for the Brier difference lying wholly below zero over all rows, and no kind of game or turn bucket
 where the heuristic is clearly ahead (its interval wholly on its side).
+
+**Added 2026-12-24 17:26 UTC, after six trial games on other seeds (9,900,000 to 9,900,005).** The trial was to time
+the tool; I looked at the rows of one of its games (net against net, Ornn against Azir) to check the columns, and saw
+three things that change what the tables must show. The series had been started two minutes earlier (17:24); none of
+its games had finished and none of its output had been read.
+
+- A row is written whenever the turn, the player or the decision kind differs from the quiet decision before it, as
+  `tools/coach-calibrate.ts` does it (its comment says "one row per turn, player and decision kind"; its code
+  compares with the previous row only). So a turn gives several rows of the same kind, about 145 a game.
+- About four rows in ten are forced: one option, usually a pass in a chain or showdown window. `analyseNet` gives
+  those the value head alone, and self-play never records a forced decision, so the value head is asked about a kind
+  of position it has no training rows for. In the trial game it said 22% for the second player at a forced pass on
+  turn 1 where it said 48% for the first player one action earlier. `tools/review.ts` never analyses a forced move
+  (it lists decisions with more than one real option), so the rows that stand for what a review prints are the
+  searched ones. The tables therefore get two more lines, "searched" and "forced", and **the searched rows are the
+  ones the recommendation is read on.** Expectation for the forced rows: the net's value head is clearly worse there
+  than on searched rows, and may be worse than the heuristic.
+- The comparison of search against the value head alone (item 5) is read on the searched rows only (on forced rows
+  the two are the same number).

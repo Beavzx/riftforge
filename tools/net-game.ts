@@ -65,9 +65,13 @@ export async function playNetGame(o: NetGameOptions): Promise<{ record: GameReco
   const agents = o.seats.map((k, i) => seatAgent(k, i, o, new FactoredEnv({}, TRAINING_FILTERS), caps)) as [Agent<FState>, Agent<FState>];
   const result = await playGame({ env: rec, agents, decks: o.decks, seed: o.seed, firstPlayer, caps });
   if (result.status === 'error') throw new Error(`the game ended in an engine error after ${rec.actions.length} actions: ${result.error}`);
-  // the setup playGame used, without the card database
+  // the setup playGame used, without the card database. manualPay: playGame gives a search seat the payment step when
+  // its list has an Add source the auto-payer skips (env.legendPayment: Mordekaiser's legend, Gold); the record's
+  // payment choices replay only with the same setting
+  const manualPay = result.repro?.manualPay;
   const setup: Omit<GameSetup, 'cardDb'> = { seed: o.seed, battlefieldSelection: 'random', firstPlayer, enforceBanlist: false,
-    players: [{ name: o.decks[0].name, deck: o.decks[0].deck }, { name: o.decks[1].name, deck: o.decks[1].deck }] };
+    players: [{ name: o.decks[0].name, deck: o.decks[0].deck }, { name: o.decks[1].name, deck: o.decks[1].deck }],
+    ...(manualPay ? { manualPay } : {}) };
   let g = createGame({ ...setup, cardDb: cardDb() } as GameSetup);
   rec.actions.forEach((a, i) => {
     const r = applyAction(g, a);

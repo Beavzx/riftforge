@@ -601,6 +601,46 @@ export async function analyseNet(state: GameState, p: PlayerId, net: NetEvaluato
   });
 }
 
+/** The net's number for a position as it stands, without a move to compare (tools/coach-heldout.ts). */
+export interface NetPosition {
+  turn: number;
+  /** search: the root search value; value: the value head alone (a forced move has no search) */
+  source: 'search' | 'value';
+  /** value of the position for p in [-1, 1], and its calibrated win probability: analyseNet's evalNow / winProbNow */
+  evalNow: number; winProbNow: number;
+  /** the value head alone, raw and calibrated: analyseNet's staticWinProb */
+  staticValue: number; staticWinProb: number;
+  /** options of the root (sub-)choice, and simulations run */
+  options: number; sims: number;
+}
+
+/**
+ * What analyseNet() reports as the win chance of the position before a move (`winProbNow`, `staticWinProb`, `source`),
+ * computed the same way and with the same search seed, without analysing any move: the position is reduced to what p
+ * can know (publicState), a forced move or a payment uses the value head through its own calibration, anything else
+ * the root search value through the search calibration. Null when it is not p's decision or the game is over.
+ * tests/ai/coach/coach-net.test.ts holds the two equal.
+ */
+export async function netPosition(state: GameState, p: PlayerId, net: NetEvaluator, opts: { seed?: number } = {}): Promise<NetPosition | null> {
+  const nn = net.nn, cal = net.calibration ?? defaultCalibration();
+  const simsPer = Math.max(2, Math.floor(net.sims ?? NET_DEFAULT_SIMS));
+  const pub = publicState(state, p);
+  const d = pub.pending, turn = pub.turn;
+  if (!d || d.player !== p || pub.winner !== null) return null;
+  const root = nn.options(pub, p);
+  if (root.options.length === 0) return null;
+  const forced = async (): Promise<NetPosition> => {
+    const e = await nn.evaluate(pub, p);
+    const w = calibrate(cal, e.value, turn, 'value').winProb;
+    return { turn, source: 'value', evalNow: e.value, winProbNow: w, staticValue: e.value, staticWinProb: w, options: root.options.length, sims: 0 };
+  };
+  if (root.options.length <= 1 || d.kind === 'payment') return forced();
+  const a0 = await nn.analyse(root.state, p, { sims: simsPer, seed: opts.seed ?? DEFAULTS.seed });
+  if (a0.sims === 0) return forced();
+  return { turn, source: 'search', evalNow: a0.value, winProbNow: calibrate(cal, a0.value, turn, 'search').winProb,
+    staticValue: a0.rootValue, staticWinProb: calibrate(cal, a0.rootValue, turn, 'value').winProb, options: root.options.length, sims: a0.sims };
+}
+
 /**
  * The net's line after `first`: p's move is applied in ONE sampled world (the opponent's hidden cards are drawn from
  * their decklist, p's own deck is reshuffled), then the net plays both seats at `sims` simulations per move, each from

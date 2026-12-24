@@ -4,6 +4,11 @@
 //   RIFTFORGE_SCHEMA=2 node --import tsx tools/schema-golden.ts --record [--games ~/position-suite/games]
 //       -> tests/ai/encode/fixtures/v2-golden.json.gz   (run ONCE, on a checkout whose src/ai/encode is main's)
 //   RIFTFORGE_SCHEMA=2|3 node --import tsx tools/schema-golden.ts --check
+//   RIFTFORGE_SCHEMA=2 node --import tsx tools/schema-golden.ts --rerecord [--ref <commit>]
+//       -> the same file again, after an ENGINE change (review R3, 2026-12-24): the games are kept, each one cut at the
+//          first recorded action this engine refuses, and the v2 frames are recorded anew. Run it on a checkout whose
+//          src is <ref>'s (default main) and whose encoder has no v3 change yet (e.g. a scratch worktree of the
+//          restart tree with only tools/schema-golden.ts added), then copy the file into the tree that merges v3.
 //
 // The file holds the games (seed, decks, first player, actions), the decklists they were played with, and for every
 // kept decision the sha256 of three frames: F1 the decider's observation + the live env's root options, F2 the
@@ -104,6 +109,27 @@ if (process.argv[1]?.endsWith('schema-golden.ts')) {
     const out: Golden = { recorded: { schemaHash: schemaHash(), version: 2, commit, date: new Date().toISOString(), note: 'src identical to main 0b1e972; games of ~/position-suite/games (epyc-3 steps 258,000 and 199,500)' }, decks, games, positions };
     writeFileSync(GOLDEN_FILE, gzipSync(Buffer.from(JSON.stringify(out)), { level: 9 }));
     console.log(`recorded ${games.length} games, ${positions.length} positions, ${Object.keys(decks).length} decks -> ${GOLDEN_FILE}`);
+  } else if (process.argv.includes('--rerecord')) {
+    if (ENCODER_VERSION !== 2) throw new Error('re-record with RIFTFORGE_SCHEMA=2');
+    const ri = process.argv.indexOf('--ref'); const ref = ri >= 0 ? process.argv[ri + 1] : 'main';
+    const encDiff = execSync(`git diff ${ref} --stat -- src/ai/encode src/engine src/cards src/ai/env src/ai/selfplay`, { cwd: ROOT, encoding: 'utf8' }).trim();
+    if (encDiff) throw new Error(`src differs from ${ref}:\n${encDiff}`);
+    const f = loadGolden(); registerDecks(f.decks);
+    let cut = 0, lost = 0;
+    const games: GoldenGame[] = f.games.map(gm => {
+      let g = newGame(gm); let ply = 0;
+      for (; ply < gm.actions.length; ply++) { try { g = applyAction(g, gm.actions[ply]).state; } catch { break; } }
+      if (ply < gm.actions.length) { cut++; lost += gm.actions.length - ply; console.log(`  ${gm.id} (${gm.decks.join(' v ')}): cut at action ${ply} of ${gm.actions.length}`); }
+      return { ...gm, actions: gm.actions.slice(0, ply) };
+    });
+    const positions: Golden['positions'] = [];
+    games.forEach((gm, gi) => eachKept(gm, (ply, g) => { const [a, b, c] = goldenFrames(g); positions.push({ g: gi, ply, h: [sha(a), sha(b), sha(c)] }); }));
+    const commit = execSync('git rev-parse HEAD', { cwd: ROOT, encoding: 'utf8' }).trim();
+    const out: Golden = { recorded: { schemaHash: schemaHash(), version: 2, commit, date: new Date().toISOString(),
+      note: `re-recorded on src identical to ${ref} (${execSync(`git rev-parse --short ${ref}`, { cwd: ROOT, encoding: 'utf8' }).trim()}); the games of the first recording (${f.recorded.note}), ${cut} of ${games.length} cut where this engine refuses the recorded action (${lost} actions dropped)` },
+      decks: f.decks, games, positions };
+    writeFileSync(GOLDEN_FILE, gzipSync(Buffer.from(JSON.stringify(out)), { level: 9 }));
+    console.log(`re-recorded ${games.length} games (${cut} cut), ${positions.length} positions (were ${f.positions.length}) -> ${GOLDEN_FILE}`);
   } else if (process.argv.includes('--frames')) {
     // --frames <file> [--limit-games N]: the F1 frames of the golden positions in THIS process's schema, length-prefixed
     // (python: riftzero.surgery.frames_v1). The same positions under RIFTFORGE_SCHEMA=2 and =3 give the paired inputs of

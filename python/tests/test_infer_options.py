@@ -68,8 +68,8 @@ def test_length_split_same_answers_fewer_padded_rows():
 def test_route_config(tmp_path):
     cfg_file = ROOT / "config" / "train-epyc-3.yaml"
     base = {"run": {"runsDir": str(tmp_path)}}
-    r = resolve(load_config(cfg_file, base))
-    assert set(r["servers"]) == {"host", "ports"} and len(r["servers"]["ports"]) == 4
+    r = resolve(load_config(cfg_file, base))      # the live file routes since restart 2b (2026-12-25)
+    assert set(r["servers"]) == {"host", "ports", "route"} and r["servers"]["route"] == "length" and len(r["servers"]["ports"]) == 4
     r = resolve(load_config(cfg_file, {**base, "inference": {"route": "worker"}}))
     assert set(r["servers"]) == {"host", "ports"}
     r = resolve(load_config(cfg_file, {**base, "inference": {"route": "length"}}))
@@ -90,8 +90,8 @@ def test_route_config(tmp_path):
 def test_eval_servers_config(tmp_path):
     cfg_file = ROOT / "config" / "train-epyc-3.yaml"
     base = {"run": {"runsDir": str(tmp_path)}}
-    assert "servers" not in resolve(load_config(cfg_file, base))["eval"]
-    assert resolve(load_config(cfg_file, {**base, "eval": {"servers": 1}}))["eval"]["servers"] == 1
+    assert resolve(load_config(cfg_file, base))["eval"]["servers"] == 1      # the live file since restart 2b (2026-12-25)
+    assert resolve(load_config(cfg_file, {**base, "eval": {"servers": 2}}))["eval"]["servers"] == 2
     for bad in (0, 5, True, 1.5, "1"):
         with pytest.raises(ValueError, match="eval.servers"):
             resolve(load_config(cfg_file, {**base, "eval": {"servers": bad}}))

@@ -147,9 +147,13 @@ def test_epyc3_configs():
     # selfplay.evalCache 4096 since restart 1b (2026-12-23): the cache of a worker's last network answers
     # restart 1 (2026-12-23, the engine speed pass): six games in flight per worker, was four as epyc-2
     assert r["workers"]["concurrentGames"] == 6 and e2["workers"]["concurrentGames"] == 4
+    # restart 2b (2026-12-25): evals on server 0 only (N5 R2), batches at most 256 (N5 R7; was 512)
+    assert r["eval"].get("servers") == 1 and cfg["inference"]["maxBatch"] == 256
     for k in ("caps", "workers", "servers", "env", "target", "telemetry", "harness"):
         a, b = dict(r[k]), dict(e2[k])
         if k == "workers": a.pop("concurrentGames"); b.pop("concurrentGames")
+        # restart 2b (2026-12-25): each server takes one length band (N5 R1)
+        if k == "servers": assert a.pop("route") == "length" and "route" not in b
         assert a == b, k
     # opponent mix (Jonathon, 2026-12-21): no rules bot, no recent copy
     w = r["opponents"]["weights"]

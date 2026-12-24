@@ -705,6 +705,14 @@ async function main() {
   const budget = arg('budget', 'medium')!;
   if (!BUDGETS[budget]) throw new Error(`--budget must be one of ${Object.keys(BUDGETS).join(', ')}`);
   const top = Number(arg('top', '5'));
+  // which evaluator, before anything is played or read: a wrong option stops here
+  const ev = evaluatorChoice({ evaluator: arg('evaluator'), net: arg('net'), server: arg('server'), run: arg('run'), which: arg('which') });
+  if (ev.schema !== undefined && ev.schema !== SCHEMA_VERSION && !arg('worker')) {
+    // the encoder layout is fixed when the process starts: the same command again, with the run's schema
+    console.error(`[review] ${arg('run')} is an encoder schema ${ev.schema} run: starting again with RIFTFORGE_SCHEMA=${ev.schema}`);
+    const again = spawnSync(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: 'inherit', env: { ...process.env, RIFTFORGE_SCHEMA: String(ev.schema) } });
+    process.exit(again.status ?? 1);
+  }
   let rec: GameRecord;
   const sim = arg('sim');
   let recFile: string | null = null;
@@ -721,13 +729,6 @@ async function main() {
   }
   const player = Number(arg('player', String(rec.you ?? 0))) as PlayerId;
   const out = arg('out', 'review')!;
-  const ev = evaluatorChoice({ evaluator: arg('evaluator'), net: arg('net'), server: arg('server'), run: arg('run'), which: arg('which') });
-  if (ev.schema !== undefined && ev.schema !== SCHEMA_VERSION && !arg('worker')) {
-    // the encoder layout is fixed when the process starts: the same command again, with the run's schema
-    console.error(`[review] ${arg('run')} is an encoder schema ${ev.schema} run: starting again with RIFTFORGE_SCHEMA=${ev.schema}`);
-    const again = spawnSync(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: 'inherit', env: { ...process.env, RIFTFORGE_SCHEMA: String(ev.schema) } });
-    process.exit(again.status ?? 1);
-  }
   const netArg = ev.net, serverArg = arg('server');
   if (ev.evaluator === 'heuristic') {
     const r = review(rec, player, budget, top, s => console.error(s));

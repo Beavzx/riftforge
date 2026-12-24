@@ -372,3 +372,59 @@ The last row is why the trust line exists: which moves the net would make change
   imports from a newer engine needs its line there, or the website branch needs `main`'s engine.
 - **A record names no engine build**, so the tool cannot detect a wrong engine that happens to reach the same result.
 - **No reasons.** The review says what the net preferred and how much, not why (plan section 7, item 6).
+
+## The net as the evaluator, on a branch from `main` (`feat/coach-net`, 2026-12-24)
+
+`feat/coach-net` is `main` (93b44c8) with `feat/review-last` merged in (everything above: `analyseNet`, `review --net`,
+`review-last`, the calibration), plus what this section lists. `feat/review-last` had been 30 commits away from `main`;
+the one conflict was the changelog, whose last section is now `docs/changes/2026-12-21-net-coach-review-last.md`.
+
+### What was added
+
+| Path | What |
+|---|---|
+| `tools/review.ts` | `--evaluator heuristic\|net` and `--run <dir> --which step_N\|latest\|best\|eval` (`evaluatorChoice`); a run whose `config.json` names another encoder schema is served by starting the tool again under it. `ReviewedDecision.policy` and the "Policy before search" line (`policyOf`) |
+| `tools/coach-review-last.ts` | the same policy line under each listed difference, in percent mode only |
+| `src/ai/coach/analyse.ts` | `netPosition(state, p, net)`: `analyseNet`'s `winProbNow` / `staticWinProb` / `source` for a position, without analysing a move |
+| `tools/coach-heldout.ts` | new games, both coaches' win chance at every quiet decision, scores (`play`, `report`) |
+| `tools/net-game.ts` | `RecordingEnv` follows `playGame` when it goes back to an earlier state; the record keeps `manualPay` |
+| `tools/engine-root-hooks.mjs` | stand-ins for `objectIds` / `objectList` on an engine that does not export them |
+| `tests/ai/coach/coach-net.test.ts` (8), `coach-net-known.test.ts` (2, schema 2) | below |
+| `docs/ai/coach-net-heldout.md` | the comparison with the heuristic: the prediction, the tables, what it does not show |
+| `docs/agents/coach-sample-net-2026-12-24.md` | a review as the command below writes it (epyc-3 step 307,161, CPU, 96 simulations, 61 s) |
+
+### The command
+
+```bash
+node --import tsx tools/review.ts game.json --evaluator net --run runs/epyc-3 --which step_307161 --device cpu --sims 96
+```
+
+- No evaluator option: the hand-tuned review, as before (the hash test of the heuristic review still passes).
+- `--which` names a file of the run's `ckpt/` directory. `step_N.pt` holds the weights to serve in its `model` entry:
+  the averaged (EMA) weights the trainer publishes, the same weights as `latest.pt` at the time (checked on
+  2026-12-24 for step 307,161 against the paused run's `latest.pt`: same step, and `model` and `model_raw` equal
+  tensor for tensor; the two files are not the same bytes). Without `--which` the tool serves `latest.pt`.
+- The server is the one `--net` starts (`tools/coach-server.ts`): its own temporary directory with the checkpoint
+  linked into it, a free port, stopped by PID. Nothing is written into the run directory.
+- On this box always pass `--device cpu` while the GPU belongs to another job: `auto` asks `nvidia-smi` how full the
+  card is and uses the GPU when that says under half, or when it cannot be asked.
+- Measured on the EPYC (CPU, nice 19, 96 simulations, 3 processes, one server of 4 threads, beside 48 other inference
+  threads): a 205-action game, 61 decisions, 61 s. `review-last` on the website game of 2026-12-18, on the website's
+  engine, same net: 67 decisions in 43 s (7 processes, 2 servers).
+
+### The seen-card memory, checked
+
+The brief's question was whether a reviewed position reaches the net with the `kn:*` inputs self-play builds.
+`known-review.test.ts` (2026-12-21) holds the review against a replica of how a self-play game starts.
+`coach-net-known.test.ts` uses self-play itself: `playTrainingGame`, the function a worker calls for every training
+game, with the training env and filters. Every training row it records carries the observation the net was given.
+The same game is replayed from its record as `tools/review.ts` replays one (`startGame`, then every action), reduced
+to what the player knows (`publicState`, the first thing `analyseNet` does) and encoded. The two observations are
+equal array for array at every recorded decision of both seats (two games, 100+ rows, more than a third of them with
+a seen-card input that is not 0). The second test holds the coach's search to the run's switches (`knownCards`, Gumbel,
+16 considered).
+
+Writing that test found that a record made by `tools/net-game.ts` did not replay when `playGame` had backed out of a
+play (an action applied, then the game returned to the state before it): the backed-out actions stayed in the record.
+`RecordingEnv` now keeps the path to the current state. `playNetGame` already refused to return such a record, so
+none was ever reviewed; the games were lost instead.

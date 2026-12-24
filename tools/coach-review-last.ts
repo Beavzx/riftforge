@@ -410,7 +410,7 @@ export function reviewLastMarkdown(doc: ReviewLastDoc, o: { mode?: NumberMode; t
       L.push(`### ${k + 1}. Turn ${d.turn}. You: **${d.played}**. The net: **${d.net}**`);
       L.push('');
       L.push(`- ${d.rank !== null ? `Your move was the net's ${ordinal(d.rank)} choice of ${d.options}. ` : ''}${costLine(d)}`);
-      if (d.policy) {
+      if (d.policy && mode === 'percent') {   // a share of the policy is a percentage: not in the ranks-only text
         const po = d.policy;
         L.push(`- Before any search the net's policy put ${po.played === null ? 'no weight on your move (it is not among its options)' : `${pct(po.played)} on your move`} and ${pct(po.best)} on the move it chose after searching`
           + (po.top.prior > po.best + 1e-9 && (po.played === null || po.top.prior > po.played + 1e-9) ? `; its highest was ${pct(po.top.prior)} on ${po.top.label}` : '') + ` (${po.options} options).`);

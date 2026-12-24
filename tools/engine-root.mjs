@@ -11,6 +11,10 @@
 // data/banlist.json) relatively, so the whole engine comes from there, once. Everything else (the coach, the search,
 // the encoder that must match the net) stays this checkout's.
 //
+// Where this checkout's AI layer imports an engine helper the other engine does not export yet, the hooks give it a
+// stand-in (the FALLBACKS table in engine-root-hooks.mjs: objectIds, objectList). Any other missing export fails at
+// load with its name.
+//
 // No variable, or the variable naming this checkout: nothing is registered and nothing changes.
 // The card table passed to createGame is the caller's job (tools/review-last.ts reads the other checkout's
 // data/cards.json); the encoder keeps this checkout's.

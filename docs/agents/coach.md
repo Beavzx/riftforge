@@ -119,6 +119,9 @@ the options, `tools/coach-server.ts` starts and stops an inference server for on
 ### Commands
 
 ```bash
+# by run and checkpoint (2026-12-24). --which: step_N, latest (default: the file the run's servers hold), best or eval
+node --import tsx tools/review.ts game.json --evaluator net --run runs/epyc-3 --which step_307000 --device cpu --sims 96
+
 # home PC (GPU): one command. --net is a checkpoint file, or a run / bundle directory (its ckpt/best.pt, else latest.pt)
 node --import tsx tools/review.ts game.json --net runs/sims-match-19250
 node --import tsx tools/review.ts game.json --player 1 --net ~/handoff/step_19250.pt --sims 800 --out review
@@ -132,6 +135,8 @@ node --import tsx tools/review.ts game.json --net /path/step_19250.pt --device c
 
 | Option | Meaning | Default |
 |---|---|---|
+| `--evaluator heuristic\|net` | which evaluator, said outright. `net` needs the net named by `--run`, `--net` or `--server`; `heuristic` with one of those is refused | `heuristic` (`--net` or `--server` alone still mean `net`) |
+| `--run <dir> --which <name>` | serve `<dir>/ckpt/<name>.pt`: `step_N`, `latest`, `best` or `eval`. A checkpoint's `model` weights are the averaged (EMA) ones the run publishes. If `<dir>/config.json` names another encoder schema than this process has, the tool starts itself again with `RIFTFORGE_SCHEMA` set to the run's | `latest` |
 | `--net <file or dir>` | start a server for that checkpoint, review, stop it by PID | (none: heuristic review) |
 | `--server [host:]port` | use a running server; `--slot best\|latest\|eval`, `--step N` and `--run-name` say what it holds | slot `best` |
 | `--sims N` | simulations per decision | 800 on a GPU, 64 when the started server is on the CPU |
@@ -157,6 +162,11 @@ Same sections as the heuristic review (sample: `docs/agents/coach-sample-net.md`
 - **The net's ranking** of the options with the win chance and the simulations behind each, where the move played
   ranked, and what it cost. The ranking is the search's own order: its choice, then the options in the order
   sequential halving dropped them. Options the search never tried are counted, not scored.
+- **The policy before search** (2026-12-24). Each listed mistake has one more line after "Net preferred": the weight
+  the policy head put on your move and on the net's from one evaluation of the position, before any simulation, and
+  its highest-rated option when that is neither (`ReviewedDecision.policy` in the JSON, for every searched decision).
+  With the two searched win chances above it, that is the net's whole account of the two lines: what it thought at a
+  glance and what it found by looking ahead. `review-last` prints the same line under each of its listed differences.
 - **One move per decision.** A decision the factored layer splits (multi-unit moves, "choose any number", damage
   splits) is followed through its sub-choices: the net's move is one engine action, the move played is located in
   the same option tree, and the cost is the sum of what each sub-choice lost. Identical copies of a card in hand are

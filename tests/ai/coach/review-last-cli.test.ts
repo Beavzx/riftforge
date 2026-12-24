@@ -77,6 +77,29 @@ test('engine-root: with the variable set, src/engine and src/cards load from the
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('engine-root: an engine from before objectIds / objectList existed still carries this checkout\'s AI layer (the hook\'s stand-ins)', () => {
+  // main's engine exports the two helpers since 2026-12-23 and the AI layer imports them; the website's engine does not
+  // have them. Such an engine is made here from the copy: the helpers get other names everywhere inside it, so it works
+  // as before and exports neither name.
+  const dir = mkdtempSync(join(tmpdir(), 'rfengine-'));
+  try {
+    const copy = engineCopy(dir);
+    const rename = (d: string) => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        const f = join(d, e.name);
+        if (e.isDirectory()) rename(f);
+        else if (f.endsWith('.ts')) writeFileSync(f, readFileSync(f, 'utf8').replace(/\bobjectIds\b/g, 'idsOfObjects').replace(/\bobjectList\b/g, 'listOfObjects'));
+      }
+    };
+    rename(join(copy, 'src'));
+    assert.doesNotMatch(readFileSync(join(copy, 'src/engine/state.ts'), 'utf8'), /\bobjectIds\b|\bobjectList\b/);
+    const r = spawnSync(process.execPath, ['--import', 'tsx', '--import', join(ROOT, 'tools/engine-root.mjs'), join(ROOT, 'tests/ai/coach/_engine-probe.ts')],
+      { cwd: ROOT, env: { ...ENV, RIFTFORGE_ENGINE_ROOT: copy }, encoding: 'utf8', timeout: 120000 });
+    assert.equal(r.status, 0, r.stderr.slice(-2000));
+    assert.deepEqual(JSON.parse(r.stdout.trim().split('\n').pop()!), { root: copy, mark: 'the copy', plays: true, observes: true });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('review-last: one command replays on the other checkout\'s engine, reviews, plays the deal out, and stops its server',
   { skip: !hasPy && 'python3 with numpy+pyyaml not available' }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'rflast-'));

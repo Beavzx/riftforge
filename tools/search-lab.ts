@@ -5,7 +5,7 @@
 //            decision with two or more options), balanced over the deciders' decks, in two strata:
 //              wide   a main-phase decision with seven or more options
 //              other  every other decision with two or more options
-//            node --import tsx tools/search-lab.ts capture --games a.jsonl,b.jsonl --per-deck 10 --seed 1 --out pos.jsonl
+//            node --import tsx tools/search-lab.ts capture --games a.jsonl,b.jsonl --per-deck 10 --seed 1 --out pos.jsonl [--exclude other-pos.jsonl]
 //   run      search every position with each arm of a plan, several times with different seeds; one JSON line a search
 //            (root logits, per-option visits and Q, the training target, the choice)
 //            node --import tsx tools/search-lab.ts run --run <bundle> --port P --positions pos.jsonl --games ... \
@@ -66,6 +66,9 @@ function capture() {
   const games = loadGames(arg('games')!);
   const perDeck = Number(arg('per-deck', '10')), seed = Number(arg('seed', '1')), minWide = Number(arg('wide', '7'));
   const env = new FactoredEnv({}, JSON.parse(arg('env', '{"hideRuneActions":true,"autoPassOwnChain":false,"legendPayment":true,"autoAcceptFree":true,"hideIdleAdds":true,"dedupOptions":true,"equipGuard":false}')!));
+  // --exclude pos.jsonl[,more]: decisions already in another set are not candidates (an extension of a set)
+  const taken0 = new Set<string>();
+  for (const f of (arg('exclude') ?? '').split(',').filter(x => x)) for (const p of readJsonl<LabPosition>(f)) taken0.add(p.id);
   const cands: LabPosition[] = [];
   for (const rec of games.values()) {
     if (rec.result?.status === 'error') continue;
@@ -79,6 +82,7 @@ function capture() {
       // the decision as the lab will pose it (no forced end of turn): it must offer what the game offered
       const ch = env.choices(fstateWith(g, p.path, LIVE_FACTOR), p.actor) as FChoices;
       if (ch.n !== p.n || !ch.keys.includes(p.key)) return;
+      if (taken0.has(`${rec.id}:${k}`)) return;
       cands.push({ id: `${rec.id}:${k}`, game: rec.id, ply: p.ply, path: p.path, actor: p.actor, deck: rec.decks[p.actor as 0 | 1], kind, n: p.n,
         stratum: kind === 'mainAction' && p.n >= minWide ? 'wide' : 'other', turn: g.turn, pop: 0 });
     });

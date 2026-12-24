@@ -214,3 +214,19 @@ every option is worth nearly the same; section 8).
 inside this job's 8 processes to change the decision: the largest plausible effect here (about +0.002 a move, a third
 of what going from 64 to 96 simulations is worth) is too small for 800 games to see, and the in-run arm sees it in a
 day. I will say so and not run it, unless the coordinator lends processes for a larger one.
+
+## 4c. Amendment: an extension of the counted set (2026-12-24 14:00 UTC, before any counted file was read)
+
+The development set showed that the differences between the fixes and today's search are a few thousandths of value,
+and that the 400 counted positions (about 120 with nine or more options) give a standard error of about 0.004 there:
+the counted set as planned can say "no difference larger than about 0.008" and little more. The coordinator lent
+processes until 00:30 UTC on 25 December. So, before reading anything counted:
+
+- **Extension set:** 800 more positions from the same 180 counted games (20 per deck and stratum, capture seed
+  20261225, the 400 positions already drawn excluded): `cnt2/pos.jsonl`. The flat reference, `plans/base.json` and
+  `plans/fix.json` are run on it exactly as on the first 400. No `ref768` and no null arm.
+- **Reading.** Every figure is reported for the first 400 (the set the predictions of sections 4 and 4b were written
+  for) and for all 1,200 together; the rules of section 3 are applied to the first 400 as written, and the 1,200 are
+  given next to them. Where the two disagree about a pass, that is said, and the fix does not count as passed.
+- The positions of one game are not independent draws; standard errors here are over positions. The 1,200 come from
+  the same 180 games as the 400.

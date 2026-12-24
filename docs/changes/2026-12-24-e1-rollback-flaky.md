@@ -46,11 +46,18 @@ Two findings of the pre-merge gate of `feat/inference-throughput` (2026-12-24 13
   `test_trainer_off_is_identical_and_on_trains` (loss_value 0.9656676650047302, grad_norm 1.6584666967391968), files
   23 and 24 for `test_trainer_logs_fresh_bias_only_when_asked` (loss_value 0.9577893018722534, grad_norm
   1.7398055791854858). The differences were never rounding: they were one or two different rows in a batch of 32.
-- **Why load:** the tests write a shard every 1.23 ms or more (measured at 3.1 GHz), longer than a tick, so on a quiet
-  box no two share an mtime (0 of 12,000 files). Under heavy load the tick clock itself stands still: as the box went to a
-  load average of about 200 a file stamp was up to 6.5 ms stale where 1.9 ms is the most a working tick allows, and 10
-  of 4,800 freshly written test shards shared an mtime (3 of 80 directories would have loaded out of order). CPU load
-  pinned to a few cores does not do it (the clock keeps ticking), which is why the tests pass when rerun alone.
+- **Why load:** the tests write a shard every 1.23 ms or more (measured at 3.1 GHz), longer than a tick, so normally no
+  two share an mtime (0 of 12,000 files on a quiet box, and none with 24 busy loops pinned to the test's own 4 CPUs).
+  What does it is the tick clock itself standing still, and that came in bursts while other heavy jobs were starting
+  on the box, not with the load average as such:
+  - 17:30-17:38 UTC, load average rising from 50 to 210: file stamps up to 6.5 ms stale (1.9 ms is the most a working
+    tick allows), and 10 of 4,800 freshly written test shards shared an mtime; 3 of those 80 directories would have
+    loaded out of written order.
+  - 17:38-17:50, load average 210 falling to 155: the unfixed tests passed 30 runs of 30; from 17:44, 0 of 21,600
+    files tied and no stall in 200 s.
+  So the tests pass when rerun, alone or not, unless a burst falls on the 75 ms in which a test writes its shards. What
+  the kernel was doing in the bursts was not identified (not the once-a-minute `ipmitool` cron job: three of those
+  passed without a stall).
 - **Fix:** the order is now total: mtime, then name (`_arrival` in `dataset.py`, used by `refresh()` and
   `prune_files()`). `tools/make-ab-bundle.sh` already listed a bundle's files in exactly that order. Where no two new
   files share an mtime nothing changes.

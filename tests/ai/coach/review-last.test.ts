@@ -240,6 +240,10 @@ test('the written review: the trust line comes first; win percentages only when 
   assert.match(mdP, /your win chance was \d+% after its move and \d+% after yours: a cost of [\d.]+ points?/);
   assert.match(mdP, /win chance for you at the start of your turns: turn \d+ \d+%/);
   assert.match(mdP, /it won 64% of its 14,000 games with Vex/);
+  // and, under each listed difference, the policy's weight on both moves before any search (2026-12-24)
+  assert.match(mdP, /- Before any search the net's policy put (\d+% on your move|no weight on your move \(it is not among its options\)) and \d+% on the move it chose after searching/);
+  assert.equal((mdP.match(/^- Before any search/gm) ?? []).length, (mdP.match(/^### \d+\. Turn/gm) ?? []).length);
+  assert.doesNotMatch(mdR, /Before any search/);
   // ranks mode: ranks, and sizes next to the largest difference; no percentage outside the judge's own record and the
   // play-out caveats
   assert.match(mdR, /shows no win percentages/);

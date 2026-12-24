@@ -366,5 +366,9 @@ The last row is why the trust line exists: which moves the net would make change
 - **The engine hook is a stand-in for a merge.** It keeps working only while this checkout's AI layer and the other
   checkout's engine fit together (today they differ in one place that matters, open looks, which `determinize` handles).
   A module the AI layer imports from `src/engine` that the other checkout lacks fails at load with the missing path.
+  Since 2026-12-24 the hook carries stand-ins for two helpers `main`'s engine gained on 2026-12-23 and the website's
+  engine does not have (`objectIds`, `objectList`; the `FALLBACKS` table in `tools/engine-root-hooks.mjs`): after the
+  merge with `main` every review on `~/riftforge-site` failed at load without them. The next helper the AI layer
+  imports from a newer engine needs its line there, or the website branch needs `main`'s engine.
 - **A record names no engine build**, so the tool cannot detect a wrong engine that happens to reach the same result.
 - **No reasons.** The review says what the net preferred and how much, not why (plan section 7, item 6).

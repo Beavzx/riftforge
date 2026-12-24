@@ -336,7 +336,7 @@ export function reportMarkdown(r: Report): string {
   L.push(`Games: ${r.games.scored} with a winner (${Object.entries(r.games.byKind).map(([k, v]) => `${k} ${v.games}`).join(', ')}), ${r.games.timeout} without (turn cap), ${r.games.error} engine errors; seeds ${r.seeds?.lo}-${r.seeds?.hi}; `
     + `net step ${ck?.step ?? '?'}${ck?.sha256 ? ` (sha256 ${ck.sha256.slice(0, 12)})` : ''}, ${r.sims} simulations; intervals: 95%, ${r.resamples} resamples of whole games.`);
   L.push('');
-  L.push('| Rows | Games | Rows | Brier: heuristic | Brier: net | net − heuristic (95%) | AUC: heuristic | AUC: net | net − heuristic (95%) | Brier: value head alone | net − value head (95%) |');
+  L.push('| Which rows | Games | Rows | Brier: heuristic | Brier: net | net − heuristic (95%) | AUC: heuristic | AUC: net | net − heuristic (95%) | Brier: value head alone | net − value head (95%) |');
   L.push('|---|---|---|---|---|---|---|---|---|---|---|');
   for (const s of r.slices) {
     const h = s.scores.heuristic, n = s.scores.net, v = s.scores.netValue, d = s.netVsHeuristic, dv = s.netVsValue;
@@ -361,7 +361,7 @@ export function reportMarkdown(r: Report): string {
   L.push('');
   L.push('Lost positions: rows where the estimate is at most the threshold. "Gap" = observed win rate minus mean estimate, in points (positive: too sure of the loss).');
   L.push('');
-  L.push('| Rows | Heuristic ≤ 20%: rows (games), estimate → observed, gap | Net ≤ 20% | Heuristic ≤ 10% | Net ≤ 10% | Where the heuristic says ≤ 20%: heuristic / net / observed |');
+  L.push('| Which rows | Heuristic ≤ 20%: rows (games), estimate → observed, gap | Net ≤ 20% | Heuristic ≤ 10% | Net ≤ 10% | Where the heuristic says ≤ 20%: heuristic / net / observed |');
   L.push('|---|---|---|---|---|---|');
   const tailCell = (t: Scores['lost'][number]) => t.n ? `${t.n} (${t.games}), ${pc(t.predicted)} → ${pc(t.observed)}, ${pts(t.over)}` : '0';
   for (const s of r.slices) {
@@ -371,7 +371,7 @@ export function reportMarkdown(r: Report): string {
   L.push('');
   L.push('Won positions: rows where the estimate is at least 80% / 90%. "Gap" = mean estimate minus observed win rate, in points (positive: too sure of the win).');
   L.push('');
-  L.push('| Rows | Heuristic ≥ 80% | Net ≥ 80% | Heuristic ≥ 90% | Net ≥ 90% |');
+  L.push('| Which rows | Heuristic ≥ 80% | Net ≥ 80% | Heuristic ≥ 90% | Net ≥ 90% |');
   L.push('|---|---|---|---|---|');
   for (const s of r.slices) {
     const h = s.scores.heuristic.won, n = s.scores.net.won;

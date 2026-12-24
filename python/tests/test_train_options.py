@@ -60,6 +60,8 @@ def make_run(base: Path, name: str, train: dict | None = None) -> Path:
     (rd / "shards").mkdir(parents=True)
     _schema(rd)
     rng = np.random.default_rng(7)
+    # names in the order written: two files that get the same mtime (one kernel tick) are loaded by name, so two runs
+    # made here always train on the same window (test_shards_written_in_one_tick_train_the_same)
     for i in range(60):
         _shard(rd / "shards" / f"w000-1-{i:05d}.rfs", 30, rng)
     t = {"allowCpu": True, "batchSize": 32, "minPositions": 100, "replayPositions": 10000, "ckptEverySteps": 1,
@@ -140,6 +142,32 @@ def test_defaults_are_off(tmp_path, no_cuda):
     rd = make_run(tmp_path, "bad", {"emaDecay": 1.0})
     with pytest.raises(SystemExit):
         run_trainer(rd, 1)
+
+
+def test_shards_written_in_one_tick_train_the_same(tmp_path, no_cuda):
+    """Two runs on the same shard files give the same weights and metrics whether or not some of the files share an
+    mtime. The pre-merge gate of 2026-12-24 failed five trainer tests on this: in one run two neighbouring shard files
+    had been written within one kernel tick and were loaded in the directory's order, the other way round (the gate's
+    numbers are those of files 2 and 3, and of files 23 and 24, swapped). Here: every file in one tick, and a coarse
+    clock that puts eight files in each tick."""
+    import os
+    plain = make_run(tmp_path, "plain")
+    one_tick = make_run(tmp_path, "one_tick")
+    coarse = make_run(tmp_path, "coarse")
+    t0 = 1_800_000_000_000_000_000
+    for rd, tick_of in ((one_tick, lambda i: 0), (coarse, lambda i: i // 8)):
+        for i, p in enumerate(sorted((rd / "shards").glob("*.rfs"))):
+            t = t0 + tick_of(i) * 10_000_000
+            os.utime(p, ns=(t, t))
+    for rd in (plain, one_tick, coarse):
+        run_trainer(rd)
+    skip = ("t", "samples_per_s")
+    want = [{k: v for k, v in r.items() if k not in skip} for r in rows(plain)]
+    assert len(want) == STEPS
+    for rd in (one_tick, coarse):
+        assert [{k: v for k, v in r.items() if k not in skip} for r in rows(rd)] == want
+        assert same_sd(ck(rd)["model"], ck(plain)["model"])
+        assert ck(rd)["state"]["seen_shards"] == ck(plain)["state"]["seen_shards"]
 
 
 def test_weight_ema_math():

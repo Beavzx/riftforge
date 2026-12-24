@@ -108,6 +108,11 @@ def read_shard(path: str | Path, expect_hash: int | None = None) -> list[Record]
     return out
 
 
+def _arrival(p: Path) -> tuple[float, str]:
+    """Sort key for shard files in arrival order: mtime, then name (tools/make-ab-bundle.sh sorts the same way)."""
+    return p.stat().st_mtime, p.name
+
+
 class ReplayWindow:
     """The newest `capacity` positions from runs/<name>/shards/*.rfs (FIFO).
 
@@ -196,7 +201,10 @@ class ReplayWindow:
         """Load shards that appeared since the last call. Returns the number of new positions."""
         if not self.dir.exists():
             return 0
-        files = sorted((p for p in self.dir.glob("*.rfs") if p.name not in self.seen), key=lambda p: p.stat().st_mtime)
+        # oldest first; files with the same mtime in name order. The name makes the order total: a file's mtime is the
+        # kernel's tick (1 ms on the EPYC), and files stamped in one tick used to load in the directory's own order
+        # (ext4: by a hash of the name), so the window, and with it every batch, depended on which writes shared a tick
+        files = sorted((p for p in self.dir.glob("*.rfs") if p.name not in self.seen), key=_arrival)
         cap_files = 4 * max(1, self.capacity // 50)
         if len(files) > cap_files:  # a big backlog (resume): only the newest files can fit in the window anyway
             for p in files[:-cap_files]:
@@ -311,7 +319,7 @@ class ReplayWindow:
 
     def prune_files(self, keep_files: int) -> None:
         """Delete the oldest shard files beyond `keep_files` (data is already in memory)."""
-        files = sorted(self.dir.glob("*.rfs"), key=lambda p: p.stat().st_mtime)
+        files = sorted(self.dir.glob("*.rfs"), key=_arrival)
         for p in files[:-keep_files] if keep_files > 0 else []:
             try:
                 os.remove(p)

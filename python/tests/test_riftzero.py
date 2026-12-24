@@ -283,6 +283,38 @@ def test_holdout_after_skips_the_first_files_after_start(tmp_path):
     assert early_held > 0 and w.held_files == held and len(w) == seen and len(w.held) == 5 * held
 
 
+def test_shard_files_with_the_same_mtime_load_in_name_order_whatever_the_directory_order(tmp_path, monkeypatch):
+    """A file's mtime is the kernel's tick (1 ms on the EPYC), so files written close together can share one. They
+    used to load in the directory's own order (ext4: by a hash of the name), so the window's order, and every batch
+    drawn from it, depended on which writes shared a tick (pre-merge gate, 2026-12-24: five trainer tests)."""
+    import os
+    d = tmp_path / "shards"; d.mkdir()
+    names = [f"w000-1-{i:05d}.rfs" for i in range(24)]
+    for i in reversed(range(24)):                         # z = the file's number: the window's order can be read back
+        _write_shard(d / names[i], 2, float(i))
+    tick = 1_800_000_000_000_000_000
+    for nm in names:
+        os.utime(d / nm, ns=(tick, tick))
+    listing = Path.glob
+
+    def backwards(self, pattern):                         # a directory that lists its files last name first
+        return iter(sorted(listing(self, pattern), key=lambda q: q.name, reverse=True))
+    monkeypatch.setattr(Path, "glob", backwards)
+    assert [q.name for q in d.glob("*.rfs")] == names[::-1]
+    w = ReplayWindow(d, 10_000, 7)
+    w.refresh()
+    assert [r.z for r in w.buf] == [float(i) for i in range(24) for _ in range(2)]
+    # the mtime still comes first: an older file loads before a newer one with a smaller name
+    for nm in names[:4]:
+        os.utime(d / nm, ns=(tick + 1_000_000, tick + 1_000_000))
+    w2 = ReplayWindow(d, 10_000, 7)
+    w2.refresh()
+    assert [r.z for r in w2.buf][::2] == [float(i) for i in list(range(4, 24)) + list(range(4))]
+    # pruning keeps the newest by the same order
+    w2.prune_files(6)
+    assert sorted(q.name for q in listing(d, "*.rfs")) == sorted(names[22:] + names[:4])
+
+
 def test_hide_option_rows_masks_rune_options_and_renormalises():
     from riftzero.dataset import hide_option_rows
     A = 4

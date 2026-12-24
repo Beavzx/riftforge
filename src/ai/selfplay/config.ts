@@ -120,12 +120,19 @@ export interface ResolvedConfig {
   search: SearchConfig;
   evalSearch: SearchConfig; // search used in eval / analysis (no noise, fullProb 1)
   workers: { count: number; concurrentGames: number; gamesPerShard: number; statsEverySec: number };
-  servers: { host: string; ports: number[] };
+  /** route 'length' (inference.route; absent = one server per worker, as before): each worker connects to every server
+   *  and sends a request to the server of its length band (client.ts LengthRouter); routeBands (inference.routeBands):
+   *  fixed thresholds, one fewer than servers; absent = cut at the run's current mix of lengths; routeHoldSec
+   *  (inference.routeHoldSec): a worker keeps to its own server this long after it starts; absent = 600 */
+  servers: { host: string; ports: number[]; route?: 'length'; routeBands?: number[]; routeHoldSec?: number };
   /** self-play move filters (docs/ai/selfplay-action-filters.md, src/ai/selfplay/factored-env.ts EnvFilters); absent = off */
   env: { kind: 'engine' | 'factored'; hideRuneActions?: boolean; autoPassOwnChain?: boolean; legendPayment?: boolean;
     autoAcceptFree?: boolean; hideIdleAdds?: boolean; dedupOptions?: boolean; equipGuard?: boolean };
   target: { pointsShaping: number };
   eval: { gamesPerOpponent: number; opponents: ('best' | 'searchai' | 'bot')[]; searchAiOptions?: Record<string, unknown>;
+    /** eval.servers: a sharded eval's processes use only the first N inference servers (tools/train-eval.ts evalPorts).
+     *  Absent = all of them */
+    servers?: number;
     /** eval.decks: evals draw from these decks instead of `decks` (a wider training pool then leaves the eval series
      *  comparable). Absent = the training decks */
     decks?: DeckConfig;

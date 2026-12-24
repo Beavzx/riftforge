@@ -323,6 +323,42 @@ def resolve(cfg: dict) -> dict:
             raise ValueError("inference.loadBest: false, but selfplay.opponents.weights gives `best` training games")
         if "best" in [str(o) for o in cfg["eval"]["opponents"] or []]:
             raise ValueError("inference.loadBest: false, but eval.opponents has `best`")
+    # inference.route (default absent = "worker": each worker uses one server, as before; 2026-12-23): "length" = each
+    # worker connects to every server and sends a request to the server of its length band, so a batch pads little
+    # (src/ai/selfplay/client.ts LengthRouter). inference.routeBands: fixed thresholds on the entity count, one fewer
+    # than servers, rising; absent = each worker's own running quantiles. Absent from resolved.json unless "length"
+    route = inf.get("route", "worker")
+    if route not in ("worker", "length"):
+        raise ValueError(f"inference.route must be worker or length (got {route!r})")
+    bands = inf.get("routeBands")
+    if bands is not None:
+        if route != "length":
+            raise ValueError("inference.routeBands needs inference.route: length")
+        if (not isinstance(bands, list) or len(bands) != n_servers - 1
+                or any(isinstance(b, bool) or not isinstance(b, int) or b < 1 for b in bands)
+                or any(b2 <= b1 for b1, b2 in zip(bands, bands[1:]))):
+            raise ValueError(f"inference.routeBands must be {n_servers - 1} rising whole numbers, one fewer than the "
+                             f"{n_servers} inference server(s) (got {bands!r})")
+    # inference.routeHoldSec (default absent = 600, the Node side's ROUTE_HOLD_SEC): a routed worker keeps to its own
+    # server this long after it starts (after a restart every game starts at once and the lengths move together)
+    hold = inf.get("routeHoldSec")
+    if hold is not None and (route != "length" or isinstance(hold, bool) or not isinstance(hold, (int, float)) or hold < 0):
+        raise ValueError(f"inference.routeHoldSec must be a number >= 0 and needs inference.route: length (got {hold!r})")
+    # inference.lengthSplit N (default absent / 1 = off): the server sorts each batch by length and runs it as up to N
+    # forward passes of similar length (python/riftzero/infer_server.py); read by the server from config.json
+    ls = inf.get("lengthSplit", 1)
+    if isinstance(ls, bool) or not isinstance(ls, int) or not 1 <= ls <= 16:
+        raise ValueError(f"inference.lengthSplit must be a whole number from 1 to 16 (got {ls!r})")
+    lsm = inf.get("lengthSplitMin", 24)
+    if isinstance(lsm, bool) or not isinstance(lsm, int) or lsm < 1:
+        raise ValueError(f"inference.lengthSplitMin must be a whole number >= 1 (got {lsm!r})")
+    if not isinstance(inf.get("cpuAutocast", False), bool):
+        raise ValueError(f"inference.cpuAutocast must be true or false (got {inf.get('cpuAutocast')!r})")
+    # eval.servers N (default absent = all): a sharded eval's processes use only the first N inference servers
+    # (tools/train-eval.ts evalPorts); the games are the same
+    eval_servers = cfg["eval"].get("servers")
+    if eval_servers is not None and (isinstance(eval_servers, bool) or not isinstance(eval_servers, int) or not 1 <= eval_servers <= n_servers):
+        raise ValueError(f"eval.servers must be a whole number from 1 to the {n_servers} inference server(s) (got {eval_servers!r})")
     def resolve_decks(d: dict, weights: bool = False) -> dict:
         out = {
             "mode": d["mode"], "allowMirror": bool(d.get("allowMirror", True)),
@@ -348,7 +384,10 @@ def resolve(cfg: dict) -> dict:
         "caps": cfg["caps"], "search": search, "evalSearch": eval_search,
         "workers": {"count": int(workers), "concurrentGames": int(sp["concurrentGames"]), "gamesPerShard": int(sp["gamesPerShard"]),
                     "statsEverySec": int(sp["statsEverySec"])},
-        "servers": {"host": inf["host"], "ports": [int(inf["basePort"]) + i for i in range(n_servers)]},
+        "servers": {"host": inf["host"], "ports": [int(inf["basePort"]) + i for i in range(n_servers)],
+                    **({"route": "length", **({"routeBands": [int(b) for b in bands]} if bands is not None else {}),
+                        **({"routeHoldSec": float(hold)} if hold is not None else {})}
+                       if route == "length" else {})},
         "env": cfg["env"], "target": cfg["target"],
         "eval": {"gamesPerOpponent": int(cfg["eval"]["gamesPerOpponent"]), "opponents": list(cfg["eval"]["opponents"]),
                  "gamesByOpponent": {str(k): int(v) for k, v in (cfg["eval"].get("gamesByOpponent") or {}).items()},
@@ -357,6 +396,8 @@ def resolve(cfg: dict) -> dict:
                  **({"decks": resolve_decks({**{k: v for k, v in decks.items() if k != "weights"}, **cfg["eval"]["decks"]})} if cfg["eval"].get("decks") else {}),
                  **({"dealSeed": int(cfg["eval"]["dealSeed"])} if cfg["eval"].get("dealSeed") is not None else {}),
                  **({"rngPerGame": True} if cfg["eval"].get("rngPerGame") else {}),
+                 # eval.servers N: a sharded eval uses only the first N inference servers; only written when set
+                 **({"servers": eval_servers} if eval_servers else {}),
                  # eval.panel: the rotating deck panel (its decks default to the training pool, never with practice
                  # weights) and the opponents that play it; only written when set
                  **({"panel": {"decks": resolve_decks({**{k: v for k, v in decks.items() if k != "weights"},

@@ -61,6 +61,11 @@ class TorchBackend:
             self.device = torch.device("cpu")
             print("[infer] WARNING: serving on CPU (inference.allowCpu is set)", flush=True)
         self.amp = DTYPES.get(inf.get("dtype", "bf16")) if self.device.type == "cuda" else None
+        # inference.cpuAutocast (default absent / false: a CPU server computes in fp32, as before): bf16 autocast on CPU
+        # too. On a CPU with AVX512-BF16 (the EPYC 9754) one thread then evaluates about 1.5x as many positions a second
+        # (docs/ai/inference-throughput-2026-12.md); the answers move by bf16's rounding, as the GPU servers' do
+        if self.device.type == "cpu" and inf.get("cpuAutocast") and inf.get("dtype", "bf16") == "bf16":
+            self.amp = torch.bfloat16
         # inference.loadBest: false = best.pt is never loaded (a run that never plays `best`; config.py checks that)
         self.skip: set[int] = {SLOT_BEST} if inf.get("loadBest", True) is False else set()
         self.models: dict[int, torch.nn.Module] = {}

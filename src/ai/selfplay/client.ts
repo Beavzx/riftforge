@@ -16,12 +16,14 @@
 // hidden-card head's logits, answered as the RFR1 extra block (nE × 2 floats; nExtra 0 from a server or model without
 // the head, or a server from before the flag, which ignores it). Off unless a caller passes { hid: true }.
 import net from 'node:net';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { OBS_FLAG_HID, packObs, schemaHash, setObsFlags, unpackResult, withLength } from '../encode/index.ts';
 import type { EvalOptions, EvalRequest, EvalResult, Evaluator } from './evaluator.ts';
 
 /** The slot an evaluated network plays from: the pinned eval checkpoint (slot 2) when the server offers it. */
 export function evalSlot(ev: Evaluator): number {
-  return ev instanceof InferenceClient && ev.nSlots >= 3 ? SLOT_EVAL : SLOT_LATEST;
+  return (ev instanceof InferenceClient || ev instanceof LengthRouter) && ev.nSlots >= 3 ? SLOT_EVAL : SLOT_LATEST;
 }
 
 export const HELLO_MAGIC = 0x31484652, ACK_MAGIC = 0x31414652, ERR_MAGIC = 0x31454652, PROTO_VERSION = 1;
@@ -162,4 +164,133 @@ export class InferenceClient implements Evaluator {
   get isClosed() { return this.closed; }
 
   async close() { this.closed = true; this.sock?.end(); }
+}
+
+/** How many requests a LengthRouter spreads in turn before it has thresholds of its own, how often it recomputes them
+ *  from its own counts, and the request count at which its own histogram is halved (so the thresholds follow a
+ *  drifting pool). Its own counts are the fallback: the servers' shared counts (readServerLengths) are used when
+ *  there are any. The fallback's memory is short on purpose (about ROUTE_DECAY requests, a few minutes of one worker):
+ *  a worker that cut at lengths it saw long ago sends everything to one server once its games have moved on (measured
+ *  on CPU, 2026-12-23: 85% of the requests on one of three servers, throughput nearly halved). A short memory keeps
+ *  each worker's requests spread evenly; the price is that workers cut at slightly different places. */
+export const ROUTE_WARMUP = 1024, ROUTE_RECALC = 512, ROUTE_DECAY = 8192;
+/** the servers' shared counts are used only when they are this fresh (ms) and hold at least this many requests */
+export const ROUTE_SHARED_MAX_AGE_MS = 60_000, ROUTE_SHARED_MIN = 500;
+/** a routed worker keeps to its own server for this long after it starts (inference.routeHoldSec; see LengthRouter) */
+export const ROUTE_HOLD_SEC = 600;
+
+/** Thresholds that cut a histogram of entity counts (index = rows, value = requests) into `bands` parts of equal
+ *  WORK: a request of n rows counts n + 1 (the tokens the network reads for it), so every server gets the same share
+ *  of the card's work, not of the requests. Band of n = how many thresholds are <= n (a threshold t sends n >= t up).
+ *  Equal lengths never straddle two bands. */
+export function lengthThresholds(hist: ArrayLike<number>, bands: number): number[] {
+  let total = 0; for (let i = 0; i < hist.length; i++) total += hist[i] * (i + 1);
+  const out: number[] = [];
+  let cum = 0, n = 0;
+  for (let k = 1; k < bands; k++) {
+    const want = total * k / bands;
+    while (n < hist.length && cum + hist[n] * (n + 1) <= want) { cum += hist[n] * (n + 1); n++; }
+    // the next length straddles the cut: it goes below when that leaves the parts closer to equal
+    if (n < hist.length && cum + hist[n] * (n + 1) - want < want - cum) { cum += hist[n] * (n + 1); n++; }
+    out.push(n);   // lengths below n hold about k/bands of the work
+  }
+  return out;
+}
+
+/** The lengths the run's inference servers have seen lately, summed over the servers: each server of a run with
+ *  inference.route: length keeps a decaying histogram of its requests' entity rows in its stats file
+ *  (runs/<name>/servers/s<port>.json `lenHist`; infer_server.py). Together the servers see every worker's requests, so
+ *  this is the whole run's current mix of lengths, a few seconds old. null when a file is missing, stale or has no
+ *  histogram, or when there are too few requests in it to cut. */
+export function readServerLengths(runDir: string, ports: number[], now = Date.now()): number[] | null {
+  const sum = new Array<number>(256).fill(0);
+  let total = 0;
+  for (const port of ports) {
+    let st: { lenHist?: number[]; updated?: number };
+    try { st = JSON.parse(readFileSync(join(runDir, 'servers', `s${port}.json`), 'utf8')); } catch { return null; }
+    if (!Array.isArray(st.lenHist) || !(now - (st.updated ?? 0) * 1000 < ROUTE_SHARED_MAX_AGE_MS)) return null;
+    for (let i = 0; i < 256 && i < st.lenHist.length; i++) { sum[i] += st.lenHist[i]; total += st.lenHist[i]; }
+  }
+  return total >= ROUTE_SHARED_MIN ? sum : null;
+}
+
+/** inference.route: length (default off: a worker then has one InferenceClient, as before). One connection to every
+ *  inference server of the run; a request goes to the server of its length band (its observation's entity rows), so
+ *  each server's batches hold observations of similar length and pad little (a batch is padded to its longest
+ *  observation: python/riftzero/dataset.py collate_obs). Same network, same request bytes; only which requests share
+ *  a forward pass changes. Every slot is routed alike.
+ *  The bands, in order of preference: `bands` (inference.routeBands, fixed thresholds); the whole run's current mix
+ *  of lengths, which the worker reads from the servers' stats files every few seconds and passes to setShared (all
+ *  workers then cut at the same places, and the cut follows the mix within seconds, e.g. when every game starts at
+ *  once after a restart); the worker's own counts (the first ROUTE_WARMUP requests go to the servers in turn, then its
+ *  own thresholds, recomputed every ROUTE_RECALC requests). Bands are parts of equal work (lengthThresholds).
+ *  The hold: for `hold.ms` after it is made (inference.routeHoldSec, default ROUTE_HOLD_SEC) the router sends everything
+ *  to `hold.home`, the one server the worker would use unrouted. After a restart every game starts at once and the
+ *  lengths grow together faster than any count of them can follow; cut then, one server gets most of the requests
+ *  (measured on CPU: 73% of them on one of two servers in the first minute). Ten minutes on, the games are at
+ *  different stages and the mix is a run's. */
+export class LengthRouter implements Evaluator {
+  /** requests sent to each server */
+  readonly sent: number[];
+  private hist = new Float64Array(256);
+  private seen = 0;
+  private th: number[] | null;
+  private rr = 0;
+  /** thresholds came from the servers' shared counts (then the worker's own counts no longer set them) */
+  shared = false;
+  private holdUntil = 0;
+  constructor(readonly clients: InferenceClient[], private fixed?: number[] | null,
+    private hold?: { home: number; ms: number } | null, private now: () => number = Date.now) {
+    if (clients.length < 1) throw new Error('LengthRouter needs at least one inference client');
+    if (hold && hold.ms > 0) this.holdUntil = now() + hold.ms;
+    if (fixed && fixed.length !== clients.length - 1) throw new Error(`inference.routeBands needs ${clients.length - 1} thresholds for ${clients.length} servers (got ${fixed.length})`);
+    this.th = fixed ? [...fixed] : null;
+    this.sent = clients.map(() => 0);
+  }
+
+  static async connect(o: ClientOptions, ports: number[], bands?: number[] | null, hold?: { home: number; ms: number } | null): Promise<LengthRouter> {
+    return new LengthRouter(await Promise.all(ports.map(port => InferenceClient.connect({ ...o, port }))), bands, hold);
+  }
+
+  /** still keeping to its own server (the first minutes after the worker started) */
+  get holding(): boolean { return this.holdUntil > 0 && this.now() < this.holdUntil; }
+
+  /** the thresholds in use (null while the first requests are spread in turn) */
+  get thresholds(): number[] | null { return this.th; }
+  get count() { let n = 0; for (const c of this.clients) n += c.count; return n; }
+  get nSlots() { return Math.min(...this.clients.map(c => c.nSlots)); }
+  get inFlight() { let n = 0; for (const c of this.clients) n += c.inFlight; return n; }
+  /** any connection gone: the worker exits and is restarted, as it is when its one server goes */
+  get isClosed() { return this.clients.some(c => c.isClosed); }
+
+  /** cut at the whole run's mix of lengths (readServerLengths); ignored with fixed bands or without counts */
+  setShared(hist: ArrayLike<number> | null): void {
+    if (this.fixed || !hist) return;
+    this.th = lengthThresholds(hist, this.clients.length);
+    this.shared = true;
+  }
+
+  /** the server index a request of `nEntities` rows goes to now (and count it) */
+  route(nEntities: number): number {
+    if (!this.fixed && !this.shared) {
+      this.hist[Math.min(255, Math.max(0, nEntities))]++;
+      this.seen++;
+      if (this.seen === ROUTE_WARMUP || (this.seen > ROUTE_WARMUP && this.seen % ROUTE_RECALC === 0)) {
+        this.th = lengthThresholds(this.hist, this.clients.length);
+        if (this.seen % ROUTE_DECAY === 0) for (let i = 0; i < this.hist.length; i++) this.hist[i] /= 2;
+      }
+    }
+    let b: number;
+    if (this.holdUntil > 0 && this.now() < this.holdUntil) b = this.hold!.home % this.clients.length;
+    else if (!this.th) { b = this.rr; this.rr = (this.rr + 1) % this.clients.length; }
+    else { b = 0; while (b < this.th.length && nEntities >= this.th[b]) b++; }
+    this.sent[b]++;
+    return b;
+  }
+
+  evaluate(req: EvalRequest, slot = SLOT_LATEST, opts?: EvalOptions): Promise<EvalResult> {
+    return this.clients[this.route(req.obs.nEntities)].evaluate(req, slot, opts);
+  }
+
+  async close() { await Promise.all(this.clients.map(c => c.close())); }
 }

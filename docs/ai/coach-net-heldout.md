@@ -48,10 +48,11 @@ What would change the recommendation ("keep the heuristic as the default until t
 net's interval for the Brier difference lying wholly below zero over all rows, and no kind of game or turn bucket
 where the heuristic is clearly ahead (its interval wholly on its side).
 
-**Added 2026-12-24 17:26 UTC, after six trial games on other seeds (9,900,000 to 9,900,005).** The trial was to time
+**Added 2026-12-24 17:24 UTC, after six trial games on other seeds (9,900,000 to 9,900,005).** The trial was to time
 the tool; I looked at the rows of one of its games (net against net, Ornn against Azir) to check the columns, and saw
-three things that change what the tables must show. The series had been started two minutes earlier (17:24); none of
-its games had finished and none of its output had been read.
+three things that change what the tables must show. The series had been started a minute earlier (17:23:11); no rows
+file of it had been written and none of its output had been read. (Section 0 above was written at about 17:10, not
+17:35: I had misjudged the clock.)
 
 - A row is written whenever the turn, the player or the decision kind differs from the quiet decision before it, as
   `tools/coach-calibrate.ts` does it (its comment says "one row per turn, player and decision kind"; its code

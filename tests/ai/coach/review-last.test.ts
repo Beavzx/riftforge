@@ -21,8 +21,7 @@ const deck = (n: string) => loadDeckFile(join(ROOT, 'decks', `${n}.json`));
 
 /**
  * A game of the rules bot against itself, written down as the website writes its records: every action applied, also
- * one the engine undid. Vex against Rek'Sai, seed 70: Vex's Baron Nashor is rolled back once (the game of
- * tests/ai/selfplay/bot-rollback.test.ts). `cancelFor` adds a play that seat starts and takes back, as a player can.
+ * one the engine undid. Vex against Rek'Sai, seed 70, with one play sent unpaid and undone (see below). `cancelFor` adds a play that seat starts and takes back, as a player can.
  */
 function botRecord(cancelFor: PlayerId | null = 0): { rec: GameRecord; cancelAt: number; rollbackAt: number } {
   const decks = [deck('home-vex'), deck('home-rek-sai')];
@@ -47,7 +46,13 @@ function botRecord(cancelFor: PlayerId | null = 0): { rec: GameRecord; cancelAt:
         break;
       }
     }
-    const a = chooseAction(g, p)!;
+    let a = chooseAction(g, p)!;
+    // Engine audit 2026-12: the unpayable Baron Nashor is no longer listed, so the undone play is made on purpose, as in
+    // tests/ai/selfplay/bot-rollback.test.ts: the first card played in a main phase from turn 7 is first sent with a
+    // payment plan that pays nothing, which the engine undoes.
+    if (rollbackAt < 0 && a.type === 'playCard' && !a.payment && g.turn >= 7 && g.pending?.kind === 'mainAction' && !g.pending.inStep) {
+      a = { ...a, payment: { exhaust: [], recycle: [] } };
+    }
     const r = applyAction(g, a);
     if (r.events[0]?.type === 'rollback' && rollbackAt < 0) rollbackAt = actions.length;
     actions.push(a);

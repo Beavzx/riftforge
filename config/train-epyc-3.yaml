@@ -103,7 +103,8 @@ inference:
   basePort: 47000       # epyc-2's ports: epyc-2 must be stopped first (the launcher refuses ports in use)
   gpus: [0]             # one RTX 3060 Ti 8 GB
   serversPerGpu: 4
-  maxBatch: 512
+  maxBatch: 256         # restart 2b (was 512): a batch of 464 does not fit memoryFraction 0.15 (N5 R7); 232 is the card's best size
+  route: length         # restart 2b: each server takes one length band (N5 R1: x1.18 on the card, answers unchanged within noise)
   batchTimeoutMs: 2.0
   dtype: bf16
   reloadEverySec: 20
@@ -164,6 +165,7 @@ train:
                         # policy not clearly worse. Rollback: 0.0 and restart.
 
 eval:
+  servers: 1            # restart 2b: a sharded eval uses server 0 only (N5 R2: self-play keeps 0.95 of its rate during an eval, was 0.81)
   everyCheckpoints: 6   # every 1,500 steps (~2.4 h at 620 steps/h)
   atStart: true         # evaluate step 0 (= epyc-2's weights) once: vs epyc2 a mirror, 32-48 of 80 expected, anything else
                         # is a failed surgery (spec §3.4 level 5); vs searchai/searchai:strong the "before" reading

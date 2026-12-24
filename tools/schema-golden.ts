@@ -6,7 +6,8 @@
 //   RIFTFORGE_SCHEMA=2|3 node --import tsx tools/schema-golden.ts --check
 //   RIFTFORGE_SCHEMA=2 node --import tsx tools/schema-golden.ts --rerecord [--ref <commit>]
 //       -> the same file again, after an ENGINE change (review R3, 2026-12-24): the games are kept, each one cut at the
-//          first recorded action this engine refuses, and the v2 frames are recorded anew. Run it on a checkout whose
+//          first recorded action this engine refuses and played on from there by a seeded random policy, and the v2
+//          frames are recorded anew. Run it on a checkout whose
 //          src is <ref>'s (default main) and whose encoder has no v3 change yet (e.g. a scratch worktree of the
 //          restart tree with only tools/schema-golden.ts added), then copy the file into the tree that merges v3.
 //
@@ -25,6 +26,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyAction, getLegalActions } from '../src/engine/index.ts';
 import type { Action, DeckList, GameState, PlayerId } from '../src/engine/types.ts';
+import { makeRng } from '../src/engine/rng.ts';
 import { encodeObservation, encodeActions, packObs, schemaHash, withLength, ENCODER_VERSION, type EncodedActions } from '../src/ai/encode/index.ts';
 import { cutToBase, type BaseDims } from './schema-fixture.ts';
 import { deckByName, liveEnv, newGame, readJsonl, registerDecks, type GameRec } from './position-suite/lib.ts';
@@ -115,18 +117,31 @@ if (process.argv[1]?.endsWith('schema-golden.ts')) {
     const encDiff = execSync(`git diff ${ref} --stat -- src/ai/encode src/engine src/cards src/ai/env src/ai/selfplay`, { cwd: ROOT, encoding: 'utf8' }).trim();
     if (encDiff) throw new Error(`src differs from ${ref}:\n${encDiff}`);
     const f = loadGolden(); registerDecks(f.decks);
-    let cut = 0, lost = 0;
+    let cut = 0, lost = 0, contd = 0;
     const games: GoldenGame[] = f.games.map(gm => {
       let g = newGame(gm); let ply = 0;
       for (; ply < gm.actions.length; ply++) { try { g = applyAction(g, gm.actions[ply]).state; } catch { break; } }
-      if (ply < gm.actions.length) { cut++; lost += gm.actions.length - ply; console.log(`  ${gm.id} (${gm.decks.join(' v ')}): cut at action ${ply} of ${gm.actions.length}`); }
-      return { ...gm, actions: gm.actions.slice(0, ply) };
+      if (ply === gm.actions.length) return gm;
+      // cut here, then played on to the end by a seeded random policy (as tests/ai/encode/_games.ts: 80% a move that is
+      // not a pass when there is one), so the decks the engine change touched keep their late-game positions
+      const actions = gm.actions.slice(0, ply); const r = makeRng(fnv(gm.id) || 1); let added = 0;
+      for (let tries = 0; added < 400 && tries < 4000 && g.winner === null && g.pending && g.turn <= 40; tries++) {
+        const legal = getLegalActions(g, g.pending.player).filter(x => x.type !== 'concede'); if (!legal.length) break;
+        const nonPass = legal.filter(x => x.type !== 'endTurn' && x.type !== 'pass');
+        const pool = nonPass.length && r() < 0.8 ? nonPass : legal; const act = pool[Math.floor(r() * pool.length)];
+        let res; try { res = applyAction(g, act); } catch { continue; }
+        if (res.events[0]?.type === 'rollback') continue;
+        g = res.state; actions.push(act); added++;
+      }
+      cut++; lost += gm.actions.length - ply; contd += added;
+      console.log(`  ${gm.id} (${gm.decks.join(' v ')}): cut at action ${ply} of ${gm.actions.length}, played on for ${added} (turn ${g.turn}${g.winner !== null ? ', won' : ''})`);
+      return { ...gm, actions };
     });
     const positions: Golden['positions'] = [];
     games.forEach((gm, gi) => eachKept(gm, (ply, g) => { const [a, b, c] = goldenFrames(g); positions.push({ g: gi, ply, h: [sha(a), sha(b), sha(c)] }); }));
     const commit = execSync('git rev-parse HEAD', { cwd: ROOT, encoding: 'utf8' }).trim();
     const out: Golden = { recorded: { schemaHash: schemaHash(), version: 2, commit, date: new Date().toISOString(),
-      note: `re-recorded on src identical to ${ref} (${execSync(`git rev-parse --short ${ref}`, { cwd: ROOT, encoding: 'utf8' }).trim()}); the games of the first recording (${f.recorded.note}), ${cut} of ${games.length} cut where this engine refuses the recorded action (${lost} actions dropped)` },
+      note: `re-recorded on src identical to ${ref} (${execSync(`git rev-parse --short ${ref}`, { cwd: ROOT, encoding: 'utf8' }).trim()}); the games of the first recording (${f.recorded.note}), ${cut} of ${games.length} cut where this engine refuses the recorded action (${lost} actions dropped) and played on by a seeded random policy (${contd} actions)` },
       decks: f.decks, games, positions };
     writeFileSync(GOLDEN_FILE, gzipSync(Buffer.from(JSON.stringify(out)), { level: 9 }));
     console.log(`re-recorded ${games.length} games (${cut} cut), ${positions.length} positions (were ${f.positions.length}) -> ${GOLDEN_FILE}`);

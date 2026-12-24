@@ -1,13 +1,18 @@
 # Inference throughput on the 3060 Ti (job N5 / RA, 2026-12-23)
 
-Branch `feat/inference-throughput` (from main 93b44c8). Nothing here is merged, switched on, or run on the GPU.
-Evidence (scripts, raw output): `~/riftforge-evidence/2026-12-23/n5-inference/`.
+Branch `feat/inference-throughput` (from main 93b44c8). Nothing here is switched on.
+Evidence (scripts, raw output): `~/riftforge-evidence/2026-12-23/n5-inference/` and `.../2026-12-24/n5-inference/`.
+
+**Update, 24 December.** The coordinator ran the GPU benchmark (12:59 to 13:05 UTC, step 306,000). **Section 10 has
+the measured ranking, what was built from it (`inference.dtype: fp16w`, `inference.compile`), and what the next GPU
+window has to check.** Sections 1 to 9 are the report of 23 December, written before any GPU number existed, and are
+left as they were except where a line says "corrected".
 
 Words: an **evaluation** is one network request. **Rows** are an observation's entity rows; a batch is padded to its
 longest observation, so the network reads padded rows. *Measured* means measured here, on the machine named;
 *proxy* means measured on CPU as a stand-in for the GPU; *estimate* and *argued* mean not measured.
 
-## 1. The answer
+## 1. The answer (23 December; the measured ranking is section 10.1)
 
 **No change can be ranked by GPU gain yet: nothing was measured on the GPU.** The job was not allowed to start a CUDA
 process, so every GPU number waits for `tools/gpu-infer-bench.py` (section 5), about 10 minutes while the run is
@@ -397,15 +402,38 @@ autocast 1.05 to 1.25; fp32 0.4 to 0.7.]
 - Otherwise drop it. If R5 and R6 are both under 1.10 and R0 says the card is the limit, the kernels are what they
   are in PyTorch: that is the case for an exported runtime (section 3.6).
 
-**R7. Memory.** `[size]` peak reserved at batch 464 = P.
-- `inference.memoryFraction` may go down to (1.5 x P + 100) / 7,842, and no lower. [P about 400 to 600 MB, so the
-  present 0.15 is about right.]
+**R7. Memory** (corrected 24 December: the rule as first written used "peak reserved" of the `[size]` table, and
+in the benchmark's first version that figure carried the allocator's cache over from the arms before it, so it was
+not a batch's own need. The script now empties the cache before each arm. Section 10.3 has the reading.)
+- A batch needs its `peak alloc` in `[size]`, and a server that keeps meeting such batches settles at the
+  `peak reserved` of a fresh process (`[multi]`, per process in the JSON; `[backend]`).
+- `inference.memoryFraction` x 7,842 MB has to stay above the peak alloc of the largest batch a server can be sent,
+  or that batch fails and is retried as halves every time.
 
 **R8. The answers.** `[noise]`, first three lines.
 - "4 length bands vs random" no larger than "random vs another random batching" in every column, or both zero:
   the bands do not change the answers. That is RA's gate.
 - The banded line larger: compare "live (4 length bands) vs fp32 strict" with "live (random) vs fp32 strict".
   Within 10% of each other: still inside the noise the run has. Not within: stop, do not deploy the bands, report.
+
+**R9. `inference.dtype: fp16w`** (`[backend]`, section 10.4). Switch it on only if all four hold:
+- its evaluations a second are 1.15 times the "today" row's or more [1.20 to 1.25];
+- its "answers against fp32 strict" line is no larger than today's line in every column [it was smaller in every
+  column in `[dtype]` / `[noise]` on 24 December];
+- fallbacks 0;
+- the fp16 check's mean under 2e-3 and its largest under 0.05 [8e-4 and 0.02].
+
+**R10. `inference.compile: true`** (`[backend]`). Switch it on only if all hold:
+- 1.10 times today's row or more [1.15 to 1.20];
+- graphs compiled while serving 0, and after the reload 0. Anything else means a batch waited for a compile;
+- the first batch after the reload within 3 times the usual batch;
+- start-up under 180 s (the launcher gives a server 600 s to listen);
+- peak reserved no more than 300 MB above today's row;
+- its answers line within 1.25 times today's line in the two "mean" columns (compiled bf16 is the same arithmetic
+  rounded in other places; it should sit where the live path sits).
+
+**Both together.** If "fp16w + compile" passes R9 and R10 and beats the better single row by 1.08 or more, use both;
+otherwise the better single row. [My guess: the fused path leaves the compiler little, so fp16w alone.]
 
 ## 7. Deploy order
 
@@ -436,7 +464,8 @@ Each step is one restart by the coordinator. The golden tests cover "off"; nothi
      a second are more than 3% *lower* at the same worker CPU. "No more evaluations" alone is not a reason when the
      workers are at their limit: then the gain shows as GPU load.
 4. Only if R3 says so: `serversPerGpu: 2` and `lengthSplit: 2`, as its own restart, read the same way.
-5. R5 and R6 are builds, not switches.
+5. R5 and R6 are builds, not switches. (24 December: both are built, section 10; restart 2b carries
+   `inference.route: length`, `eval.servers: 1` and, by section 10.3, `inference.maxBatch: 256`.)
 
 ## 8. Not verified, and one question
 
@@ -467,3 +496,148 @@ games (the ideas report's kill list; smaller saving)?
 
 Seen before the protocol was written, so not predictions: one 5-second `pmon` sample, the servers' stats files, the
 eval log's timings.
+
+## 10. 24 December: the GPU's numbers, and the two faster paths
+
+### 10.1 The measured ranking
+
+`~/riftforge-evidence/2026-12-24/n5-inference/gpu-bench-130516.txt` (RTX 3060 Ti alone on the card, torch 2.10,
+step 306,000, 10,000 archived positions, 5.4 minutes). All *measured* on the GPU; "x" is evaluations a second
+against the row named.
+
+| # | Change | Measured | Rule | State |
+|---|---|---|---|---|
+| 1 | `inference.dtype: fp16w` (fp16 weights, no autocast) | x1.239 against bf16 autocast (batch 116, banded, one process). Nearer to fp32 than the live path in every column: mean value difference 8.1e-4 against 4.8e-3, top move differs on 11 of 10,000 against 52 | R5 | **Built** (10.4); the server's own path waits for the next GPU window (R9) |
+| 2 | `inference.compile: true` | x1.185 against the same uncompiled; 31 s to compile | R6 | **Built** (10.5); waits for R10 |
+| 3 | `inference.route: length` | x1.180 with four processes (9,530 to 11,247 a second); x1.167 in one process; rows x1.21 fewer | R1 | Built on 23 December; restart 2b |
+| 4 | `eval.servers: 1` | Self-play gets 0.807 of the card with an eval's small passes on every server and 0.946 with them on one: x1.17 while an eval's net games run | R2 | Built on 23 December; restart 2b |
+| 5 | Two or six servers | None beats four banded servers (best two-server row x0.98, six x0.93) | R3 | Keep four |
+| 6 | Batches of 232 instead of 116 | x1.086 | R4 | No change |
+| 7 | fp16 autocast | x1.011 | R5 | No change |
+| 8 | bf16 weights, no autocast | x1.244, but further from fp32 than the live path (mean 6.7e-3, 63 top moves) | R5 | Not built |
+
+What the table explains:
+- **A forward pass costs 3.5 ms before its first position, then 72 µs a position** (fitted from batch 4 and 116).
+  A batch of 1 takes 3.56 ms and a batch of 116 takes 11.9 ms. That fixed part is why an eval's passes of three
+  requests are so dear (three of them halve a server's self-play), and it is what fp16w and the compiler cut: both
+  remove work that does not depend on the batch.
+- **The card can do more than the live run gets from it**: four processes did 9,530 a second, the run 6,700 to
+  7,400 (R0: 1.29 to 1.42 times). The eval's small passes are most of that gap (rows 4 above).
+- **The answers do depend on the batch on CUDA**, a little: two random batchings of the same positions differ by
+  1.1e-5 on average (largest 0.012, one top move in 10,000). Banded against random: 3.9e-5, largest 0.044, two top
+  moves, none with the two best options more than 0.02 apart. Both are a hundred times smaller than the live
+  path's distance from fp32 (4.8e-3), which is identical for banded and random batches. My CPU result of zero
+  (section 3.5) did not carry over.
+
+### 10.2 My reading rule R7 was wrong
+
+The coordinator's R7 gave a floor of 0.73 for `inference.memoryFraction`. The fault is mine, in two places: the
+`[size]` table's "peak reserved" kept the allocator's cache from the arms before it (the script reset the peak but
+not the cache), and the rule multiplied that number. Section 6 is corrected and the script fixed.
+
+### 10.3 What `memoryFraction` needs (the coordinator's question)
+
+From the same run. "Tensors" is `peak alloc` of `[size]` (a batch's own need); "settles at" is the peak reserved of a
+fresh process that served only such batches for 8 s (`[multi]`, per process).
+
+| Batch | Tensors | A fresh server settles at |
+|---|---|---|
+| 116, random lengths | 419 MB | 578 to 1,130 MB |
+| 116, one length band | | 380 to 758 MB |
+| 232, random | 613 MB | 1,096 to 1,882 MB |
+| 232, one band | | 788 to 1,174 MB |
+| 464, random | 1,554 MB | 2,148 MB |
+
+- **Today's 0.15 (1,176 MB) is right for today's batches** (mean 77 to 116): the tensors fit three times over, and
+  the cap only makes the allocator reuse its cache (the live servers sit at 880 to 980 MB).
+- **Length bands lower the need** (380 to 758 MB against 578 to 1,130): one more reason to route.
+- **A batch of 464 cannot fit under 0.15**: 1,554 MB of tensors against a cap of 1,176. It would fail and be
+  retried as halves every time. Unrouted, a server is never sent that many (at most 180 self-play requests plus an
+  eval's). Routed, it can be, when the bands are out of balance.
+- **So with `inference.route: length`, set `inference.maxBatch: 256`** instead of raising the fraction. A batch of
+  232 is also the card's best size (10,599 a second against 9,918 at 464), so the cap costs nothing. *Argued* from
+  these numbers; not run.
+
+### 10.4 `inference.dtype: fp16w`
+
+`python/riftzero/torch_backend.py`. Each slot's fp32 model is loaded, swapped and looked up exactly as before, and
+carries a copy of itself in fp16. A batch's float inputs are cast to fp16 and run on the copy without autocast, which
+is what lets torch's fused encoder-layer path run. This is the benchmark's "fp16 weights, no autocast" row with
+nothing changed in the arithmetic: softmax, LayerNorm and the value's tanh are in fp16 there too, and the row's
+noise was measured with them so.
+
+I did not move those back to fp32. Inside the encoder they are part of the fused call, so fp32 there would mean
+leaving the path that gives the gain; and the measured answers do not ask for it. What the option has instead:
+
+- **A check on every batch.** A value, or a legal option's logit, that is not finite sends the whole batch to the
+  fp32 model the way it ran before the option (bf16 autocast on the GPU). `fp16Fallbacks` in the stats file counts
+  them. fp16's largest number is 65,504, where bf16 has fp32's range.
+- **A running comparison.** One batch in `inference.fp16CheckEvery` (default 1,000; 0 = never) is also run in plain
+  fp32 (no autocast, TF32 off for that pass) and the difference of the values is kept: `fp16Check` in the stats
+  file = batches compared, mean and largest difference since the server started. The fp16 answer is still the one
+  sent. This is there because the weights keep changing and the benchmark saw one checkpoint. Cost: one fp32 pass
+  per 1,000 batches.
+
+Why the running comparison and not only the overflow check (*measured*, CPU, fp32, step 306,000, 696 positions):
+the largest number between two encoder layers is 363, the largest root-mean-square of a token 59, the largest after
+a feed-forward's first layer 18. 363 is above 256, the square root of fp16's largest number, so a kernel that
+squared it in fp16 would overflow. Neither the CPU's nor the GPU's kernels do (the answers are close on both), but
+it is their doing, not headroom in the format.
+
+Answers against plain fp32 through the server's own backend, **on CPU** (3,000 positions, batches of 116; the CPU's
+fp16 kernels are not the GPU's):
+
+| Path | Value: mean / largest | Policy: mean / largest | Top move differs |
+|---|---|---|---|
+| bf16 autocast (the live path's format) | 6.7e-3 / 0.093 | 2.7e-3 / 0.046 | 19 (1 clear) |
+| fp16w | 9.3e-4 / 0.016 | 3.8e-4 / 0.006 | 6 (0 clear) |
+| compile, fp32 | 5e-7 / 6e-6 | 2e-7 / 2e-6 | 2 (0 clear) |
+| compile, bf16 autocast | 6.5e-3 / 0.122 | 2.7e-3 / 0.036 | 23 (0 clear) |
+| compile, fp16w | 8.5e-4 / 0.014 | 3.7e-4 / 0.007 | 7 (0 clear) |
+
+So on CPU as on the GPU, fp16 weights sit about seven times nearer to fp32 than bf16 autocast does. No fallback
+happened in any run.
+
+### 10.5 `inference.compile: true`
+
+The forward pass runs through `torch.compile(model, dynamic=True)` (default mode: no CUDA graphs, section 3.6).
+
+- **Reloads.** A published checkpoint is loaded as a new module and swapped in as before. It needs no new compile: a
+  module of the same class and shapes uses the code already there, with its own weights (in torch 2.10 the weights
+  are inputs of the compiled code, not part of it; `torch._dynamo.config.inline_inbuilt_nn_modules` is on).
+  *Measured* on CPU with the live net: 0 graphs compiled after a reload; and the test loads different weights and
+  checks that the answers are the new weights'. `compiles` in the stats file counts
+  the graphs compiled so far; **if it rises after a publish, a batch waited for a compile**.
+- **Batch shapes.** Batch size, rows and options all vary, and one compiled graph serves every size of two or more.
+  A batch of one request, a batch whose longest option list is one, and a request for the hidden-card head each
+  need a graph of their own: 12 graphs in all (*measured*, CPU). They are compiled at start-up on made-up
+  requests, before the server listens (65 s on CPU for the live net; the benchmark measured 31 s on the GPU for
+  the first of them). After start-up, 30 batches of real shapes plus the odd ones compiled nothing.
+- **torch's limit.** PyTorch's documentation gives `torch._dynamo.config.recompile_limit` a default of 8, the
+  twelve graphs are more than that allows for one function, and past the limit the function runs uncompiled. The
+  backend raises the limit to 32 for the server process.
+- **With fp16w** it compiles the fp16 copy. Whether that adds anything on the GPU is not known.
+- **Memory on the card: not known.** The compiler itself needs CPU memory and time in each server at start-up.
+
+### 10.6 What the next GPU window has to check
+
+```bash
+.venv/bin/python tools/gpu-infer-bench.py --only backend     # about 5 minutes; refuses while anything holds the GPU
+```
+
+It runs the server's own backend in four fresh processes (today's settings, fp16w, compile, both) and prints, per
+arm: evaluations a second, start-up time, graphs compiled at start / while serving / after a reload, the first
+batch after the reload, memory, fp16 fallbacks and the check's readings, and the answers against fp32 strict on the
+same 10,000 positions. Read it by R9 and R10. It has run on CPU only.
+
+Only the GPU can say:
+- the speed of either path through the server's code (the `[dtype]` and `[compile]` rows of 24 December were a bare
+  forward pass, without the server's padding, slicing and checks);
+- that a reload compiles nothing on CUDA, and what the first batch after it costs;
+- the compiler's memory on the card and its start-up time with four servers compiling at once;
+- the two together;
+- the fallback path on CUDA (bf16 autocast). It runs only when fp16 gives an answer that is not finite, which the
+  benchmark cannot provoke; the logic is tested on CPU with weights made too large for fp16.
+
+After a deploy, in `runs/epyc-3/servers/s4700*.json`: `fp16Fallbacks` stays 0, `fp16Check.meanDv` stays under 2e-3
+(over 5e-3 it is worse than the path it replaced: switch it off), `compiles` does not move after start-up.

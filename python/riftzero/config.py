@@ -352,6 +352,15 @@ def resolve(cfg: dict) -> dict:
     lsm = inf.get("lengthSplitMin", 24)
     if isinstance(lsm, bool) or not isinstance(lsm, int) or lsm < 1:
         raise ValueError(f"inference.lengthSplitMin must be a whole number >= 1 (got {lsm!r})")
+    # inference.dtype: bf16 | fp16 | fp32 (autocast, as before) | fp16w (fp16 weights without autocast, torch's fused
+    # encoder path; python/riftzero/torch_backend.py). inference.compile (default absent / false): torch.compile
+    if inf.get("dtype", "bf16") not in ("bf16", "fp16", "fp32", "fp16w"):
+        raise ValueError(f"inference.dtype must be bf16, fp16, fp32 or fp16w (got {inf.get('dtype')!r})")
+    ce = inf.get("fp16CheckEvery", 1000)
+    if isinstance(ce, bool) or not isinstance(ce, int) or ce < 0:
+        raise ValueError(f"inference.fp16CheckEvery must be a whole number >= 0 (got {ce!r})")
+    if not isinstance(inf.get("compile", False), bool):
+        raise ValueError(f"inference.compile must be true or false (got {inf.get('compile')!r})")
     if not isinstance(inf.get("cpuAutocast", False), bool):
         raise ValueError(f"inference.cpuAutocast must be true or false (got {inf.get('cpuAutocast')!r})")
     # eval.servers N (default absent = all): a sharded eval's processes use only the first N inference servers

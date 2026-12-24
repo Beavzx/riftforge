@@ -6,6 +6,8 @@
   padding   padded rows of a batch by batch size: random batches, length bands (2, 3, 4, 6, 8), one sorted queue split in k
   rows      P1 + P2: forward time of random against banded batches of 116, and against rows / batch size / option rows
   noise     P6: how far the answers move between two batchings of the same positions (bf16 autocast, fp32)
+  fast      inference.dtype fp16w and inference.compile through the real backend: answers against plain fp32, what is
+            compiled at start-up and after it, and the size of the numbers inside the net (fp16's headroom)
 
 Positions are the recorded decisions of the newest shard files; the checkpoint is a live one. Timings are thread CPU
 time on one thread with the arms interleaved (the box is busy, so wall time would measure the neighbours).
@@ -237,9 +239,103 @@ def cmd_noise(a):
         Path(a.out).write_text(json.dumps(out, indent=1))
 
 
+def backend_answers(be, obs, batches):
+    """As answers(), through TorchBackend.infer (the server's own code path)."""
+    v = np.zeros(len(obs), np.float32); top = np.zeros(len(obs), np.int64); pol = [None] * len(obs)
+    for ix in batches:
+        out = be.infer([obs[j] for j in ix])
+        for r, j in zip(out, ix):
+            lg = np.asarray(r[1], np.float64)
+            v[j] = r[0]; top[j] = int(lg.argmax())
+            e = np.exp(lg - lg.max()); pol[j] = e / e.sum()
+    return v, top, pol
+
+
+def cmd_fast(a):
+    """inference.dtype fp16w and inference.compile through the real backend, on CPU: answers against plain fp32,
+    compiles at start-up and after it, and how large the numbers inside the net are (fp16's headroom)."""
+    import tempfile
+    from riftzero.schema import load_schema
+    from riftzero.torch_backend import TorchBackend, compiled_graphs
+    torch.set_num_threads(a.threads)
+    obs = load_obs(a.shards, a.files, a.positions)
+    ne = np.array([o.n_e for o in obs])
+    rng = np.random.default_rng(4)
+    B = 116
+    perm = rng.permutation(len(obs))
+    rand = [perm[i:i + B] for i in range(0, len(perm), B)]
+    # the shapes a server also meets: one request, a few requests, one option
+    one_opt = [i for i, o in enumerate(obs) if o.n_a == 1][:6]
+    odd = [np.array([0]), np.array([1, 2, 3]), np.array(one_opt[:1] or [4]), np.array(one_opt or [5, 6])]
+    tmp = Path(tempfile.mkdtemp(prefix="infer-fast-"))
+    for f in ("schema.json", "card_static.f32", "card_index.json"):
+        if (a.run / f).exists():
+            (tmp / f).symlink_to((a.run / f).resolve())
+    (tmp / "ckpt").mkdir()
+    (tmp / "ckpt" / "latest.pt").symlink_to(a.ckpt.resolve())
+    schema = load_schema(tmp)
+    base = {"allowCpu": True, "gpus": [0], "loadBest": False}
+    mk = lambda **kw: TorchBackend(tmp, schema, {"inference": {**base, **kw}}, None)
+    print(f"{a.ckpt.name}; {len(obs)} positions; batches of {B}, random; CPU kernels (the GPU's fp16 and compiled kernels are not these)")
+    t0 = time.time(); ref_be = mk(dtype="fp32"); ref = backend_answers(ref_be, obs, rand); t_ref = time.time() - t0
+    out = []
+    arms = [("bf16 autocast (the live path's format)", dict(dtype="bf16", cpuAutocast=True)),
+            ("fp16w", dict(dtype="fp16w")),
+            ("compile, fp32", dict(dtype="fp32", compile=True)),
+            ("compile, bf16 autocast", dict(dtype="bf16", cpuAutocast=True, compile=True)),
+            ("compile, fp16w", dict(dtype="fp16w", compile=True))]
+    for name, kw in arms:
+        if a.arms and not any(x in name for x in a.arms.split(",")):
+            continue
+        g0 = compiled_graphs()
+        t0 = time.time(); be = mk(**kw); t_start = time.time() - t0
+        g1 = compiled_graphs()
+        t0 = time.time(); got = backend_answers(be, obs, rand); dt = time.time() - t0
+        for ix in odd:
+            be.infer([obs[j] for j in ix])
+        g2 = compiled_graphs()
+        r = compare(name, got, ref, obs)
+        r.update(start_s=t_start, ms_per_position=dt / len(obs) * 1000, fallbacks=be.fallbacks)
+        if kw.get("compile"):
+            # a publish: the file changes, the backend loads a new module; nothing may be compiled for it
+            old = be.models[0]
+            be.mtimes.clear(); be.maybe_reload()
+            assert be.models[0] is not old
+            again = backend_answers(be, obs, rand[:3])
+            g3 = compiled_graphs()
+            same = all(np.array_equal(again[0][ix], got[0][ix]) for ix in rand[:3])
+            r.update(graphs_at_start=g1 - g0, compiled_after_start=g2 - g1, compiled_after_reload=g3 - g2, same_after_reload=bool(same))
+            print(f"    start-up {t_start:.0f} s, {g1 - g0} graphs; compiled while serving {len(rand) + len(odd)} batches of real shapes: {g2 - g1}; "
+                  f"after a reload: {g3 - g2} (answers the same: {same})")
+        print(f"    {dt / len(obs) * 1000:.1f} ms a position (fp32: {t_ref / len(obs) * 1000:.1f}); fp16 fallbacks {be.fallbacks}", flush=True)
+        out.append(r)
+        del be
+    # fp16's headroom: the largest numbers the net holds between its layers, in fp32
+    m = ref_be.models[0]
+    peak = {"abs": 0.0, "rms": 0.0, "ff": 0.0}
+
+    def hook(_mod, inp, outp):
+        x = outp if torch.is_tensor(outp) else outp[0]
+        peak["abs"] = max(peak["abs"], float(x.abs().max()))
+        peak["rms"] = max(peak["rms"], float(x.float().pow(2).mean(-1).sqrt().max()))
+    hs = [layer.register_forward_hook(hook) for layer in m.encoder.layers]
+    hs.append(m.encoder.layers[0].register_forward_pre_hook(lambda _m, inp: hook(_m, inp, inp[0])))
+    ff = [layer.linear1.register_forward_hook(lambda _m, _i, o: peak.__setitem__("ff", max(peak["ff"], float(o.abs().max())))) for layer in m.encoder.layers]
+    # hooks switch torch's fused path off for these passes, which is what lets them see between the layers
+    for ix in rand[: max(4, len(rand) // 4)]:
+        ref_be.infer([obs[j] for j in ix])
+    for h in hs + ff:
+        h.remove()
+    print(f"numbers inside the fp32 net ({sum(len(ix) for ix in rand[: max(4, len(rand) // 4)])} positions): largest |x| between encoder layers {peak['abs']:.1f}, "
+          f"largest root-mean-square of a token {peak['rms']:.1f}, largest |x| after a feed-forward's first layer {peak['ff']:.1f}  (fp16's largest number is 65,504; its square root 256)")
+    if a.out:
+        Path(a.out).write_text(json.dumps({"rows": out, "peak": peak}, indent=1))
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["padding", "rows", "noise"])
+    ap.add_argument("what", choices=["padding", "rows", "noise", "fast"])
+    ap.add_argument("--arms", default="", help="fast: comma list of words; only arms whose name holds one run")
     ap.add_argument("--shards", type=Path, default=Path.home() / "shard-archive" / "epyc-3")
     ap.add_argument("--run", type=Path, default=Path.home() / "riftforge" / "runs" / "epyc-3", help="for schema.json and the card table (read only)")
     ap.add_argument("--ckpt", type=Path, default=Path.home() / "ckpt-archive" / "epyc-3" / "step_282000.pt")
@@ -249,7 +345,7 @@ def main():
     ap.add_argument("--threads", type=int, default=1)
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
-    {"padding": cmd_padding, "rows": cmd_rows, "noise": cmd_noise}[a.what](a)
+    {"padding": cmd_padding, "rows": cmd_rows, "noise": cmd_noise, "fast": cmd_fast}[a.what](a)
 
 
 if __name__ == "__main__":

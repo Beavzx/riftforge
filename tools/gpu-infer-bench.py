@@ -26,6 +26,11 @@ run's own inference settings (dtype, TF32, as python/riftzero/torch_backend.py s
            and an eval's small passes on every server against on one server (eval.servers: 1);
            unlike the sections above, each process also pads its batches on the CPU, as a server's forward thread does
   compile  torch.compile on the live path (in a child process with a time limit, so it cannot eat the window)
+  backend  the server's own backend (python/riftzero/torch_backend.py) as the run would use it, one fresh process an
+           arm: today's settings, inference.dtype fp16w, inference.compile, and both. Per arm: evaluations a second,
+           start-up time, graphs compiled at start-up, while serving and after a checkpoint reload, the first batch
+           after the reload, memory, fp16 fallbacks and the fp16 check's readings, and the answers against fp32 strict.
+           `--only backend` takes about 5 minutes.
 
 Output: the table on stdout, and the same plus every number as JSON in --out (default
 ~/riftforge-evidence/<today>/n5-inference/).
@@ -43,7 +48,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SECTIONS = ("size", "bands", "evalmix", "dtype", "noise", "multi", "compile")
+SECTIONS = ("size", "bands", "evalmix", "dtype", "noise", "multi", "compile", "backend")
 NVSMI_DIR = Path.home() / "nvml-595.99"
 
 
@@ -127,16 +132,37 @@ def newest_ckpt(d: Path) -> Path:
     return best
 
 
-def load_positions(shards: Path, n: int):
+def load_frames(shards: Path, n: int) -> list[bytes]:
     from riftzero.dataset import read_shard
-    from riftzero.wire import parse_obs
     names = sorted((x for x in os.listdir(shards) if x.endswith(".rfs")), key=lambda x: int(x.split("-")[1]))
-    obs = []
+    frames: list[bytes] = []
     for name in reversed(names):
-        obs.extend(parse_obs(r.frame) for r in read_shard(shards / name))
-        if len(obs) >= n:
+        frames.extend(bytes(r.frame) for r in read_shard(shards / name))
+        if len(frames) >= n:
             break
-    return obs[:n]
+    return frames[:n]
+
+
+def load_positions(shards: Path, n: int):
+    from riftzero.wire import parse_obs
+    return [parse_obs(f) for f in load_frames(shards, n)]
+
+
+def write_frames(path: Path, frames: list[bytes]) -> None:
+    import struct
+    with open(path, "wb") as fh:
+        for f in frames:
+            fh.write(struct.pack("<I", len(f))); fh.write(f)
+
+
+def read_frames(path: Path) -> list[bytes]:
+    import struct
+    data = Path(path).read_bytes()
+    out, off = [], 0
+    while off < len(data):
+        (n,) = struct.unpack_from("<I", data, off)
+        out.append(data[off + 4:off + 4 + n]); off += 4 + n
+    return out
 
 
 class Data:
@@ -248,8 +274,8 @@ def throughput(path: Path_, batches, seconds: float, warm: int = 6):
     cuda = path.device.type == "cuda"
     for b in batches[:warm]:
         path.run(b)
-    if cuda:
-        torch.cuda.synchronize(); torch.cuda.reset_peak_memory_stats()
+    if cuda:   # this arm's own peak: without emptying the cache, "reserved" would carry over from the arms before it
+        torch.cuda.synchronize(); torch.cuda.empty_cache(); torch.cuda.reset_peak_memory_stats()
     n = f = 0
     t0 = time.perf_counter()
     while True:
@@ -362,6 +388,76 @@ def child_main(a):
     print("CHILD " + json.dumps(out), flush=True)
 
 
+def backend_child(a):
+    """One arm of the `backend` section: the server's own TorchBackend with the given inference settings, in a process
+    of its own. Prints one "CHILD {json}" line and writes its answers on the shared positions to an .npz file."""
+    import numpy as np
+    import torch
+    sys.path.insert(0, str(ROOT / "python"))
+    from riftzero.schema import load_schema
+    from riftzero.torch_backend import TorchBackend, compiled_graphs
+    from riftzero.wire import parse_obs
+    spec = json.loads(a.child_backend)
+    cuda = a.device == "cuda"
+    if not cuda:
+        torch.set_num_threads(4)
+    work = Path(spec["dir"])
+    schema = load_schema(work)
+    obs = [parse_obs(f) for f in read_frames(work / "frames.bin")]
+    data = Data(obs, seed=7)
+    idx = data.batches(116, 4)[:60]                      # throughput: a length band each, in turn
+    cover = Data(obs, seed=8).batches(116, cover=True)   # answers: every position once, random batches
+    inf = {"gpus": [0], "allowCpu": not cuda, "loadBest": False, "memoryFraction": 0, **spec["inference"]}
+    g0 = compiled_graphs() or 0
+    t0 = time.time()
+    be = TorchBackend(work, schema, {"inference": inf}, 0 if cuda else None)
+    start_s = time.time() - t0
+    g1 = compiled_graphs() or 0
+    for ix in idx[:6]:
+        be.infer([obs[j] for j in ix])
+    if cuda:
+        torch.cuda.synchronize(); torch.cuda.empty_cache(); torch.cuda.reset_peak_memory_stats()
+    n = f = 0
+    t0 = time.time()
+    done = False
+    while not done:
+        for ix in idx:
+            be.infer([obs[j] for j in ix])
+            n += len(ix); f += 1
+            if time.time() - t0 >= spec["seconds"]:
+                done = True
+                break
+    el = time.time() - t0
+    out = {"evals_s": n / el, "forwards": f, "start_s": start_s, "graphs_at_start": g1 - g0}
+    if cuda:
+        out["peak_alloc_mb"] = torch.cuda.max_memory_allocated() / 2**20
+        out["peak_reserved_mb"] = torch.cuda.max_memory_reserved() / 2**20
+        free, total = torch.cuda.mem_get_info()
+        out["card_used_mb"] = (total - free) / 2**20
+    # the answers, and the odd shapes a server meets (one request, a few, one option)
+    val = np.zeros(len(obs), np.float32); lg = [None] * len(obs)
+    for ix in cover:
+        for r, j in zip(be.infer([obs[j] for j in ix]), ix):
+            val[j] = r[0]; lg[j] = np.asarray(r[1], np.float32)
+    one = [i for i, o in enumerate(obs) if o.n_a == 1][:5]
+    for ix in ([0], [1, 2, 3], one[:1] or [4], one or [5, 6]):
+        be.infer([obs[j] for j in ix])
+    g2 = compiled_graphs() or 0
+    # a publish: the backend loads the checkpoint again as a new module; time the first batch on it
+    old = be.models[0]
+    be.mtimes.clear(); be.maybe_reload()
+    t0 = time.time(); be.infer([obs[j] for j in idx[0]])
+    if cuda:
+        torch.cuda.synchronize()
+    first_ms = (time.time() - t0) * 1000
+    t0 = time.time(); be.infer([obs[j] for j in idx[0]]); usual_ms = (time.time() - t0) * 1000
+    g3 = compiled_graphs() or 0
+    out.update(compiled_while_serving=g2 - g1, compiled_after_reload=g3 - g2, reloaded=be.models[0] is not old,
+               first_batch_after_reload_ms=first_ms, usual_batch_ms=usual_ms, stats=be.stats())
+    np.savez(work / f"answers-{spec['key']}.npz", value=val, logits=np.concatenate(lg), n_a=np.array([len(x) for x in lg]))
+    print("CHILD " + json.dumps(out), flush=True)
+
+
 def run_children(a, tmp: Path, specs: list[dict], seconds: float, startup_timeout: float = 240.0):
     """specs: one dict per process (batch, bands, only, compile). -> list of child reports (or raises)."""
     go = tmp / f"go-{time.time_ns()}"
@@ -420,6 +516,7 @@ def main():
     for name, typ, d in (("batch", int, 116), ("bands", int, 1), ("only", str, ""), ("seed", int, 0), ("ready", str, ""), ("go", str, ""), ("extra", str, "")):
         ap.add_argument(f"--child-{name}", type=typ, default=d, help=argparse.SUPPRESS)
     ap.add_argument("--child-compile", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--child-backend", default="", help=argparse.SUPPRESS)
     a = ap.parse_args()
     a.run = a.run.expanduser().resolve()
     name = a.run.name
@@ -429,6 +526,8 @@ def main():
     a.dtype = a.dtype or inf.get("dtype", "bf16")
     if a.device == "cpu":
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    if a.child_backend:
+        return backend_child(a)
     if a.child:
         return child_main(a)
 
@@ -503,12 +602,8 @@ def main():
         stamp = dt.datetime.now().strftime("%H%M%S")
         (out_dir / f"gpu-bench-{stamp}.json").write_text(json.dumps(R, indent=1))
         (out_dir / f"gpu-bench-{stamp}.txt").write_text("\n".join(lines) + "\n")
-        try:
-            for f in tmp.iterdir():
-                f.unlink()
-            tmp.rmdir()
-        except OSError:
-            pass
+        import shutil
+        shutil.rmtree(tmp, ignore_errors=True)
         say(f"{'PARTIAL ' if partial else ''}results in {out_dir}/gpu-bench-{stamp}.txt and .json ({R['minutes']:.1f} min)")
 
     def arm(key: str, fn):
@@ -697,6 +792,83 @@ def main():
                 emit(f"  torch.compile(model, dynamic=True)                    {f1(c_)}   x{c_ / p_:.3f}                         {comp[0]['compile_s']:.0f}")
             else:
                 emit(f"  torch.compile: no result ({R['failed'].get('compile_on', '?')[:120]})")
+
+    # ---- backend
+    if "backend" in sections:
+        guard_again(); say("backend: the server's own backend with today's settings, fp16w, compile, and both (a fresh process each)")
+        if a.device == "cuda":
+            torch.cuda.empty_cache()
+        work = tmp / "backend"
+        (work / "ckpt").mkdir(parents=True, exist_ok=True)
+        for f in ("schema.json", "card_static.f32", "card_index.json"):
+            if (a.run / f).exists() and not (work / f).exists():
+                (work / f).symlink_to((a.run / f).resolve())
+        if not (work / "ckpt" / "latest.pt").exists():
+            (work / "ckpt" / "latest.pt").symlink_to(a.ckpt.resolve())
+        frames = load_frames(a.shards, len(data.obs))
+        write_frames(work / "frames.bin", frames)
+        from riftzero.wire import parse_obs
+        bdata = Data([parse_obs(f) for f in frames], seed=8)
+        cover = bdata.batches(116, cover=True)           # the children's batches (same seed, same positions)
+        strict = Path_("fp32 strict", build_from_checkpoint(ck, schema.card_static).to(device).eval(), device, "fp32", tf32=False)
+        ref = arm("backend_ref", lambda: answers(strict, bdata, cover))
+        del strict
+        if a.device == "cuda":
+            torch.cuda.empty_cache()
+        R["backend"] = {}
+        arms_b = [("today (" + a.dtype + " autocast)", "today", {"dtype": a.dtype}),
+                  ("inference.dtype: fp16w", "fp16w", {"dtype": "fp16w", "fp16CheckEvery": 20}),
+                  ("inference.compile: true", "compile", {"dtype": a.dtype, "compile": True}),
+                  ("fp16w + compile", "both", {"dtype": "fp16w", "fp16CheckEvery": 20, "compile": True})]
+        if a.device == "cpu":
+            for x in arms_b:
+                x[2].update(cpuAutocast=True)
+        for label, key, infk in arms_b:
+            guard_again()
+            spec = {"dir": str(work), "key": key, "seconds": a.multi_seconds, "inference": infk}
+
+            def one():
+                cmd = [sys.executable, str(Path(__file__).resolve()), "--device", a.device, "--run", str(a.run), "--ckpt", str(a.ckpt),
+                       "--shards", str(a.shards), "--child-backend", json.dumps(spec)]
+                p = subprocess.run(cmd, capture_output=True, text=True, timeout=a.compile_timeout + 240, env=os.environ.copy())
+                line = [x for x in p.stdout.splitlines() if x.startswith("CHILD ")]
+                if not line:
+                    raise RuntimeError(f"no result: {p.stderr[-400:]}")
+                r = json.loads(line[-1][6:])
+                z = np.load(work / f"answers-{key}.npz")
+                off = np.concatenate([[0], np.cumsum(z["n_a"])])
+                v = z["value"]; top = np.zeros(len(v), np.int64); gap = np.ones(len(v), np.float32); pol = [None] * len(v)
+                for j in range(len(v)):
+                    lgj = z["logits"][off[j]:off[j + 1]].astype(np.float64)
+                    e = np.exp(lgj - lgj.max()); pj = e / e.sum()
+                    top[j] = int(pj.argmax()); pol[j] = pj
+                    if len(pj) > 1:
+                        srt = np.sort(pj); gap[j] = srt[-1] - srt[-2]
+                if ref is not None:
+                    r["vs_fp32"] = compare((v, top, pol, gap), ref)
+                return r
+            r = arm(f"backend_{key}", one)
+            if r:
+                R["backend"][key] = dict(r, label=label)
+        B_ = R["backend"]
+        if B_:
+            base = B_.get("today")
+            emit("\n[backend] the server's backend, batch 116 in 4 length bands, one fresh process an arm")
+            emit("                              evals/s  against today  start-up s  graphs: start / serving / after reload  first batch after reload ms (usual)  peak MB alloc / reserved")
+            for key, r in B_.items():
+                emit(f"  {r['label']:<26}  {f1(r['evals_s'], 7)}  " + (f"x{r['evals_s'] / base['evals_s']:.3f}" if base else "").ljust(13)
+                     + f"  {r['start_s']:9.0f}   {r['graphs_at_start']:5d} / {r['compiled_while_serving']} / {r['compiled_after_reload']}".ljust(42)
+                     + f"  {r['first_batch_after_reload_ms']:8.1f} ({r['usual_batch_ms']:.1f})".ljust(36)
+                     + f"  {r.get('peak_alloc_mb', 0):.0f} / {r.get('peak_reserved_mb', 0):.0f}")
+            emit("  answers against fp32 strict       value |d|: mean      p99      max    policy: mean      max    top move differs (clear)    fp16: fallbacks; check batches, mean, max")
+            for key, r in B_.items():
+                c = r.get("vs_fp32")
+                if not c:
+                    continue
+                st = r.get("stats") or {}
+                fc = st.get("fp16Check") or {}
+                emit(f"  {r['label']:<26}        {c['dv_mean']:9.2e} {c['dv_p99']:8.2e} {c['dv_max']:8.2e}   {c['dp_mean']:9.2e} {c['dp_max']:8.2e}    {c['flips']:5d} ({c['flips_clear']}) of {c['n']}"
+                     + (f"      {st.get('fp16Fallbacks')}; {fc.get('batches')}, {fc.get('meanDv', 0):.1e}, {fc.get('maxDv', 0):.1e}" if "fp16Fallbacks" in st else ""))
 
     if R["failed"]:
         emit("\nArms that failed (the rest of the table stands):")

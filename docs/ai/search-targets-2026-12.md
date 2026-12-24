@@ -230,3 +230,15 @@ processes until 00:30 UTC on 25 December. So, before reading anything counted:
   given next to them. Where the two disagree about a pass, that is said, and the fix does not count as passed.
 - The positions of one game are not independent draws; standard errors here are over positions. The 1,200 come from
   the same 180 games as the 400.
+
+## 4d. Amendment: the simulation curve on the counted sets (2026-12-24 14:05 UTC, before any counted file was read)
+
+Since restart 1 the GPU is the live run's limit, so what a simulation buys matters as much as what a fix buys. The
+development set (not a result) put today's search at 64 simulations at -0.0028 ± 0.0017 on the target and -0.0042 ±
+0.0024 on the move over all positions, for 66% of the evaluations, and a 24-simulation target at -0.0137 ± 0.0030,
+which leaves it about level with the raw policy's own mix. Added to both counted sets (`plans/sims.json`): today's
+search at 48, 64 and 192 simulations, 8 repeats with noise and 4 without (24 and 96 are in `base.json` already).
+
+Prediction, all 1,200 positions, target value minus today's 96 (own mix in brackets): 48: -0.006 (-0.004); 64: -0.003
+(-0.0015); 192: +0.004 (+0.002). Move without noise: 48: -0.007; 64: -0.004; 192: +0.004. Evaluations: 52%, 66%, 195%.
+This is a measurement, not a fix: nothing passes or fails on it. What it is for is in section 9.

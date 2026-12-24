@@ -25,6 +25,14 @@ if [ "$CMD" = stop ]; then
 fi
 CKPT=${3:?checkpoint}; PORT=${4:?first port}; N=${5:?servers}; THREADS=${6:-1}; RUN=${7:-$HOME/riftforge/runs/epyc-3}
 [ "$PORT" -ge 48180 ] && [ $((PORT + N - 1)) -le 48199 ] || { echo "ports 48180-48199 only"; exit 2; }
+# every port must be free before anything in <dir> is touched: a start that fails here must not empty the pid list of
+# servers an earlier start left running in the same <dir> (on 2026-12-24 that leaked five servers)
+for ((k = 0; k < N; k++)); do
+  P=$((PORT + k))
+  for ((t = 0; t < 30; t++)); do (exec 3<>"/dev/tcp/127.0.0.1/$P") 2>/dev/null || break; sleep 1; done
+  if (exec 3<>"/dev/tcp/127.0.0.1/$P") 2>/dev/null; then echo "port $P is in use"; exit 1; fi
+done
+[ ! -s "$DIR/server.pids" ] || { echo "$DIR/server.pids lists running servers: stop them first"; exit 1; }
 B=$DIR/bundle
 mkdir -p "$B/ckpt" "$DIR/logs"
 for f in config.json schema.json card_static.f32 card_index.json resolved.json; do cp "$RUN/$f" "$B/$f"; done
@@ -45,8 +53,6 @@ PYEOF
 : > "$DIR/server.pids"
 for ((k = 0; k < N; k++)); do
   P=$((PORT + k))
-  for ((t = 0; t < 30; t++)); do (exec 3<>"/dev/tcp/127.0.0.1/$P") 2>/dev/null || break; sleep 1; done
-  if (exec 3<>"/dev/tcp/127.0.0.1/$P") 2>/dev/null; then echo "port $P is in use"; exit 1; fi
   CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=$THREADS MKL_NUM_THREADS=$THREADS OPENBLAS_NUM_THREADS=$THREADS PYTHONPATH="$ROOT/python" \
     setsid nice -n 19 "$PY" -m riftzero.infer_server --run "$B" --port "$P" --host 127.0.0.1 --backend torch > "$DIR/logs/server-$P.log" 2>&1 &
   echo $! >> "$DIR/server.pids"

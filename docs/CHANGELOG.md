@@ -3698,6 +3698,97 @@ Branch `feat/inference-throughput`. Findings, the GPU benchmark and its reading 
   fixed. New section `backend`: the server's own backend with today's settings, fp16w, compile and both.
 - **Not verified:** fp16w and compile through the server's code on the GPU (`--only backend`, about 5 minutes).
 
+## 2026-12-23: the value: S8 arms run offline, with three probes (job J3; branch `j3/value-s8`, not merged, nothing restarted)
+
+The S8 test of the 2026-12-21 review, on frozen game files, CPU only. Protocol and predictions, written before any
+counted number: `docs/ai/value-s8-protocol.md`. Results: see the end of this entry (added when the runs finish).
+Nothing here changes a move, a filter, a reward, the encoder or the live trainer's code path (`dataset.py` and
+`train.py` are untouched).
+
+- **`python/riftzero/abtrain.py`: two readings that do not change an arm's training.** `--snap-files N` saves the
+  published weights after every N training files (`ab/ckpt/<arm>@f<files>.pt`); `--dose-log` counts how often each
+  game's positions were drawn (`ab/dose/<arm>.npz`), through `DoseWindow`, a `ReplayWindow` that makes the same
+  generator calls in the same order. Checked: the trained weights of baseline, A1, B1 and B2 on the tests' bundle are
+  the same on `main`, on this branch with the options off and with them on (sha256 of the weights), also on the capped
+  cold-start path of the window (`python/tests/test_ab_j3.py`).
+- **`tools/make-ab-bundle.sh --link --frozen-apart`.** `--link` hard-links the shard files (a shard is never rewritten,
+  so a 200 GB bundle costs no copy). `--frozen-apart` keeps the frozen held-out set (four-deck games of 2 December) out
+  of the test set, in `shards/frozen`. The manifest records each file's arrival time. Both off: as before.
+- **`python/riftzero/probe.py`, `probe_read.py` (new).** The probe scorer: fixed sets of files per bundle (`test`,
+  `late`, `frozen`, a training-file sample `tw` / `twS`, a pre-window sample `pw`), any checkpoint scored on them with one
+  input group blanked at a time (seen-card memory, identity embedding, battlefields, hand, decklist remainder, legends,
+  trash, board, every card), per-position output and per-game CSVs. A game is keyed by file and game id.
+  `probe_read` prints the tables (no verdicts): T0 the baseline's snapshots against the live run's checkpoints, T1 the
+  arms on unseen games, F what the game files already say, P1 inputs, P2 dose, P3 harm; the early validity check; the
+  stage-2 trim.
+- **`scripts/j3/`.** `cut-bundle.sh` (the bundle plus hard links to the live checkpoints between init and live);
+  `run-s8.sh` (the whole run unattended: reference, stage 1 with the early check and the validity stop, probes, stage 2
+  trimmed by rule, probes and the `late` set); `lib.sh` (CPU only, idle priority, the heavy slot, the memory-temperature
+  pause, and a hand-over of the slot to any job that waits for it while the arms sleep).
+- **Simulated blitz arms (asked by the coordinator; idea N1 of `reports/Ideas beyond the plan 2026-12-23.md`).** New arm
+  key `valueOnlyRows: k` in `abtrain.py` (with `keepGames < 1` and `train.policyLossValidRows: true`): a game that
+  `keepGames` drops still gives k of its positions as value-only rows (all-zero policy target, policy flag cleared);
+  the kept games are the same games as without the key. `config/ab-arms-s8-blitz.yaml`: four arms on the S8 bundle
+  that ask whether 2 or 4 times as many independent results, given as 4 value-only rows a game, lower the unseen value
+  error (protocol section 10). The bundle's own search-played games stand in for blitz games: the harness cannot test
+  no-search games, which do not exist yet.
+- **The GPU window (2026-12-24, the live run paused; protocol section 11).** `scripts/j3/gpu-window.sh`: waits for a
+  `GO` file and for every other process to let go of the GPU, smokes the CUDA path, then trains the S8 and blitz arms
+  on the GPU from one queue (two at a time if the card's memory allows) into `<bundle>/ab-gpu`, with the same early
+  check and validity stop as the CPU run, a hard stop at the window's hours and a `DONE` file once no process of the
+  job has the GPU open. The probe scoring runs on the idle CPU cores meanwhile. `abtrain.py` and the arms files are
+  unchanged since 457d6f0 (on a GPU the harness uses bf16 and TF32, as the live trainer does). `probe_read` gains
+  `--ab` / `--probe` (a second set of arms in one bundle) and table R (the same arm trained on the CPU and on the
+  GPU). Tested end to end in a CPU stand-in mode (`J3_FAKE_GPU=1`) on the tests' bundle; the CUDA path itself can only
+  be run inside the window.
+- **2026-12-24, inside the window.** The CPU run stopped itself at its validity rule (CPU baseline 0.6061 against
+  `live.pt` 0.6113 on the 2,000 unseen test games: 0.0051 apart, bar 0.005; the by-game interval of that difference
+  includes zero). The GPU baseline passed (0.6139). Measured on the card: 8.1 to 8.4 training steps a second for one
+  arm (a full arm in 36 minutes), 5.25 GiB of the card's 7.66 in use by one arm, peak 2.27 GiB allocated / 3.71
+  reserved over 43 steps of a second process alone, and a second process capped at 2.3 GiB failed: one GPU line.
+  `gpu-window.sh` read torch's NVML warning as the memory numbers (fixed: stdout only, last numeric line; the decision
+  was the same). Three instrument arms added to `config/ab-arms-s8-blitz.yaml` (`Nrep_baseline`, `Nrep_A1`,
+  `Nfp32_baseline`; protocol section 12).
+- **Checked while building:** `riftzero.score` keys a game by its game id alone, which would merge two games in the
+  by-game bootstrap if an id repeated across files. In this bundle's test set none does (0 of 2,000 ids), so the tool
+  is left as it is; the probe keys a game by file and id.
+- **Bundle:** `~/ab-bundles/s8-282000/ab-epyc-3-282000`, cut 2026-12-23 10:11 UTC: init step 266,000, live step 282,000,
+  10,573 training files (about 2.75M positions), 8,171 pre-window files, 2,000 unseen test games (64,677 positions).
+- **Pre-existing on `main` 0b1e972, not from this branch:** `python/tests/test_epyc3_launch.py::test_epyc3_configs` fails
+  (`workers.concurrentGames` 6 in epyc-3 against 4 in epyc-2 since restart 1's config change; the test asks for equal).
+- **Speed (measured, 12 threads at nice 19 beside the live run):** 0.36 training steps a second, the same per thread at
+  6, 8 and 12 threads. A full arm (about 16,000 steps) takes about 12 hours; the ten arms about 60 hours on 24 threads.
+
+### Results (2026-12-24; the read is `docs/ai/value-s8-read.md`, the tables `docs/ai/value-s8-read-tables.md`)
+
+All on unseen games of one bundle (init step 266,000, live step 282,000): `test` = 2,000 games written during the
+bundle's hours, `late` = 2,680 games written in the 24 hours after it, pooled = both. Value error = mean of
+(value - result)^2. Arms trained on the GPU on 24 December while the live run was paused (17 arms, 8.1 to 9.4 steps a
+second, a full arm in about 33 minutes); differences are arm minus the GPU baseline with by-game 95% intervals.
+
+- **`train.valueSampleFrac: 0.25` (A1) lowers the unseen value error by 0.0466 on test (-0.0551 to -0.0381), 0.0301
+  on late and 0.0372 pooled, policy loss -0.0007 pooled.** Run a second time (`Nrep_A1`): the same to four decimals.
+  In the CPU run that stopped early, at 15/16 of the day: -0.0373 on test, -0.0327 pooled. Rule S met.
+- `valueTargetQ: 0.5` (A2): -0.0324 test, -0.0279 pooled. Both together (A3): -0.0554 test, -0.0444 pooled.
+- Constant rate 3e-5 (C1): value -0.0281 pooled, policy -0.0030 on test and +0.0011 on late. 2e-4 (C2): worse on both
+  (value +0.0140 pooled, policy +0.0039).
+- `hidWeight: 0` (E1): -0.0015 pooled, inside the run-to-run spread. Reuse 3 with `valueSampleFrac` 0.125 (D1): no
+  policy gain over A1 (+0.0001 on test); rule T not met.
+- Half the games (B2) against half the positions of every game (B1): +0.0205 on test, +0.0250 pooled.
+- Simulated blitz rows (4 value-only rows from each game that was otherwise dropped): -0.0183 pooled against a quarter
+  of the games alone, -0.0096 pooled against half the games alone (not met on the test set alone: -0.0034).
+- Run-to-run spread: 0.0008 pooled between an arm and its near-copy replicate; 0.0036 pooled (0.0080 on test) between
+  the CPU and the GPU baseline. The baseline in 32-bit floats on the GPU: +0.0008 pooled (precision is not the cause).
+- Probes: memorising harms (across nine arms the gap between trained and unseen games and the unseen error correlate
+  at -0.98; the baseline's value is over-confident on new games, slope 0.877); the battlefield cards are the main key
+  the value recognises a game by (blanking them closes 63% of the gap on `live.pt` and leaves unseen error unchanged);
+  within a shard file a game drawn more often is predicted better (-0.085 per draw per position).
+- **The CPU run stopped itself at its validity rule** (its baseline 0.0051 from `live.pt` on the test set; bar 0.005;
+  the interval of that difference includes zero) and killed A1 at step 15,750 of about 16,100. The bar is smaller than
+  what 2,000 test games resolve between two separately trained nets.
+- **Recommended, one change:** `train.valueSampleFrac: 0.25` at the next trainer restart, gated on the live run's own
+  `fresh_v_mse` (the read gives the gate). Not deployed by this branch.
+
 ## 2026-12-23: the process kit's scripts (job J6b; branch `feat/process-kit-scripts`; nothing installed, the run untouched)
 
 Seven tools around the run; how to use each is in `docs/process-kit.md`. No engine, encoder, training or dashboard
@@ -3942,6 +4033,17 @@ it is on all four); a batch of 464 does not fit `memoryFraction` 0.15. `inferenc
 server, under R9's 1.15) and `inference.compile` (4 graphs compiled while serving, R10 needs 0) stay off. Also in this
 restart: `feat/coach-net` (the coach's net evaluator; self-play identical by perf-identity). Rollback: remove the
 three keys (maxBatch back to 512) and restart.
+
+## 2026-12-26: Restart 2c, the value output trains on a quarter of each batch (`train.valueSampleFrac: 0.25`)
+
+One change: `train.valueSampleFrac` 1.0 → 0.25 in `config/train-epyc-3.yaml`. J3 (docs/ai/value-s8-read.md) found the value
+memorises games (keyed by the two battlefield cards, which stay the same for a game); showing each result a quarter as often
+cut unseen-game value error by 0.047 on its test set and 0.030 on the next day's games, with policy loss unchanged, in two
+GPU runs and one CPU run. Not measured: more than one day, other fractions, playing strength.
+
+Gate: mean `fresh_v_mse` over the 24 h starting 24 h after the restart at most 0.5548 (the 24 h before it: 0.5698, 527
+readings) and mean `fresh_pi_ce` at most 0.6467 (before: 0.6437). Otherwise set it back to 1.0 and restart. The training
+value loss (`loss_value`) will rise; that is intended. Next, after the gate: `valueTargetQ: 0.5`.
 
 <!-- END fragments -->
 

@@ -61,7 +61,7 @@ are in `docs/agents/*.md`; read the relevant one before changing an area.
    - Website (the Riftforge artifact): **live since 2026-12-17** (net updated 2026-12-22 to epyc-3 step 258,000) (schema v2) and all 20 pool
      decks, from branch `site-next-1217` (site-port + main 085ba7a; CHANGELOG there). To refresh the net:
      `RIFTFORGE_SCHEMA=2 scripts/export-web.sh --run ~/riftforge/runs/epyc-3 --which step_N`, `npm run bundle`, then
-     upload only the changed dist files. The page doesn't pass the bot's seen-card memory yet (kn:* inputs zero).
+     upload only the changed dist files. Since 2026-12-26 (branch site/w1) the page passes the bot's seen-card memory (kn:* inputs; parity at all 1,426 test decisions). The List's named tag is public (Jonathon, 2026-12-26).
    - The box has **one RTX 3060 Ti 8 GB** (sm_86), not several 5070 Tis: `inference.gpus: [0]`, 2 servers, and the
      trainer shares the same card. ~3,700 games/h. More workers (192/240, using SMT) gave +1%; the GPU is not the
      limit either. Engine speed is now the throughput lever on this box.

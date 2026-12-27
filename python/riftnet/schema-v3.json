@@ -1,6 +1,6 @@
 {
  "version": 3,
- "schemaHash": 3349953854,
+ "schemaHash": 1099228691,
  "maxEntities": 192,
  "maxBattlefields": 4,
  "maxPtrs": 12,
@@ -2078,6 +2078,15 @@
   "F": 136,
   "A": 153,
   "S": 282
+ },
+ "facts": {
+  "slots": 2,
+  "declared": [
+   "rad-015-167|counts|B7:akaliMoves:{self}|count|cap 2|public|turn0",
+   "rad-070-167|counts|playedToBf:{controller}|flag|cap -|public|turn0",
+   "sfd-199-221|turnFacts|B8:explorer:{controller}|count|cap 4|public|turn0",
+   "unl-138-219|memo|{self}:namedTag|tag|cap -|public|memo0"
+  ]
  },
  "bfSlotColumns": {
   "global": [

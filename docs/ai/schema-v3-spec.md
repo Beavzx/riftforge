@@ -51,7 +51,8 @@ they are measured directly, are the larger part. v3 is worth cutting with the ne
 replay window anyway; by itself it is a judgement call.**
 
 **The spec** is section 4: 70 global and 35 entity columns appended to v2 (G 187 → 257, F 136 → 171, A 153 and the
-static table unchanged; hash 3349953854). **The surgery** is section 5: a second stage of zero side layers; epyc-3's
+static table unchanged; hash 3349953854 as built here, **1099228691 since 2026-12-27**, when the hash began to cover
+the declared card facts of section 4.3, `src/ai/encode/wire.ts`). **The surgery** is section 5: a second stage of zero side layers; epyc-3's
 step 280,500 carried to v3 is **bit-identical** in value and logits on 954 of the run's hold-out frames (random values
 in the new columns) and on 530 positions encoded by both encoders. **Cost:** `encodeObservation` 0.503 ms against
 0.470 ms (+7%, mean of three alternating runs; the pairs gave +12%, +8% and +1%); a frame grows by about 10.2 kB at

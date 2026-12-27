@@ -1,4 +1,6 @@
 // The hooks tools/engine-root.mjs registers (they run on Node's loader thread; see that file).
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 let from = '', to = '', dirs = [];
 
 // Engine helpers this checkout's AI layer imports that an older engine build does not export. The AI layer then gets a
@@ -14,6 +16,13 @@ const FALLBACKS = {
   },
 };
 const SHIM = 'riftforge-engine-shim:';
+// Engine FILES this checkout's AI layer imports that an older engine does not have at all: the AI layer then keeps
+// this checkout's own file. Only for a file that imports nothing from the engine at run time and that nothing in an
+// engine without it can reach. src/engine/facts.ts (2026-12-27, schema v3): the registry of declared card facts the
+// encoder reads. An engine without the file has no card that declares one, so the registry stays empty there: schema 1
+// and 2 never read it, and a schema-3 process on such an engine gets a schema hash of its own (the hash covers the
+// declarations) and is refused by a v3 net's server instead of feeding it zeros.
+const OWN_IF_MISSING = ['src/engine/facts.ts'];
 
 export function initialize(data) { ({ from, to, dirs } = data); }
 
@@ -23,6 +32,7 @@ export async function resolve(specifier, context, nextResolve) {
   if (from && r.url.startsWith(from)) {
     const rest = r.url.slice(from.length);
     if (dirs.some(d => rest.startsWith(d))) {
+      if (OWN_IF_MISSING.includes(rest) && !existsSync(fileURLToPath(to + rest))) return r;
       // this checkout's own code asking for an engine file with stand-ins: it gets the other engine's file through them
       if (FALLBACKS[rest]) return { url: SHIM + rest, format: 'module', shortCircuit: true };
       return { ...r, url: to + rest };

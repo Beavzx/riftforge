@@ -40,6 +40,12 @@ export function declareFact(card: CardId, d: FactDecl): void {
 }
 export function declaredFacts(card: CardId): readonly DeclaredFact[] | undefined { return BY_CARD.get(card); }
 export function allDeclaredFacts(): DeclaredFact[] { return [...BY_CARD.values()].flat(); }
+/** The registry as sorted lines, one per declared fact (card, store, key, kind, cap, visibility, slot): what the `cf:*`
+ *  and `tag:hit*` columns MEAN. The schema-v3 hash covers these lines (src/ai/encode/wire.ts) and schema.json lists
+ *  them, so a process with other declarations (or none) is refused like any other schema mismatch. */
+export function factsSignature(): string[] {
+  return allDeclaredFacts().map(d => `${d.card}|${d.store}|${d.key}|${d.kind}|cap ${d.cap ?? '-'}|${d.vis}|${d.lasting ? 'memo' : 'turn'}${d.slot}`).sort();
+}
 
 /** The stored value of a declared fact for the object `o` (undefined when nothing is stored). */
 export function factValue(g: GameState, d: DeclaredFact, o: GameObject, controller: PlayerId = o.controller): unknown {

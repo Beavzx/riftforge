@@ -19,7 +19,7 @@ from riftzero.checkpoints import eval_step, pin_eval, promote_best  # noqa: E402
 from riftzero.config import DEFAULTS  # noqa: E402
 from riftzero.dataset import BadStepGuard, Prefetcher, Record, ReplayWindow, collate  # noqa: E402
 from riftzero.elo import record_eval  # noqa: E402
-from riftzero.infer_server import Server, is_oom  # noqa: E402
+from riftzero.infer_server import Server, is_nvml_alloc_assert, is_oom  # noqa: E402
 from riftzero.launch import _scalar, parse_set, servers_serving  # noqa: E402
 from riftzero.mock_backend import MockBackend  # noqa: E402
 from riftzero.torch_check import arch_supported, cuda_ok, version_in_spec  # noqa: E402
@@ -122,6 +122,101 @@ def test_is_oom_covers_cublas_handle_allocation_failure():
     assert is_oom(RuntimeError("CUDA error: CUBLAS_STATUS_ALLOC_FAILED when calling `cublasCreate(handle)`"))
     assert is_oom(RuntimeError("cuDNN error: CUDNN_STATUS_ALLOC_FAILED"))
     assert not is_oom(RuntimeError("CUDA error: an illegal memory access was encountered"))
+
+
+# epyc-3 2026-12-26 06:54 UTC, server 47000: the text of the error that failed a batch of 228
+NVML_ASSERT = ('NVML_SUCCESS == DriverAPI::get()->nvmlInit_v2_() INTERNAL ASSERT FAILED at '
+               '"/pytorch/c10/cuda/CUDACachingAllocator.cpp":1124, please report a bug to PyTorch. ')
+
+
+class _PerObsBackend(MockBackend):
+    """Answers that depend on the request alone (value and logits from its tag), so a split batch can be compared with a
+    whole one; `raise_above` > 0: a forward of more requests than that raises `error` (what a short GPU does)."""
+
+    def __init__(self, raise_above: float = 0, error: str = NVML_ASSERT):
+        super().__init__()
+        self.raise_above, self.error, self.sizes, self.oom_calls = raise_above, error, [], 0
+
+    def infer(self, batch):
+        self.sizes.append(len(batch))
+        if self.raise_above and len(batch) > self.raise_above:
+            raise RuntimeError(self.error)
+        return [(o.tag / 100.0, np.arange(o.n_a, dtype=np.float32) * o.tag) for o in batch]
+
+    def on_oom(self) -> None:
+        self.oom_calls += 1
+
+
+async def _serve(backend, frames: list[bytes], max_batch: int) -> tuple[list[bytes], dict]:
+    """_roundtrip for one group of frames, also returning the server's counters. max_batch = len(frames) makes them one
+    batch (the batcher waits up to the timeout for a batch to fill)."""
+    srv = Server(backend, schema_hash=1, max_batch=max_batch, timeout_ms=2000, reload_every=999, stats_path=None)
+    server = await asyncio.start_server(srv.handle, "127.0.0.1", 0)
+    task = asyncio.create_task(srv.batcher())
+    try:
+        r, w = await asyncio.open_connection("127.0.0.1", server.sockets[0].getsockname()[1])
+        w.write(wire.with_length(wire.pack_hello(1)))
+        (n,) = struct.unpack("<I", await r.readexactly(4)); await r.readexactly(n)   # ACK
+        for f in frames:
+            w.write(wire.with_length(f))
+        await w.drain()
+        out = []
+        for _ in frames:
+            (n,) = struct.unpack("<I", await r.readexactly(4))
+            out.append(await r.readexactly(n))
+        w.close()
+        return out, dict(srv.stats)
+    finally:
+        task.cancel(); server.close()
+
+
+def test_is_nvml_alloc_assert_is_narrow():
+    assert is_nvml_alloc_assert(RuntimeError(NVML_ASSERT))
+    assert not is_oom(RuntimeError(NVML_ASSERT)), "the assert's text never says out of memory: it needs its own match"
+    # another internal assert of the allocator, an NVML message from elsewhere, an out-of-memory, another exception type
+    assert not is_nvml_alloc_assert(RuntimeError('p.gpu_id == device INTERNAL ASSERT FAILED at "/pytorch/c10/cuda/CUDACachingAllocator.cpp":900'))
+    assert not is_nvml_alloc_assert(RuntimeError("Can't initialize NVML"))
+    assert not is_nvml_alloc_assert(RuntimeError("nvmlInit_v2 failed: driver/library version mismatch"))
+    assert not is_nvml_alloc_assert(RuntimeError("CUDA out of memory. Tried to allocate 2 GiB"))
+    assert not is_nvml_alloc_assert(ValueError(NVML_ASSERT))
+
+
+def test_server_splits_batch_on_the_allocators_nvml_assert():
+    # 13 requests in one batch; a forward of more than 3 raises the assert, so the server has to go 13 -> 6 + 7 -> 3s and 4 -> 2 + 2
+    frames = [wire.pack_obs(obs(n_a=2 + i % 3, tag=i), 1) for i in range(1, 14)]
+    plain_be, be = _PerObsBackend(), _PerObsBackend(raise_above=3)
+    plain, plain_stats = asyncio.run(_serve(plain_be, frames, max_batch=13))
+    out, stats = asyncio.run(_serve(be, frames, max_batch=13))
+    assert plain_be.sizes == [13] and plain_stats["oomSplits"] == 0 and plain_stats["nvmlSplits"] == 0
+    assert out == plain, "every request gets the bytes it gets when nothing fails, in the same order"
+    assert all(struct.unpack_from("<I", o, 0)[0] == wire.RES_MAGIC for o in out)
+    assert be.sizes == [13, 6, 3, 3, 7, 3, 4, 2, 2]
+    assert stats["nvmlSplits"] == 4 and stats["oomSplits"] == 4 and be.oom_calls == 4   # 13, 6, 7 and 4 were split
+    assert stats["failedBatches"] == 0 and stats["failedRequests"] == 0
+
+
+def test_out_of_memory_split_does_not_count_as_nvml():
+    frames = [wire.pack_obs(obs(tag=i), 1) for i in range(1, 9)]
+    out, stats = asyncio.run(_serve(_PerObsBackend(raise_above=4, error="CUDA out of memory. Tried to allocate 2 GiB"), frames, max_batch=8))
+    assert out == asyncio.run(_serve(_PerObsBackend(), frames, max_batch=8))[0]
+    assert stats["oomSplits"] == 1 and stats["nvmlSplits"] == 0
+
+
+def test_nvml_assert_on_a_single_request_is_an_error_frame():
+    # nothing left to split: the request is answered with an error frame, as an out-of-memory on one request is
+    be = _PerObsBackend(raise_above=0.5)   # every forward raises
+    out, stats = asyncio.run(_serve(be, [wire.pack_obs(obs(tag=5), 1)], max_batch=1))
+    tag, msg = wire.parse_error(out[0])
+    assert tag == 5 and "nvmlInit_v2_" in msg
+    assert be.sizes == [1] and stats["failedRequests"] == 1 and stats["nvmlSplits"] == 0 and stats["oomSplits"] == 0
+
+
+def test_another_internal_assert_is_not_retried():
+    be = _PerObsBackend(raise_above=1, error='x INTERNAL ASSERT FAILED at "/pytorch/aten/src/ATen/native/cuda/Foo.cpp":12')
+    frames = [wire.pack_obs(obs(tag=i), 1) for i in range(1, 5)]
+    out, stats = asyncio.run(_serve(be, frames, max_batch=4))
+    assert be.sizes == [4] and stats["oomSplits"] == 0 and stats["failedRequests"] == 4
+    assert sorted(wire.parse_error(o)[0] for o in out) == [1, 2, 3, 4]
 
 
 # ---- 4 / 11: prefetcher ----------------------------------------------------------------------------------------

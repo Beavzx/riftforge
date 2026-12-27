@@ -14,7 +14,9 @@ GPU memory reading (`gpuMem`, torch backend on CUDA). The torch backend reloads
 newer checkpoints every inference.reloadEverySec, so workers never need restarting when the trainer publishes weights.
 
 Failures are contained per batch: a CUDA out-of-memory error is retried on halves of the batch (down to single
-requests); any other failure answers each affected request with an RFE1 error frame (the client rejects just that
+requests), and so is the NVML assert PyTorch's CUDA allocator raises in place of it on a box whose NVML cannot start
+(is_nvml_alloc_assert; stats `oomSplits` counts every split, `nvmlSplits` those of them that were the assert); any
+other failure answers each affected request with an RFE1 error frame (the client rejects just that
 request) and the server keeps serving. Only MAX_CONSECUTIVE_FAILURES failed batches in a row (a poisoned CUDA context)
 make it exit — the launcher then restarts it. A request for an unloaded slot is the client's error and does not count.
 """
@@ -44,6 +46,20 @@ def is_oom(e: BaseException) -> bool:
     `CUBLAS_STATUS_ALLOC_FAILED when calling cublasCreate(handle)` was not retried and failed ~3,600 games in 40 s)."""
     msg = str(e).lower()
     return ("out of memory" in msg or "status_alloc_failed" in msg or type(e).__name__ == "OutOfMemoryError")
+
+
+def is_nvml_alloc_assert(e: BaseException) -> bool:
+    """PyTorch's CUDA caching allocator failing its NVML assert: `RuntimeError: NVML_SUCCESS ==
+    DriverAPI::get()->nvmlInit_v2_() INTERNAL ASSERT FAILED at ".../c10/cuda/CUDACachingAllocator.cpp":1124`.
+    The allocator starts NVML only once an allocation has failed (it wants the other processes' memory use for the
+    out-of-memory message), so where NVML cannot start (this box: kernel module 595.99.02, user libraries 595.112.07)
+    an out-of-memory arrives as this assert instead of torch.cuda.OutOfMemoryError (epyc-3 2026-12-26 06:54 UTC: one
+    batch of 228 on port 47000 failed with it, not retried). Narrow on purpose: a RuntimeError naming both the NVML
+    init call and the allocator's file; any other internal assert stays a failed batch."""
+    if not isinstance(e, RuntimeError):
+        return False
+    msg = str(e)
+    return "nvmlInit" in msg and "CUDACachingAllocator" in msg and "INTERNAL ASSERT FAILED" in msg
 
 
 def length_groups(group: list, split: int, min_rows: int) -> list[list]:
@@ -77,7 +93,7 @@ class Server:
         self.reload_every = reload_every
         self.queue: asyncio.Queue = asyncio.Queue()
         self.stats = {"requests": 0, "batches": 0, "clients": 0, "rejected": 0, "started": time.time(), "pid": os.getpid(),
-                      "failedBatches": 0, "failedRequests": 0, "oomSplits": 0}
+                      "failedBatches": 0, "failedRequests": 0, "oomSplits": 0, "nvmlSplits": 0}
         self.consecutive_failures = 0
         self.stats_path = stats_path
 
@@ -170,18 +186,23 @@ class Server:
             self.stats["batches"] += 1
 
     async def _infer(self, obs: list, loop):
-        """backend.infer, retrying CUDA out-of-memory on halves of the batch."""
+        """backend.infer, retrying CUDA out-of-memory (or the allocator's NVML assert that stands for it) on halves of
+        the batch. Each request's answer is the backend's answer for that request, in the batch's order."""
         try:
             if self.backend.name == "mock":
                 return self.backend.infer(obs)
             return await loop.run_in_executor(self.gpu_pool, self.backend.infer, obs)
         except Exception as e:
-            if not is_oom(e) or len(obs) <= 1:
+            nvml = is_nvml_alloc_assert(e)
+            if not (nvml or is_oom(e)) or len(obs) <= 1:
                 raise
             self.stats["oomSplits"] += 1
+            if nvml:
+                self.stats["nvmlSplits"] += 1
             getattr(self.backend, "on_oom", lambda: None)()
             mid = len(obs) // 2
-            print(f"[infer] out of memory on a batch of {len(obs)}; retrying as {mid} + {len(obs) - mid}", flush=True)
+            why = "out of memory (the allocator's NVML assert)" if nvml else "out of memory"
+            print(f"[infer] {why} on a batch of {len(obs)}; retrying as {mid} + {len(obs) - mid}", flush=True)
             return (await self._infer(obs[:mid], loop)) + (await self._infer(obs[mid:], loop))
 
     async def reloader(self):

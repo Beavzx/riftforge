@@ -21,6 +21,33 @@ export function log(g: GameState, player: PlayerId | null, text: string, ref?: O
   g.log.push(e);
 }
 
+/** A log line whose text names a card only the players in `only` can see: they read `text`, everyone else reads `pub`
+ *  (which must not name the card) and gets no `ref` (an object keeps its id when it becomes public later, so a
+ *  reference would say afterwards which card the line was about). */
+export function logFor(g: GameState, player: PlayerId | null, text: string, ref: ObjId[] | undefined, only: PlayerId[], pub: string): void {
+  const e: LogEntry = { turn: g.turn, player, text };
+  if (ref && ref.length) e.ref = ref;
+  e.only = only; e.pub = pub;
+  g.log.push(e);
+}
+
+/** The log as `viewer` reads it (getView): a line written for some players only (logFor) is its public wording for
+ *  the others; no entry keeps `only` / `pub`. Entries are shared with the real state: the changed ones are copies, and
+ *  a log without such a line is returned as it is. */
+export function logSeenBy(lg: LogEntry[], viewer: PlayerId): LogEntry[] {
+  let out: LogEntry[] | null = null;
+  for (let i = 0; i < lg.length; i++) {
+    const e = lg[i];
+    if (e.only === undefined && e.pub === undefined) continue;
+    if (out === null) out = lg.slice();
+    const sees = e.only === undefined || e.only.includes(viewer);
+    const c: LogEntry = { turn: e.turn, player: e.player, text: sees ? e.text : (e.pub ?? '') };
+    if (sees && e.ref) c.ref = e.ref;
+    out[i] = c;
+  }
+  return out ?? lg;
+}
+
 export function activePlayers(g: GameState): PlayerId[] {
   return g.players.filter(p => !p.conceded).map(p => p.id);
 }

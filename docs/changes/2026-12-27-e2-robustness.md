@@ -1,6 +1,7 @@
-## 2026-12-27: E2 — three robustness items: the allocator's NVML assert is retried, the old "all rolled back" errors are gone, the determiniser keeps a peeked facedown card
+## 2026-12-27: E2 — robustness: the allocator's NVML assert is retried, the old "all rolled back" errors are gone, the determiniser keeps a peeked facedown card, an auto-chosen hidden card is not named in the opponent's log
 
-Branch `e2/robustness` (from `main` e4766aa). No engine file changed; no schema change; nothing restarted.
+Branch `e2/robustness` (from `main` e4766aa). Items 1 to 3 change no engine file; item 4 changes the engine's log
+(`src/engine/ask.ts`, `util.ts`, `game.ts`, `types.ts`). No schema change; nothing restarted.
 
 ### 1. Inference server: PyTorch's NVML assert inside the CUDA allocator is split and retried like an out-of-memory
 
@@ -64,8 +65,8 @@ Nothing was built. What was checked, on e4766aa:
     games from seed 4,200,000: 354,065 listed plays / abilities walked through every choice: 0 undone at once, 0
     impossible to complete, 0 offered choices that undo the play, 0 undone picks by the policy. (The audit's own run on
     all 20 decks: 12,000 games, 0 everywhere; `docs/reviews/engine-audit-deploy.md` 6.3.)
-  - `tools/perf-selfplay.ts --rollbacks` (the worker's own game path with epyc-3's filters and search, pseudo-net):
-    see the report of the branch for the count.
+  - `tools/perf-selfplay.ts --rollbacks` (the worker's own game path with epyc-3's filters and search, 20 decks, a
+    pseudo-net): 360 games, 39,418 decisions, 1,559,936 simulations: no pick undone, no error.
   - The live run: since restart 2 (12-24 21:30 UTC, when the per-pick rollback log went in) no
     `workers/w*-rollbacks.jsonl` file exists, i.e. no pick has been undone at all; since restart 2c (12-26 20:20 UTC)
     103,473 games, 0 rollbacks, 0 errors. The last "all rolled back" error of the run is the one of 12-14 00:59.
@@ -84,7 +85,15 @@ Nothing was built. What was checked, on e4766aa:
   own for the card: it is the engine's general rule. Nothing hidden comes in: it is exactly what getView already shows.
 - **What changes in self-play:** only searches by the peeking player during a turn in which such a rule applies and the
   opponent has a facedown card. Everywhere else the deal is the same with the same rng draws (the golden
-  determinisations of `tests/ai/selfplay/hid-deal.test.ts` are unchanged). Cost: one rule lookup per facedown card of
+  determinisations of `tests/ai/selfplay/hid-deal.test.ts` are unchanged). Measured on the worker's own game path with
+  a pseudo-net (`tools/perf-selfplay.ts --deep`, every step hashed), merge base against this fix:
+  - the gate's 40 games on the 20-deck pool: 39 identical; 1 differs (Master Yi vs Nasus), from its first decision
+    made while a peek was allowed (step 160 of 221; the 160 steps before it are identical);
+  - 240 games on ten decks chosen so that it happens (the six with Scuttle Crab and Vex, Evelynn, Kennen, Azir, which
+    hide the most): 13 games have such a decision (44 decisions of 51,980 steps). 233 games are identical; the 7 that
+    differ all have one, and each is identical up to its first; 6 games with one did not change. No game without one
+    changed.
+  Cost: one rule lookup per facedown card of
   another player, about 4 to 6 µs per `determinize` averaged over random-play positions (about 200 µs each on the
   loaded box; 16 of 72 positions had a facedown card).
 - **Tests** (`tests/ai/determinize-peek.test.ts`, a constructed state: P0's Scuttle Crab died this turn, both players
@@ -95,3 +104,41 @@ Nothing was built. What was checked, on e4766aa:
   without the fix. `tests/ai/encode/leak.test.ts` passes.
 - **Not done here:** the website's engine has its own `determinize` (branch `site-next-1217`); and the schema v3
   branch's `leak-v3-pool.test.ts` "counts and skips" these observations: with this fix its skip count should be 0.
+
+### 4. A card the engine chose by itself in a hidden zone is no longer named in the other players' log
+
+- **The fault** (found by the pre-merge gate of `v3/launch`; fuzz seed 253569, signature 54531f2ebc `view-leak`; on
+  `main` e4766aa too): when a decision has exactly one legal answer the engine answers it itself and writes
+  "(auto) <prompt>: <label>" to the log; the label of a card is its name. The log is one list for all players, and
+  getView only removed hidden object ids from it, not names. Altar of Memories ("draw 1, then put a card from your hand
+  on the top or bottom of your Main Deck") with an empty hand: the card just drawn was the only choice, and its name
+  appeared in the opponent's log. The net does not read the log; players do.
+- **Fix, for every auto-answer, no card named:** `ask()` (`src/engine/ask.ts`, `logAuto`) writes the line for the players
+  who can see the chosen card when it is in a hidden zone (hand, facedown, a deck, set aside; not when it is revealed):
+  the entry carries `only` (those players) and `pub` ("(auto) <prompt>"). `getView` (`logSeenBy` in `util.ts`) gives
+  every other player the public wording without the object reference (an object keeps its id when it becomes public
+  later, so a reference would say afterwards which card it was), and strips both fields for everyone: a view's log
+  entries are `{turn, player, text, ref?}` as before. An auto-answer about a card on the board writes exactly the
+  entry it wrote before. Who sees a card is judged from its zone, owner, controller and `ex.revealed`, without asking
+  the rules (ask.ts is below them): a facedown card that another player is allowed to look at this turn counts as
+  hidden from them, which only shows less.
+- **What changes:** the text of that one kind of log line in the other players' views, and two optional fields on such
+  entries in the engine's own state (so a state hash that covers the log changes in games that have one; the gate
+  counts them). No decision, action, event or observation changes; the search and the net never read the log.
+- **The fuzzer's check** (`tools/fuzz-lib.ts`, `viewProblems`) now judges the line as the viewer reads it (the view's
+  log, entry for entry) instead of the engine's own entry, and also fails if `only` / `pub` reach a view.
+- **Tests:** `tests/rules/auto-log-private.test.ts` (Altar of Memories through the engine: the owner's view names the
+  card and keeps the reference, the opponent's has "(auto) Put a card from your hand on the top or bottom of your Main
+  Deck", no reference, and no line with the name, also after the card is in the deck; and `ask()` directly for a card
+  on the board, a revealed hand card, a hand card, a facedown card, a deck card, and an opponent's hand card shown to
+  the decider). `tests/fuzz-repros/54531f2ebc.json`: the fuzzer's record of seed 253569, filed as fixed (it fails on
+  the merge base).
+- **Not done, and it needs a decision:** the same Altar of Memories state still tells the opponent the card another
+  way. The next prompt is "Put <card name> on the top or bottom?", and a view carries the text of another player's
+  pending prompt (`getView`: `{kind, player, prompt, inStep}`). The board shows "Waiting: <name>" and not that text,
+  but it is in the data the page receives. Prompts that name a card that may be hidden: `batch-B2.ts:658` (Altar of
+  Memories), `batch-B3.ts:809`, `batch-B7.ts:912 / 951 / 999`, `batch-B8.ts:284` (Orianna). The fuzzer does not look
+  for names in prompts. A general fix would be to give other players no prompt text for an in-step decision; that
+  changes what a view holds, so it was not built.
+- **The website** runs its own copy of the engine (branch `site-next-1217`): it gets this fix when that branch takes
+  `main`'s engine, not before.

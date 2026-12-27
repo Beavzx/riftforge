@@ -3,7 +3,7 @@
 // game.ts stores the last quiescent state + the actions since then (g.ex.unit) and, when the
 // answer arrives, replays deterministically from that state feeding the recorded answers.
 import type { Action, Decision, DecisionOption, GameState, PlayerId, ObjId } from './types.ts';
-import { log } from './util.ts';
+import { log, logFor } from './util.ts';
 
 export class Suspend {
   constructor(public decision: Decision) {}
@@ -45,6 +45,33 @@ export function validateAnswer(g: GameState, d: Decision, a: Action): string | n
   return null;
 }
 
+/** The log line of an answer the engine gave itself: "(auto) <prompt>: <label>". The label of an option that stands
+ *  for cards is their name, so when one of them is in a hidden zone the line is written only for the players who see
+ *  that card (the decision's player, who is being shown it, and anyone else it is not hidden from); every other player
+ *  reads "(auto) <prompt>" (fuzz 54531f2ebc: with one card in hand, "put a card from your hand on the top or bottom of
+ *  your Main Deck" named that card in the opponent's log). No card has a rule here: any auto-answer naming a hidden
+ *  card is covered. Who sees a card is judged without asking the rules engine (this module is below it): a facedown
+ *  card another player is allowed to look at counts as hidden from them, which only ever shows less. */
+function logAuto(g: GameState, d: Decision, o: DecisionOption): void {
+  const text = `(auto) ${d.prompt}: ${o.label}`;
+  const ids = o.objIds;
+  // most auto-answers are about cards on the board: nothing to work out for those
+  if (ids && ids.some(id => inHiddenZone(g, id))) {
+    const only = g.players.map(pl => pl.id).filter(q => q === d.player || !ids.some(id => hiddenFrom(g, q, id)));
+    if (only.length < g.players.length) { logFor(g, d.player, text, ids, only, `(auto) ${d.prompt}`); return; }
+  }
+  log(g, d.player, text, ids);
+}
+function inHiddenZone(g: GameState, id: ObjId): boolean {
+  const z = g.objects[id]?.zone;
+  return z === 'hand' || z === 'facedown' || z === 'mainDeck' || z === 'runeDeck' || z === 'setAside';
+}
+function hiddenFrom(g: GameState, viewer: PlayerId, id: ObjId): boolean {
+  const o = g.objects[id];
+  if (!o || !inHiddenZone(g, id) || g.ex.revealed.includes(id)) return false;
+  return o.zone === 'hand' ? o.owner !== viewer : o.zone === 'facedown' ? o.controller !== viewer : true;
+}
+
 /** Ask a decision. Auto-answers when there is exactly one legal answer and it isn't optional. */
 export function ask(g: GameState, d: Decision): Action {
   d.inStep = true;
@@ -54,7 +81,7 @@ export function ask(g: GameState, d: Decision): Action {
     if (opts.length === 0 && min === 0) return { type: 'choose', player: d.player, optionIds: [] };
     if (opts.length === min && min === max && min >= 1 && opts.length >= 1) {
       // exactly one legal answer (choose all of them)
-      if (opts.length === 1) log(g, d.player, `(auto) ${d.prompt}: ${opts[0].label}`, opts[0].objIds);
+      if (opts.length === 1) logAuto(g, d, opts[0]);
       return { type: 'choose', player: d.player, optionIds: opts.map(o => o.id) };
     }
   }

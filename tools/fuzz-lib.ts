@@ -594,14 +594,19 @@ function viewProblems(g: GameState, prev: GameState | null, events: GameEvent[],
         errs.push(`view p${viewer}: hidden card ${c} (${id}) appears in view: ${m?.[0] ?? ''}`);
       }
     }
-    // log entries added this step that name a hidden object
-    if (prev) for (const e of g.log.slice(prev.log.length)) {
+    // log entries added this step that name a hidden object. What counts is the line as the viewer reads it: a line
+    // written for some players only (engine util.ts logFor) has another wording in the others' views. The view's log
+    // has the entries of the state's log, one for one (under UI-CANCEL it is the shorter log of the state shown).
+    for (const ve of v.state.log) if ('only' in ve || 'pub' in ve) { errs.push(`view p${viewer}: a log entry carries the engine's only / pub fields`); break; }
+    if (prev) for (let i = prev.log.length; i < g.log.length; i++) {
+      const e = g.log[i], shown = v.state.log[i]?.text;
+      if (shown === undefined) continue;
       for (const id of e.ref ?? []) {
         const o = g.objects[id];
         if (!o || !hiddenFor(g, viewer, id) || revealedNow.has(id) || known?.[viewer].has(id)) continue;
         if (!prev.objects[id] || !hiddenFor(prev, viewer, id)) continue;
         const nm = g.cards[o.cardId]?.name;
-        if (nm && e.text.includes(nm)) errs.push(`view p${viewer}: log "${e.text.slice(0, 80)}" names hidden ${o.zone} object ${id}`);
+        if (nm && shown.includes(nm)) errs.push(`view p${viewer}: log "${shown.slice(0, 80)}" names hidden ${o.zone} object ${id}`);
       }
     }
   }

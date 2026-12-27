@@ -178,7 +178,10 @@ export interface ShowdownState {
   stage?: 'open' | 'closing';
 }
 
-export interface LogEntry { turn: number; player: PlayerId | null; text: string; ref?: ObjId[] }
+/** `only` and `pub` exist in the engine's own state and never in a view: a line whose text names a card that some
+ *  players cannot see is written for the players in `only` (util.ts logFor); getView gives every other player `pub` in
+ *  place of `text`, without `ref`, and strips both fields for everyone (util.ts logSeenBy). */
+export interface LogEntry { turn: number; player: PlayerId | null; text: string; ref?: ObjId[]; only?: PlayerId[]; pub?: string }
 
 export interface GameState {
   version: 1;

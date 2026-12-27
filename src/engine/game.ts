@@ -15,7 +15,7 @@ import { moveUnits, exhaust, declareWinner, banish } from './actions.ts';
 import { chooseOne } from './ask.ts';
 import { validateDeck } from './deck.ts';
 import { officialBanlist } from './banlist.ts';
-import { log, cardName, clone, EngineError, activePlayers, turnOrderFrom } from './util.ts';
+import { log, logSeenBy, cardName, clone, EngineError, activePlayers, turnOrderFrom } from './util.ts';
 import { resetCharsGuards, chars } from './chars.ts';
 import { emit } from './events.ts';
 import { ruleApplies } from './rules.ts';
@@ -372,6 +372,8 @@ export function getView(state: GameState, viewer: PlayerId): PlayerView {
   const s = cloneState(state);
   s.ex.unit = null;
   s.rng = 0;
+  // log lines that name a card only some players see (util.ts logFor): the others get the public wording
+  s.log = logSeenBy(s.log, viewer);
   // public derived values (post-layer)
   for (const o of Object.values(s.objects)) {
     if (!['base', 'battlefield', 'legendZone', 'chain'].includes(o.zone) && !(o.zone === 'facedown' && o.controller === viewer)) continue;

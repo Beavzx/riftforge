@@ -1,0 +1,25 @@
+# S9 (2026-12-27): the next value-training change after A1. Protocol, rules and predictions: docs/ai/value-s9-protocol.md.
+# The live run has carried A1 (train.valueSampleFrac 0.25) since restart 2c (2026-12-26 20:20 UTC), so A1 is the baseline
+# here and every other arm changes one setting of it. Same bundle as J3 (~/ab-bundles/s8-282000/ab-epyc-3-282000: 24 h of
+# games from step 266,000), same test and late games.
+#
+# Every arm runs with seed 9, not the bundle's seed 1: other batches, other card-identity dropout draws, other
+# battlefield-slot swaps, other valueSampleFrac rows (python/riftzero/abtrain.py, arm key `seed`). So S9_A1 is a second,
+# separately trained A1 beside J3's (the run-to-run spread), and the other arms are read against it on the very same
+# batches (riftzero.abshare trains them together from one window).
+#
+#   scripts/s9/run-s9.sh <bundle>      # golden check, the arms together on the CPU, scoring, tables
+defaults:
+  start: resume        # continue as the live trainer did after init.pt (raw weights, Adam state, schedule, EMA)
+  sampling: stream     # the live loop: pre-window + training shards in arrival order, reuse pacing
+arms:
+  S9_A1: {stage: 1, seed: 9, train: {valueSampleFrac: 0.25},
+          note: "A1 again with another seed: the baseline of this study and, against J3's A1, the run-to-run spread"}
+  S9_A1_q05: {stage: 1, seed: 9, ref: S9_A1, train: {valueSampleFrac: 0.25, valueTargetQ: 0.5},
+              note: "A1 with more weight on the search's own estimate (live: 0.25). J3's A3, one run: -0.0073 pooled against A1"}
+  S9_vsf0125: {stage: 1, seed: 9, ref: S9_A1, train: {valueSampleFrac: 0.125},
+               note: "each game result shown to the value output an eighth as often (A1: a quarter)"}
+  # Listed in the brief as the last priority; it does not fit the 30 hours (protocol section 3) and is not run by default:
+  #   ARMS=S9_A1,S9_A1_q05,S9_vsf0125,S9_vsf05 THREADS=4 scripts/s9/run-s9.sh <bundle>
+  S9_vsf05: {stage: 2, seed: 9, ref: S9_A1, train: {valueSampleFrac: 0.5},
+             note: "the bracket on the other side: half as often"}

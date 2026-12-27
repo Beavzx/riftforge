@@ -3,7 +3,9 @@
 // their unseen cards (the decklist is treated as known, as in open-decklist events), the decider's own main
 // deck is reshuffled, rune decks are reshuffled, and the engine RNG is reseeded (so future shuffles/random
 // effects are not foreseen). The same permutation is applied to the replay unit base (ex.unit.base), because
-// in-step decisions are applied by replaying from that base. Battlefield picks the other players made before the
+// in-step decisions are applied by replaying from that base. A card of a hidden zone that the deciding player sees right
+// now (revealed, offered by their own decision, or a facedown card a rule lets them look at) is never re-dealt
+// (shownTo). Battlefield picks the other players made before the
 // deciding player's own (hidden and simultaneous; kept in the replay unit's recorded actions) are redrawn too
 // (withoutPrivatePicks).
 //
@@ -28,6 +30,7 @@ import type { Action, GameState, ObjId, PlayerId } from '../engine/types.ts';
 import type { KnownEntry } from '../engine/known.ts';
 import { zoneInstance } from '../engine/hidden-ids.ts';
 import { objectIds, objectList } from '../engine/state.ts';
+import { ruleApplies } from '../engine/rules.ts';
 import { seedToState } from '../engine/rng.ts';
 import { clone } from '../engine/util.ts';
 
@@ -201,7 +204,13 @@ export function resampledIds(real: GameState, p: PlayerId, opts: DeterminizeOpti
 
 // ---------------------------------------------------------------- seen-card memory (opts.known)
 
-/** Objects of hidden zones that `p` sees in `s`: revealed ones and those of p's own pending decision. */
+/** Objects of hidden zones that `p` sees in `s`: revealed ones, those of p's own pending decision, and another player's
+ *  facedown cards that a rule lets p look at right now (the engine's `seeFacedown` rule, e.g. "you can look at their
+ *  facedown cards this turn"). The same three things hiddenIdsFor (getView), the seen-card memory and the encoder take
+ *  as visible; without the third a world re-dealt a card the player's own observation shows (schema v3 review,
+ *  2026-12-24). The rule is asked of the real state and reads only what p sees (who may look, and whose cards), never a
+ *  card's identity. A state with no facedown card of another player, or where no such rule applies, gets the set it
+ *  got before. */
 function shownTo(s: GameState, p: PlayerId): Set<ObjId> {
   const revealed = new Set(s.ex.revealed);
   if (s.pending && s.pending.player === p) {
@@ -209,6 +218,11 @@ function shownTo(s: GameState, p: PlayerId): Set<ObjId> {
     if (s.pending.source) revealed.add(s.pending.source);
   }
   for (const id of lookedAtBy(s, p)) revealed.add(id);
+  const ids = objectIds(s);
+  for (let i = 0; i < ids.length; i++) {
+    const o = s.objects[ids[i]];
+    if (o !== undefined && o.zone === 'facedown' && o.controller !== p && !revealed.has(o.id) && ruleApplies(s, 'seeFacedown', p, o.id)) revealed.add(o.id);
+  }
   return revealed;
 }
 

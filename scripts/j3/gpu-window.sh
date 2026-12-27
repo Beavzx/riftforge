@@ -55,7 +55,9 @@ thermal_ok() {
   [ "$age" -le 180 ] && [ "${ddr:-99}" -lt "${1:-74}" ]
 }
 mem_avail() { awk '/MemAvailable/ {print int($2/1048576)}' /proc/meminfo; }
-live_back() { pgrep -f 'riftzero\.(train|infer_server) --run [^ ]*/runs/epyc-3' > /dev/null; }   # the live trainer or one of its inference servers
+# the live trainer or one of its inference servers: of ANY run in the main checkout's runs/ (was epyc-3 by name; a
+# window held after the switch to another run would not have seen that run come back)
+live_back() { pgrep -f "riftzero\.(train|infer_server) --run $HOME/riftforge/runs/[^ /]+( |\$)" > /dev/null; }
 stopped() { [ -e "$W/GPU_STOP" ] || [ -e "$W/STOP" ]; }
 gpu_stop() { touch "$W/GPU_STOP"; pkill -TERM -s "$SID" -f 'riftzero\.abtrain' 2>/dev/null; return 0; }   # a check failed: no GPU arm goes on
 finish() {   # everything of this script ends; DONE once no process of this session has the GPU open

@@ -208,9 +208,8 @@ export function resampledIds(real: GameState, p: PlayerId, opts: DeterminizeOpti
  *  facedown cards that a rule lets p look at right now (the engine's `seeFacedown` rule, e.g. "you can look at their
  *  facedown cards this turn"). The same three things hiddenIdsFor (getView), the seen-card memory and the encoder take
  *  as visible; without the third a world re-dealt a card the player's own observation shows (schema v3 review,
- *  2026-12-24). The rule is asked of the real state and reads only what p sees (who may look, and whose cards), never a
- *  card's identity. A state with no facedown card of another player, or where no such rule applies, gets the set it
- *  got before. */
+ *  2026-12-24). Nothing p cannot see comes in: the rule's answer is what getView already acts on when it shows p the
+ *  card. A state with no facedown card of another player, or where no such rule applies, gets the set it got before. */
 function shownTo(s: GameState, p: PlayerId): Set<ObjId> {
   const revealed = new Set(s.ex.revealed);
   if (s.pending && s.pending.player === p) {

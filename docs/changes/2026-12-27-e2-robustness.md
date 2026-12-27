@@ -1,0 +1,88 @@
+## 2026-12-27: E2 — three robustness items: the allocator's NVML assert is retried, the old "all rolled back" errors are gone, the determiniser keeps a peeked facedown card
+
+Branch `e2/robustness` (from `main` e4766aa). No engine file changed; no schema change; nothing restarted.
+
+### 1. Inference server: PyTorch's NVML assert inside the CUDA allocator is split and retried like an out-of-memory
+
+- **What happened:** epyc-3, 2026-12-26 06:54 UTC, server 47000: one batch of 228 failed with
+  `RuntimeError: NVML_SUCCESS == DriverAPI::get()->nvmlInit_v2_() INTERNAL ASSERT FAILED at
+  "/pytorch/c10/cuda/CUDACachingAllocator.cpp":1124`, so 228 requests were answered with errors (the only failed batch
+  in `logs/server-47000.log`; the only self-play errors since restart 2 on 2026-12-24 21:30 UTC are these 228).
+- **Why:** the allocator starts NVML only after an allocation has failed, to name the other processes' memory use in
+  the out-of-memory message. On this box NVML cannot start (kernel module 595.99.02, user libraries 595.112.07), so an
+  out-of-memory arrives as this assert and never as `torch.cuda.OutOfMemoryError`. `is_oom` looks for "out of memory" /
+  `STATUS_ALLOC_FAILED` / the exception's type and matched none of it, so the batch was not split.
+- **Fix** (`python/riftzero/infer_server.py`): `is_nvml_alloc_assert(e)`: a `RuntimeError` whose text has all of
+  `nvmlInit`, `CUDACachingAllocator` and `INTERNAL ASSERT FAILED`. `Server._infer` treats it as it treats an
+  out-of-memory: `backend.on_oom()` (empties the CUDA cache), then the two halves of the batch, down to single
+  requests; a single request that still fails is answered with an error frame as before. Any other internal assert is
+  still a failed batch.
+- **Counters** (`servers/s<port>.json`): `oomSplits` counts every split as before (so it now includes these);
+  the new `nvmlSplits` counts the ones that were the assert.
+- **Tests** (`python/tests/test_review_fixes.py`, CPU only, a fake backend that raises the logged text):
+  `test_is_nvml_alloc_assert_is_narrow`, `test_server_splits_batch_on_the_allocators_nvml_assert` (13 requests, forwards
+  of more than 3 raise: every answer is byte-identical to the run where nothing fails, in the same order; forwards
+  13, 6, 3, 3, 7, 3, 4, 2, 2; 4 splits counted), `test_out_of_memory_split_does_not_count_as_nvml`,
+  `test_nvml_assert_on_a_single_request_is_an_error_frame`, `test_another_internal_assert_is_not_retried`.
+- **Live from** the next start of the inference servers from a tree that has it. Not tested on the GPU (house rule:
+  nothing of mine on the live card); the real error text is the one in the log.
+
+### 2. The seven "no legal options … (all rolled back)" errors of 5 to 14 December do not reproduce on `main`: no fix
+
+Nothing was built. What was checked, on e4766aa:
+
+- **All seven are from before three fixes that are on `main`.** By time (UTC): 12-07 23:34 and 12-09 03:16 (Vex vs
+  Rek'Sai, no saved state); 12-11 15:40, 17:46, 18:30 (Azir / Kha'Zix ×2, Viktor vs Vex); 12-13 20:02 (Kha'Zix vs Vex);
+  12-14 00:59 (Rek'Sai vs Fiora). The fixes: 8595720 (a first target that makes the play unpayable is not offered) and
+  7b81112 (self-play backs out of a dead end), live 12-12 12:48; 6ca7336 (backs out of a whole play in progress), live
+  12-14 04:16; the engine audit (879c172, `payableChoices`), live 12-24 21:30 (restart 2).
+- **The five saved states** (`runs/epyc-3/errors/w*-state-*.json`), each replayed from the state before the play
+  (`ex.unit.base`) on this engine:
+
+  | State | Play that got stuck | On `main` |
+  |---|---|---|
+  | w4 (Azir vs Kha'Zix, turn 11) | Star-Crossed, friendly unit away from Sandswept Tomb | listed; the unpayable friendly unit is no longer offered; both paths complete |
+  | w77 (Kha'Zix vs Azir, turn 14) | Star-Crossed, same | listed; all 4 paths complete |
+  | w96 (Viktor vs Vex, turn 10) | Bellows Breath, two Deflect units picked with one rune | listed; 57 target sets offered, all complete; the 4 sets that cannot be paid are refused ("the chosen targets cannot be paid for") and not offered |
+  | w41 (Kha'Zix vs Vex, turn 4) | Void Assault, the only enemy unit has Deflect, 1 energy | **not listed** (`getLegalActions` leaves it out; `applyAction` refuses it) |
+  | w83 (Rek'Sai vs Fiora, turn 8) | Falling Star, two Deflect units, Power for neither | **not listed**, likewise |
+
+- **The two without a state** (Vex vs Rek'Sai, `chooseTargets`, turn 6): of the four cards above only Falling Star is in
+  either list (Rek'Sai's), and Vex's list has the Deflect units (Vex, Irelia). That is the w83 class (the audit's B2).
+  It cannot be confirmed: a net-played game cannot be replayed from its seed.
+- **The class on today's engine**, three ways:
+  - `tools/audit-rollbacks.ts` on the six decks of the seven games (Vex, Rek'Sai, Kha'Zix, Azir, Fiora, Viktor), 2,400
+    games from seed 4,200,000: 354,065 listed plays / abilities walked through every choice: 0 undone at once, 0
+    impossible to complete, 0 offered choices that undo the play, 0 undone picks by the policy. (The audit's own run on
+    all 20 decks: 12,000 games, 0 everywhere; `docs/reviews/engine-audit-deploy.md` 6.3.)
+  - `tools/perf-selfplay.ts --rollbacks` (the worker's own game path with epyc-3's filters and search, pseudo-net):
+    see the report of the branch for the count.
+  - The live run: since restart 2 (12-24 21:30 UTC, when the per-pick rollback log went in) no
+    `workers/w*-rollbacks.jsonl` file exists, i.e. no pick has been undone at all; since restart 2c (12-26 20:20 UTC)
+    103,473 games, 0 rollbacks, 0 errors. The last "all rolled back" error of the run is the one of 12-14 00:59.
+
+### 3. `determinize()` keeps a facedown card the deciding player may look at this turn
+
+- **The fault** (schema v3 review, 2026-12-24): `shownTo()` in `src/ai/determinize.ts` took as visible what is revealed
+  and what the player's own decision offers, but did not ask the engine's `seeFacedown` rule, which `hiddenIdsFor`
+  (getView), the seen-card memory and the encoder all honour. Today one card makes that rule: Scuttle Crab's
+  Deathknell ("you can look at their facedown cards this turn"; in six pool decks: Akali, Irelia, Lillia, Master Yi,
+  Nasus, Ornn). For the rest of that turn the search's worlds dealt the opponent's facedown card afresh although the
+  player's observation shows it (9 of 4,504 observations of the review's golden games; `search.knownCards` did not
+  cover it).
+- **Fix:** `shownTo()` also holds every facedown card of another player for which `ruleApplies(s, 'seeFacedown', p,
+  id)`. Such a card is then outside every deal path (plain, `known`, `hid`) and outside `resampledIds`. No rule of its
+  own for the card: it is the engine's general rule. Nothing hidden comes in: it is exactly what getView already shows.
+- **What changes in self-play:** only searches by the peeking player during a turn in which such a rule applies and the
+  opponent has a facedown card. Everywhere else the deal is the same with the same rng draws (the golden
+  determinisations of `tests/ai/selfplay/hid-deal.test.ts` are unchanged). Cost: one rule lookup per facedown card of
+  another player, about 4 to 6 µs per `determinize` averaged over random-play positions (about 200 µs each on the
+  loaded box; 16 of 72 positions had a facedown card).
+- **Tests** (`tests/ai/determinize-peek.test.ts`, a constructed state: P0's Scuttle Crab died this turn, both players
+  have a facedown card and other Hidden-capable cards): the peeked card is kept in 40 worlds on each deal path and is
+  not in `resampledIds`, while the opponent's hand is still dealt and their cards stay the same multiset; the peek is
+  one way (the other player's worlds still deal the peeker's facedown card) and ends with the turn (dealt again next
+  turn without the seen-card memory); every world encodes to the real state's observation. Two of the four fail
+  without the fix. `tests/ai/encode/leak.test.ts` passes.
+- **Not done here:** the website's engine has its own `determinize` (branch `site-next-1217`); and the schema v3
+  branch's `leak-v3-pool.test.ts` "counts and skips" these observations: with this fix its skip count should be 0.

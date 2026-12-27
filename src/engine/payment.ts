@@ -1,15 +1,16 @@
 // Costs (CR 201-206, 356-357) and resource payment: auto-payer + manual plan validation.
 // Basic runes: [T]: Add [1]  and  Recycle this: Add [C] (its domain). A rune may do both
 // (exhaust first, then recycle), so energy and power choices never conflict.
-import type { Domain, GameState, ObjId, PlayerId, PaymentPlan, RestrictedResource } from './types.ts';
-import type { CostSpec, PowerSym, ActivatedAbility } from './abilities.ts';
+import type { Action, Decision, Domain, GameState, ObjId, PlayerId, PaymentPlan, RestrictedResource } from './types.ts';
+import type { CostSpec, ExtraCost, PowerSym, ActivatedAbility } from './abilities.ts';
+import type { Ctx } from './context.ts';
 import { chars, allAbilities, onBoard, isUnit, memoInScope, inCleanScope } from './chars.ts';
 import { exhaust, recycle, addResources } from './actions.ts';
 import { makeCtx } from './context.ts';
 import { objectIds } from './state.ts';
 import { emit } from './events.ts';
-import { log, cardName } from './util.ts';
-import { ask } from './ask.ts';
+import { log, cardName, clone } from './util.ts';
+import { ask, beginRun, keepRun, withPayableCheck, Suspend, Rollback } from './ask.ts';
 
 export type PowerReq = Domain[] | 'any';
 export interface ResolvedCost { energy: number; power: PowerReq[]; exhaustSelf?: boolean; extra?: CostSpec['extra'] }
@@ -517,19 +518,139 @@ function spendFromPool(g: GameState, p: PlayerId, cost: ResolvedCost, purpose: P
   for (const k of Object.keys(pl.pool.power) as Domain[]) if (!pl.pool.power[k]) delete pl.pool.power[k];
 }
 
-/** Non-resource parts of a cost: exhaust self + extra costs. */
+// ---------------- several non-resource costs in one payment (CR 357)
+//
+// Non-resource costs (exhaust, kill, return, recycle, ...) are paid one after another, and two of them can draw on the same
+// objects: Sacrifice's "kill a friendly Mighty unit" and Starry-Eyed Songstress's "exhaust me and three friendly units"
+// with exactly three ready units, one of them the Mighty one. Each cost can be paid on its own, so each one's canPay said
+// yes; paid in the order they are listed (the kill first) the second could not be, and the listed play was undone (fuzz
+// 844325e6af, seed 302000). CR 357: non-standard costs are paid in any order, and not in a way that makes a later one
+// impossible unless that cannot be avoided (357.3). So:
+//   - a set of two or more is payable only if it can be paid one after another in SOME order (canPayNonResource);
+//   - it is paid in the listed order when that can be completed, otherwise in the first order that can (payExtras);
+//   - while another cost is still owed, a choice asked carries the 'payableCost' check (game.ts): an answer from which the
+//     costs can no longer be paid is not offered.
+// "Can be completed" is found by doing it: the costs are paid on a throwaway copy of the state, every choice they ask
+// tried in turn, within a budget (past it the answer is yes, as before this existed). Nothing here knows any card.
+
+const TRIAL_BUDGET = 48;      // payments tried on copies, per question
+const TRIAL_ANSWERS = 12;     // answers tried per choice
+const TRIAL_ORDERS = 24;      // orders tried (all of them up to four costs)
+
+/** A throwaway copy of the state to try a payment on (the replay unit is left out: nothing here replays). */
+function trialCopy(g: GameState): GameState {
+  const { cards, log: lg, ex, ...rest } = g;
+  const { unit: _unit, hid, known, ...exRest } = ex;
+  void _unit;
+  const c = clone({ ...rest, ex: exRest }) as GameState;
+  c.cards = cards; c.log = lg.slice();
+  c.ex.unit = null;
+  if (hid !== undefined) c.ex.hid = hid;
+  if (known !== undefined) c.ex.known = known;
+  return c;
+}
+
+/** The paying context on a copy of the state: same source, payer, choices and data (the data copied: a cost writes to it). */
+function ctxOn(s: GameState, ctx: Ctx): Ctx {
+  const item = ctx.item ? (s.chain.find(i => i.id === ctx.item!.id) ?? clone(ctx.item)) : undefined;
+  const t = makeCtx(s, ctx.self, ctx.controller, { event: ctx.event, item, data: { ...ctx.data } });
+  t.targets = ctx.targets; t.mode = ctx.mode; t.x = ctx.x; t.abilitySource = ctx.abilitySource; t.iteration = ctx.iteration; t.shownOff = ctx.shownOff;
+  return t;
+}
+
+/** The answers to try for a choice a cost asks on a copy: sets of its options within min..max, smallest first. null: a
+ *  kind that is not enumerated here (a rune payment, a damage split). */
+export function trialAnswers(d: Decision): Action[] | null {
+  if (d.kind === 'assignDamage' || d.kind === 'payment') return null;
+  const ids = (d.options ?? []).map(o => o.id);
+  const max = Math.min(d.max ?? 1, ids.length), min = Math.min(d.min ?? 1, max);
+  const out: Action[] = [];
+  const rec = (from: number, pick: string[]): void => {
+    if (out.length >= TRIAL_ANSWERS) return;
+    if (pick.length >= min) out.push({ type: 'choose', player: d.player, optionIds: pick });
+    if (pick.length >= max) return;
+    for (let i = from; i < ids.length; i++) rec(i + 1, [...pick, ids[i]]);
+  };
+  rec(0, []);
+  return out;
+}
+
+/** Can `order` be paid one after another from `g`, for some answers to the choices the costs ask? `pre` is done to the
+ *  copy first (the payment's own "exhaust me"). */
+function completes(g: GameState, mk: (s: GameState) => Ctx, order: ExtraCost[], budget: { n: number }, pre?: (s: GameState) => void): boolean {
+  const rec = (answers: Action[]): boolean => {
+    if (--budget.n < 0) return true;
+    let out: boolean | Decision;
+    try {
+      out = keepRun(() => {
+        const s = trialCopy(g);
+        beginRun(answers, 0);
+        try {
+          pre?.(s);
+          const ctx = mk(s);
+          for (const x of order) if (!x.canPay(ctx) || x.pay(ctx) === false) return false;
+          return true;
+        } catch (e) {
+          if (e instanceof Suspend) return e.decision;
+          if (e instanceof Rollback) return false;
+          throw e;
+        }
+      });
+    } catch { return true; }      // a cost that throws on the copy is not judged here: the payment itself will say
+    if (typeof out === 'boolean') return out;
+    const as = trialAnswers(out);
+    if (!as) return true;
+    for (const a of as) if (rec([...answers, a])) return true;
+    return false;
+  };
+  return rec([]);
+}
+
+function* orders<T>(xs: T[]): Generator<T[]> {
+  if (xs.length <= 1) { yield xs; return; }
+  for (let i = 0; i < xs.length; i++) for (const rest of orders([...xs.slice(0, i), ...xs.slice(i + 1)])) yield [xs[i], ...rest];
+}
+
+/** An order in which all of `extras` can be paid from `g`: the listed order if it can be completed, else the first one
+ *  that can; null when none can. One cost (or none) is its own order and is not tried. */
+function payableOrder(g: GameState, mk: (s: GameState) => Ctx, extras: ExtraCost[], pre?: (s: GameState) => void): ExtraCost[] | null {
+  if (extras.length < 2) return extras;
+  const budget = { n: TRIAL_BUDGET };
+  let n = 0;
+  for (const o of orders(extras)) {
+    if (completes(g, mk, o, budget, pre)) return o;
+    if (++n >= TRIAL_ORDERS) return extras;
+  }
+  return null;
+}
+
+/** Pay the non-resource costs `extras` with the paying context `ctx` (see above). Returns the cost that could not be
+ *  paid, or null when all were. */
+export function payExtras(g: GameState, ctx: Ctx, extras: ExtraCost[]): ExtraCost | null {
+  const order = payableOrder(g, s => ctxOn(s, ctx), extras) ?? extras;
+  for (let i = 0; i < order.length; i++) {
+    const x = order[i];
+    const paid = i < order.length - 1 ? withPayableCheck(() => x.pay(ctx)) : x.pay(ctx);
+    if (paid === false) return x;
+  }
+  return null;
+}
+
+/** Non-resource parts of a cost: exhaust self + extra costs. Two or more extra costs must also be payable together. */
 export function canPayNonResource(g: GameState, p: PlayerId, src: ObjId, cost: ResolvedCost): boolean {
   if (cost.exhaustSelf) { const o = g.objects[src]; if (!o || o.exhausted) return false; }
   const ctx = makeCtx(g, src, p);
-  return (cost.extra ?? []).every(x => x.canPay(ctx));
+  const extra = cost.extra ?? [];
+  if (!extra.every(x => x.canPay(ctx))) return false;
+  if (extra.length < 2) return true;
+  return payableOrder(g, s => makeCtx(s, src, p), extra, cost.exhaustSelf ? s => { exhaust(s, [src], p); } : undefined) !== null;
 }
 
 /** `data` (SF-5): the paying item's data, so a cost can pass what it paid to the effect (pay.killFriendly's killedForCost*) */
 export function payNonResource(g: GameState, p: PlayerId, src: ObjId, cost: ResolvedCost, data?: Record<string, unknown>): boolean {
   if (cost.exhaustSelf) { if (g.objects[src]?.exhausted) return false; exhaust(g, [src], p); }
   const ctx = makeCtx(g, src, p, data ? { data } : {});
-  for (const x of cost.extra ?? []) { if (x.pay(ctx) === false) return false; }
-  return true;
+  return payExtras(g, ctx, cost.extra ?? []) === null;
 }
 
 export function addCosts(a: ResolvedCost, b: ResolvedCost): ResolvedCost {

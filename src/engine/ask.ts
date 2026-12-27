@@ -21,6 +21,15 @@ export function runPos(): number { return RUN.pos; }
 /** Run f (which may begin a run of its own: an answer tried on a copy) and leave the current run as it was. */
 export function keepRun<T>(f: () => T): T { const saved = RUN; try { return f(); } finally { RUN = saved; } }
 
+/** While `f` runs, a choice the engine has to ask carries the 'payableCost' check (game.ts: the answer is tried on a copy
+ *  of the play in progress, and one from which the costs cannot be paid any more is neither listed nor accepted).
+ *  payment.ts pays a non-resource cost this way while another one is still owed: CR 357.3, a cost is not paid in a way
+ *  that leaves a later one unpayable (kill the only ready unit an "exhaust three units" cost still needs). Every choice
+ *  asked while that cost is paid is covered, also one a replacement asks ("if I would die, you may kill a friendly unit
+ *  instead"). */
+let CHECK_ANSWERS = false;
+export function withPayableCheck<T>(f: () => T): T { const was = CHECK_ANSWERS; CHECK_ANSWERS = true; try { return f(); } finally { CHECK_ANSWERS = was; } }
+
 type Validator = (g: GameState, d: Decision, a: Action) => string | null;
 const validators = new Map<string, Validator>();
 export function registerValidator(kind: string, v: Validator): void { validators.set(kind, v); }
@@ -88,6 +97,10 @@ export function ask(g: GameState, d: Decision): Action {
   if (d.data?.auto) {
     const a = d.data.auto as Action;
     return a;
+  }
+  if (CHECK_ANSWERS && d.kind !== 'assignDamage' && d.kind !== 'payment' && !d.data?.validator && d.data?.check !== 'payableCost') {
+    const inner = d.data?.check as string | undefined;
+    d.data = { ...d.data, check: 'payableCost', ...(inner ? { inner } : {}) };
   }
   if (RUN.pos < RUN.answers.length) {
     const a = RUN.answers[RUN.pos++];

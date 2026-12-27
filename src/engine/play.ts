@@ -10,7 +10,7 @@ import { ask, chooseOptions, chooseOne, chooseNumber, askYesNo, Rollback, regist
 import { moveToZone, setLocation, facedownAt, locOf, isBattlefieldCard, objectIds, type Loc } from './state.ts';
 import { emit, abilityKey, oncePerTurnOk, markUsed } from './events.ts';
 import { candidatesFor, deflectCost, emitTargeted, legalTarget, chooseGroup } from './targets.ts';
-import { resolveCost, hardestPowerIndex, addCosts, autoPay, canAfford, validatePlan, executePayment, choosePayment, canPayNonResource, payNonResource, costLabel, abilityPurpose, type ResolvedCost, type Purpose } from './payment.ts';
+import { resolveCost, hardestPowerIndex, addCosts, autoPay, canAfford, validatePlan, executePayment, choosePayment, canPayNonResource, payNonResource, payExtras, costLabel, abilityPurpose, type ResolvedCost, type Purpose } from './payment.ts';
 import { maybeContest, unitsAtLoc, exhaust, empower as doEmpower, attach as doAttach, canEnterBattlefield, toTrash } from './actions.ts';
 import { ruleApplies, ruleSum, ruleCosts } from './rules.ts';
 import { addResources as addResourcesFn, recycle as recycleFn } from './actions.ts';
@@ -193,9 +193,10 @@ export function ruleAdditionalCosts(g: GameState, p: PlayerId, id: ObjId): { cos
     const rc = resolveCost(ac.cost, chars(g, id).domains);
     // non-resource parts of a rule's cost ("exhaust me and three friendly units") act for the rule's source, paid by the player
     if (rc.extra?.length && r.src) {
+      // (on the state of the context they are called with: payment.ts tries a payment on a copy of the state)
       const src = r.src;
-      const own = () => makeCtx(g, src, p);
-      rc.extra = rc.extra.map(x => ({ ...x, canPay: () => x.canPay(own()), pay: () => x.pay(own()) }));
+      const own = (c?: Ctx) => makeCtx(c?.g ?? g, src, p);
+      rc.extra = rc.extra.map(x => ({ ...x, canPay: (c?: Ctx) => x.canPay(own(c)), pay: (c?: Ctx) => x.pay(own(c)) }));
     }
     out.push({ cost: rc, label: ac.label ?? 'Pay an additional cost', key: ac.key ?? 'paidRuleCost', dest, discount: ac.discount, src: r.src, controller: r.controller });
   }
@@ -489,30 +490,57 @@ function probeItem(g: GameState, p: PlayerId, id: ObjId, targets: ObjId[][], des
   return { id: 'probe', kind: 'spell', source: id, controller: p, targets, choices: { dest, from: g.objects[id]?.zone, probe: true }, pending: true };
 }
 
-/** Can the player pay for this play in at least one legal way (incl. discounts that need a choice)? */
-function affordablePlay(g: GameState, p: PlayerId, opt: PlayOption, dest: Destination | undefined, firstGroup: ObjId[] | null, needRule: ResolvedCost | null, look?: { ctx: Ctx; specs: TargetSpec[] }): boolean {
+/** "Can the play be paid for with these targets, in at least one legal way?": the cost with the choices (Deflect of the
+ *  chosen enemy objects added, target-dependent discounts applied, each "[1] or [A] less" variant), paid at once or with
+ *  one of the optional additional costs that give a discount (the card's own, a play rule's). The listing asks it
+ *  (affordablePlay), and so does the choice of targets during the play (chooseTargetsFor `payableWith`), so that a target
+ *  is offered on the same terms the play was listed on. `specs`: the target groups, when known (which groups are targets). */
+function payableWithTargets(g: GameState, p: PlayerId, opt: PlayOption, dest: Destination | undefined, needRule: ResolvedCost | null, specs: (TargetSpec | undefined)[] | null): (targets: ObjId[][]) => boolean {
+  return payTerms(g, p, opt, dest, needRule, specs).payable;
+}
+/** `payable`: see payableWithTargets. `ok(total)`: can this total be paid, at once or with one of the optional additional
+ *  costs that give a discount? */
+function payTerms(g: GameState, p: PlayerId, opt: PlayOption, dest: Destination | undefined, needRule: ResolvedCost | null, specs: (TargetSpec | undefined)[] | null): { ok: (total: ResolvedCost) => boolean; payable: (targets: ObjId[][]) => boolean } {
   const id = opt.obj;
   const purpose = purposeOf(g, id);
   const c = chars(g, id);
   const sc = getScript(c.copyOf ?? g.objects[id].cardId);
   const optional = [...(sc?.additionalCosts ?? []).filter(a => a.optional && a.discount).map(a => ({ cost: resolveCost(a.cost, c.domains), discount: a.discount! })),
     ...ruleAdditionalCosts(g, p, id).filter(r => r.dest === null && r.discount).map(r => ({ cost: r.cost, discount: r.discount! }))];
+  // CR 357 (fuzz 844325e6af): the non-resource costs of one payment must be payable together, the card's own mandatory
+  // additional costs included (canPlay has checked those on their own): payment.ts canPayNonResource tries the set
+  const own = (sc?.additionalCosts ?? []).filter(a => !a.optional).flatMap(a => resolveCost(a.cost, c.domains).extra ?? []);
+  // (the answer depends on which costs, not on the targets or the amounts: asked once per set in this call)
+  const seen = new Map<string, boolean>();
+  const nonRes = (t: ResolvedCost): boolean => {
+    if (!t.extra?.length) return true;
+    const key = t.extra.map(x => x.label).join('|');
+    let r = seen.get(key);
+    if (r === undefined) seen.set(key, r = canPayNonResource(g, p, id, own.length ? { ...t, extra: [...own, ...t.extra] } : t));
+    return r;
+  };
   const ok = (total: ResolvedCost): boolean => {
-    if ((!total.extra?.length || canPayNonResource(g, p, id, total)) && canAfford(g, p, { energy: total.energy, power: total.power }, purpose)) return true;
+    if (nonRes(total) && canAfford(g, p, { energy: total.energy, power: total.power }, purpose)) return true;
     for (const o of optional) {
       const with_ = applyMods(addCosts(total, o.cost), [{ e: o.discount.energy ?? 0, pw: o.discount.power ?? 0 }]);
-      if ((!with_.extra?.length || canPayNonResource(g, p, id, with_)) && canAfford(g, p, { energy: with_.energy, power: with_.power }, purpose)) return true;
+      if (nonRes(with_) && canAfford(g, p, { energy: with_.energy, power: with_.power }, purpose)) return true;
     }
     return false;
   };
-  const specs = look?.specs ?? [];
   // the cost with these choices: Deflect of the chosen enemy objects added, target-dependent discounts applied (B7-8)
   const payable = (targets: ObjId[][]): boolean => {
-    const defl = look ? deflectOf(g, p, targets, specs) : deflectCost(g, p, targets.flat());
+    const defl = specs ? deflectOf(g, p, targets, specs) : deflectCost(g, p, targets.flat());
     const add = defl || needRule ? addCosts(needRule ?? { energy: 0, power: [] }, { energy: 0, power: new Array(defl).fill('any') }) : undefined;
     for (const v of costVariants(g, p, opt, probeItem(g, p, id, targets.some(x => x.length) ? targets : [], dest), dest, add)) if (ok(v)) return true;
     return false;
   };
+  return { ok, payable };
+}
+
+/** Can the player pay for this play in at least one legal way (incl. discounts that need a choice)? */
+function affordablePlay(g: GameState, p: PlayerId, opt: PlayOption, dest: Destination | undefined, firstGroup: ObjId[] | null, needRule: ResolvedCost | null, look?: { ctx: Ctx; specs: TargetSpec[] }): boolean {
+  const specs = look?.specs ?? [];
+  const payable = payableWithTargets(g, p, opt, dest, needRule, look ? specs : null);
   // CR 355.16 (engine audit 2026-12): a later mandatory target group can still make the play unpayable (a second enemy unit
   // with Deflect: Falling Star, Defiant Dance, Void Assault) — the play is legal only if every group can be filled at a
   // payable total
@@ -540,7 +568,10 @@ export function canPlay(g: GameState, p: PlayerId, opt: PlayOption, dest?: Desti
   const isPerm = c.type !== 'Spell';
   if (!isPerm && ruleApplies(g, 'cantPlay', id, p, null)) return false;
   const sc = getScript(c.copyOf ?? o.cardId);
-  for (const ac of sc?.additionalCosts ?? []) if (!ac.optional) { const rc = resolveCost(ac.cost, c.domains); if (rc.extra?.length && !canPayNonResource(g, p, id, rc)) return false; }
+  const ownExtra: NonNullable<ResolvedCost['extra']> = [];
+  for (const ac of sc?.additionalCosts ?? []) if (!ac.optional) { const rc = resolveCost(ac.cost, c.domains); if (rc.extra?.length && !canPayNonResource(g, p, id, rc)) return false; ownExtra.push(...(rc.extra ?? [])); }
+  // (two of them: also together, CR 357; one is its own check above)
+  if (ownExtra.length > 1 && !canPayNonResource(g, p, id, { energy: 0, power: [], extra: ownExtra })) return false;
   let dests: Destination[] = [];
   if (isPerm) {
     dests = destinations(g, p, id, opt.via);
@@ -577,7 +608,7 @@ export function newItemId(g: GameState): string {
   return `c${g.timestamp + 1}_${n}`;
 }
 
-function chooseTargetsFor(g: GameState, ctx: Ctx, p: PlayerId, specs: TargetSpec[] | undefined, costFn: ((targets: ObjId[][], add?: ResolvedCost) => ResolvedCost) | null, purpose: Purpose, prefix = '', opts: { rollbackIfEmpty?: boolean; noLaterDiscount?: () => boolean } = {}): { targets: ObjId[][]; splits: Record<string, Record<ObjId, number>> } {
+function chooseTargetsFor(g: GameState, ctx: Ctx, p: PlayerId, specs: TargetSpec[] | undefined, costFn: ((targets: ObjId[][], add?: ResolvedCost) => ResolvedCost) | null, purpose: Purpose, prefix = '', opts: { rollbackIfEmpty?: boolean; noLaterDiscount?: () => boolean; payableWith?: (targets: ObjId[][]) => boolean } = {}): { targets: ObjId[][]; splits: Record<string, Record<ObjId, number>> } {
   const targets: ObjId[][] = [];
   const splits: Record<string, Record<ObjId, number>> = {};
   const prevTargets = ctx.targets;
@@ -603,11 +634,23 @@ function chooseTargetsFor(g: GameState, ctx: Ctx, p: PlayerId, specs: TargetSpec
       const several = (spec.min ?? 1) > 1;
       const all0 = cands;
       const picksWith = (id: ObjId): ObjId[][] => (several ? minPicks(g, spec, all0, 12, id) : [[id]]);
-      cands = cands.filter(id => picksWith(id).some(s => {
+      const kept = cands.filter(id => picksWith(id).some(s => {
         const tc = costOf([...already, s]);
         if (canAfford(g, p, tc, purpose)) return true;
         return !baseOk && tc.energy <= base.energy && tc.power.length <= base.power.length;
       }));
+      // ... but "relies on a later discount" has to be true of the choice. When the play is listed on the listing's own
+      // terms (`payableWith`: payable with these targets at once, or with an optional discounted cost taken, each
+      // "[1] or [A] less" variant tried) and this is the last group of targets, a choice is kept only if it passes them.
+      // Parallel Convergence ([2][M], no Mind rune) with Irelia, Graceful ("spells that choose me cost [1] or [A] less") and
+      // Songstress as the legend: only Irelia can be paid for (the Songstress's [2] less does not pay a Power), and the
+      // other units were offered and undid the play (2026-12-27, the targeted fuzz of the joint-cost fix). Left as it was
+      // when nothing would pass.
+      const lastTargets = !all.slice(i + 1).some(s => !s.pick && s.kind !== 'destination');
+      if (!baseOk && lastTargets && opts.payableWith) {
+        const strict = kept.filter(id => picksWith(id).some(s => opts.payableWith!([...already, s])));
+        cands = strict.length ? strict : kept;
+      } else cands = kept;
       // ... and when no discount can still come after the targets, keep only the choices from which the play can be paid for,
       // looking through the remaining groups: a later target can rescue it (Star-Crossed with Sandswept Tomb's [A] less: only the
       // friendly unit there is payable, the enemy unit chosen next gives no discount) or sink it (Falling Star's second target:
@@ -834,6 +877,11 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
   // (the mandatory additional costs already in it: the Deflect of the chosen targets). CR 355.16: an optional cost that
   // can't be paid on top of them is not offered (Rampage's [C] with Power for the enemy unit's Deflect only was asked,
   // and "yes" undid the play — deploy gate 2026-12-23)
+  // the non-resource costs already owed (CR 357: an optional cost is offered only if it can be paid together with them)
+  const withOwed = (v: ResolvedCost, more?: ResolvedCost['extra']): ResolvedCost => {
+    const owed = [...(more ?? []), ...(extraCost.extra ?? [])];
+    return owed.length ? { ...v, extra: [...owed, ...(v.extra ?? [])] } : v;
+  };
   const offerAdditional = (ac: NonNullable<CardScript['additionalCosts']>[number], tot?: (more: ResolvedCost, disc: ModHit[]) => ResolvedCost) => {
     if (allFree) {
       if (!askYesNo(g, p, `${ac.label ?? `Pay ${costLabel(resolveCost(ac.cost, c.domains))} as an additional cost`}? (all costs are ignored: free)`, id)) return;
@@ -846,7 +894,7 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
       const disc = ac.discount ? [{ e: ac.discount.energy ?? 0, pw: ac.discount.power ?? 0 }] : [];
       // #13375: "[1] or [A] less" (Ezreal, Prodigy) — the payer chooses among the affordable variants
       const vs = modVariants(rc, costMods(g, p, id, 'additional')).filter(v =>
-        (v.extra?.length ? canPayNonResource(g, p, id, v) : true)
+        (v.extra?.length ? canPayNonResource(g, p, id, withOwed(v, tot ? add.extra : undefined)) : true)
         && canAfford(g, p, tot ? tot(addCosts(extraCost, v), disc) : applyMods(addCosts(addCosts(costNow(), extraCost), v), disc), purpose));
       if (!vs.length) return;
       // F-3c / CR 355.16: don't offer "no" when declining makes the play unpayable (the discount is then required)
@@ -881,7 +929,10 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
         item.targets.push(...r.targets);
       }
     } else {
-      const r = chooseTargetsFor(g, ctx, p, sp.targets, costFn, purpose, '', { rollbackIfEmpty: true, noLaterDiscount: () => {
+      // (the listing's terms apply to a play at its full cost with nothing chosen before the targets)
+      const plain = costMode === 'full' && !allFree && !extraDiscounts.length && !extraCost.energy && !extraCost.power.length && !extraCost.extra?.length;
+      const r = chooseTargetsFor(g, ctx, p, sp.targets, costFn, purpose, '', { rollbackIfEmpty: true,
+        payableWith: plain ? payableWithTargets(g, p, opt, costDest, ruleCostNeeded?.cost ?? null, sp.targets ?? null) : undefined, noLaterDiscount: () => {
         // no optional additional cost with a discount, and no cost reduction that asks for a choice, comes after the targets
         if (additional.some(ac => ac.optional && ac.discount) || ruleAdditionalCosts(g, p, id).some(r => r.dest === null && r.discount)) return false;
         const hs: ModHit[] = [];
@@ -909,7 +960,16 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
       if (h.optional && !askYesNo(g, p, h.optional, id)) h.declined = true;
       if (h.either && h.either.length > 1 && !h.declined) {
         const pre = applyMods(addCosts(basePlayCost(g, opt), deflAdd), hits.filter(x => x !== h));
-        const useful = h.either.map((e, i) => ({ i, ok: (e.energy ? pre.energy > 0 : true) && (e.power ? pre.power.length > 0 : true) })).filter(x => x.ok);
+        let useful = h.either.map((e, i) => ({ i, ok: (e.energy ? pre.energy > 0 : true) && (e.power ? pre.power.length > 0 : true) })).filter(x => x.ok);
+        // CR 355.16: of the reductions that reduce something, only those the play can still be paid for with are offered
+        // ("[1] less" where only "[A] less" removes a Power nobody can pay undid the play). On the listing's terms
+        // (payTerms: at once, or with an optional discounted cost); unchanged when none passes.
+        if (useful.length > 1 && costMode === 'full' && !allFree) {
+          const terms = payTerms(g, p, opt, costDest, ruleCostNeeded?.cost ?? null, specs);
+          const owed = addCosts(addCosts(basePlayCost(g, opt), deflAdd), extraCost);
+          const pays = useful.filter(u => terms.ok(applyMods(owed, [...hits.map(x => (x === h ? { ...h, choice: u.i } : x)), ...extraDiscounts])));
+          if (pays.length) useful = pays;
+        }
         if (useful.length > 1) h.choice = Number(chooseOne(g, p, 'chooseMode', 'Which cost reduction?', useful.map(u => ({ id: String(u.i), label: h.either![u.i].energy ? `[${-(h.either![u.i].energy!)}] less` : `[A] less` })), { source: id }));
         else if (useful.length === 1) h.choice = useful[0].i;
       }
@@ -931,7 +991,7 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
   if (ruleCostNeeded) { add = addCosts(add, ruleCostNeeded.cost); ctx.data[ruleCostNeeded.key] = true; }
   if (!po.noAdditional) for (const rc of ruleAdditionalCosts(g, p, id)) {
     if (rc.dest !== null) continue;
-    const nonRes = rc.cost.extra?.length ? canPayNonResource(g, p, id, rc.cost) : true;
+    const nonRes = rc.cost.extra?.length ? canPayNonResource(g, p, id, add.extra?.length ? { ...rc.cost, extra: [...add.extra, ...rc.cost.extra] } : rc.cost) : true;
     const disc = rc.discount ? [{ e: rc.discount.energy ?? 0, pw: rc.discount.power ?? 0 }] : [];
     if (!nonRes || !canAfford(g, p, applyMods(total(rc.cost), disc), purpose)) continue;
     const withoutOk = canAfford(g, p, total(), purpose);   // F-3c
@@ -960,7 +1020,7 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
       // all costs ignored (allFree): the Repeat may still be chosen, at 0 (CR 356 step 5)
       // #13375: "[1] or [A] less" Repeat discounts (Ezreal, Prodigy) — the payer chooses among the affordable variants
       const rvs: ResolvedCost[] = (allFree ? [{ energy: 0, power: [] }] : modVariants(resolveCost(rc0, c.domains), costMods(g, p, id, 'repeat')))
-        .filter(v => (v.extra?.length ? canPayNonResource(g, p, id, v) : true) && canAfford(g, p, total(v), purpose));
+        .filter(v => (v.extra?.length ? canPayNonResource(g, p, id, add.extra?.length ? { ...v, extra: [...add.extra, ...v.extra] } : v) : true) && canAfford(g, p, total(v), purpose));
       if (!rvs.length) break;
       if (!askYesNo(g, p, allFree ? `Repeat${list.length > 1 ? ` (${(item.repeat ?? 0) + 1} of ${list.length})` : ''}? (all costs are ignored: free)` : `Pay ${rvs.map(costLabel).join(' or ')} to Repeat${list.length > 1 ? ` (${(item.repeat ?? 0) + 1} of ${list.length})` : ''}?`, id)) break;
       const rr = pickVariant(g, p, id, rvs);
@@ -1001,7 +1061,8 @@ function playProcess(g: GameState, p: PlayerId, opt: PlayOption, po: PlayProcOpt
   if (cost.energy || cost.power.length || cost.extra?.length) {
     const resPart: ResolvedCost = { energy: cost.energy, power: cost.power };
     payResources(g, p, resPart, purpose, po.plan, id);
-    for (const x of cost.extra ?? []) { if (x.pay(ctx) === false) throw new Rollback(`could not pay ${x.label}`); }
+    const unpaid = payExtras(g, ctx, cost.extra ?? []);
+    if (unpaid) throw new Rollback(`could not pay ${unpaid.label}`);
   }
 
   // 5. legality check (CR 358): the destination must still be legal (e.g. Ambush needs a friendly unit there)
@@ -1290,7 +1351,8 @@ export function payStandardMove(g: GameState, p: PlayerId, units: ObjId[], to: L
   if (!askYesNo(g, p, `Pay ${costLabel(c)} to move there? (No cancels the move)`, units[0])) throw new Rollback('move cost not paid');
   if (c.energy || c.power.length) payResources(g, p, { energy: c.energy, power: c.power }, 'other', plan, units[0]);
   const ctx = makeCtx(g, units[0], p);
-  for (const x of c.extra ?? []) if (x.pay(ctx) === false) throw new Rollback(`could not pay ${x.label}`);
+  const unpaid = payExtras(g, ctx, c.extra ?? []);
+  if (unpaid) throw new Rollback(`could not pay ${unpaid.label}`);
 }
 
 // ---------------- activated abilities ----------------
@@ -1438,7 +1500,8 @@ function activateProcess(g: GameState, p: PlayerId, objId: ObjId, index: number,
   // pay: resources first, then exhaust/other (CR 357)
   payResources(g, p, { energy: cost.energy, power: cost.power }, abilityPurpose(g, objId), plan, objId, objId);
   if (cost.exhaustSelf) { if (g.objects[self].exhausted) throw new Rollback('already exhausted'); exhaust(g, [self], p); }
-  for (const x of cost.extra ?? []) if (x.pay(ctx) === false) throw new Rollback(`could not pay ${x.label}`);
+  const unpaid = payExtras(g, ctx, cost.extra ?? []);
+  if (unpaid) throw new Rollback(`could not pay ${unpaid.label}`);
   if (index === 951) recycleFn(g, [objId]);
   markUsed(g, self, `act:${index}`);
   if (ab.anyPlayer) markUsed(g, null, `${objId}:${index}:p${p}:t${g.turn}`);

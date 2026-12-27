@@ -16,6 +16,7 @@ import { chooseOne } from './ask.ts';
 import { validateDeck } from './deck.ts';
 import { officialBanlist } from './banlist.ts';
 import { log, logSeenBy, cardName, clone, EngineError, activePlayers, turnOrderFrom } from './util.ts';
+import { trialAnswers } from './payment.ts';
 import { resetCharsGuards, chars } from './chars.ts';
 import { emit } from './events.ts';
 import { ruleApplies } from './rules.ts';
@@ -237,6 +238,46 @@ registerValidator('payable', (g, d, a) => {
   try { res = keepRun(() => run(u.base, [...u.actions, a], !!(u.base.pending && !u.base.pending.inStep))); } catch { return null; }
   const ev = res.events[0];
   return ev?.type === 'rollback' ? `the play can't be completed with that choice (${String(ev.reason)})` : null;
+});
+
+/**
+ * The 'payableCost' check of a choice asked while one of several non-resource costs is being paid (payment.ts payExtras,
+ * ask.ts withPayableCheck; CR 357.3). As 'payable', the answer is tried on a copy of the play in progress; here the
+ * play is followed through the further choices of the payment (those that carry this check too), within a budget: the
+ * answer stands when some way on from it does not end with the play undone. Sacrifice's "kill a friendly Mighty unit"
+ * on Mordekaiser ("if I would die, you may kill a friendly unit instead") with the Songstress's "exhaust three units"
+ * still owed and three ready units: "yes" is followed by a choice of the unit to kill, and each of them leaves two.
+ * A decision is never left without an answer: when none stands, all are accepted (and the play is undone, as before).
+ */
+const COST_ANSWER_BUDGET = 40;
+function costAnswerStands(u: NonNullable<GameState['ex']['unit']>, actions: Action[], budget: { n: number }): boolean {
+  if (--budget.n < 0) return true;
+  let res: RunResult;
+  // (an answer that makes the engine throw is left to applyAction, which throws the same error)
+  try { res = keepRun(() => run(u.base, actions, !!(u.base.pending && !u.base.pending.inStep))); } catch { return true; }
+  if (res.events[0]?.type === 'rollback') return false;
+  const d = res.state.pending;
+  if (!d || !d.inStep || d.data?.check !== 'payableCost') return true;
+  const next = trialAnswers(d);
+  if (!next) return true;
+  const inner = d.data?.inner as string | undefined;
+  return next.some(a => (!inner || checkWith(inner, res.state, d, a) === null) && costAnswerStands(u, [...actions, a], budget));
+}
+const SOME_COST_ANSWER = new WeakMap<GameState, boolean>();
+registerValidator('payableCost', (g, d, a) => {
+  const inner = d.data?.inner as string | undefined;
+  const e = inner ? checkWith(inner, g, d, a) : null;
+  if (e) return e;
+  const u = g.ex.unit;
+  if (!u) return null;
+  if (costAnswerStands(u, [...u.actions, a], { n: COST_ANSWER_BUDGET })) return null;
+  let some = SOME_COST_ANSWER.get(g);
+  if (some === undefined) {
+    const all = trialAnswers(d);
+    some = !all || all.some(x => (!inner || checkWith(inner, g, d, x) === null) && costAnswerStands(u, [...u.actions, x], { n: COST_ANSWER_BUDGET }));
+    SOME_COST_ANSWER.set(g, some);
+  }
+  return some ? "the play's costs can't be paid after that choice" : null;
 });
 
 /** PERF: the replay base of a new top-level action, i.e. cloneState(s) with ex.unit = null, but sharing s's contents

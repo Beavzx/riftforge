@@ -19,7 +19,7 @@
 #   is reported as skipped with that reason and the fuzz still runs.
 # Env: NIGHTLY_ROOT; RIFTFORGE_SCHEMA and HUNT_CONFIG for the hunt, by default those of the live run (scripts/lib/box.sh
 # live_run: $RIFTFORGE_RUN, else runs/LIVE, else epyc-3): the schema its resolved.json names and config/train-<run>.yaml
-# (epyc-3's schema 2 and config when the run directory or the config file is not there).
+# (without the run directory, the schema the config file names; without config/train-<run>.yaml, epyc-3's config).
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 . "$here/scripts/lib/box.sh"
@@ -71,8 +71,11 @@ if [ -f tools/audit-rollbacks.ts ]; then
   # the hunt plays the live run's game: its schema and its config (env filters, caps, deck pool)
   lrun=$(live_run "$here"); lmain=$(main_checkout "$here")
   hschema=${RIFTFORGE_SCHEMA:-}; hconfig=${HUNT_CONFIG:-}
-  if [ -z "$hschema" ]; then if [ -f "$lmain/runs/$lrun/resolved.json" ]; then hschema=$(run_schema "$lmain/runs/$lrun"); else hschema=2; fi; fi
   if [ -z "$hconfig" ]; then hconfig=config/train-$lrun.yaml; [ -f "$hconfig" ] || hconfig=config/train-epyc-3.yaml; fi
+  if [ -z "$hschema" ]; then
+    if [ -f "$lmain/runs/$lrun/resolved.json" ]; then hschema=$(run_schema "$lmain/runs/$lrun")
+    else hschema=$(sed -n '/^encoder:/,/^[^ #]/s/^  schema: *\([0-9][0-9]*\).*/\1/p' "$hconfig" | head -n 1); hschema=${hschema:-1}; fi
+  fi
   echo "hunt: run $lrun, schema $hschema, $hconfig"
   for ((i = 0; i < procs; i++)); do
     RIFTFORGE_SCHEMA=$hschema timeout 60m nice -n 19 node --import tsx tools/audit-rollbacks.ts --games "$hgames" --seed "$seed" \

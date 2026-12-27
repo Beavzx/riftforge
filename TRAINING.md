@@ -820,10 +820,12 @@ wider frames, real throughput.
 
 **11. First readings** ("before" = step 2's figures; stop and fix on a failure, or roll back)
 
-The eval series: `panel` and `searchai:strong` play epyc-3's schedule again from its first slice with the same run
-seed, so each of epyc-4's evals has epyc-3's eval of the same slice as its like-for-like (epyc-3 played those slices
-from step 199,500 on, with a weaker net); the level to hold is epyc-3's last (step 2). `anchor` is new: 50% at step 0
-by construction, and the line that shows what epyc-4 gains.
+The eval series. `panel` and `searchai:strong` are epyc-3's lines continued: the same frozen opponent (surgered, so
+it plays as before), the same 210-deal cycle of the 20 decks, 60 deals an eval, starting again at deal 0 (a new run
+has no earlier eval file). Seven evals in a row are exactly two cycles, so **epyc-4's first seven evals compare with
+epyc-3's last seven** (step 2's figure) deal for deal in the pairings; one eval alone is 2/7 of a cycle and swings
+with its decks. `anchor` is new: frozen epyc-3 step N on the same deals, 50% at step 0 by construction, and the line
+that shows what epyc-4 gains over the net it started from. The marker of step 10 starts the series on the charts.
 
 - [ ] First 10 minutes: `ls runs/epyc-4/errors/` empty; `scripts/status.sh` shows 120 workers and games finishing;
       `nvidia-smi` memory near epyc-3's (a model is about 107 kB larger, a 256-position batch about 7 MB);

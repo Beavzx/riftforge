@@ -19,3 +19,23 @@ thermal_ok() {
 
 # main_checkout: the repository's main working tree (the first entry of `git worktree list`), from any worktree.
 main_checkout() { git -C "${1:-.}" worktree list --porcelain | sed -n '1s/^worktree //p'; }
+
+# live_run [checkout]: the name of the run the box's cron jobs and default --run arguments follow, so that a switch to
+# a new run is one step and not an edit of every script (schema v3 review, S6). In order: $RIFTFORGE_RUN; the first
+# word of <main checkout>/runs/LIVE (an untracked one-line file, written at a switch-over: TRAINING.md section 13);
+# epyc-3, the run every one of these scripts named before the file existed.
+live_run() {
+  local main name=""
+  if [ -n "${RIFTFORGE_RUN:-}" ]; then echo "$RIFTFORGE_RUN"; return 0; fi
+  main=$(main_checkout "${1:-.}" 2>/dev/null)
+  if [ -n "$main" ] && [ -f "$main/runs/LIVE" ]; then read -r name _ < "$main/runs/LIVE" || true; fi
+  case "$name" in ""|*/*|.*) name=epyc-3 ;; esac
+  echo "$name"
+}
+# run_schema <run dir>: the encoder schema that run was started with (resolved.json's encoder.schema; 1 when the file
+# or the key is missing, as the launcher's own default).
+run_schema() {
+  python3 -c 'import json, sys
+try: print(int((json.load(open(sys.argv[1] + "/resolved.json")).get("encoder") or {}).get("schema", 1)))
+except Exception: print(1)' "$1"
+}

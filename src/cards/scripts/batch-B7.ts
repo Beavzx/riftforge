@@ -1,5 +1,6 @@
 // Batch B7 card scripts (card flow & zones). Owned by scripting agent B7.
 // Helpers: src/cards/helpers/B7.ts. Tests: tests/cards/B7/*.test.ts.
+import { declareFact } from '../../engine/facts.ts';
 import {
   card, spell, spellModes, mode, when, onPlay, deathknell, onAttack, onDefend, onConquer, onHold, onMove, onConquerHere,
   onHoldHere, onDefendHere, whenYouPlay, whenUnitDies, atStartOfBeginning, atEndOfTurn, activated, statik, selfMight,
@@ -1134,6 +1135,7 @@ card('ven-101-166', TXT['ven-101-166'], [
     text: 'When you play me, if you paid the additional cost, banish a card from any trash to give a unit [Assault 2] this turn.' }),
 ], { additionalCosts: [{ cost: cost('[1]'), optional: true, label: 'Pay [1] as an additional cost' }] });
 
+declareFact('rad-015-167', { store: 'counts', key: 'B7:akaliMoves:{self}', kind: 'count', cap: 2, vis: 'public' });
 card('rad-015-167', TXT['rad-015-167'], [
   when('move', (ev, ctx) => ev.obj === ctx.self && ctx.bump(`B7:akaliMoves:${ctx.self}#${ctx.obj(ctx.self)?.epoch ?? 0}`) === 1, E.add(1, ['any']),
     { isAdd: true, text: 'The first time I move each turn, [Add] [1][A].' }),

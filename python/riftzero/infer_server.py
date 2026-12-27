@@ -43,9 +43,12 @@ LEN_HIST_HALF_LIFE = 10.0   # seconds (inference.route: length; see Server.len_h
 
 def is_oom(e: BaseException) -> bool:
     """CUDA out of memory, including cuBLAS/cuDNN failing to allocate a handle or workspace (epyc-1 2026-11-28 00:50:
-    `CUBLAS_STATUS_ALLOC_FAILED when calling cublasCreate(handle)` was not retried and failed ~3,600 games in 40 s)."""
+    `CUBLAS_STATUS_ALLOC_FAILED when calling cublasCreate(handle)` was not retried and failed ~3,600 games in 40 s),
+    and the allocator's NVML assert that stands for an out-of-memory where NVML cannot start (is_nvml_alloc_assert).
+    The trainer asks this too (train.py: an out-of-memory batch or probe is skipped instead of ending the run)."""
     msg = str(e).lower()
-    return ("out of memory" in msg or "status_alloc_failed" in msg or type(e).__name__ == "OutOfMemoryError")
+    return ("out of memory" in msg or "status_alloc_failed" in msg or type(e).__name__ == "OutOfMemoryError"
+            or is_nvml_alloc_assert(e))
 
 
 def is_nvml_alloc_assert(e: BaseException) -> bool:
@@ -193,9 +196,9 @@ class Server:
                 return self.backend.infer(obs)
             return await loop.run_in_executor(self.gpu_pool, self.backend.infer, obs)
         except Exception as e:
-            nvml = is_nvml_alloc_assert(e)
-            if not (nvml or is_oom(e)) or len(obs) <= 1:
+            if not is_oom(e) or len(obs) <= 1:
                 raise
+            nvml = is_nvml_alloc_assert(e)
             self.stats["oomSplits"] += 1
             if nvml:
                 self.stats["nvmlSplits"] += 1

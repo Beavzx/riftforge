@@ -13,10 +13,16 @@ Branch `e2/robustness` (from `main` e4766aa). No engine file changed; no schema 
   out-of-memory arrives as this assert and never as `torch.cuda.OutOfMemoryError`. `is_oom` looks for "out of memory" /
   `STATUS_ALLOC_FAILED` / the exception's type and matched none of it, so the batch was not split.
 - **Fix** (`python/riftzero/infer_server.py`): `is_nvml_alloc_assert(e)`: a `RuntimeError` whose text has all of
-  `nvmlInit`, `CUDACachingAllocator` and `INTERNAL ASSERT FAILED`. `Server._infer` treats it as it treats an
-  out-of-memory: `backend.on_oom()` (empties the CUDA cache), then the two halves of the batch, down to single
-  requests; a single request that still fails is answered with an error frame as before. Any other internal assert is
-  still a failed batch.
+  `nvmlInit`, `CUDACachingAllocator` and `INTERNAL ASSERT FAILED`; `is_oom(e)` is now also true for it. `Server._infer`
+  therefore treats it as it treats an out-of-memory: `backend.on_oom()` (empties the CUDA cache), then the two halves
+  of the batch, down to single requests; a single request that still fails is answered with an error frame as before.
+  Any other internal assert is still a failed batch.
+- **The trainer had the same gap, with a worse end** (not asked for; its own commit, so it can be dropped alone):
+  `train.py` asks the same `is_oom` in four places (the training step and three probes) to skip a batch on an
+  out-of-memory "instead of ending the run" (epyc-1, 2026-11-28 03:33). On this box that out-of-memory would have been
+  the assert, the trainer would have raised and exited, and the launcher ends the run when the trainer exits
+  (`launch.py`: "trainer exited with code …"). Through `is_oom` the trainer now skips such a batch too. It has not
+  happened: no trainer log of epyc-3 has the assert.
 - **Counters** (`servers/s<port>.json`): `oomSplits` counts every split as before (so it now includes these);
   the new `nvmlSplits` counts the ones that were the assert.
 - **Tests** (`python/tests/test_review_fixes.py`, CPU only, a fake backend that raises the logged text):
@@ -24,7 +30,10 @@ Branch `e2/robustness` (from `main` e4766aa). No engine file changed; no schema 
   of more than 3 raise: every answer is byte-identical to the run where nothing fails, in the same order; forwards
   13, 6, 3, 3, 7, 3, 4, 2, 2; 4 splits counted), `test_out_of_memory_split_does_not_count_as_nvml`,
   `test_nvml_assert_on_a_single_request_is_an_error_frame`, `test_another_internal_assert_is_not_retried`.
-- **Live from** the next start of the inference servers from a tree that has it. Not tested on the GPU (house rule:
+  `python/tests/test_train_options.py` (the real trainer on CPU, its first forward pass raising):
+  `test_trainer_skips_a_batch_on_the_allocators_nvml_assert` (the batch is skipped, the run reaches its last step) and
+  `test_trainer_still_stops_on_another_internal_assert`.
+- **Live from** the next start of the inference servers and the trainer from a tree that has it. Not tested on the GPU (house rule:
   nothing of mine on the live card); the real error text is the one in the log.
 
 ### 2. The seven "no legal options … (all rolled back)" errors of 5 to 14 December do not reproduce on `main`: no fix

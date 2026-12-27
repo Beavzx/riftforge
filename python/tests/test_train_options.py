@@ -305,3 +305,41 @@ def test_init_from_an_averaged_checkpoint_takes_the_average(runs, tmp_path, no_c
     run_trainer(rd, 1)
     c0 = ck(rd, "step_0.pt")
     assert same_sd(c0["model"], src["model"]) and same_sd(c0["model_raw"], src["model"]) and c0["ema"]["updates"] == 0
+
+
+# ---- an out-of-memory that arrives as the CUDA allocator's NVML assert (infer_server.is_nvml_alloc_assert) -------------
+NVML_ASSERT = ('NVML_SUCCESS == DriverAPI::get()->nvmlInit_v2_() INTERNAL ASSERT FAILED at '
+               '"/pytorch/c10/cuda/CUDACachingAllocator.cpp":1124, please report a bug to PyTorch. ')
+
+
+def _fail_first_forward(monkeypatch, message: str) -> list[int]:
+    """The trainer's first forward pass (its first training step) raises RuntimeError(message); later ones are real."""
+    from riftzero import train
+    real, calls = train.forward_train, [0]
+
+    def forward(*a, **k):
+        calls[0] += 1
+        if calls[0] == 1:
+            raise RuntimeError(message)
+        return real(*a, **k)
+    monkeypatch.setattr(train, "forward_train", forward)
+    monkeypatch.setattr(train.time, "sleep", lambda s: None)   # the back-off after a skipped batch
+    return calls
+
+
+def test_trainer_skips_a_batch_on_the_allocators_nvml_assert(tmp_path, no_cuda, monkeypatch, capsys):
+    """epyc-3's box cannot start NVML, so PyTorch reports a CUDA out-of-memory as this assert. The trainer must skip the
+    batch as it skips an out-of-memory one: if it raised, the trainer would exit and the launcher would end the run."""
+    rd = make_run(tmp_path, "nvml")
+    calls = _fail_first_forward(monkeypatch, NVML_ASSERT)
+    run_trainer(rd, 4)
+    assert calls[0] > 4
+    assert "batch skipped (1 in a row)" in capsys.readouterr().out
+    assert ck(rd)["step"] == 4 and [r["step"] for r in rows(rd)][-1] == 4
+
+
+def test_trainer_still_stops_on_another_internal_assert(tmp_path, no_cuda, monkeypatch):
+    rd = make_run(tmp_path, "other")
+    _fail_first_forward(monkeypatch, 'x INTERNAL ASSERT FAILED at "/pytorch/aten/src/ATen/native/cuda/Foo.cpp":12')
+    with pytest.raises(RuntimeError, match="Foo.cpp"):
+        run_trainer(rd, 4)

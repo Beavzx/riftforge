@@ -172,7 +172,9 @@ async def _serve(backend, frames: list[bytes], max_batch: int) -> tuple[list[byt
 
 def test_is_nvml_alloc_assert_is_narrow():
     assert is_nvml_alloc_assert(RuntimeError(NVML_ASSERT))
-    assert not is_oom(RuntimeError(NVML_ASSERT)), "the assert's text never says out of memory: it needs its own match"
+    assert "out of memory" not in NVML_ASSERT.lower(), "the assert's text never says out of memory: it needs its own match"
+    assert is_oom(RuntimeError(NVML_ASSERT)), "is_oom covers it: the trainer skips such a batch as it skips an out-of-memory one"
+    assert not is_oom(RuntimeError('p.gpu_id == device INTERNAL ASSERT FAILED at "/pytorch/c10/cuda/CUDACachingAllocator.cpp":900'))
     # another internal assert of the allocator, an NVML message from elsewhere, an out-of-memory, another exception type
     assert not is_nvml_alloc_assert(RuntimeError('p.gpu_id == device INTERNAL ASSERT FAILED at "/pytorch/c10/cuda/CUDACachingAllocator.cpp":900'))
     assert not is_nvml_alloc_assert(RuntimeError("Can't initialize NVML"))

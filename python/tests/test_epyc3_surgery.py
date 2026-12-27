@@ -281,8 +281,9 @@ def test_surgery_cli_guard_and_refusals(pair):
               names={k: new.names(k) for k in "GFAS"})
     with pytest.raises(S.SurgeryError, match="exactness"):
         S.surgery(ck, old, load_schema(tmp / "tab"), log=lambda *_: None)
-    # a surgered checkpoint is not surgered again; a checkpoint from another schema is refused
-    with pytest.raises(S.SurgeryError, match="already"):
+    # a surgered checkpoint presented with the schema it came FROM is refused (its widths are the new schema's; a second
+    # surgery, from the schema it is in, is test_schema_v3_surgery.py); a checkpoint from another schema is refused
+    with pytest.raises(S.SurgeryError, match="input widths"):
         S.surgered_config(c["model_cfg"], old, new, 6)
     with pytest.raises(S.SurgeryError, match="schema"):
         S.surger_model(dict(ck, schema_hash=99), old, new)

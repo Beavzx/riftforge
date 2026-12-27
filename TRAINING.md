@@ -672,8 +672,12 @@ Jonathon picks the time. About 30 minutes of work plus waiting for epyc-2's eval
 
 `docs/process-kit.md` has the details; the cron lines are in `scripts/cron/riftforge.cron` (not installed by any script).
 
+The cron jobs and the scripts' default `--run` follow **the live run**: the first word of `runs/LIVE` (an untracked
+one-line file; `scripts/live-run.sh` prints it, `scripts/live-run.sh --set <run>` writes it; epyc-3 while the file is
+missing). A switch to a new run changes that file, not the crontab.
+
 ```bash
-python3 tools/digest.py --run runs/epyc-3                 # the morning page with its `alarms` list (reads only)
+python3 tools/digest.py --run runs/$(scripts/live-run.sh)   # the morning page with its `alarms` list (reads only)
 scripts/premerge.sh <branch> --detach                     # every check a branch needs before it merges; one table
 scripts/keep-evidence.sh <job> <paths>                    # results to ~/riftforge-evidence/<date>/<job>/ with checksums
 scripts/start-pinned.sh --commit <c> -- --config config/train-epyc-3.yaml   # the run executes commit <c> from ~/riftforge-run
@@ -683,3 +687,194 @@ python3 tools/changelog.py new <name>                     # a changelog fragment
 
 With a pinned start the run directory stays `runs/<name>` in the main checkout (the worktree links to it), so every
 command in sections 4 and 5 works as before, and `main` can take merges while the run is up.
+
+## 13. epyc-4 switch-over on the EPYC (schema v3; runbook)
+
+Replaces epyc-3 with **epyc-4**: the same run carried on with encoder schema v3 (`docs/ai/schema-v3-spec.md`; review
+`reports/Schema v3 pre-launch review 2026-12-24.md`). A checklist for the session on the EPYC, in order; tick each
+box. Everything runs in `~/riftforge`, inside tmux session `train`; heavy one-off commands under `nice -n 19`.
+Jonathon picks the time. About 40 minutes from the stop to the start (15 of them the two surgeries and their checks),
+then the readings.
+
+What changes, and nothing else: the encoder (70 global and 35 entity columns appended; hash **1099228691**), the net
+(two zero side layers `glob_x2` / `ent_x2`; at step 0 it answers exactly as epyc-3's last checkpoint), the run name,
+an empty replay window, a fresh optimizer behind a 1,000-step warm-up **at the learning rate epyc-3 had reached**, and
+one more eval line (`anchor`, epyc-3's final net). Opponents, filters, search, inference, model size, the value
+sampling and every other trainer switch are epyc-3's. Rehearsed on CPU on 2026-12-27 (changelog of that date):
+both surgeries bit-identical, the launcher, trainer, servers, workers and the step-0 eval on a scratch run.
+**First exercised at the launch itself:** bf16 on the card, memory of the four servers beside the trainer with the
+wider frames, real throughput.
+
+**Before the day**
+- [ ] `v3/launch` is `main` plus schema v3 and has the pre-merge gate green (`scripts/premerge.sh v3/launch`). If
+      `main` has moved since: merge `main` into `v3/launch` in a worktree and run the gate again. If `src/engine` or
+      `src/cards` moved, first `node --import tsx tools/schema-golden.ts --rerecord --ref <main's commit>` in a
+      scratch worktree of that commit (review B2), then `node --import tsx --test tests/ai/encode/*.test.ts`.
+      The branch is merged into `main` in step 4, after epyc-3 has stopped: never change the `~/riftforge` checkout
+      under a running run (it executes the working tree: the next eval would start on the new code).
+- [ ] epyc-3's `train.valueSampleFrac` gate has been read (28 Dec about 20:20 UTC; `config/train-epyc-3.yaml`).
+      `config/train-epyc-4.yaml` must have epyc-3's final value (0.25 today); step 5 checks it.
+- [ ] Disk: a week of v3 shards in `~/shard-archive/epyc-4` is about 1.6 TB (187,000 positions an hour x 51 kB),
+      against 939 GB for epyc-3's week and 656 GB free on 27 December. With the 7-day rule the archive reaches the
+      300 GB floor about day 4 and stops linking (it says so in `~/shard-archive/cron.log`; nothing breaks). So the
+      cron line of `scripts/cron/riftforge.cron` keeps 5 days (about 1.15 TB; 380 GB left free at the fullest, on
+      day 5). Freeing space instead (the old runs' directories) and going back to 7 is a one-word edit of the crontab.
+
+**1. Thermal guard and machine state**
+- [ ] `tmux list-windows -t train` lists `guard`, and `tail -1 ~/thermal-guard.log` is under 3 minutes old with
+      `ddr5_max` below 74. If not: start `bash ~/thermal-guard.sh` in window `guard` first.
+- [ ] `df -h ~` shows at least 400 GB free (epyc-4 keeps about 86 GB of shards; epyc-3's stay for a rollback).
+- [ ] Nothing else heavy running (`uptime` near epyc-3's usual 130; no side job holding the GPU: `nvidia-smi`).
+
+**2. Read epyc-3's figures, then let its eval finish**
+- [ ] `mkdir -p ~/riftforge-evidence/$(date -u +%F) && nice -n 19 .venv/bin/python tools/state.py --run runs/epyc-3 --out ~/riftforge-evidence/$(date -u +%F)/epyc-3-at-stop.md`
+      and write down from its sections 1 and 2 (the values of 27 December 14:19 UTC in brackets): games an hour since
+      the last start [5,802]; positions an hour [187,008] and steps an hour [1,096] over 24 h; timeouts and errors
+      [41 and 0 in 104,395 games]; `fresh_v_mse` and `fresh_pi_ce` means [0.547 and 0.603, 79 readings, steps 358,300
+      to 377,800]; `panel` [64.9%, 545-295, 7 evals] and `searchai:strong` [93.2%, 261-19]. These are the "before"
+      of step 11. Bytes per recorded position: about 41,100 (a shard file 8.65 MB).
+- [ ] `S=$(cat runs/epyc-3/ckpt/eval_step.txt); tail -1 runs/epyc-3/eval/progress-$S.jsonl` ends with `"done": true`
+      (or the dashboard says "Next eval at step ..."). Stopping mid-eval loses that eval.
+
+**3. Stop epyc-3**
+- [ ] `scripts/stop.sh --run runs/epyc-3` (waits for the final checkpoint; prints `stopped.`).
+- [ ] `pgrep -af 'riftzero|selfplay' | grep -v riftzero.dashboard` prints nothing. Only ever stop a run with
+      `scripts/stop.sh` (or Ctrl-C in window `launcher`). The dashboard stays up: it follows the newest running run.
+- [ ] `N=$(ls runs/epyc-3/ckpt/step_*.pt | sed 's/.*step_//; s/\.pt//' | sort -n | tail -1); echo $N; cat runs/epyc-3/ckpt/step.txt`
+      (the two agree: the stop writes a final checkpoint). Write N down.
+- [ ] `echo "{\"t\": $(date +%s), \"step\": $N, \"label\": \"epyc-3 stopped for epyc-4 (schema v3, surgery from step $N)\", \"kind\": \"change\"}" >> runs/epyc-3/events.jsonl`
+
+**4. Update the checkout**
+- [ ] `git status` (branch `main`, only the usual untracked files), then `git merge --ff-only v3/launch` (the branch
+      is local; if it is refused, `main` moved: stop and do "Before the day" first). No new npm packages.
+- [ ] `nice -n 19 npx tsc -p .` (only the 3 known `sharp` errors).
+- [ ] `ls runs/epyc-4/ckpt 2>/dev/null` is empty or missing (a `latest.pt` there would be resumed).
+
+**5. The carried settings and the learning rate**
+- [ ] `.venv/bin/python tools/run-carry.py --from-run runs/epyc-3 --config config/train-epyc-4.yaml`
+      compares the config with what epyc-3 really ran (its `config.json` and the last row of its `metrics.jsonl`).
+      - Exit 0, "learning rate: OK" and "every other key equals epyc-3's": go on. This is the expected case when
+        epyc-3 stopped at step 400,000 or later (its cosine is then at its floor, 3.0e-5, and the config holds that).
+      - Exit 2, "learning rate: DIFFERENT" (epyc-3 stopped before step 400,000): run it again with `--write`. It
+        sets `train.lr` to epyc-3's last rate, a cosine over the steps epyc-3 had left, and the same 3.0e-5 floor.
+        Then `git commit -am "epyc-4: learning-rate keys at epyc-3's stop (step $N)"`.
+      - Exit 1, a line "DIFFERENT <key>": epyc-3 was restarted with a switch this file does not have (the value
+        sampling, if its gate failed). Put epyc-3's value into `config/train-epyc-4.yaml`, commit, run it again.
+- [ ] `PYTHONPATH=python .venv/bin/python -m pytest python/tests/test_epyc4_launch.py python/tests/test_epyc3_launch.py -q` passes.
+
+**6. Schema v3 for the new run**
+- [ ] `RIFTFORGE_SCHEMA=3 node --import tsx tools/train-schema.ts --out runs/epyc-4` prints
+      `{"schemaHash":1099228691,"global":257,"entity":171,"action":153,...,"version":3,...}`.
+- [ ] `cmp runs/epyc-3/card_static.f32 runs/epyc-4/card_static.f32` is silent (the same card table).
+
+**7. Surgery, two files** (CPU; about 10 minutes for the first with its 5,000 real positions, 1 for the second)
+- [ ] ```bash
+      SUR="env CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=16 PYTHONPATH=python nice -n 19 .venv/bin/python -m riftzero.surgery --old-schema runs/epyc-3/schema.json --new-schema runs/epyc-4/schema.json --require-exact"
+      $SUR --from runs/epyc-3/ckpt/step_$N.pt --out runs/epyc-4/init/epyc3-final-v3.pt \
+           --frames $(ls runs/epyc-3/shards/*.rfs | tail -20) --max-frames 5000
+      $SUR --from ~/ckpt-archive/epyc-3/step_199500.pt --out runs/epyc-4/init/panel-step199500-v3.pt
+      ```
+      Each prints `exactness level 2: <n> positions: bit-identical; max |value diff| 0, max |logit diff| 0, argmax
+      equal -> PASS (bit-identical)` and ends `stage 2; aux 6, hid 2; bit-identical on <n> positions` (5,032 and 32).
+      With `--require-exact` anything short of bit-identical is `REFUSED` and no file is written: stop there.
+- [ ] `CUDA_VISIBLE_DEVICES= RIFTFORGE_V3_CKPT=runs/epyc-3/ckpt/step_$N.pt PYTHONPATH=python nice -n 19 .venv/bin/python -m pytest python/tests/test_schema_v3_surgery.py -q -s`:
+      6 passed, and its two "level 2" lines say bit-identical (the run's hold-out frames, and positions encoded by
+      both encoders).
+- [ ] `sha256sum runs/epyc-4/init/*.pt` noted (the launcher logs the first 12 digits when it installs each file).
+
+**8. Exactness on the card** (a minute or two; the card is free now)
+- [ ] ```bash
+      PYTHONPATH=python .venv/bin/python tools/surgery-device-check.py --from runs/epyc-3/ckpt/step_$N.pt \
+          --old-schema runs/epyc-3/schema.json --new-schema runs/epyc-4/schema.json \
+          --frames $(ls runs/epyc-3/shards/*.rfs | tail -4) --max-frames 512 --device cuda:0 --amp bf16 \
+          --out-check runs/epyc-4/init/epyc3-final-v3.pt
+      ```
+      Expect "bit-identical" twice (new columns at zero, and at random values) and "weights equal the rebuilt
+      surgery's". If it is not identical on the card, the pass mark is epyc-3's for this level
+      (`docs/ai/epyc-3-spec.md` section 3.4): value difference at most 2e-3 and the same best option wherever the top
+      two logits are 1e-2 apart. Above 2e-3 in value: stop.
+
+**9. Start epyc-4** (window `launcher`)
+- [ ] `scripts/start.sh --config config/train-epyc-4.yaml`. `runs/epyc-4/logs/launch.log` must show, in order:
+      `encoder schema {"schemaHash":1099228691,...,"version":3,...} (RIFTFORGE_SCHEMA=3)`; `anchor: copied ... ->
+      ckpt/anchor.pt (sha256 ...), slot 3`; `anchor: step 0, surgered from ... (step N)`; `panel: copied ... ->
+      ckpt/panel.pt (sha256 ...), slot 4`; `panel: step 0, surgered from ... (step 199500)`; the trainer's first
+      checkpoint; `4 inference server(s) up`; 120 workers; `evaluating step 0 vs panel (120), anchor (40),
+      searchai:strong (40)`.
+- [ ] `runs/epyc-4/logs/trainer.log`: `surgery guard passed: side layers zero, fixture check exact`, `initialised
+      from ... optimizer reset`, `weight averaging on: decay 0.999, average starts from the current weights`.
+- [ ] `grep -h "slot" runs/epyc-4/logs/server-*.log` shows slots 0 to 4 loaded on all 4 servers.
+
+**10. The live-run pointer, cron, markers**
+- [ ] `scripts/live-run.sh --set epyc-4` (prints `epyc-4`). The shard archive, the checkpoint archive, the nightly
+      hunt (schema 3, `config/train-epyc-4.yaml`), the digest and `scripts/position-suite.sh` follow it.
+- [ ] The crontab, once (the command of `scripts/cron/riftforge.cron`'s header; it keeps every line that is not one
+      of these jobs and replaces `~/ckpt-archive/archive.sh`, which names epyc-3 inside the script):
+      `( crontab -l | grep -v -e ckpt-archive/archive.sh -e riftforge/scripts/ -e tools/digest.py; grep -v -e '^#' -e '^$' ~/riftforge/scripts/cron/riftforge.cron ) | crontab -`
+      then `crontab -l` shows four lines: `scripts/ckpt-archive.sh`, `KEEP_DAYS=5 ... scripts/shard-archive.sh`,
+      `scripts/nightly-hunt.sh`, `tools/digest.py --run runs/$(scripts/live-run.sh)`; and no `ckpt-archive/archive.sh`.
+      After 10 minutes `tail -2 ~/shard-archive/cron.log` says `epyc-4 linked ...; epyc-3: pruned ...`.
+- [ ] The dashboard (window `dashboard`, started without `--run`) shows epyc-4 by itself; reload the page.
+- [ ] The marker, which also starts the new eval series on the charts:
+      `echo "{\"t\": $(date +%s), \"step\": 0, \"label\": \"epyc-4 start: schema v3 1099228691 (70 global and 35 entity columns: chain items, timed modifiers, prompt words, restricted resources, per-turn counters, declared card facts), surgered from epyc-3 step $N; learning rate carried on at $(grep -m1 '^  lr:' config/train-epyc-4.yaml | awk '{print $2}'), fresh optimizer, empty replay window; new eval series (panel 120 and searchai:strong 40 as epyc-3, from the first slice of the same schedule; anchor 40 = frozen epyc-3 step $N on the panel's deals)\", \"kind\": \"change\"}" >> runs/epyc-4/events.jsonl`
+
+**11. First readings** ("before" = step 2's figures; stop and fix on a failure, or roll back)
+
+The eval series. `panel` and `searchai:strong` are epyc-3's lines continued: the same frozen opponent (surgered, so
+it plays as before), the same 210-deal cycle of the 20 decks, 60 deals an eval, starting again at deal 0 (a new run
+has no earlier eval file). Seven evals in a row are exactly two cycles, so **epyc-4's first seven evals compare with
+epyc-3's last seven** (step 2's figure) deal for deal in the pairings; one eval alone is 2/7 of a cycle and swings
+with its decks. `anchor` is new: frozen epyc-3 step N on the same deals, 50% at step 0 by construction, and the line
+that shows what epyc-4 gains over the net it started from. The marker of step 10 starts the series on the charts.
+
+- [ ] First 10 minutes: `ls runs/epyc-4/errors/` empty; `scripts/status.sh` shows 120 workers and games finishing;
+      `nvidia-smi` memory near epyc-3's (a model is about 107 kB larger, a 256-position batch about 7 MB);
+      `failedBatches` 0 and `oomSplits` 0 in `runs/epyc-4/servers/*.json` (an out-of-memory there is the wider
+      frame: lower `inference.maxBatch` to 232 and restart).
+- [ ] First shards (`ls -l runs/epyc-4/shards | head`): file size / positions about 51,000 bytes (+24%; near
+      41,000 means the workers are not on schema 3).
+- [ ] First 2 hours, until the trainer has its 200,000 positions (about 1.1 h in) the weights are exactly epyc-3's:
+      games an hour within 3% of before (5,802 on 27 December; the encoder adds under 1%). Under 90% for an hour
+      with `avgBatch` unchanged: profile a worker before going on. Under 80%: roll back. Training-game results
+      against SearchAI (`scripts/status.sh`) as epyc-3's last 12 h: a drop before the first training step is plumbing.
+- [ ] The step-0 eval (about 2.5 h): `panel` within about 9 points of before (120 games; 64.9% on 27 December) and
+      `searchai:strong` near before (93.2%): **this is the play-level check of both surgeries** (two different nets,
+      both surgered, must score as their v2 selves did). `anchor` 14 to 26 of 40 (a mirror: plumbing only).
+- [ ] First checkpoints (from about 1.3 h): `fresh_v_mse` and `fresh_pi_ce`, mean of the first 8 readings, within
+      0.03 and 0.02 of before (0.547 and 0.603 on 27 December). Worse by more than 0.05 after 24 h: roll back and
+      look at the learning rate first. `lr` in `metrics.jsonl` climbs to the configured rate by step 1,000 and never
+      passes it.
+- [ ] `PYTHONPATH=python .venv/bin/python -c "import torch; m=torch.load('runs/epyc-4/ckpt/latest.pt', map_location='cpu', weights_only=False); sd=m.get('model_raw') or m['model']; print({k: float(sd[k].norm()) for k in ('glob_x2.weight','ent_x2.weight')})"`:
+      non-zero from the first checkpoint and growing over days (still zero: the new layers are not in the optimizer).
+- [ ] Days 1-2: trainer memory about 105 GB once the window is full (about 11 h); `anchor` near 50% at first, then
+      rising (epyc-3's first three evals against its own anchor read 43.8%, 46.3%, 50.0% of 80); below 45% over a
+      full day's evals: roll back. `panel` not lower than before over 6 evals. `held_*` is a new frozen set of v3
+      frames: not comparable with epyc-3's line.
+- [ ] If the first two evals take more than 3 h each, drop `anchor` to 20 games (`eval.gamesByOpponent`), not the panel.
+- [ ] After the launch: CLAUDE.md's status block (epyc-4 running, epyc-3 stopped at step N), `docs/CHANGELOG.md`
+      (launch readings), `TRAINING_FILTERS` unchanged (the `env:` block is epyc-3's).
+
+**Rollback** (about 15 minutes; nothing is lost but the time)
+
+```bash
+scripts/stop.sh --run runs/epyc-4
+pgrep -af 'riftzero|selfplay' | grep -v riftzero.dashboard          # nothing
+echo "{\"t\": $(date +%s), \"step\": $N, \"label\": \"epyc-4 (schema v3) stopped; epyc-3 resumed\", \"kind\": \"incident\"}" >> runs/epyc-3/events.jsonl
+scripts/live-run.sh --set epyc-3
+tmux send-keys -t train:launcher "scripts/start.sh --config config/train-epyc-3.yaml" Enter
+```
+
+No `git reset` is needed: the merged tree runs a schema-2 process as before (the gate's `perf-golden` and
+`perf-identity` checks). epyc-3 resumes from its own `latest.pt` at step N and refills its window from its own shard
+files, which nothing deletes while it is stopped. Roll back for: engine or worker errors that repeat, a trainer that
+aborts twice, games an hour under 80%, the fresh losses or the anchor line as above. Not for a single eval. Keep
+`runs/epyc-4` for the post-mortem and add an `incident` marker to its `events.jsonl` too.
+
+**What a v3 net needs elsewhere** (none of it blocks the training launch; review section 4)
+- The website: its branch needs the v3 encoder, `src/engine/facts.ts` and the four `declareFact` lines. Since the
+  hash covers the declarations, a page built without them gets another schema hash and its net-against-bundle check
+  refuses the v3 net (before, it would have run it with those columns at zero). Its view also has to keep
+  `__inExtraTurn` and the public memo facts, or `turn:extra`, `cf:memo0` and `tag:hit*` stay zero on the page.
+- The coach: `nn-calibration-v3.json` fitted on epyc-4 (`tools/calibrate-nn.py`), `tools/review-last.ts --schema 3`,
+  and `data/coach-net-noise.json` measured again. Until then the net coach refuses a v3 net by its hash check;
+  reviews keep using epyc-3's nets under schema 2, which this checkout still runs unchanged.

@@ -100,6 +100,28 @@ test('engine-root: an engine from before objectIds / objectList existed still ca
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('engine-root: an engine from before src/engine/facts.ts existed still carries this checkout\'s AI layer (the encoder keeps its own, empty, registry)', () => {
+  // the encoder imports src/engine/facts.ts (schema v3's declared card facts) under every schema; the website's engine
+  // (site-next-1217) has no such file and no card that declares a fact. Such an engine is made here from the copy.
+  const dir = mkdtempSync(join(tmpdir(), 'rfengine-'));
+  try {
+    const copy = engineCopy(dir);
+    rmSync(join(copy, 'src/engine/facts.ts'));
+    const strip = (d: string) => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        const f = join(d, e.name);
+        if (e.isDirectory()) strip(f);
+        else if (f.endsWith('.ts')) { const t = readFileSync(f, 'utf8'); if (/declareFact/.test(t)) writeFileSync(f, t.split('\n').filter(l => !/declareFact/.test(l)).join('\n')); }
+      }
+    };
+    strip(join(copy, 'src'));
+    const r = spawnSync(process.execPath, ['--import', 'tsx', '--import', join(ROOT, 'tools/engine-root.mjs'), join(ROOT, 'tests/ai/coach/_engine-probe.ts')],
+      { cwd: ROOT, env: { ...ENV, RIFTFORGE_ENGINE_ROOT: copy }, encoding: 'utf8', timeout: 120000 });
+    assert.equal(r.status, 0, r.stderr.slice(-2000));
+    assert.deepEqual(JSON.parse(r.stdout.trim().split('\n').pop()!), { root: copy, mark: 'the copy', plays: true, observes: true });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('review-last: one command replays on the other checkout\'s engine, reviews, plays the deal out, and stops its server',
   { skip: !hasPy && 'python3 with numpy+pyyaml not available' }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'rflast-'));

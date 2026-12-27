@@ -164,6 +164,23 @@ def test_check_frozen_schema_notes_the_step(tmp_path):
         launch.check_frozen_schema(rd, "panel")
 
 
+def test_a_surgered_panel_net_is_noted_by_the_step_it_was_trained_to(tmp_path):
+    # epyc-4: the panel net is epyc-3's step 199,500 carried to schema v3. The file says step 0; the note (and so the
+    # dashboard's "frozen step-199,500 net") says where its weights come from. The anchor's note stays the file's step.
+    torch = pytest.importorskip("torch")
+    rd = tmp_path / "run"
+    (rd / "ckpt").mkdir(parents=True)
+    (rd / "schema.json").write_text(json.dumps({"schemaHash": 77}))
+    src = tmp_path / "net.pt"
+    torch.save({"schema_hash": 77, "step": 0, "model": {}, "surgery": {"from": "step_199500.pt", "from_step": 199500}}, src)
+    launch.install_frozen(rd, str(src), "panel")
+    assert launch.check_frozen_schema(rd, "panel") == "panel: step 0, surgered from step_199500.pt (step 199500)"
+    assert json.loads((rd / "ckpt" / "panel.json").read_text())["step"] == 199500
+    launch.install_frozen(rd, str(src), "anchor")
+    assert launch.check_frozen_schema(rd, "anchor") == "anchor: step 0, surgered from step_199500.pt (step 199500)"
+    assert json.loads((rd / "ckpt" / "anchor.json").read_text())["step"] == 0
+
+
 def test_eval_waits_for_the_panel_slot(tmp_path):
     L = _launcher(tmp_path, LINEUP)
     assert L.panel_eval and L.anchor_eval

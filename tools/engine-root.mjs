@@ -13,7 +13,8 @@
 //
 // Where this checkout's AI layer imports an engine helper the other engine does not export yet, the hooks give it a
 // stand-in (the FALLBACKS table in engine-root-hooks.mjs: objectIds, objectList). Any other missing export fails at
-// load with its name.
+// load with its name. An engine FILE the AI layer imports and the other engine lacks altogether (src/engine/facts.ts,
+// schema v3's declared card facts) stays this checkout's (OWN_IF_MISSING there).
 //
 // No variable, or the variable naming this checkout: nothing is registered and nothing changes.
 // The card table passed to createGame is the caller's job (tools/review-last.ts reads the other checkout's

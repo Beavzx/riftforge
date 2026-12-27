@@ -1,5 +1,6 @@
 // Batch B6 card scripts (pump / ready / buff). Owned by scripting agent B6.
 // Helpers: src/cards/helpers/B6.ts. Tests: tests/cards/B6/*.test.ts.
+import { declareFact } from '../../engine/facts.ts';
 import {
   card, spell, spellModes, mode, onPlay, onConquer, onHold, onMove, onCombatRole, deathknell, when, whenYouPlay,
   whenUnitDies, atEndOfTurn, atStartOfBeginning, activated, statik, anthem, rule, asPlay, showOff, selfCostDyn,
@@ -476,6 +477,10 @@ card('rad-066-167', "You may return a friendly gear to its owner's hand as an ad
   }],
 });
 
+// review R3 (2026-12-24): declared on the engine's own counter, the first thing the discount reads since the engine audit.
+// feat/schema-v3 declared the tracker's key `b6:playedPermToBf:{controller}`, which after the audit is only one of the
+// three ways the discount comes on (it is 0 when the play was made while this card was still in the deck).
+declareFact('rad-070-167', { store: 'counts', key: 'playedToBf:{controller}', kind: 'flag', vis: 'public' });
 // the engine counts every unit / gear card a player plays to a battlefield this turn (play.ts `playedToBf:<p>`), also while this
 // card was still in the deck and after the played permanent moved away or died (engine audit 2026-12: the tracker below only
 // sees plays made while Hold 'Em is in hand / trash, and the fallback needs the permanent still there, unmoved)

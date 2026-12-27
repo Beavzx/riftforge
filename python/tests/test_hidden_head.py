@@ -371,3 +371,17 @@ def test_trainer_end_to_end_with_hid_weight(tmp_path, monkeypatch):
     T.run_trainer(rd0, 3)
     assert not any("loss_hid" in r or "held_hid_bce" in r for r in T.rows(rd0))
     assert float(T.ck(rd0)["model"]["hid_head.2.weight"].abs().sum()) == 0
+
+
+def test_a_young_held_out_set_does_not_end_the_trainer(tmp_path, monkeypatch):
+    """Review R3 (2026-12-24): weight averaging on, hidWeight on, and a held-out set of 100-511 positions at a checkpoint
+    (a new run's first held-out file): held_hid had a reading and the base score (512 positions) had none, and the
+    trainer died on KeyError 'held_n'. The checkpoint must pass without held readings."""
+    import test_train_options as T
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    rd = _hid_run(tmp_path, "young", {"hidWeight": 0.5, "emaDecay": 0.999, "holdoutKeep": 300})
+    T.run_trainer(rd, 3)
+    rows = [r for r in T.rows(rd) if "loss" in r]
+    assert len(rows) == 3 and not any("held_hid_bce" in r or "held_n" in r for r in T.rows(rd))
+    assert T.ck(rd)["state"]["step"] == 3
+

@@ -16,6 +16,11 @@
 import { ACTION, MAX_PTRS, type EncodedActions } from './actions.ts';
 import { ENCODER_VERSION, ENTITY, GLOBAL, type Observation } from './obs.ts';
 import { staticTable } from './cards.ts';
+import { V3 } from './version.ts';
+// Schema v3: the hash covers the declared card facts, which the card scripts register as they load. Imported here so
+// that no process can compute the hash before the registry is complete (the engine's index loads the same module).
+import '../../cards/scripts/index.ts';
+import { factsSignature, FACT_SLOTS } from '../../engine/facts.ts';
 
 export const OBS_MAGIC = 0x314f4652;   // bytes "RFO1"
 export const RES_MAGIC = 0x31524652;   // bytes "RFR1"
@@ -31,12 +36,20 @@ export function setObsFlags(frame: Uint8Array, flags: number): void {
 }
 
 let HASH: number | null = null;
-/** FNV-1a over every feature name of every layout (+ version). */
+/** FNV-1a over every feature name of every layout (+ version). Under schema v3 it also covers the declared card facts
+ *  (src/engine/facts.ts: `facts`, one line each): they are what the `cf:*` / `tag:hit*` columns mean on each card, and
+ *  the column names alone do not say (review R3 2026-12-24, S3). Schema v1 and v2 have no such column: their hashes are
+ *  over the names only, as before. `facts` is for tests; a process's own hash is schemaHash(). */
+export function schemaHashOf(facts: readonly string[] | null): number {
+  const parts: (string | number)[] = [ENCODER_VERSION, MAX_PTRS, ...GLOBAL.names, '|', ...ENTITY.names, '|', ...ACTION.names, '|', ...staticTable().featureNames];
+  if (facts) parts.push('|', `facts/${FACT_SLOTS}`, ...facts);
+  const s = parts.join('\n');
+  let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return h >>> 0;
+}
 export function schemaHash(): number {
   if (HASH !== null) return HASH;
-  const s = [ENCODER_VERSION, MAX_PTRS, ...GLOBAL.names, '|', ...ENTITY.names, '|', ...ACTION.names, '|', ...staticTable().featureNames].join('\n');
-  let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
-  return HASH = h >>> 0;
+  return HASH = schemaHashOf(V3 ? factsSignature() : null);
 }
 
 export function obsFrameBytes(nE: number, nA: number): number {

@@ -85,7 +85,7 @@ from .train import (AMP, BfSwap, LossOpts, WeightEMA, apply_lr_config, apply_mod
 ARM_KEYS = {"train", "model", "base", "rule", "static", "heldOutCards", "start", "sampling", "stage", "note", "trainSample",
             "ref", "keepPositions", "keepGames", "valueOnlyRows", "meanGamePositions"}
 FLAG_POLICY = 2   # shard v2 trailer: the record has a policy target (dataset.py)
-NEW_MODULES = ("glob_x", "ent_x", "act_x", "static_x", "aux_head", "hid_head")   # may be missing from init.pt
+NEW_MODULES = ("glob_x", "ent_x", "act_x", "static_x", "glob_x2", "ent_x2", "aux_head", "hid_head")   # may be missing from init.pt (*_x2: schema v3's stage)
 
 
 # ---------------------------------------------------------------------------------------------------------------------

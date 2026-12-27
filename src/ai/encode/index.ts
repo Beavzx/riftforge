@@ -2,17 +2,18 @@
 import { createHash } from 'node:crypto';
 import { ACTION, ACTION_TYPES, ACTION_V2_EXT, ABILITY_BUCKETS, LABEL_BUCKETS, MAX_PTRS, PTR_ROLES, SUB_KINDS } from './actions.ts';
 import { cardIndex, staticTable, PAD_IDX, UNKNOWN_IDX, FIRST_CARD_IDX } from './cards.ts';
-import { ENCODER_VERSION, ENTITY, ENTITY_V2_EXT, GLOBAL, GLOBAL_V2_EXT, MAX_ENTITIES, MAX_BF } from './obs.ts';
+import { ENCODER_VERSION, ENTITY, ENTITY_V2_EXT, ENTITY_V3_EXT, GLOBAL, GLOBAL_V2_EXT, GLOBAL_V3_EXT, MAX_ENTITIES, MAX_BF } from './obs.ts';
+import { SCHEMA_VERSION, V2, V3 } from './version.ts';
 import { schemaHash, OBS_MAGIC, RES_MAGIC, OBS_HEADER_WORDS, RES_HEADER_WORDS } from './wire.ts';
-import { SCHEMA_VERSION, V2 } from './version.ts';
+import { factsSignature, FACT_SLOTS } from '../../engine/facts.ts';
 
-export { encodeObservation, observedState, toPadded, GLOBAL, ENTITY, MAX_ENTITIES, MAX_BF, ENCODER_VERSION, GLOBAL_V2_EXT, ENTITY_V2_EXT } from './obs.ts';
-export { SCHEMA_VERSION, V2, KNOWN_TRACKING } from './version.ts';
+export { encodeObservation, observedState, toPadded, GLOBAL, ENTITY, MAX_ENTITIES, MAX_BF, ENCODER_VERSION, GLOBAL_V2_EXT, ENTITY_V2_EXT, GLOBAL_V3_EXT, ENTITY_V3_EXT } from './obs.ts';
+export { SCHEMA_VERSION, V2, V3, KNOWN_TRACKING } from './version.ts';
 export type { Observation } from './obs.ts';
 export { encodeActions, encodeSubChoices, ACTION, MAX_PTRS, PTR_ROLES, ACTION_TYPES, SUB_KINDS, ACTION_V2_EXT } from './actions.ts';
 export type { EncodedActions, SubChoice, SubChoiceOption, SubChoicePartial } from './actions.ts';
 export { cardIndex, cardIdxOf, staticTable, PAD_IDX, UNKNOWN_IDX } from './cards.ts';
-export { packObs, unpackObs, packResult, unpackResult, withLength, obsFrameBytes, schemaHash, setObsFlags, OBS_FLAG_HID } from './wire.ts';
+export { packObs, unpackObs, packResult, unpackResult, withLength, obsFrameBytes, schemaHash, schemaHashOf, setObsFlags, OBS_FLAG_HID } from './wire.ts';
 
 /** sha256 of the static card table bytes (float32 little-endian, row-major), spec §4.5: static values are not in
  *  schemaHash(), so a changed effect extractor or embedding shows up here instead. */
@@ -51,10 +52,16 @@ export function schema() {
   };
   if (!V2) return s;
   const S0 = st.dim - (st.sources!.effects.nNames + st.textDim + 1);
+  const g3 = V3 ? GLOBAL_V3_EXT.length : 0, f3 = V3 ? ENTITY_V3_EXT.length : 0;
   return {
     ...s,
     schemaVersion: SCHEMA_VERSION,
-    baseDims: { G: GLOBAL.dim - GLOBAL_V2_EXT.length, F: ENTITY.dim - ENTITY_V2_EXT.length, A: ACTION.dim - ACTION_V2_EXT.length, S: S0 },
+    baseDims: { G: GLOBAL.dim - GLOBAL_V2_EXT.length - g3, F: ENTITY.dim - ENTITY_V2_EXT.length - f3, A: ACTION.dim - ACTION_V2_EXT.length, S: S0 },
+    // schema v3: the widths of the schema it extends (v2), i.e. where the v3 columns start (docs/ai/schema-v3-spec.md §5)
+    ...(V3 ? { prevDims: { G: GLOBAL.dim - g3, F: ENTITY.dim - f3, A: ACTION.dim, S: st.dim } } : {}),
+    // schema v3: the declared card facts the hash covers (wire.ts schemaHashOf), listed so that two schema.json files
+    // with different v3 hashes and equal column names show which declaration differs
+    ...(V3 ? { facts: { slots: FACT_SLOTS, declared: factsSignature() } } : {}),
     cards: { ...s.cards, tableSha256: tableSha256(), staticSources: st.sources },
     bfSlotColumns: bfSlotColumns(),
   };

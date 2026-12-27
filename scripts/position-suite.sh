@@ -9,7 +9,7 @@
 #   scripts/position-suite.sh --ckpt A.pt --evaluator negvalue                               # a deliberately broken net
 #
 #   --run DIR      where config.json, schema.json, card_static.f32, card_index.json and resolved.json come from
-#                  (default runs/epyc-3; only read)
+#                  (default the live run, scripts/live-run.sh: runs/epyc-3 until runs/LIVE says otherwise; only read)
 #   --procs N      processes (default 4): each is one scorer with its own single-thread CPU inference server, so every
 #                  batch is one request and a rerun gives the same choices
 #   --port P       first of N ports (default 48020)
@@ -25,7 +25,8 @@ CALLER=$(pwd)
 abs() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s' "$CALLER/$1" ;; esac; }
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
-RUN=runs/epyc-3; PROCS=4; PORT=48020; OUT=""; CKPTS=(); LABELS=(); PASS=()
+. scripts/lib/box.sh
+RUN=runs/$(live_run "$ROOT"); PROCS=4; PORT=48020; OUT=""; CKPTS=(); LABELS=(); PASS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --ckpt) CKPTS+=("$(abs "$2")"); shift 2 ;;

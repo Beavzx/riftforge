@@ -20,7 +20,16 @@ Steps (refuses on any failure, writing nothing):
     card_table_sha256, check}}, no optimizer. `check` holds the old net's per-position values and logit sums on the 32
     synthetic positions (CPU fp32, one thread); `guard()` recomputes them from the new net at run time (WP5's initFrom
     guard).
+A second surgery (docs/ai/schema-v3-spec.md §5): the source may itself be a surgered net (it has `base_dims`), e.g.
+epyc-3's v2 net going to schema v3. Its base layers and its trained side layers (`*_x`) keep their widths; the new
+columns get a further stage of zero side layers (`*_x2`, model.py `ext_dims`), so the same argument holds and the
+exactness check is between the v2 net on v2 inputs and the v3 net on v3 inputs. The heads the source already has are
+kept as they are (`--aux` / `--hid` must then be left at the source's values). `surgery.zero_layers` names the layers
+the run-time guard requires to be zero (the new stage only).
 Exact equality is a CPU fp32 property: run it with CUDA_VISIBLE_DEVICES="" (the tool always computes on CPU).
+The check's line ends "-> PASS (bit-identical)" or "-> PASS (WITHIN TOLERANCE ONLY, NOT bit-identical)", and the last
+line repeats which. A launch that relies on exactness passes --require-exact: anything short of bit-identical is then
+refused and nothing is written.
 """
 from __future__ import annotations
 
@@ -35,7 +44,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .model import BASE_KEYS, CARD_ROW_HEADROOM, SIDE_LAYERS, RiftNet
+from .model import BASE_KEYS, CARD_ROW_HEADROOM, SIDE_LAYERS, RiftNet, stage_layers
 from .schema import Schema, load_schema
 
 LAYOUTS = ("G", "F", "A", "S")
@@ -187,9 +196,11 @@ class Level2:
     passed: bool
 
     def __str__(self) -> str:
+        # the verdict names what was shown: "PASS" alone used to cover both exactness and the tolerances (review R3, S7)
+        verdict = "PASS (bit-identical)" if self.equal else "PASS (WITHIN TOLERANCE ONLY, NOT bit-identical)" if self.passed else "FAIL"
         return (f"{self.positions} positions: {'bit-identical' if self.equal else 'NOT bit-identical'}; max |value diff| "
                 f"{self.max_value_diff:.3g}, max |logit diff| {self.max_logit_diff:.3g}, argmax "
-                f"{'equal' if self.argmax_equal else 'DIFFERENT'} -> {'PASS' if self.passed else 'FAIL'}")
+                f"{'equal' if self.argmax_equal else 'DIFFERENT'} -> {verdict}")
 
 
 def level2(old: RiftNet, new: RiftNet, batches: list[tuple[dict, dict]], modes=("eval", "train")) -> Level2:
@@ -222,9 +233,10 @@ def fixture_sums(model: RiftNet, b: dict[str, torch.Tensor]) -> dict:
 
 
 def check_inputs(cfg: dict) -> tuple[dict, dict]:
-    """The 32 synthetic positions behind `surgery.check` (v1, v2), rebuilt from the surgered model's config."""
+    """The 32 synthetic positions behind `surgery.check` (old widths, new widths), rebuilt from the surgered model's
+    config. The old widths are those of the net it was surgered from: the last `ext_dims` stage, else `base_dims`."""
     full = {"G": cfg["G"], "F": cfg["F"], "A": cfg["A"], "S": cfg["static_dim"]}
-    base = cfg.get("base_dims") or full
+    base = (cfg.get("ext_dims") or [None])[-1] or cfg.get("base_dims") or full
     v1 = synthetic_v1(base, cfg["card_rows"] - CARD_ROW_HEADROOM, cfg["n_roles"], cfg["P"])
     return v1, widen(v1, base, full)
 
@@ -232,8 +244,6 @@ def check_inputs(cfg: dict) -> tuple[dict, dict]:
 # ---------------------------------------------------------------- surgery
 
 def surgered_config(old_cfg: dict, old: Schema, new: Schema, aux: int, hid: int = 0) -> dict:
-    if old_cfg.get("base_dims"):
-        raise SurgeryError("the checkpoint already has side layers (base_dims); surgery from a surgered net is not supported")
     od = schema_dims(old)
     have = {"G": old_cfg["G"], "F": old_cfg["F"], "A": old_cfg["A"], "S": old_cfg["static_dim"]}
     if have != od:
@@ -242,7 +252,17 @@ def surgered_config(old_cfg: dict, old: Schema, new: Schema, aux: int, hid: int 
         raise SurgeryError("checkpoint card rows / MAX_PTRS / pointer roles do not match the old schema")
     cfg = dict(old_cfg)
     cfg.update(G=new.G, F=new.F, A=new.A, static_dim=new.static_dim, P=new.P, n_roles=new.n_roles,
-               card_rows=new.card_rows + CARD_ROW_HEADROOM, schema_hash=new.schema_hash, base_dims=od)
+               card_rows=new.card_rows + CARD_ROW_HEADROOM, schema_hash=new.schema_hash)
+    if old_cfg.get("base_dims"):
+        # a second surgery: the source's own widths become one more stage; its heads stay what they are
+        cfg["ext_dims"] = [dict(e) for e in old_cfg.get("ext_dims", [])] + [od]
+        for name, want in (("aux", aux), ("hid", hid)):
+            have_n = int(old_cfg.get(name, 0) or 0)
+            if have_n and int(want or 0) not in (0, have_n):
+                raise SurgeryError(f"the source net has {name} = {have_n}; a second surgery keeps it (got --{name} {want})")
+        aux, hid = int(old_cfg.get("aux", 0) or 0) or aux, int(old_cfg.get("hid", 0) or 0) or hid
+    else:
+        cfg["base_dims"] = od
     if aux:
         cfg["aux"] = int(aux)
     else:
@@ -264,11 +284,15 @@ def surger_model(ck: dict, old: Schema, new: Schema, aux: int = 6, seed: int = 0
     torch.manual_seed(seed)   # the aux / hidden-card heads' hidden layers are the only random parts
     new_m = RiftNet(cfg, new.card_static)
     res = new_m.load_state_dict(ck["model"], strict=False)
-    new_only = set(SIDE_LAYERS) | {"aux_head", "hid_head"}
+    stage = new_m.n_stages                       # the stage this surgery adds (1 for a first surgery)
+    new_only = set(stage_layers(stage))
+    for head in ("aux_head", "hid_head"):        # a head is new only when the source has none
+        if not any(k.startswith(head + ".") for k in ck["model"]):
+            new_only.add(head)
     bad_missing = [k for k in res.missing_keys if k.split(".")[0] not in new_only]
     if bad_missing or res.unexpected_keys:
         raise SurgeryError(f"state dict mismatch: missing {bad_missing}, unexpected {list(res.unexpected_keys)}")
-    for name, layer in new_m.side_layers().items():
+    for name, layer in new_m.side_layers(stage).items():
         if not bool((layer.weight == 0).all()):
             raise SurgeryError(f"side layer {name} is not zero after surgery")
     old_m.eval(); new_m.eval()
@@ -286,7 +310,10 @@ def guard(model: RiftNet, ck: dict) -> None:
     if next(m.parameters()).device.type != "cpu":
         import copy
         m = copy.deepcopy(model).cpu()
+    zero = sg.get("zero_layers")                 # a second surgery: only its own stage is zero (the earlier `*_x` are trained)
     for name, layer in m.side_layers().items():
+        if zero is not None and name not in zero:
+            continue
         if not bool((layer.weight == 0).all()):
             raise SurgeryError(f"surgered checkpoint: side layer {name} has non-zero weights")
     _, v2 = check_inputs(m.cfg)
@@ -306,7 +333,8 @@ def table_base_diff(old: Schema, new: Schema) -> int:
 
 
 def surgery(ck: dict, old: Schema, new: Schema, aux: int = 6, frames: list[bytes] | None = None, src: str = "?",
-            old_dir: Path | None = None, new_dir: Path | None = None, log=print, hid: int = 2) -> tuple[dict, Level2]:
+            old_dir: Path | None = None, new_dir: Path | None = None, log=print, hid: int = 2,
+            require_exact: bool = False) -> tuple[dict, Level2]:
     probs = additivity_problems(old, new, old_dir, new_dir)
     if probs:
         raise SurgeryError("the new schema is not a strictly additive extension of the old one:\n  " + "\n  ".join(probs))
@@ -327,6 +355,8 @@ def surgery(ck: dict, old: Schema, new: Schema, aux: int = 6, frames: list[bytes
     log(f"[surgery] exactness level 2: {lv}")
     if not lv.passed:
         raise SurgeryError(f"exactness check failed: {lv}")
+    if require_exact and not lv.equal:
+        raise SurgeryError(f"--require-exact: the surgered net is not bit-identical to its source: {lv}")
     check = dict(fixture_sums(old_m, v1), n=CHECK_N, seed=CHECK_SEED)
     new_sums = fixture_sums(new_m, v2)
     exact = new_sums == {"value": check["value"], "logit_sum": check["logit_sum"]}
@@ -340,7 +370,9 @@ def surgery(ck: dict, old: Schema, new: Schema, aux: int = 6, frames: list[bytes
         "card_table_sha256": new.table_sha256, "time": time.time(),
         "surgery": {"from": str(src), "from_step": int(ck.get("step", 0)), "from_schema_hash": old.schema_hash,
                     "from_card_table_sha256": old.table_sha256, "card_table_sha256": new.table_sha256,
-                    "base_dims": base, "aux": int(aux), "hid": int(hid), "level2": str(lv), "check": check},
+                    "base_dims": base, "aux": int(new_m.cfg.get("aux", 0) or 0), "hid": int(new_m.cfg.get("hid", 0) or 0),
+                    "stage": int(new_m.n_stages), "zero_layers": sorted(new_m.side_layers(new_m.n_stages)),
+                    "level2": str(lv), "check": check},
     }
     return out, lv
 
@@ -361,13 +393,15 @@ def main(argv=None):
                     "training target only, never used in search")
     ap.add_argument("--frames", nargs="*", default=[], help="v1 .rfs shards / frame files for extra level-2 positions")
     ap.add_argument("--max-frames", type=int, default=2000)
+    ap.add_argument("--require-exact", action="store_true", help="refuse (write nothing) unless value and logits are "
+                    "bit-identical on every checked position; without it a result inside the spec's tolerances also passes")
     a = ap.parse_args(argv)
     od, nd = _schema_dir(a.old_schema), _schema_dir(a.new_schema)
     old, new = load_schema(od), load_schema(nd)
     ck = torch.load(a.src, map_location="cpu", weights_only=False)
     frames = frames_v1(a.frames, a.max_frames, old.schema_hash) if a.frames else None
     try:
-        out, lv = surgery(ck, old, new, a.aux, frames, src=a.src, old_dir=od, new_dir=nd, hid=a.hid)
+        out, lv = surgery(ck, old, new, a.aux, frames, src=a.src, old_dir=od, new_dir=nd, hid=a.hid, require_exact=a.require_exact)
     except SurgeryError as e:
         print(f"[surgery] REFUSED: {e}", file=sys.stderr)
         return 2
@@ -378,8 +412,10 @@ def main(argv=None):
     tmp.replace(dst)
     m = out["model_cfg"]
     print(f"[surgery] {a.src} (step {out['surgery']['from_step']}, schema {old.schema_hash}) -> {dst} (schema "
-          f"{new.schema_hash}); base_dims {m['base_dims']} -> G {m['G']} F {m['F']} A {m['A']} S {m['static_dim']}; "
-          f"aux {m.get('aux', 0)}, hid {m.get('hid', 0)}")
+          f"{new.schema_hash}); base_dims {m['base_dims']}{' ext_dims ' + str(m['ext_dims']) if m.get('ext_dims') else ''} "
+          f"-> G {m['G']} F {m['F']} A {m['A']} S {m['static_dim']}; stage {out['surgery']['stage']}; "
+          f"aux {m.get('aux', 0)}, hid {m.get('hid', 0)}; "
+          f"{'bit-identical' if lv.equal else 'NOT bit-identical (within tolerance only)'} on {lv.positions} positions")
     return 0
 
 

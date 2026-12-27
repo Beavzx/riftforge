@@ -315,8 +315,10 @@ if wanted identity; then
       # the run's resolved config and schema files only, copied: nothing is read from or written to the live run
       pr="$out/perf-identity-run"; rm -rf "$pr"; mkdir -p "$pr"
       for f in resolved.json config.json schema.json card_index.json card_static.f32; do [ -f "$prun/$f" ] && cp "$prun/$f" "$pr/"; done
-      if RUN="$pr" J=$J RIFTFORGE_SCHEMA=${RIFTFORGE_SCHEMA:-2} run identity 40 "$base" tools/perf-identity.sh record "$out/perf-identity-baseline.jsonl" \
-         && RUN="$pr" J=$J RIFTFORGE_SCHEMA=${RIFTFORGE_SCHEMA:-2} run identity 40 "$tip" tools/perf-identity.sh check "$out/perf-identity-baseline.jsonl"; then
+      # the schema of the run whose config the games are played with (was a fixed 2, epyc-3's)
+      pschema=${RIFTFORGE_SCHEMA:-$(run_schema "$pr")}
+      if RUN="$pr" J=$J RIFTFORGE_SCHEMA=$pschema run identity 40 "$base" tools/perf-identity.sh record "$out/perf-identity-baseline.jsonl" \
+         && RUN="$pr" J=$J RIFTFORGE_SCHEMA=$pschema run identity 40 "$tip" tools/perf-identity.sh check "$out/perf-identity-baseline.jsonl"; then
         note="$note; perf-identity.sh: $(last identity)"
       elif [ "$engine_change" = 1 ]; then note="$note; perf-identity.sh CHANGED as declared (--engine-change): $(last identity)"
       else st=FAIL; note="$note; perf-identity.sh: $(last identity)"; fi

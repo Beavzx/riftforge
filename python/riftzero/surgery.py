@@ -27,6 +27,9 @@ exactness check is between the v2 net on v2 inputs and the v3 net on v3 inputs. 
 kept as they are (`--aux` / `--hid` must then be left at the source's values). `surgery.zero_layers` names the layers
 the run-time guard requires to be zero (the new stage only).
 Exact equality is a CPU fp32 property: run it with CUDA_VISIBLE_DEVICES="" (the tool always computes on CPU).
+The check's line ends "-> PASS (bit-identical)" or "-> PASS (WITHIN TOLERANCE ONLY, NOT bit-identical)", and the last
+line repeats which. A launch that relies on exactness passes --require-exact: anything short of bit-identical is then
+refused and nothing is written.
 """
 from __future__ import annotations
 
@@ -193,9 +196,11 @@ class Level2:
     passed: bool
 
     def __str__(self) -> str:
+        # the verdict names what was shown: "PASS" alone used to cover both exactness and the tolerances (review R3, S7)
+        verdict = "PASS (bit-identical)" if self.equal else "PASS (WITHIN TOLERANCE ONLY, NOT bit-identical)" if self.passed else "FAIL"
         return (f"{self.positions} positions: {'bit-identical' if self.equal else 'NOT bit-identical'}; max |value diff| "
                 f"{self.max_value_diff:.3g}, max |logit diff| {self.max_logit_diff:.3g}, argmax "
-                f"{'equal' if self.argmax_equal else 'DIFFERENT'} -> {'PASS' if self.passed else 'FAIL'}")
+                f"{'equal' if self.argmax_equal else 'DIFFERENT'} -> {verdict}")
 
 
 def level2(old: RiftNet, new: RiftNet, batches: list[tuple[dict, dict]], modes=("eval", "train")) -> Level2:
@@ -328,7 +333,8 @@ def table_base_diff(old: Schema, new: Schema) -> int:
 
 
 def surgery(ck: dict, old: Schema, new: Schema, aux: int = 6, frames: list[bytes] | None = None, src: str = "?",
-            old_dir: Path | None = None, new_dir: Path | None = None, log=print, hid: int = 2) -> tuple[dict, Level2]:
+            old_dir: Path | None = None, new_dir: Path | None = None, log=print, hid: int = 2,
+            require_exact: bool = False) -> tuple[dict, Level2]:
     probs = additivity_problems(old, new, old_dir, new_dir)
     if probs:
         raise SurgeryError("the new schema is not a strictly additive extension of the old one:\n  " + "\n  ".join(probs))
@@ -349,6 +355,8 @@ def surgery(ck: dict, old: Schema, new: Schema, aux: int = 6, frames: list[bytes
     log(f"[surgery] exactness level 2: {lv}")
     if not lv.passed:
         raise SurgeryError(f"exactness check failed: {lv}")
+    if require_exact and not lv.equal:
+        raise SurgeryError(f"--require-exact: the surgered net is not bit-identical to its source: {lv}")
     check = dict(fixture_sums(old_m, v1), n=CHECK_N, seed=CHECK_SEED)
     new_sums = fixture_sums(new_m, v2)
     exact = new_sums == {"value": check["value"], "logit_sum": check["logit_sum"]}
@@ -385,13 +393,15 @@ def main(argv=None):
                     "training target only, never used in search")
     ap.add_argument("--frames", nargs="*", default=[], help="v1 .rfs shards / frame files for extra level-2 positions")
     ap.add_argument("--max-frames", type=int, default=2000)
+    ap.add_argument("--require-exact", action="store_true", help="refuse (write nothing) unless value and logits are "
+                    "bit-identical on every checked position; without it a result inside the spec's tolerances also passes")
     a = ap.parse_args(argv)
     od, nd = _schema_dir(a.old_schema), _schema_dir(a.new_schema)
     old, new = load_schema(od), load_schema(nd)
     ck = torch.load(a.src, map_location="cpu", weights_only=False)
     frames = frames_v1(a.frames, a.max_frames, old.schema_hash) if a.frames else None
     try:
-        out, lv = surgery(ck, old, new, a.aux, frames, src=a.src, old_dir=od, new_dir=nd, hid=a.hid)
+        out, lv = surgery(ck, old, new, a.aux, frames, src=a.src, old_dir=od, new_dir=nd, hid=a.hid, require_exact=a.require_exact)
     except SurgeryError as e:
         print(f"[surgery] REFUSED: {e}", file=sys.stderr)
         return 2
@@ -404,7 +414,8 @@ def main(argv=None):
     print(f"[surgery] {a.src} (step {out['surgery']['from_step']}, schema {old.schema_hash}) -> {dst} (schema "
           f"{new.schema_hash}); base_dims {m['base_dims']}{' ext_dims ' + str(m['ext_dims']) if m.get('ext_dims') else ''} "
           f"-> G {m['G']} F {m['F']} A {m['A']} S {m['static_dim']}; stage {out['surgery']['stage']}; "
-          f"aux {m.get('aux', 0)}, hid {m.get('hid', 0)}")
+          f"aux {m.get('aux', 0)}, hid {m.get('hid', 0)}; "
+          f"{'bit-identical' if lv.equal else 'NOT bit-identical (within tolerance only)'} on {lv.positions} positions")
     return 0
 
 

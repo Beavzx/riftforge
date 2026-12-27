@@ -231,3 +231,18 @@ def test_onnx_export_of_a_two_stage_net(tmp_path):
     fin = torch.isfinite(tl).numpy()
     assert np.abs(v - tv.numpy()).max() <= 1e-4 and np.abs(lg[fin] - tl.numpy()[fin]).max() <= 1e-4
     assert float((tv - tv0).abs().max()) > 0, "the second-stage global layer does not reach the value"
+
+
+def test_the_verdict_says_bit_identical_and_require_exact_refuses_anything_less(three, monkeypatch):
+    """Review R3, S7: "PASS" used to cover both exactness and the tolerances; the launch relies on exactness."""
+    _, _, v2, v3, ck2 = three
+    out, lv = S.surgery(ck2, v2, v3, log=lambda *_: None, require_exact=True)
+    assert lv.equal and str(lv).endswith("-> PASS (bit-identical)") and "bit-identical" in out["surgery"]["level2"]
+    within = S.Level2(32, False, 5e-7, 5e-6, True, True)
+    assert str(within).endswith("-> PASS (WITHIN TOLERANCE ONLY, NOT bit-identical)")
+    assert str(S.Level2(32, False, 1e-3, 1e-2, True, False)).endswith("-> FAIL")
+    # a result inside the tolerances: accepted as before without the flag, refused with it
+    monkeypatch.setattr(S, "level2", lambda *a, **k: within)
+    S.surgery(ck2, v2, v3, log=lambda *_: None)
+    with pytest.raises(S.SurgeryError, match="not bit-identical"):
+        S.surgery(ck2, v2, v3, log=lambda *_: None, require_exact=True)

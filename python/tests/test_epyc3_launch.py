@@ -101,7 +101,7 @@ def test_encoder_schema():
     r = resolve(load_config(ROOT / "config" / "smoke.yaml", {"encoder": {"schema": 2}}))
     assert r["encoder"] == {"schema": 2}
     assert "encoder" not in resolve(load_config(ROOT / "config" / "smoke.yaml", {"encoder": {"schema": 1}}))
-    # 3 = the schema-v3 prototype (docs/ai/schema-v3-spec.md): accepted, used by no run config
+    # 3 = schema v3 (docs/ai/schema-v3-spec.md): config/train-epyc-4.yaml
     assert resolve(load_config(ROOT / "config" / "smoke.yaml", {"encoder": {"schema": 3}}))["encoder"] == {"schema": 3}
     for bad in (4, 0, "2", True):
         with pytest.raises(ValueError, match="encoder.schema"):

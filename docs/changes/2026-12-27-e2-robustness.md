@@ -125,6 +125,11 @@ Nothing was built. What was checked, on e4766aa:
 - **What changes:** the text of that one kind of log line in the other players' views, and two optional fields on such
   entries in the engine's own state (so a state hash that covers the log changes in games that have one; the gate
   counts them). No decision, action, event or observation changes; the search and the net never read the log.
+- **Measured:** the gate's golden games: 10 of 600 engine fuzz games have such a line (their state hashes change;
+  all 64 self-play hashes, which cover results and positions, are unchanged); of its 40 identity games 3 have one
+  (Viktor vs Kennen, Ornn vs Kha'Zix, Rengar vs Kennen): replayed with the hash that leaves the engine state out,
+  each is the same game before and after. 120 more self-play games (worker path, pseudo-net) before and after this
+  change: 120 identical in result and every recorded position.
 - **The fuzzer's check** (`tools/fuzz-lib.ts`, `viewProblems`) now judges the line as the viewer reads it (the view's
   log, entry for entry) instead of the engine's own entry, and also fails if `only` / `pub` reach a view.
 - **Tests:** `tests/rules/auto-log-private.test.ts` (Altar of Memories through the engine: the owner's view names the
@@ -142,3 +147,12 @@ Nothing was built. What was checked, on e4766aa:
   changes what a view holds, so it was not built.
 - **The website** runs its own copy of the engine (branch `site-next-1217`): it gets this fix when that branch takes
   `main`'s engine, not before.
+
+### Gate
+
+`scripts/premerge.sh e2/robustness --engine-change` at 7bccf91 (this file's last edit came after it): merge, suites 1
+to 3, pytest, fuzz (900 games, 0 hard, nothing new), leak and schema pass; perf-golden and identity changed as declared
+(above); tsc and suite-4 fail as on `main` (`sharp`, `tests/ui/art.test.ts`, and the timing flake "Might breakdown lists
+its sources in the zoom" in `tests/ui/interactions.test.ts`, which failed at the merge base in the same run and passes
+3 of 3 alone on the branch). Before item 4, the gate at 774c5bd without `--engine-change`: all 664 golden hashes
+matched and 1 of 40 identity games differed (item 3). Tables and logs: `~/riftforge-evidence/2026-12-27/e2/`.

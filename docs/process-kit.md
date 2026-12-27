@@ -153,6 +153,15 @@ link nothing while under 300 GB is free (it says so and exits 1; the digest has 
 nothing new, 0.16 s. When the cron line goes in, stop the old loop (`pkill -f shard-archive/loop.sh`); until then the
 two do the same thing and do not harm each other.
 
+Since 2026-12-27 the pass follows **the live run** instead of naming epyc-3: the first word of `runs/LIVE`
+(`scripts/live-run.sh`; epyc-3 while the file is missing; `RIFTFORGE_RUN` overrides). It links that run's shards into
+`~/shard-archive/<run>` and prunes, by the same day rule, every other run's archive folder beside it, so a stopped
+run's archive empties itself. `scripts/ckpt-archive.sh` (the checkpoint archive, in place of
+`~/ckpt-archive/archive.sh`), `scripts/nightly-hunt.sh` (schema and config of the live run),
+`scripts/position-suite.sh` (default `--run`) and the digest's cron line follow the same pointer; the pre-merge
+gate's `perf-identity` takes the schema from the run directory it is given. The dashboard needs nothing: without
+`--run` it shows the newest running run.
+
 ## 5. The pinned run
 
 Today the run executes `~/riftforge`'s working tree, so a commit on `main` changes the next eval's code (the reason

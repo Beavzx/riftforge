@@ -21,8 +21,11 @@
 */10 * * * * $HOME/riftforge/scripts/ckpt-archive.sh >> $HOME/ckpt-archive/archive.log 2>&1
 
 # Shard archive, every 10 minutes: hard-links the live run's shards into ~/shard-archive/<run>, drops links older than
-# 7 days there and in the other runs' archive folders beside it, links nothing under 300 GB free.
-*/10 * * * * $HOME/riftforge/scripts/shard-archive.sh >> $HOME/shard-archive/cron.log 2>&1
+# KEEP_DAYS there and in the other runs' archive folders beside it, links nothing under 300 GB free.
+# KEEP_DAYS=5 since the switch to schema v3 (the script's own default is 7): a v3 frame is 51 kB, so a week of them
+# is about 1.6 TB on a 3.5 TB disk that also holds the previous run's week; 5 days is about 1.15 TB. With more disk
+# free, delete the variable.
+*/10 * * * * KEEP_DAYS=5 $HOME/riftforge/scripts/shard-archive.sh >> $HOME/shard-archive/cron.log 2>&1
 
 # Nightly fuzz (1,000 games) and rollback hunt (1,000 pool games, with the live run's schema and config) on that
 # night's own seeds, 6 at a time at nice 19,

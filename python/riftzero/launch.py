@@ -213,13 +213,17 @@ def check_frozen_schema(run_dir: Path, which: str = "anchor") -> str | None:
                          f"must be a checkpoint of this schema"
                          + (" (epyc-3: the surgered file, not epyc-2's own step_N.pt)" if which == "anchor" else ""))
     meta_p = ckpt_dir(run_dir) / f"{which}.json"
+    sur = ck.get("surgery") or {}
+    # A surgered file says step 0; the step worth noting is the one its weights were trained to (the dashboard, the
+    # digest and tools/state.py name the panel net by it: "frozen step-199,500 net", also once it is carried to a wider
+    # schema). Only the panel: the anchor is named by its role, and its note stays what earlier runs wrote.
+    noted = sur.get("from_step") if which == "panel" and sur.get("from_step") is not None else ck.get("step")
     try:
         meta = json.loads(meta_p.read_text())
-        if meta.get("step") != ck.get("step"):
-            meta_p.write_text(json.dumps({**meta, "step": ck.get("step")}, indent=1))
+        if meta.get("step") != noted:
+            meta_p.write_text(json.dumps({**meta, "step": noted}, indent=1))
     except (OSError, ValueError):
         pass
-    sur = ck.get("surgery") or {}
     return f"{which}: step {ck.get('step')}" + (f", surgered from {sur.get('from')} (step {sur.get('from_step')})" if sur else "")
 
 

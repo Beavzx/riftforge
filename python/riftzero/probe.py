@@ -310,7 +310,9 @@ def score_set(model, bundle: Path, cfg: dict, schema, set_name: str, spec: dict,
                     f"{n_pos * len(todo) / max(1e-6, time.time() - t0):.0f} forward positions/s")
     if want_meta:
         meta_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = meta_path.with_name(f".{set_name}.tmp.npz")
+        # the meta of a set is the same whichever net is scored, and several scorers may write it at once (S9,
+        # 2026-12-28: three did, shared one temporary name, and the one that renamed last died before saving its scores)
+        tmp = meta_path.with_name(f".{set_name}.{os.getpid()}.tmp.npz")
         np.savez_compressed(tmp, **{k: np.concatenate(v) for k, v in meta.items()})
         tmp.replace(meta_path)
     n_meta = len(np.load(meta_path)["z"])

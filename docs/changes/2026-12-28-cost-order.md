@@ -75,3 +75,30 @@ three friendly units: that spell costs [2] less"), four ready units, one of them
   (the question again for the two left, and none when the two left don't touch).
 - `tests/rules/joint-costs.test.ts`: three of E2's six set-ups now meet the question first (four units; two Mighty
   units; Mordekaiser) and answer it with the listed order; what they assert afterwards is unchanged.
+
+### Checks (at dd258e7; this section was added after them)
+
+- The gate, `MAIN_BRANCH=feat/obs-keys scripts/premerge.sh e2/cost-order --engine-change` (the branch's base is
+  `feat/obs-keys`, so the merge base is 7ffb171 and everything is compared with that): merge PASS; suite-1 7,878 tests,
+  0 fail; suite-2 1,467, 0 fail; suite-3 393, 0 fail; pytest 371 passed, 3 skipped; fuzz 900 games from seed 424752,
+  0 hard, 0 signatures not seen before; leak 4 of 4; schema v1 2349895024 and v2 3747784266 unchanged, regenerating
+  changes no committed file (v3 1099228691: `tests/ai/encode/schema-v3.test.ts`, in suite-3). tsc and suite-4 fail as at
+  the merge base (the three `sharp` errors, `tests/ui/art.test.ts`).
+- **perf-golden: all 664 hashes match** (64 self-play and 600 engine games; `--engine-change` was declared and not
+  needed). **Self-play identity** (`PREMERGE_RUN` = epyc-3's resolved config, `--only identity`, without
+  `--engine-change`): the 8 identity / golden test files 32 of 32, and all 40 self-play games identical at every step
+  and recorded position. Both are what the census says: no game of the pool pays two non-resource costs at once, and
+  one cost or none never reaches the new code.
+- Targeted fuzz (the fuzzer's games and default checks, both legends the Songstress, three copies of each of the eight
+  spells in both decks; 1,200 games, seeds 100 to 1,299; merge base and this branch): 0 hard failures on both, 88 long
+  games on both, 332 and 331 undone picks, 1,990 s and 2,000 s of CPU.
+- Evidence: `~/riftforge-evidence/2026-12-28/premerge-e2-cost-order-full/` (the gate) and
+  `~/riftforge-evidence/2026-12-28/premerge-e2-cost-order/` (identity).
+
+### To know
+
+- A recorded game in which such a payment happens no longer replays from its action list: the question is one more
+  answer. Only games with the Songstress can have one; none of the pool, the site's decks or the saved fuzz records do.
+- The bots keep the old order (first option). A net only meets the question if the Songstress joins the pool.
+- A comparison over a large board costs up to about 0.2 s the first time a state reaches it (300 payments on copies).
+  It is not on any path of the pool's games; if the Songstress is ever trained, measure it in search first.

@@ -3868,6 +3868,39 @@ in a scratch repository: no conflict).
   record in `tests/fuzz-repros`, `legal-rollback: listed activate rolled back: cannot pay A`, card Orb of Regret.
   The repro (132 actions) is in `~/riftforge-evidence/2026-12-23/j6b-gate-first-run/`.
 
+## 2026-12-23: schema v3 prototype and the alias audit (job J10; branch `feat/schema-v3`; nothing deployed, schema v2 byte-identical)
+
+What the net cannot see, measured, and the fix built behind `RIFTFORGE_SCHEMA=3`. No run config uses it; the live run
+was not touched. The whole account is `docs/ai/schema-v3-spec.md`; the protocol with its predictions is
+`docs/ai/alias-audit-protocol.md`; evidence in `~/riftforge-evidence/2026-12-23/j10/`.
+
+- **`tools/alias-audit/`** (`census.ts`, `audit.ts`, `derived.ts`, `prompts.ts`): over 1,218 games the two epyc-3 nets
+  played on the 20 decks, a twin state is built for every engine fact a sampled decision holds; a fact the decider can
+  tell apart while the frame bytes stay the same is an alias. 528 of 6,384 decisions hold one under schema v2 (83 per
+  1,000), 79 under v3 (12 per 1,000, of which 69 are artifacts of two mutations). The engine's per-turn counters gave
+  0 aliases (my first prediction, 10 to 60 per 1,000, was wrong).
+- **Schema v3** (`src/ai/encode/version.ts`, `obs.ts`, `index.ts`; hash 3349953854; G 187 → 257, F 136 → 171, A and
+  the static card table unchanged): queued extra turns, plays completed, what restricted resources may pay for, the
+  engine's per-turn counters, the prompt's words (24 hashed buckets), and on entity rows which ability a chain item
+  is, its mode / Repeat / Flow / destination, the Might and grants that end with the turn, play permissions, linked
+  banishment, declared card facts and the units a named tag reaches. `V2` now means "schema 2 or later".
+- **`src/engine/facts.ts`**: `declareFact(card, { store, key, kind, cap, vis })`, a registry a card script uses to
+  declare state it keeps under a key of its own. Nothing in the rules reads it. Four declarations (Prodigal Explorer,
+  The List, `rad-070-167`, `rad-015-167`), each one line next to the script.
+- **A second surgery** (`python/riftzero/model.py` `ext_dims`, `surgery.py`): a net that was already surgered gets a
+  further stage of zero side layers (`glob_x2`, `ent_x2`); the guard checks only the new stage. epyc-3's step 280,500
+  carried to v3 is bit-identical in value and logits on 954 hold-out frames and on 530 positions encoded by both
+  encoders (CPU fp32). `encoder.schema: 3` is accepted by `config.py`.
+- **Tests:** `tests/ai/encode/schema-v3.test.ts` (a v2 golden recorded on main before the change: 45 games, 3,882
+  decisions × 3 frames, `tools/schema-golden.ts`; v3 cut to v2 equals it), `v3-columns.test.ts` (17 pair tests,
+  hidden rows, a private declared fact), the leak test under v3, `python/tests/test_schema_v3_surgery.py`. One
+  expectation of `test_epyc3_surgery.py` changed (a surgered checkpoint offered with the schema it came from is now
+  refused for its widths).
+- **Cost:** `encodeObservation` 0.503 ms against 0.470 ms (+7%, three alternating runs on the loaded box); a frame
+  grows by about 10 kB at 71 rows (+24%, computed).
+- **Not done:** GPU bf16 and play-level exactness, a launch, a census gate for undeclared script keys, the fix for
+  counters that hold object numbers (its own branch, `fix/counter-object-ids`).
+
 ## 2026-12-24: the net as the coach's evaluator on a branch from `main` (`feat/coach-net`; CLAUDE.md step 3)
 
 - **What the branch is.** `main` (93b44c8) with `feat/review-last` (f74654f) merged in, plus the items below. Step 3
@@ -4024,6 +4057,45 @@ Two findings of the pre-merge gate of `feat/inference-throughput` (2026-12-24 13
   `eval.opponents` restores it; `runs/epyc-3/init/epyc2-final-v2.pt` and `ckpt/anchor.pt` are kept.
 - Tests: `python/tests/test_epyc3_launch.py` pins the new line-up and that naming epyc2 still turns the anchor on.
 
+## 2026-12-24: schema v3 pre-launch review (job R3; branches `review/schema-v3` and `review/schema-v3-on-restart2`; nothing deployed)
+
+Independent review of `feat/schema-v3` (3a249b3) before it goes live. The write-up, with the runbook draft, is
+`reports/Schema v3 pre-launch review 2026-12-24.md` (not in git); evidence in `~/riftforge-evidence/2026-12-24/r3/`.
+CPU only; the live run was stopped and not touched.
+
+- **Verdict:** go, once two things are settled. (1) v3 is a new run, not a restart of epyc-3 (a run keeps its schema;
+  the trainer refuses the old `latest.pt`), and a copied config would warm the learning rate back up to 3.0e-4 from
+  epyc-3's 6.45e-5 and put the turn cap back to 60. (2) `feat/schema-v3` does not merge cleanly onto the restart-2
+  tree (7fd5dd7) and three of its test files fail there; `review/schema-v3-on-restart2` is the repaired merge.
+- **No leak, no inexact surgery found.** New `tests/ai/encode/leak-v3-pool.test.ts`: on the golden's net-played games
+  of all 20 decks the v3 frame does not change under two re-deals (98 of 105 v3 columns live in a checked frame), and
+  every v3 column equals the value encoded from the player's `getView` state, except the five read from `g.ex.memo`
+  (`turn:extra`, `cf:memo*`, `tag:hit*`), which the view strips and which rest on a declaration that the fact is public.
+  The surgery of epyc-3's last checkpoint (step 307,161) is bit-identical on 5,000 positions of the shard archive.
+- **`tools/schema-golden.ts --rerecord [--ref <commit>]`:** after an engine change, keep the golden's games, cut each
+  at the first recorded action the engine refuses, play the cut games on with a seeded random policy, record the v2
+  frames again. On `review/schema-v3-on-restart2` the fixture is re-recorded on src identical to 7fd5dd7 (13 of 45
+  games cut, 3,870 positions). `--record` could not do it: it replays the same position-suite games.
+- **Trainer fix (`python/riftzero/train.py`):** with `emaDecay > 0` and `hidWeight > 0`, a checkpoint that found 100
+  to 511 held-out positions raised `KeyError: 'held_n'` and ended the trainer (the launcher then aborts the run). No
+  run had started from step 0 with both on. Found by a CPU dry run of a schema-v3 run. Test:
+  `test_hidden_head.py::test_a_young_held_out_set_does_not_end_the_trainer`.
+- **`tests/ai/encode/declared-facts.test.ts`:** pins the declared-facts registry. The schema hash covers column names
+  only, so a changed declaration changes what `cf:*` means with the hash unchanged.
+- **On the restart-2 merge only:** `rad-070-167` declares `playedToBf:{controller}`, the engine's count its discount
+  reads since the engine audit (the branch declared the script's tracker key, which is now only one of three ways the
+  discount comes on). No schema or hash change.
+- **`tools/surgery-device-check.py`:** the surgery's exactness check on a chosen device and autocast type (the GPU
+  bf16 level the prototype could not run). Tested on CPU, fp32 and bf16: bit-identical on 512 archive positions.
+- **Found, not fixed, not v3:** `determinize()` re-deals an opponent's facedown card the player may look at this turn
+  (`src/ai/determinize.ts` `shownTo()` does not ask the `seeFacedown` rule): 9 of 4,504 observations of the golden
+  games. `python/tests/test_holdout_ledger.py::test_bundle_trusts_the_ledger_and_only_a_valid_one` fails on untouched
+  7fd5dd7 as well.
+- **Gates on `review/schema-v3-on-restart2`:** tsc (the 3 known `sharp` errors); full suite 9,699 tests, 9,696 pass,
+  1 fail (`tests/ui/art.test.ts`), 1 todo, 1 skipped; pytest 332 passed, 3 skipped, 1 failed (the ledger test above);
+  fuzz 200 games seed 1 under `RIFTFORGE_SCHEMA=3`: 0 new repros; `perf-golden.sh check` against the audit's baseline:
+  664 of 664; `perf-identity.sh` under schema 2 against untouched 7fd5dd7: 40 of 40 games identical.
+
 ## 2026-12-25: epyc-3 restart 2b, inference routing on (config only)
 
 `config/train-epyc-3.yaml`: `inference.route: length`, `eval.servers: 1`, `inference.maxBatch` 512 → 256. Read from
@@ -4044,6 +4116,347 @@ GPU runs and one CPU run. Not measured: more than one day, other fractions, play
 Gate: mean `fresh_v_mse` over the 24 h starting 24 h after the restart at most 0.5548 (the 24 h before it: 0.5698, 527
 readings) and mean `fresh_pi_ce` at most 0.6467 (before: 0.6437). Otherwise set it back to 1.0 and restart. The training
 value loss (`loss_value`) will rise; that is intended. Next, after the gate: `valueTargetQ: 0.5`.
+
+## 2026-12-27: E2 — a play is listed, and its choices offered, only when its costs can be paid together (fuzz 844325e6af)
+
+Branch `e2/keeper` (from `e2/robustness` cc6fcc7). Engine: `src/engine/payment.ts`, `play.ts`, `ask.ts`, `game.ts`. No card
+has a rule of its own. No schema change; nothing restarted.
+
+### The signature
+
+Fuzz seed 302000, `legal-rollback`, "listed playCard rolled back: could not pay Exhaust me and three friendly units"
+[Keeper of Masks, Sacrifice], on `main` e4766aa too (pre-merge gate of `feat/obs-keys`). Keeper of Masks only has its
+trigger on the chain; the play is Sacrifice ([1], "as an additional cost, kill a friendly Mighty unit") with no energy
+and Starry-Eyed Songstress as the legend ("as an additional cost to play a spell, you may exhaust me and three
+friendly units to reduce the cost of that spell by [2]"). Three ready units, one of them the only Mighty one.
+
+### Why the listing let it through
+
+- The audit's `payableChoices` looks ahead over **targets** and the **Energy / Power** total. The non-resource costs
+  (exhaust, kill, return …) went through `canPayNonResource`, which asked each one's `canPay` on its own, against the
+  state as it is. Each could be paid: a Mighty unit to kill, three ready units to exhaust.
+- The payment then paid them one after another **in the order they are listed** (the card's own cost before a play
+  rule's). The kill took one of the three ready units, the exhaust had two, and the play was undone.
+- **The play is legal.** CR 357: non-standard costs are paid in any order (exhaust the three, then kill the Mighty
+  one). So the listing was right by luck and the payment was wrong; with other units the listing would be the one that
+  is wrong (two costs that both need the only unit).
+
+### Fix (the class: several non-resource costs in one payment)
+
+- `payment.ts`: a set of two or more non-resource costs is **tried on a throwaway copy of the state**, every choice the
+  costs ask answered in turn (bounded: 48 payments, 12 answers a choice, 24 orders; past the bound the answer is yes,
+  as before). `canPayNonResource` says yes only if **some order** can be completed. `payExtras` (every payment loop:
+  plays, activations, move costs, trigger costs) pays in the **listed order when that can be completed, otherwise in
+  the first order that can**. One cost alone is checked and paid exactly as before, without a copy.
+- `play.ts`: the listing (`canPlay`, `affordablePlay`) and the offers during a play (an optional additional cost, a
+  play rule's cost, Repeat) ask about the costs **together with those already owed**, the card's own mandatory ones
+  included.
+- `ask.ts` / `game.ts`: while another cost is still owed, a choice asked carries the new `payableCost` check: the answer
+  is tried on a copy of the play in progress and followed through the further choices of the payment; one from which
+  the costs can no longer be paid is neither listed nor accepted (CR 357.3). A decision is never left without an
+  answer: if none stands, all are accepted, as before.
+- Recorded as `docs/rules-decisions.md` #82. **Open for Jonathon (a rules question, not decided here):** when several
+  orders work, the engine keeps the listed one and does not ask. A player could want the other (exhaust the unit, then
+  kill it, keeps a unit ready).
+
+### Found by the targeted fuzz of this fix, same family, fixed here
+
+A fuzz with the Songstress as both legends and decks full of spells with a non-resource additional cost (1,200 games,
+seeds 100 to 1,299) left four games where **a target was offered that undid the play**, on the merge base as well:
+
+- `chooseTargetsFor`, when the play can't be paid for before the targets, kept every target that did not raise the
+  cost, "in case a later choice brings a discount" (an optional additional cost after the targets). The later discount
+  need not be the one the play needs: Parallel Convergence ([2][M]) with no Mind rune is payable only by choosing
+  Irelia, Graceful ("your spells that choose me cost [1] or [A] less") and taking "[A] less"; the Songstress's [2] less
+  pays no Power. Every other unit was offered, and "[1] less" too.
+- Fix: the target choice (last group of targets) and the "[1] or [A] less" choice now use **the listing's own test**
+  (`payTerms`: payable with these choices at once, or with an optional discounted cost taken, each variant tried).
+  Nothing changes when the play is payable before the targets, or when no choice would pass.
+
+### Tests
+
+- `tests/rules/joint-costs.test.ts` (6): the fuzz state built directly (listed and paid, exhaust first, state untouched
+  by the trial); the listed order kept when it works; an answer that leaves the other cost unpayable is not legal;
+  a pair no order can pay is not payable though each cost is; a replacement's choice while a cost is paid
+  (Mordekaiser, Twice Slain) is followed through; every path of five set-ups ends without the play undone. 5 of 6 fail
+  on the merge base.
+- `tests/rules/later-discount-targets.test.ts` (3): Parallel Convergence / Irelia with and without the Songstress: no
+  target and no reduction is offered that the play can't be paid for with, every path completes. 2 of 3 fail on the
+  merge base.
+- `tests/fuzz-repros/844325e6af.json`: the fuzzer's record of seed 302000, filed as fixed (fails on the merge base).
+
+### Checks
+
+- The targeted fuzz (above; all fuzz checks on, 1,200 games each): merge base 37 games with "bot re-picks a listed
+  playCard that rolls back", 0 hard; this branch **0** of them, 0 hard (28 long games on both).
+  One step of the way there is worth knowing: with the one-step `payable` check on cost choices the same fuzz had one
+  hard failure (seed 466: a decision with no legal answer but cancel, the rules bot cancelling for ever); that is what
+  the `payableCost` check and its "never without an answer" rule are for.
+- Rules, audit, B5 and B8 card tests and the fuzz regressions: 697 pass.
+- Rollback hunt on the 20-deck pool (`tools/audit-rollbacks.ts`, 6,000 games from seed 4,300,000): 924,287 listed
+  plays walked, 0 undone at once, 0 impossible, 0 offered choices that undo the play, 0 undone picks.
+- The gate at 8714d9e (`scripts/premerge.sh e2/keeper --engine-change`; this note was added after it): merge, suites 1
+  to 3, pytest, fuzz (900 games, 0 hard, nothing new), leak, schema pass; tsc and suite-4 fail as on `main` (`sharp`,
+  `tests/ui/art.test.ts`). perf-golden 10 of 664 and identity 4 of 40 changed as declared, and they are **exactly
+  the games and hashes `e2/robustness` already changed** (its log-line and peek items): this fix changes none of the
+  664 golden games and none of the 40 identity games. So no self-play game of those sets is affected; it acts only
+  where a play has two non-resource costs or a target / reduction was offered that undid the play.
+- Evidence: `~/riftforge-evidence/2026-12-27/e2/keeper/`.
+
+## 2026-12-27: E2 — robustness: the allocator's NVML assert is retried, the old "all rolled back" errors are gone, the determiniser keeps a peeked facedown card, an auto-chosen hidden card is not named in the opponent's log
+
+Branch `e2/robustness` (from `main` e4766aa). Items 1 to 3 change no engine file; item 4 changes the engine's log
+(`src/engine/ask.ts`, `util.ts`, `game.ts`, `types.ts`). No schema change; nothing restarted.
+
+### 1. Inference server: PyTorch's NVML assert inside the CUDA allocator is split and retried like an out-of-memory
+
+- **What happened:** epyc-3, 2026-12-26 06:54 UTC, server 47000: one batch of 228 failed with
+  `RuntimeError: NVML_SUCCESS == DriverAPI::get()->nvmlInit_v2_() INTERNAL ASSERT FAILED at
+  "/pytorch/c10/cuda/CUDACachingAllocator.cpp":1124`, so 228 requests were answered with errors (the only failed batch
+  in `logs/server-47000.log`; the only self-play errors since restart 2 on 2026-12-24 21:30 UTC are these 228).
+- **Why:** the allocator starts NVML only after an allocation has failed, to name the other processes' memory use in
+  the out-of-memory message. On this box NVML cannot start (kernel module 595.99.02, user libraries 595.112.07), so an
+  out-of-memory arrives as this assert and never as `torch.cuda.OutOfMemoryError`. `is_oom` looks for "out of memory" /
+  `STATUS_ALLOC_FAILED` / the exception's type and matched none of it, so the batch was not split.
+- **Fix** (`python/riftzero/infer_server.py`): `is_nvml_alloc_assert(e)`: a `RuntimeError` whose text has all of
+  `nvmlInit`, `CUDACachingAllocator` and `INTERNAL ASSERT FAILED`; `is_oom(e)` is now also true for it. `Server._infer`
+  therefore treats it as it treats an out-of-memory: `backend.on_oom()` (empties the CUDA cache), then the two halves
+  of the batch, down to single requests; a single request that still fails is answered with an error frame as before.
+  Any other internal assert is still a failed batch.
+- **The trainer had the same gap, with a worse end** (not asked for; its own commit, so it can be dropped alone):
+  `train.py` asks the same `is_oom` in four places (the training step and three probes) to skip a batch on an
+  out-of-memory "instead of ending the run" (epyc-1, 2026-11-28 03:33). On this box that out-of-memory would have been
+  the assert, the trainer would have raised and exited, and the launcher ends the run when the trainer exits
+  (`launch.py`: "trainer exited with code …"). Through `is_oom` the trainer now skips such a batch too. It has not
+  happened: no trainer log of epyc-3 has the assert.
+- **Counters** (`servers/s<port>.json`): `oomSplits` counts every split as before (so it now includes these);
+  the new `nvmlSplits` counts the ones that were the assert.
+- **Tests** (`python/tests/test_review_fixes.py`, CPU only, a fake backend that raises the logged text):
+  `test_is_nvml_alloc_assert_is_narrow`, `test_server_splits_batch_on_the_allocators_nvml_assert` (13 requests, forwards
+  of more than 3 raise: every answer is byte-identical to the run where nothing fails, in the same order; forwards
+  13, 6, 3, 3, 7, 3, 4, 2, 2; 4 splits counted), `test_out_of_memory_split_does_not_count_as_nvml`,
+  `test_nvml_assert_on_a_single_request_is_an_error_frame`, `test_another_internal_assert_is_not_retried`.
+  `python/tests/test_train_options.py` (the real trainer on CPU, its first forward pass raising):
+  `test_trainer_skips_a_batch_on_the_allocators_nvml_assert` (the batch is skipped, the run reaches its last step) and
+  `test_trainer_still_stops_on_another_internal_assert`.
+- **Live from** the next start of the inference servers and the trainer from a tree that has it. Not tested on the GPU (house rule:
+  nothing of mine on the live card); the real error text is the one in the log.
+
+### 2. The seven "no legal options … (all rolled back)" errors of 5 to 14 December do not reproduce on `main`: no fix
+
+Nothing was built. What was checked, on e4766aa:
+
+- **All seven are from before three fixes that are on `main`.** By time (UTC): 12-07 23:34 and 12-09 03:16 (Vex vs
+  Rek'Sai, no saved state); 12-11 15:40, 17:46, 18:30 (Azir / Kha'Zix ×2, Viktor vs Vex); 12-13 20:02 (Kha'Zix vs Vex);
+  12-14 00:59 (Rek'Sai vs Fiora). The fixes: 8595720 (a first target that makes the play unpayable is not offered) and
+  7b81112 (self-play backs out of a dead end), live 12-12 12:48; 6ca7336 (backs out of a whole play in progress), live
+  12-14 04:16; the engine audit (879c172, `payableChoices`), live 12-24 21:30 (restart 2).
+- **The five saved states** (`runs/epyc-3/errors/w*-state-*.json`), each replayed from the state before the play
+  (`ex.unit.base`) on this engine:
+
+  | State | Play that got stuck | On `main` |
+  |---|---|---|
+  | w4 (Azir vs Kha'Zix, turn 11) | Star-Crossed, friendly unit away from Sandswept Tomb | listed; the unpayable friendly unit is no longer offered; both paths complete |
+  | w77 (Kha'Zix vs Azir, turn 14) | Star-Crossed, same | listed; all 4 paths complete |
+  | w96 (Viktor vs Vex, turn 10) | Bellows Breath, two Deflect units picked with one rune | listed; 57 target sets offered, all complete; the 4 sets that cannot be paid are refused ("the chosen targets cannot be paid for") and not offered |
+  | w41 (Kha'Zix vs Vex, turn 4) | Void Assault, the only enemy unit has Deflect, 1 energy | **not listed** (`getLegalActions` leaves it out; `applyAction` refuses it) |
+  | w83 (Rek'Sai vs Fiora, turn 8) | Falling Star, two Deflect units, Power for neither | **not listed**, likewise |
+
+- **The two without a state** (Vex vs Rek'Sai, `chooseTargets`, turn 6): of the four cards above only Falling Star is in
+  either list (Rek'Sai's), and Vex's list has the Deflect units (Vex, Irelia). That is the w83 class (the audit's B2).
+  It cannot be confirmed: a net-played game cannot be replayed from its seed.
+- **The class on today's engine**, three ways:
+  - `tools/audit-rollbacks.ts` on the six decks of the seven games (Vex, Rek'Sai, Kha'Zix, Azir, Fiora, Viktor), 2,400
+    games from seed 4,200,000: 354,065 listed plays / abilities walked through every choice: 0 undone at once, 0
+    impossible to complete, 0 offered choices that undo the play, 0 undone picks by the policy. (The audit's own run on
+    all 20 decks: 12,000 games, 0 everywhere; `docs/reviews/engine-audit-deploy.md` 6.3.)
+  - `tools/perf-selfplay.ts --rollbacks` (the worker's own game path with epyc-3's filters and search, 20 decks, a
+    pseudo-net): 360 games, 39,418 decisions, 1,559,936 simulations: no pick undone, no error.
+  - The live run: since restart 2 (12-24 21:30 UTC, when the per-pick rollback log went in) no
+    `workers/w*-rollbacks.jsonl` file exists, i.e. no pick has been undone at all; since restart 2c (12-26 20:20 UTC)
+    103,473 games, 0 rollbacks, 0 errors. The last "all rolled back" error of the run is the one of 12-14 00:59.
+
+### 3. `determinize()` keeps a facedown card the deciding player may look at this turn
+
+- **The fault** (schema v3 review, 2026-12-24): `shownTo()` in `src/ai/determinize.ts` took as visible what is revealed
+  and what the player's own decision offers, but did not ask the engine's `seeFacedown` rule, which `hiddenIdsFor`
+  (getView), the seen-card memory and the encoder all honour. Today one card makes that rule: Scuttle Crab's
+  Deathknell ("you can look at their facedown cards this turn"; in six pool decks: Akali, Irelia, Lillia, Master Yi,
+  Nasus, Ornn). For the rest of that turn the search's worlds dealt the opponent's facedown card afresh although the
+  player's observation shows it (9 of 4,504 observations of the review's golden games; `search.knownCards` did not
+  cover it).
+- **Fix:** `shownTo()` also holds every facedown card of another player for which `ruleApplies(s, 'seeFacedown', p,
+  id)`. Such a card is then outside every deal path (plain, `known`, `hid`) and outside `resampledIds`. No rule of its
+  own for the card: it is the engine's general rule. Nothing hidden comes in: it is exactly what getView already shows.
+- **What changes in self-play:** only searches by the peeking player during a turn in which such a rule applies and the
+  opponent has a facedown card. Everywhere else the deal is the same with the same rng draws (the golden
+  determinisations of `tests/ai/selfplay/hid-deal.test.ts` are unchanged). Measured on the worker's own game path with
+  a pseudo-net (`tools/perf-selfplay.ts --deep`, every step hashed), merge base against this fix:
+  - the gate's 40 games on the 20-deck pool: 39 identical; 1 differs (Master Yi vs Nasus), from its first decision
+    made while a peek was allowed (step 160 of 221; the 160 steps before it are identical);
+  - 240 games on ten decks chosen so that it happens (the six with Scuttle Crab and Vex, Evelynn, Kennen, Azir, which
+    hide the most): 13 games have such a decision (44 decisions of 51,980 steps). 233 games are identical; the 7 that
+    differ all have one, and each is identical up to its first; 6 games with one did not change. No game without one
+    changed.
+  Cost: one rule lookup per facedown card of
+  another player, about 4 to 6 µs per `determinize` averaged over random-play positions (about 200 µs each on the
+  loaded box; 16 of 72 positions had a facedown card).
+- **Tests** (`tests/ai/determinize-peek.test.ts`, a constructed state: P0's Scuttle Crab died this turn, both players
+  have a facedown card and other Hidden-capable cards): the peeked card is kept in 40 worlds on each deal path and is
+  not in `resampledIds`, while the opponent's hand is still dealt and their cards stay the same multiset; the peek is
+  one way (the other player's worlds still deal the peeker's facedown card) and ends with the turn (dealt again next
+  turn without the seen-card memory); every world encodes to the real state's observation. Two of the four fail
+  without the fix. `tests/ai/encode/leak.test.ts` passes.
+- **Not done here:** the website's engine has its own `determinize` (branch `site-next-1217`); and the schema v3
+  branch's `leak-v3-pool.test.ts` "counts and skips" these observations: with this fix its skip count should be 0.
+
+### 4. A card the engine chose by itself in a hidden zone is no longer named in the other players' log
+
+- **The fault** (found by the pre-merge gate of `v3/launch`; fuzz seed 253569, signature 54531f2ebc `view-leak`; on
+  `main` e4766aa too): when a decision has exactly one legal answer the engine answers it itself and writes
+  "(auto) <prompt>: <label>" to the log; the label of a card is its name. The log is one list for all players, and
+  getView only removed hidden object ids from it, not names. Altar of Memories ("draw 1, then put a card from your hand
+  on the top or bottom of your Main Deck") with an empty hand: the card just drawn was the only choice, and its name
+  appeared in the opponent's log. The net does not read the log; players do.
+- **Fix, for every auto-answer, no card named:** `ask()` (`src/engine/ask.ts`, `logAuto`) writes the line for the players
+  who can see the chosen card when it is in a hidden zone (hand, facedown, a deck, set aside; not when it is revealed):
+  the entry carries `only` (those players) and `pub` ("(auto) <prompt>"). `getView` (`logSeenBy` in `util.ts`) gives
+  every other player the public wording without the object reference (an object keeps its id when it becomes public
+  later, so a reference would say afterwards which card it was), and strips both fields for everyone: a view's log
+  entries are `{turn, player, text, ref?}` as before. An auto-answer about a card on the board writes exactly the
+  entry it wrote before. Who sees a card is judged from its zone, owner, controller and `ex.revealed`, without asking
+  the rules (ask.ts is below them): a facedown card that another player is allowed to look at this turn counts as
+  hidden from them, which only shows less.
+- **What changes:** the text of that one kind of log line in the other players' views, and two optional fields on such
+  entries in the engine's own state (so a state hash that covers the log changes in games that have one; the gate
+  counts them). No decision, action, event or observation changes; the search and the net never read the log.
+- **Measured:** the gate's golden games: 10 of 600 engine fuzz games have such a line (their state hashes change;
+  all 64 self-play hashes, which cover results and positions, are unchanged); of its 40 identity games 3 have one
+  (Viktor vs Kennen, Ornn vs Kha'Zix, Rengar vs Kennen): replayed with the hash that leaves the engine state out,
+  each is the same game before and after. 120 more self-play games (worker path, pseudo-net) before and after this
+  change: 120 identical in result and every recorded position.
+- **The fuzzer's check** (`tools/fuzz-lib.ts`, `viewProblems`) now judges the line as the viewer reads it (the view's
+  log, entry for entry) instead of the engine's own entry, and also fails if `only` / `pub` reach a view.
+- **Tests:** `tests/rules/auto-log-private.test.ts` (Altar of Memories through the engine: the owner's view names the
+  card and keeps the reference, the opponent's has "(auto) Put a card from your hand on the top or bottom of your Main
+  Deck", no reference, and no line with the name, also after the card is in the deck; and `ask()` directly for a card
+  on the board, a revealed hand card, a hand card, a facedown card, a deck card, and an opponent's hand card shown to
+  the decider). `tests/fuzz-repros/54531f2ebc.json`: the fuzzer's record of seed 253569, filed as fixed (it fails on
+  the merge base).
+- **Not done, and it needs a decision:** the same Altar of Memories state still tells the opponent the card another
+  way. The next prompt is "Put <card name> on the top or bottom?", and a view carries the text of another player's
+  pending prompt (`getView`: `{kind, player, prompt, inStep}`). The board shows "Waiting: <name>" and not that text,
+  but it is in the data the page receives. Prompts that name a card that may be hidden: `batch-B2.ts:658` (Altar of
+  Memories), `batch-B3.ts:809`, `batch-B7.ts:912 / 951 / 999`, `batch-B8.ts:284` (Orianna). The fuzzer does not look
+  for names in prompts. A general fix would be to give other players no prompt text for an in-step decision; that
+  changes what a view holds, so it was not built.
+- **The website** runs its own copy of the engine (branch `site-next-1217`): it gets this fix when that branch takes
+  `main`'s engine, not before.
+
+### Gate
+
+`scripts/premerge.sh e2/robustness --engine-change` at 7bccf91 (this file's last edit came after it): merge, suites 1
+to 3, pytest, fuzz (900 games, 0 hard, nothing new), leak and schema pass; perf-golden and identity changed as declared
+(above); tsc and suite-4 fail as on `main` (`sharp`, `tests/ui/art.test.ts`, and the timing flake "Might breakdown lists
+its sources in the zoom" in `tests/ui/interactions.test.ts`, which failed at the merge base in the same run and passes
+3 of 3 alone on the branch). Before item 4, the gate at 774c5bd without `--engine-change`: all 664 golden hashes
+matched and 1 of 40 identity games differed (item 3). Tables and logs: `~/riftforge-evidence/2026-12-27/e2/`.
+
+## 2026-12-27: schema v3 made ready to launch as a new run, epyc-4 (job V3; branch `v3/launch`; nothing deployed)
+
+`v3/launch` is `main` (e4766aa, restart 2c) with `review/schema-v3-on-restart2` (698ee61) merged in, the review's open
+items closed, the new run's config and the launch runbook. Nothing was started; epyc-3 was running throughout and was
+only read. The runbook is **TRAINING.md section 13**; the review it follows is
+`reports/Schema v3 pre-launch review 2026-12-24.md` (items B1, B2, S1 to S7). Evidence:
+`~/riftforge-evidence/2026-12-27/v3/`.
+
+- **The merge** had no conflict. `main` has not touched `src/engine` or `src/cards` since the review's tree, so the
+  re-recorded v2 golden still replays: no new re-record. `tools/encode-schema.ts` regenerates v1 2349895024 and v2
+  3747784266 unchanged.
+- **One thing the merge broke, found and fixed:** the coach's `tools/review-last.ts` on the website's engine. `main`
+  gained `tools/engine-root.mjs` (this checkout's AI layer on another checkout's engine) after the review, and schema
+  v3's encoder imports `src/engine/facts.ts` under every schema; the website's engine has no such file, so every such
+  review failed at load. `tools/engine-root-hooks.mjs` now keeps this checkout's own file when the other engine lacks
+  it (`OWN_IF_MISSING`; the registry is then empty, as that engine's cards declare nothing). Test in
+  `tests/ai/coach/review-last-cli.test.ts`; checked on the real `~/riftforge-site` engine.
+- **S3, the schema-v3 hash now covers the declared card facts** (`src/ai/encode/wire.ts` `schemaHashOf`): one line per
+  `declareFact` (card, store, key, kind, cap, visibility, slot). **The v3 hash is 1099228691** (was 3349953854; no v3
+  net or shard existed). The v1 and v2 hashes never read the registry and are unchanged. `schema.json` lists the lines
+  under `facts`, so two v3 schema files with different hashes show which declaration differs. `wire.ts` imports the
+  card scripts, so no process can compute the hash before the registry is complete. What it means: changing,
+  adding or dropping a declaration is a schema change like any other. The trainer refuses the old checkpoint, the
+  inference server refuses the worker, and a page built without the `declareFact` lines gets another hash and refuses
+  the v3 net instead of running it with those columns at zero. `tests/ai/encode/declared-facts.test.ts` checks that
+  every field moves the hash.
+- **S7, the surgery says what it showed** (`python/riftzero/surgery.py`): the check's line ends `-> PASS
+  (bit-identical)` or `-> PASS (WITHIN TOLERANCE ONLY, NOT bit-identical)`, the last line repeats which, and
+  `--require-exact` refuses (writes nothing) unless value and logits are bit-identical on every checked position.
+  Without the flag the tool accepts what it accepted before.
+- **S6, the cron jobs and default `--run` arguments follow the live run** instead of naming epyc-3: the first word of
+  `runs/LIVE` (untracked; `scripts/live-run.sh` prints it, `--set <run>` writes it; epyc-3 while the file is missing, so
+  nothing changes at the merge). `scripts/shard-archive.sh` links the live run's shards into `~/shard-archive/<run>`
+  and also prunes the other runs' archive folders; new `scripts/ckpt-archive.sh` does what `~/ckpt-archive/archive.sh`
+  does, for the live run; `scripts/nightly-hunt.sh` takes the hunt's schema and config from the live run;
+  `scripts/position-suite.sh` defaults to it; the digest's cron line reads it; `scripts/premerge.sh` runs
+  `perf-identity` under the schema of the run directory it is given (was a fixed 2). The dashboard needed nothing: it
+  already follows the newest running run. `python/riftzero/abtrain.py` knows `glob_x2` / `ent_x2`.
+  `scripts/cron/riftforge.cron` is the crontab to install at the switch (it is not installed by this branch); its
+  shard-archive line keeps 5 days, not 7: a week of v3 shards is about 1.6 TB against 656 GB free.
+- **S1 and S2 are in** (the trainer's `held_n` fix with its test; `rad-070-167` declares `playedToBf:{controller}`).
+  S4 is settled (Jonathon, 2026-12-26: The List's named tag is public). S5, the census of undeclared script keys, is
+  still open and can follow the launch; any declaration it adds is now a schema change.
+- **`config/train-epyc-4.yaml`:** epyc-3's config with exactly these keys changed: `run.name` epyc-4;
+  `encoder.schema` 3; `caps.maxTurns` 40 with no anneal (epyc-3's anneal ended at step 60,000 and is keyed to a step
+  counter that restarts); `train.lr` 3.0e-5 with `schedule: constant` behind the 1,000-step warm-up (epyc-3's cosine
+  reaches its floor of 3.0e-5 at step 400,000, about 28 December 10:30 UTC at 1,096 steps an hour, before its
+  value-sampling gate reads);
+  `train.initFrom` and `eval.anchor` = the surgered final checkpoint; `eval.panel.net` = the surgered step-199,500
+  net; and one more eval line, `anchor`, 40 games against frozen epyc-3-final on the panel's 20-deck deals.
+  `train.valueSampleFrac` is epyc-3's 0.25 and must equal epyc-3's final value at the launch.
+- **`tools/run-carry.py`** checks that at the launch instead of trusting the file: it reads what epyc-3 really ran
+  (its `config.json`, the last row of its `metrics.jsonl`), names every key of the new config that differs and is not
+  one a carried-on run changes, and computes the learning-rate keys that carry epyc-3's schedule on. Stopped before
+  step 400,000, `--write` sets a cosine from epyc-3's last rate over the steps it had left, to the same floor.
+  Tests: `python/tests/test_epyc4_launch.py`.
+- **A surgered panel net is noted by the step its weights were trained to** (`python/riftzero/launch.py`
+  `check_frozen_schema`): the surgered file says step 0, and the dashboard, the digest and `tools/state.py` would have
+  called epyc-4's panel opponent "the frozen step 0 net". `ckpt/panel.json` now says 199,500, as in epyc-3. The
+  anchor's note is unchanged. Found by the dry run.
+- **`scripts/j3/gpu-window.sh`:** its "the live run is back, leave the GPU" guard looked for epyc-3 by name; it now
+  sees the trainer or servers of any run in the main checkout's `runs/`.
+- **Dry run (CPU, GPU hidden, a scratch run directory under the evidence folder; a copy of epyc-3's step 377,750;
+  the runbook's own commands):**
+  - Surgery with `--require-exact` and 20 of the run's newest shards: **5,032 positions bit-identical**, max value
+    and logit difference 0 (7 min 26 s beside the live run); the panel net (step 199,500): 32 fixture positions
+    bit-identical. `test_schema_v3_surgery.py` against the same checkpoint: 6 passed.
+    `tools/surgery-device-check.py` on CPU under bf16: 512 positions bit-identical with the new columns at zero and
+    at random values, weights equal the rebuilt surgery's.
+  - The launcher on `config/train-epyc-4.yaml` scaled down (4 workers, 16 / 8 simulations, batch 32, 2 CPU servers
+    with `route: length` and `eval.servers: 1`), 25 minutes: 128 games, 4,091 positions, **0 errors, 0 timeouts, 0
+    undone picks**, no worker restart; 68 shard files read back, every record with the schema-3 header (hash
+    1099228691, 257 / 171 wide), 54.3 kB a frame at 71.9 rows, a v3 global column non-zero in every frame and a v3
+    entity column in 59%; the trainer passed the surgery guard, "optimizer reset", "average starts from the current
+    weights", ran 159 steps with the learning rate on the warm-up line to 3.0e-5 (4.53e-6 at step 150), `glob_x2` /
+    `ent_x2` left zero at once (norms 0.0056 and 0.0039); slots 0 to 4 on both servers, 178,711 requests,
+    `failedBatches` 0, `oomSplits` 0; the step-0 and step-60 evals played `panel`, `anchor` and `searchai:strong` on
+    the panel's deals with 0 errors (two games each: plumbing only); stopped by `--duration`, no process left.
+    `tools/state.py` and `tools/digest.py` read the run.
+  - Not covered, because they need the card: bf16 on CUDA, the memory of four servers beside the trainer with the
+    wider frames, real throughput. They are steps 8 and 11 of the runbook.
+- **Pre-merge gate** (`scripts/premerge.sh v3/launch` at 471afd4, `PREMERGE_RUN` = J2's copy of epyc-3's run files):
+  merge PASS; suites 1 to 3 PASS (9,714 tests); pytest 363 passed, 3 skipped; **perf-golden: all 664 hashes match
+  the merge base; perf-identity: all 40 schema-2 self-play games identical in every step and recorded position**
+  (the merge changes nothing for a schema-2 process); the identity and golden tests 32 of 32; leak 4 of 4; schema: v1
+  and v2 hashes unchanged, regenerating changes no committed file. Not the branch's: tsc's 3 `sharp` errors;
+  `tests/ui/art.test.ts`; `tests/ui/interactions.test.ts` "Might breakdown lists its sources in the zoom", a hover
+  timing flake under load (alone at nice 19: 1 fail in 6 at the merge base, 1 in 2 on the branch); and the fuzz's
+  one new hard signature, which the merge base shows on the same seed (next item). The commits after 471afd4
+  (the hunt's schema fallback, the J3 guard, the panel note, this file, runbook text) were checked by the gate's
+  pytest and suite-4 again on the final tip.
+- **Found on `main`, not fixed here (an engine bug for its own branch):** fuzz seed 253569, signature 54531f2ebc
+  `view-leak`: player 0's view of the log holds the line "(auto) Put a card from your hand on the top or bottom of
+  your Main Deck: ..." naming a card in the other player's hidden hand (Altar of Memories). The net does not read
+  the log; the website's players do. Repro and state: the gate's `fuzz-base/` folder.
 
 <!-- END fragments -->
 

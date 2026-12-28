@@ -58,6 +58,15 @@ are in `docs/agents/*.md`; read the relevant one before changing an area.
      OOM / errors in 30 min, training-game results vs SearchAI and bot and games/h ≥ 90% of epyc-2 in 2 h, fresh
      losses vs epyc-2's last (policy 0.873, value 0.586). epyc-2's self-ladder: +65 ± 10 Elo per 10k steps at the end.
      Pre-launch review and runbook: CHANGELOG 2026-12-02, TRAINING.md §11.
+   - **epyc-4 started 2026-12-28 20:59** (config/train-epyc-4.yaml, same tmux windows; `runs/LIVE` = epyc-4; epyc-3
+     **stopped at step 408,639**, rollback: TRAINING.md §13 "Rollback"). Schema v3 (hash 1099228691;
+     `docs/ai/schema-v3-spec.md`): chain items, timed modifiers, prompt words, restricted resources, per-turn counters,
+     declared card facts. **A `declareFact` change is a schema change** (the hash covers the declarations). Net surgered
+     bit-exact from epyc-3 step 408,639 (CPU and GPU bf16); lr constant 3e-5; valueSampleFrac 0.25 (restart 2c's gate
+     passed: fresh_v_mse 0.5385 vs ≤ 0.5548). Evals: panel 120, `anchor` 40 (frozen epyc-3 final), searchai:strong 40.
+     epyc-3's last readings (steps 358k–404k): panel 66.3% (2,400 games), searchai:strong 94.2% (800).
+     Next staged change: `train.valueTargetQ` 0.5 (S9, `docs/ai/value-s9-read.md` on `s9/value-next`), once epyc-4's
+     fresh_v_mse has settled; `e2/cost-order` (Songstress only, identity unchanged) goes in at that restart.
    - Website (the Riftforge artifact): **live since 2026-12-17** (net updated 2026-12-22 to epyc-3 step 258,000) (schema v2) and all 20 pool
      decks, from branch `site-next-1217` (site-port + main 085ba7a; CHANGELOG there). To refresh the net:
      `RIFTFORGE_SCHEMA=2 scripts/export-web.sh --run ~/riftforge/runs/epyc-3 --which step_N`, `npm run bundle`, then

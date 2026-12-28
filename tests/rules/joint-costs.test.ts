@@ -4,7 +4,9 @@
 // and exactly three ready units, one of them the only Mighty one. Each cost could be paid on its own, so the play was
 // listed; the engine paid the kill first, the exhaust then had two units, and the play was undone.
 //  - a set of costs is payable when it can be paid in SOME order, and it is then paid in such an order
-//  - the listed order is kept whenever it can be completed (plays that worked before are paid as before)
+//  - the listed order is kept whenever it can be completed (plays that worked before are paid as before), unless another
+//    order leads somewhere the listed one cannot: the payer is then asked which cost to pay first (rules-decisions #83,
+//    tests/rules/cost-order.test.ts)
 //  - a set that cannot be paid in any order is not payable, although each cost alone is
 //  - while another cost is owed, an answer that leaves it unpayable is not offered
 // The engine's rule, for any costs: nothing here is a rule for these cards.
@@ -20,6 +22,8 @@ const SONGSTRESS = 'rad-151-167', SACRIFICE = 'unl-173-219';
 const snapshot = (g: GameState) => JSON.stringify({ ...g, cards: undefined });
 const listed = (g: GameState, id: ObjId) => getLegalActions(g, 0).some(a => a.type === 'playCard' && a.obj === id);
 const play = (id: ObjId): Action => ({ type: 'playCard', player: 0, obj: id });
+/** "Choose which cost to pay first" (rules-decisions #83, asked when the orders lead to different outcomes): the listed order */
+const FIRST_LISTED: Action = { type: 'choose', player: 0, optionIds: ['0'] };
 
 /** P0's main phase, no runes (Sacrifice costs [1]: only the Songstress's [2] less pays for it), Songstress as the
  *  legend, the given units in base. `units`: [card, exhausted?]. */
@@ -46,21 +50,25 @@ test('fuzz 844325e6af: kill the Mighty unit + exhaust three units with exactly t
   assert.equal(resolveAll(r.g).players[0].hand.length, handBefore + 2, 'and resolves: draw 2');
 });
 
-test('the listed order is kept when it can be completed: with a fourth unit the kill is paid first, as before', () => {
+test('with a fourth unit both orders work and differ: the payer is asked (rules-decisions #83); kill first pays as before', () => {
   const { g, sac, song, us: [mighty, b, c, d] } = setup([['t-u5'], ['t-u2'], ['t-u3'], ['t-u2']]);
-  const r = tryAct(g, play(sac));
-  assert.ok(r.ok);
-  assert.equal(r.g.pending?.inStep ?? false, false);
-  assert.equal(zoneOf(r.g, mighty), 'trash');
+  const q = tryAct(g, play(sac));
+  assert.ok(q.ok);
+  assert.equal(q.g.pending?.kind, 'chooseOrder');
+  assert.deepEqual(optionIds(q.g), ['0', '1'], 'the listed order (the kill first) is the first option; tests/rules/cost-order.test.ts has the rest');
+  const r = act(q.g, FIRST_LISTED);
+  assert.equal(r.pending?.inStep ?? false, false);
+  assert.equal(zoneOf(r, mighty), 'trash');
   // the kill came first, so the three exhausted units are the three that were left (exhaust first would have asked which)
-  assert.deepEqual([song, b, c, d].map(id => r.g.objects[id].exhausted), [true, true, true, true]);
+  assert.deepEqual([song, b, c, d].map(id => r.objects[id].exhausted), [true, true, true, true]);
 });
 
 test('while the exhaust is still owed, killing the unit it needs is not offered (CR 357.3)', () => {
   // two Mighty units: A ready, B exhausted; ready units A, C, D. Killing B first leaves three to exhaust; killing A does not.
   const { g, sac, us: [a, b, c, d] } = setup([['t-u5'], ['t-u5', true], ['t-u2'], ['t-u3']]);
   assert.ok(listed(g, sac));
-  const s = act(g, play(sac));
+  // (exhaust first could kill A after exhausting it: the orders differ, so the order is asked; the kill first here)
+  const s = act(act(g, play(sac)), FIRST_LISTED);
   assert.equal(s.pending?.kind, 'chooseCards');
   assert.match(s.pending!.prompt, /Kill a friendly Mighty unit/);
   assert.deepEqual(optionIds(s).sort(), [a, b].sort(), 'both Mighty units are shown');
@@ -100,7 +108,8 @@ test('a choice a replacement asks while a cost is paid is followed through: savi
   // the next choice with no legal answer at all.
   const { g, sac, us: [morde, a, b, c] } = setup([['rad-020-167', true], ['t-u2'], ['t-u3'], ['t-u2']]);
   assert.ok(listed(g, sac));
-  const s = act(g, play(sac));
+  // (exhaust first, then "yes": an exhausted unit dies in Mordekaiser's place. The orders differ; the kill first here)
+  const s = act(act(g, play(sac)), FIRST_LISTED);
   assert.equal(s.pending?.kind, 'optional');
   assert.match(s.pending!.prompt, /Mordekaiser would die/);
   const legal = getLegalActions(s, 0).filter(x => x.type === 'choose').map(x => (x as { optionIds: string[] }).optionIds[0]);

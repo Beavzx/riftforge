@@ -11,13 +11,13 @@
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd); cd "$ROOT"
 DIR=$1; CKPT=$2; PORT=$3; PAIRS=$4; TOOL=$5; shift 5
-export RIFTFORGE_SCHEMA=2
-tools/search-lab/servers.sh start "$DIR" "$CKPT" "$PORT" "$PAIRS" 1 || exit 1
+export RIFTFORGE_SCHEMA=${RIFTFORGE_SCHEMA:-2}   # the search-arm re-test of 2026-12-29 sets 3 (epyc-4)
+tools/search-lab/servers.sh start "$DIR" "$CKPT" "$PORT" "$PAIRS" "${LAB_THREADS:-1}" ${LAB_RUN:+"$LAB_RUN"} || exit 1   # LAB_RUN: the run directory the bundle is copied from (default: servers.sh's)
 trap 'tools/search-lab/servers.sh stop "$DIR"' EXIT
 PIDS=()
 for ((k = 0; k < PAIRS; k++)); do
   ARGS=(); for a in "$@"; do ARGS+=("${a//%S/$k}"); done
-  node --import tsx "$TOOL" "${ARGS[@]}" --run "$DIR/bundle" --port $((PORT + k)) --shard "$k/$PAIRS" &
+  node --import "${LAB_LOADER:-tsx}" "$TOOL" "${ARGS[@]}" --run "$DIR/bundle" --port $((PORT + k)) --shard "$k/$PAIRS" &
   PIDS+=($!)
 done
 RC=0; for p in "${PIDS[@]}"; do wait "$p" || RC=1; done

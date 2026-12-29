@@ -23,6 +23,7 @@ import { makeRng } from '../src/engine/rng.ts';
 import { loadResolved, maxTurnsAt, type SearchConfig } from '../src/ai/selfplay/config.ts';
 import { FactoredEnv, type FState } from '../src/ai/selfplay/factored-env.ts';
 import { InferenceClient } from '../src/ai/selfplay/client.ts';
+import { CachingEvaluator, type Evaluator } from '../src/ai/selfplay/evaluator.ts';
 import { loadDeckFile, panelDeals } from '../src/ai/selfplay/decks.ts';
 import { playGame, SearchAgent } from '../src/ai/selfplay/game.ts';
 
@@ -101,7 +102,12 @@ async function main() {
   if (existsSync(file)) for (const l of readFileSync(file, 'utf8').split('\n')) { if (!l.trim()) continue; try { const r = JSON.parse(l) as GameRow; done.add(`${r.deal}:${r.aSeat}`); } catch { /* torn */ } }
   const jobs: { j: number; aSeat: 0 | 1 }[] = [];
   for (let k = 0; k < deals.length; k++) if (k % sn === si) for (const aSeat of [0, 1] as const) if (!done.has(`${from + k}:${aSeat}`)) jobs.push({ j: k, aSeat });
-  const ev = await InferenceClient.connect({ host: '127.0.0.1', port: ports[si % ports.length], clientId: 9400 + si });
+  const net = await InferenceClient.connect({ host: '127.0.0.1', port: ports[si % ports.length], clientId: 9400 + si });
+  // --cache N (2026-12-29): a repeated network request gets its remembered answer (evaluator.ts CachingEvaluator, the
+  // live run's selfplay.evalCache). Both seats ask the same net, so they share the memory: neither gains from it, each
+  // gets the answer the net would have given. 0 / absent = off
+  const cacheN = Number(arg('cache', '0'));
+  const ev: Evaluator = cacheN > 0 ? new CachingEvaluator(net, cacheN) : net;
   console.log(`[match] shard ${si}/${sn}: ${jobs.length} games to play (${done.size} done), mode ${mode}, A ${arg('a', '{}')}, B ${arg('b', '{}')}`);
   let next = 0, fin = 0; const t0 = performance.now();
   const lane = async () => {
@@ -122,7 +128,7 @@ async function main() {
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Number(arg('lanes', '4'))) }, lane));
-  console.log(`[match] shard ${si}/${sn} done: ${fin} games in ${((performance.now() - t0) / 60000).toFixed(0)} min`);
+  console.log(`[match] shard ${si}/${sn} done: ${fin} games in ${((performance.now() - t0) / 60000).toFixed(0)} min${ev instanceof CachingEvaluator ? `; cache hits ${ev.hits}, sent ${ev.count}` : ''}`);
   await ev.close?.();
   process.exit(0);
 }

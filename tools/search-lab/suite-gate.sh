@@ -10,8 +10,8 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd); cd "$ROOT"
 DIR=$1; CKPT=$2; PORT=$3; PAIRS=$4; shift 4
 SEEDS=${SEEDS:-12}; WSEEDS=${WSEEDS:-2}
-export RIFTFORGE_SCHEMA=2
-tools/search-lab/servers.sh start "$DIR" "$CKPT" "$PORT" "$PAIRS" 1 || exit 1
+export RIFTFORGE_SCHEMA=${RIFTFORGE_SCHEMA:-2}   # the search-arm re-test of 2026-12-29 sets 3 (epyc-4)
+tools/search-lab/servers.sh start "$DIR" "$CKPT" "$PORT" "$PAIRS" 1 ${LAB_RUN:+"$LAB_RUN"} || exit 1
 trap 'tools/search-lab/servers.sh stop "$DIR"' EXIT
 mkdir -p "$DIR/rows"
 score() {  # name json category seed
@@ -20,8 +20,8 @@ score() {  # name json category seed
   [ -e "$DIR/rows/$name.$tag.$seed.$((PAIRS - 1)).json" ] && return 0
   local pids=()
   for ((k = 0; k < PAIRS; k++)); do
-    node --import tsx tools/position-suite.ts score --run "$DIR/bundle" --port $((PORT + k)) --slot 0 --label "$name" --shard "$k/$PAIRS" \
-      --subset all --category "$cat" --sims 96 --seed "$seed" --caps-step 280500 --search "$json" --out "$DIR/rows/$name.$tag.$seed.$k.json.tmp" 2>> "$DIR/logs/score.log" &
+    node --import "${LAB_LOADER:-tsx}" tools/position-suite.ts score --run "$DIR/bundle" --port $((PORT + k)) --slot 0 --label "$name" --shard "$k/$PAIRS" \
+      --subset all --category "$cat" --sims 96 --seed "$seed" --caps-step "${CAPS_STEP:-280500}" --search "$json" --out "$DIR/rows/$name.$tag.$seed.$k.json.tmp" 2>> "$DIR/logs/score.log" &
     pids+=($!)
   done
   for p in "${pids[@]}"; do wait "$p" || { echo "a scorer failed ($name $cat $seed): $DIR/logs/score.log"; exit 1; }; done

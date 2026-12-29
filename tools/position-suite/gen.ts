@@ -19,6 +19,7 @@ import type { Action, PlayerId } from '../../src/engine/types.ts';
 import { makeRng } from '../../src/engine/rng.ts';
 import { loadResolved, maxTurnsAt } from '../../src/ai/selfplay/config.ts';
 import { InferenceClient } from '../../src/ai/selfplay/client.ts';
+import { CachingEvaluator, type Evaluator } from '../../src/ai/selfplay/evaluator.ts';
 import { FactoredEnv, type FState } from '../../src/ai/selfplay/factored-env.ts';
 import type { Choices, SearchEnv } from '../../src/ai/selfplay/env.ts';
 import { panelDeals } from '../../src/ai/selfplay/decks.ts';
@@ -64,7 +65,11 @@ async function main() {
   const from = Number(arg('from', '0')), games = Number(arg('games', '10')), conc = Number(arg('concurrent', '4'));
   const step = Number(arg('step', '258000'));
   const tag = arg('tag', `${mode}-s${slot}`)!;
-  const ev = await InferenceClient.connect({ host: '127.0.0.1', port: Number(arg('port', '48020')), clientId: 9700 + (from % 200) });
+  const net = await InferenceClient.connect({ host: '127.0.0.1', port: Number(arg('port', '48020')), clientId: 9700 + (from % 200) });
+  // --cache N: as the live run's selfplay.evalCache (a repeated request gets its remembered answer; the games are the
+  // same up to float noise of a batched forward pass). 0 / absent = off
+  const cacheN = Number(arg('cache', '0'));
+  const ev: Evaluator = cacheN > 0 ? new CachingEvaluator(net, cacheN) : net;
   const caps = { ...cfg.caps, maxTurns: maxTurnsAt(cfg.caps, step) };
   const decks = POOL_DECKS.map(deckByName);
   const deals = panelDeals(decks, GEN_DEAL_SEED, from, games, GEN_BASE_SEED);

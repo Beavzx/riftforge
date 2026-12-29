@@ -279,11 +279,75 @@ def refcheck(pos, ref, arms, name768, out):
     cols = ['option SE', 'spread of Q', 'top-2 gap', 'gap SE (paired)', 'halves agree'] + (['corr with 768', '768 top in flat', 'flat top in 768'] if name768 else [])
     table('0. THE REFERENCE: its own noise, and against 3 x 768 simulations of today\'s search', pos, per, cols, out)
 
+def targets(pos, ref, arms, base, names, out):
+    """2026-12-29 (search-arm re-test): what an arm changes in what training sees. Per noise arm, next to the base arm:
+    the target's entropy, its KL from the prior, its largest probability, how often two searches agree on its top
+    option; and the search value `v` (v_mix: with train.valueTargetQ the value head is trained on a blend of it and
+    the game's result): its mean, its spread between the searches of one position, and its root-mean-square distance
+    from the flat reference's value of the raw policy's own mix. Then arm minus base, position by position."""
+    def stats(rs, R, pri):
+        H = [float(-np.sum(r['pol'] * np.log(np.maximum(r['pol'], 1e-12)))) for r in rs]
+        tops = [int(np.argmax(r['pol'])) for r in rs]; n = len(rs)
+        v = np.array([r['v'] for r in rs], dtype=np.float64)
+        d = {'entropy': float(np.mean(H)), 'KL from prior': float(np.mean([kl(r['pol'], pri) for r in rs])), 'max prob': float(np.mean([r['pol'].max() for r in rs])),
+             'same top': float(np.mean([tops[a] == tops[b] for a in range(n) for b in range(a + 1, n)])) if n > 1 else float('nan'),
+             'v': float(v.mean()), 'v sd': float(v.std(ddof=1)) if n > 1 else float('nan'), 'evals': float(np.mean([r['ev'] for r in rs]))}
+        if R is not None:
+            jp = float(np.sum(pri * np.where(R.ok, R.q, 0.0)) / max(1e-9, float(np.sum(pri[R.ok]))))
+            d['v - ref'] = float(v.mean() - jp); d['v sq err'] = float(np.mean((v - jp) ** 2))
+        return d
+    cols = ['entropy', 'KL from prior', 'max prob', 'same top', 'v', 'v sd', 'v - ref', 'v sq err', 'evals']
+    perb = {pid: stats(rs, Ref(ref[pid]) if pid in ref else None, softmax(rs[0]['lg'])) for pid, rs in arms[base].items()}
+    table(f"7. TRAINING TARGETS, arm '{base}': the policy target and the search value v (v sq err: squared distance from the reference value of the policy's own mix)", pos, perb, cols, out)
+    for name in names:
+        if name == base: continue
+        per = {}
+        for pid, rs in arms[name].items():
+            if pid not in perb: continue
+            a = stats(rs, Ref(ref[pid]) if pid in ref else None, softmax(rs[0]['lg']))
+            per[pid] = {c: a[c] - perb[pid][c] for c in cols if c in a and c in perb[pid]}
+        table(f"7. TRAINING TARGETS, arm '{name}' minus '{base}'", pos, per, cols, out)
+
+def versus768(pos, arms, base, names, name768, out, what, minv=1):
+    """2026-12-29: the arms against the base arm under the brief's reference: the visit-weighted Q of the 768-simulation
+    searches of today's eval search (arm `name768`). An option those searches never simulated has no value there: a
+    pair of repeats is dropped when either move has none (move), and such options count at the lowest value (target)."""
+    key = 'target' if what == 'target' else 'move'
+    print(f"\n8. ARMS minus '{base}' under the 768-simulation reference ('{name768}'): value of the {'target' if key == 'target' else 'move played'} (mean ± SE over positions; * = beyond 2 SE)")
+    print(f"{'arm':<10}{'9+ options':>20}{'2-8 options':>20}{'all (sample)':>20}{'natural mix':>20}{'positions':>10}{'dropped':>9}")
+    res = {}
+    for name in names:
+        if name == base: continue
+        per = {}; dropped = 0; tot = 0
+        for pid, rs in arms[name].items():
+            if pid not in arms.get(name768, {}) or pid not in arms[base]: continue
+            r7 = arms[name768][pid]
+            n = np.sum([r['n'] for r in r7], axis=0); w = np.sum([r['n'] * np.nan_to_num(r['q']) for r in r7], axis=0)
+            ok = n >= minv; q7 = np.where(ok, w / np.maximum(n, 1), np.nan)
+            if not ok.any(): continue
+            bs = arms[base][pid]; k = min(len(rs), len(bs)); ds = []
+            for j in range(k):
+                tot += 1
+                if key == 'target':
+                    ds.append(float(np.sum((rs[j]['pol'] - bs[j]['pol']) * np.where(ok, q7, np.nanmin(q7)))))
+                elif ok[rs[j]['c']] and ok[bs[j]['c']]: ds.append(float(q7[rs[j]['c']] - q7[bs[j]['c']]))
+                else: dropped += 1
+            if ds: per[pid] = float(np.mean(ds))
+        cells = []; res[name] = {}
+        for label, fn in (('9+', lambda p: p['n'] >= 9), ('2-8', lambda p: p['n'] < 9), ('all', lambda p: True), ('natural', None)):
+            ids = [i for i in per if fn is None or fn(pos[i])]
+            m, se = mean_se([per[i] for i in ids], [pos[i]['w'] for i in ids] if fn is None else None)
+            res[name][label] = [m, se, len(ids)]
+            cells.append(f"{fmt(m, se)}{'*' if se == se and abs(m) > 2 * se else ' '}")
+        res[name]['dropped'] = dropped / max(1, tot)
+        print(f"{name:<10}" + ''.join(f"{c:>20}" for c in cells) + f"{len(per):>10}{res[name]['dropped']:>9.3f}")
+    out[f'versus {base} under {name768} ({key})'] = res
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--positions', required=True); ap.add_argument('--flat'); ap.add_argument('--rows', required=True)
     ap.add_argument('--base', default='base'); ap.add_argument('--base-eval', default='base-e'); ap.add_argument('--ref768', default='')
-    ap.add_argument('--json'); ap.add_argument('--offline', action='store_true'); ap.add_argument('--brief', action='store_true'); ap.add_argument('--decks', action='store_true')
+    ap.add_argument('--json'); ap.add_argument('--offline', action='store_true'); ap.add_argument('--brief', action='store_true'); ap.add_argument('--decks', action='store_true'); ap.add_argument('--targets', action='store_true')
     args = ap.parse_args()
     global BRIEF; BRIEF = args.brief
     pos, ref, arms = load(args)
@@ -301,6 +365,10 @@ def main():
         if args.base_eval in arms: versus(pos, ref, arms, args.base_eval, [a for a in plain if not a.startswith('base')], out, 'move')
         if args.offline and args.base in arms: offline(pos, ref, arms, args.base, out)
     if args.decks and args.base in arms: bydeck(pos, ref, arms, args.base, args.base_eval, out)
+    if args.targets and args.base in arms: targets(pos, ref, arms, args.base, [a for a in noise if not a.startswith('base')], out)
+    if args.ref768 and args.ref768 in arms:
+        if args.base in arms: versus768(pos, arms, args.base, [a for a in noise if not a.startswith('base')], args.ref768, out, 'target')
+        if args.base_eval in arms: versus768(pos, arms, args.base_eval, [a for a in plain if not a.startswith('base')], args.ref768, out, 'move')
     if args.json: json.dump(out, open(args.json, 'w'), indent=1)
 
 if __name__ == '__main__':

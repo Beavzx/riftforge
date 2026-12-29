@@ -26,6 +26,7 @@ import type { GameState, PlayerId } from '../src/engine/types.ts';
 import { makeRng } from '../src/engine/rng.ts';
 import { loadResolved, maxTurnsAt, type SearchConfig } from '../src/ai/selfplay/config.ts';
 import { InferenceClient } from '../src/ai/selfplay/client.ts';
+import { CachingEvaluator, type Evaluator } from '../src/ai/selfplay/evaluator.ts';
 import { FactoredEnv } from '../src/ai/selfplay/factored-env.ts';
 import { Mcts } from '../src/ai/selfplay/mcts.ts';
 import { fstateWith, LIVE_FACTOR, readJsonl, replayMany, sha, type FChoices, type GameRec } from './position-suite/lib.ts';
@@ -65,6 +66,9 @@ function statesOf(games: Map<string, GameRec>, pos: LabPosition[]): Map<string, 
 function capture() {
   const games = loadGames(arg('games')!);
   const perDeck = Number(arg('per-deck', '10')), seed = Number(arg('seed', '1')), minWide = Number(arg('wide', '7'));
+  // --per-deck-wide N (2026-12-29): another number for the `wide` stratum (the group the pass rule is read on); `pop`
+  // still re-weights every position to the games' own mix
+  const perDeckWide = Number(arg('per-deck-wide', String(perDeck)));
   const env = new FactoredEnv({}, JSON.parse(arg('env', '{"hideRuneActions":true,"autoPassOwnChain":false,"legendPayment":true,"autoAcceptFree":true,"hideIdleAdds":true,"dedupOptions":true,"equipGuard":false}')!));
   // --exclude pos.jsonl[,more]: decisions already in another set are not candidates (an extension of a set)
   const taken0 = new Set<string>();
@@ -95,8 +99,9 @@ function capture() {
     for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
     // at most one position of a stratum from one game while other games have one to give
     const taken: LabPosition[] = [], used = new Set<string>();
-    for (const c of pool) { if (taken.length >= perDeck) break; if (!used.has(c.game)) { used.add(c.game); taken.push(c); } }
-    for (const c of pool) { if (taken.length >= perDeck) break; if (!taken.includes(c)) taken.push(c); }
+    const want = stratum === 'wide' ? perDeckWide : perDeck;
+    for (const c of pool) { if (taken.length >= want) break; if (!used.has(c.game)) { used.add(c.game); taken.push(c); } }
+    for (const c of pool) { if (taken.length >= want) break; if (!taken.includes(c)) taken.push(c); }
     for (const c of taken) out.push({ ...c, pop: pool.length });
   }
   const file = arg('out')!;
@@ -122,7 +127,12 @@ async function run(flat: boolean) {
   const out = arg('out')!; mkdirSync(dirname(out), { recursive: true });
   const done = new Set<string>();
   if (existsSync(out)) for (const l of readFileSync(out, 'utf8').split('\n')) { if (!l.trim()) continue; try { const r = JSON.parse(l); done.add(flat ? r.p : `${r.p}|${r.arm}|${r.rep}`); } catch { /* a torn last line */ } }
-  const ev = await InferenceClient.connect({ host: '127.0.0.1', port: Number(arg('port')), clientId: 9600 + si });
+  const net = await InferenceClient.connect({ host: '127.0.0.1', port: Number(arg('port')), clientId: 9600 + si });
+  // --cache N (2026-12-29): a repeated network request gets its remembered answer (evaluator.ts CachingEvaluator, the
+  // live run's selfplay.evalCache). The searches of one position ask for the same observations again and again; `ev` in
+  // a row still counts what the search asked for, not what reached the server. 0 / absent = off
+  const cacheN = Number(arg('cache', '0'));
+  const ev: Evaluator = cacheN > 0 ? new CachingEvaluator(net, cacheN) : net;
   const env = new FactoredEnv({}, cfg.env);
   const caps = { ...cfg.caps, maxTurns: maxTurnsAt(cfg.caps, Number(arg('step', '280500'))) };
   const states = statesOf(games, pos);
@@ -159,7 +169,7 @@ async function run(flat: boolean) {
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Number(arg('lanes', '4'))) }, lane));
-  console.log(`[lab] done: ${fin} searches in ${((performance.now() - t0) / 1000).toFixed(0)}s`);
+  console.log(`[lab] done: ${fin} searches in ${((performance.now() - t0) / 1000).toFixed(0)}s${ev instanceof CachingEvaluator ? `; cache hits ${ev.hits}, sent ${ev.count}` : ''}`);
   await ev.close?.();
   process.exit(0);
 }

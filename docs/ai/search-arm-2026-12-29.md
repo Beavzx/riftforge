@@ -368,3 +368,37 @@ Operational, by the clause of section 4. What I know of the match at this point:
   1.4 points of score: the 2-standard-error interval is ± 2.8 points, ± 20 Elo (840 deals would have given ± 14).
   The reading rule is unchanged.
 - The exploratory arm of section 6b and a timing pass follow on 8 threads.
+
+## 8. Part B, the match (read once, 2026-12-30 11:05 UTC)
+
+Step 19,250 in both seats, seat A `sameWorlds` + `spendBudget` + `qShrink` 2, seat B today's search, eval mode (96
+simulations, no noise). Deals 0 to 419 of the match tool's series (two full rounds of the 20-deck panel), each played
+in both seats: 840 games, 30 December 00:52 to 11:01 UTC. `analysis/match.txt`, `match/round-0`, `match/round-1`.
+
+**The tool's check** (12 deals, never part of the match): with the planted fault (`cScale` -1) in seat A, A lost 12
+of 12; with it in seat B, A won 12 of 12. The override reaches the seat it is given to and the result is booked to
+the right side.
+
+| | Games | A wins - losses - draws | A's score, by deal | Elo (2 standard errors) | Deals A won twice / B won twice / one each |
+|---|---|---|---|---|---|
+| Round 0 (deals 0 to 209) | 420 | 223 - 196 - 1 | 53.2% ± 1.9 | +22 (-4 to +49) | 38 / 25 / 147 |
+| Round 1 (deals 210 to 419) | 420 | 227 - 193 - 0 | 54.0% ± 1.9 | +28 (+1 to +55) | 42 / 25 / 143 |
+| **Both** | **840** | **450 - 389 - 1** | **53.6% ± 1.35** | **+25 (+6 to +44)** | 80 / 50 / 290 (sign test p = 0.011) |
+
+- **By the reading rule: stronger.** A's score minus 2 standard errors is 50.9%. No game ended in an error; one hit
+  the turn cap (a draw). The per-deal spread is 0.276 (predicted 0.29).
+- **It is more than I predicted** (51.0%, range 48.5% to 53.5%; "stronger" at 25%). 53.6% is just outside that
+  range. Part A's own-mix figure for the eval move (+0.0004 ± 0.0003 of value a decision) over the 70 searches a seat
+  makes in a game adds up to about +1.4 points of score, +10 Elo, with a range that reaches +3.5 points; the match
+  says +3.6 ± 1.35. The two agree within their noise, and the match is the higher of the two. Taken together the arm
+  is worth something like +10 to +25 Elo in eval-mode play. That is the size of the first quarter of a doubling of
+  simulations by the old measurements, for 2% more evaluations.
+- **What the match cannot say.** The interval's low end is +6 Elo: stronger, by an amount known only to within a
+  factor of several. One net, one mode (no noise, every move at 96): it does not measure self-play with noise and the
+  24-simulation fast moves, and it says nothing about what training on the arm's targets does. No null match was
+  run (section 4); the design is symmetric (each deal in both seats, the same net and request memory for both), and
+  the planted fault shows the bookkeeping is right.
+- **Cost in the match.** Seat A made 94.2 network evaluations a search against 92.4 (+1.9%), and 96.0 simulations
+  against 94.2.
+- A going first scored 67.9%, going second 39.4%: the first player's edge in this pool, the same for both seats by
+  design.

@@ -37,6 +37,12 @@ when scoring, §4.4 check 4), start, sampling, and:
                  "blitz games" idea N1 of reports/Ideas beyond the plan 2026-12-23.md), with search-played games as
                  the stand-in. Use train.policyLossValidRows: true with it, so the rows do not thin the policy loss.
                  meanGamePositions (default 32.3, the bundle's test set) sizes the window for the kept share.
+  seed           the run seed for this arm (default: the bundle's run.seed). One number seeds everything random in
+                 an arm: which positions fill each batch (the window's sampler), the card-identity dropout draws and
+                 the fresh module weights (torch's generator on the training device), the battlefield-slot swaps, the
+                 valueSampleFrac choice of rows and the thinning keys. Two arms with different seeds are two separately
+                 trained nets (job S9, 2026-12-27: J3's replicates shared the seed and landed 0.0000 apart). Scoring
+                 does not read it: the training sample and the held-out cards stay the bundle's for every arm.
 The two thinning keys apply to the pre-window and the training shards, never to the test set, and are decided per
 game from (run seed, shard file name, game id), so an arm is reproducible. They need the shard v2 game ids
 (selfplay.recordAux). With stream sampling the window's capacity is scaled by the kept share, so the window spans the
@@ -83,7 +89,7 @@ from .train import (AMP, BfSwap, LossOpts, WeightEMA, apply_lr_config, apply_mod
                     load_optimizer_state, lr_lambda, make_window, model_has_aux, model_has_hid, per_position_cap)
 
 ARM_KEYS = {"train", "model", "base", "rule", "static", "heldOutCards", "start", "sampling", "stage", "note", "trainSample",
-            "ref", "keepPositions", "keepGames", "valueOnlyRows", "meanGamePositions"}
+            "ref", "keepPositions", "keepGames", "valueOnlyRows", "meanGamePositions", "seed"}
 FLAG_POLICY = 2   # shard v2 trailer: the record has a policy target (dataset.py)
 NEW_MODULES = ("glob_x", "ent_x", "act_x", "static_x", "glob_x2", "ent_x2", "aux_head", "hid_head")   # may be missing from init.pt (*_x2: schema v3's stage)
 
@@ -323,12 +329,28 @@ def game_indices(recs: list, next_index: int) -> tuple[np.ndarray, list[tuple[in
 # training
 # ---------------------------------------------------------------------------------------------------------------------
 
+def arm_seed(spec: dict, cfg: dict) -> int:
+    s = spec.get("seed", cfg["run"]["seed"])
+    if isinstance(s, bool) or not isinstance(s, int) or s < 0:
+        raise SystemExit(f"[abtrain] seed must be a whole number >= 0 (got {s!r})")
+    return int(s)
+
+
 def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: int | None = None,
-              log_every: int = 200, snap_files: int = 0, dose_log: bool = False) -> dict:
+              log_every: int = 200, snap_files: int = 0, dose_log: bool = False, feed=None, tee=None) -> dict:
+    """`feed` / `tee` split one arm's loop over two processes (riftzero.abshare: several arms on the same batches,
+    one window in memory instead of one per arm). With neither this is the whole arm, as before.
+      tee   a list of connections: this process is the feeder. It keeps the window and makes every batch exactly as
+            the arm alone would (same files, same pacing, same generator calls) and sends each batch to every
+            connection in place of training on it. Nothing is trained or saved here but the dose log.
+      feed  a connection: this process is one arm of a shared run. It builds no window and reads no training file;
+            every batch comes from the connection and is trained on exactly as the arm alone would."""
+    if feed is not None and tee is not None:
+        raise SystemExit("[abtrain] feed and tee are the two ends of a shared run: one process cannot be both")
     cfg = json.loads((bundle / "config.json").read_text())
     cfg = deep_merge(cfg, {"train": spec.get("train") or {}, "model": spec.get("model") or {}})
     tc, mc = cfg["train"], cfg["model"]
-    seed = int(cfg["run"]["seed"])
+    seed = arm_seed(spec, cfg)   # the training's seed; the scorer keeps the bundle's (the same sample for every arm)
     schema = load_schema(bundle)
     table, sdim = static_table(bundle, schema, spec.get("static"))
     start, sampling = spec.get("start", "resume"), spec.get("sampling", "stream")
@@ -393,6 +415,8 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     if sampling == "stream" and kept_share < 1.0:
         # a thinned arm: the window holds the same hours of play as the live one, not the same number of positions
         wtc = {**tc, "replayPositions": max(int(tc["batchSize"]), int(round(int(tc["replayPositions"]) * kept_share)))}
+    if feed is not None and (sampling != "stream" or dose_log):
+        raise SystemExit("[abtrain] an arm of a shared run uses stream sampling, and the feeder keeps the dose log")
     if dose_log:
         if sampling != "stream":
             raise SystemExit("[abtrain] --dose-log needs stream sampling")
@@ -426,7 +450,7 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
         return kept
     steps = 0
     pre_recs: list = []
-    for f in bundle_files(bundle, "pre"):
+    for f in (bundle_files(bundle, "pre") if feed is None else ()):
         recs = load(f, "pre")
         if sampling == "live":
             pre_recs.extend(recs)
@@ -450,8 +474,8 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
             src = new_recs if is_new[k] else pre_recs
             out[k] = src[int(mix_rng.integers(0, len(src)))]
         return out
-    files = bundle_files(bundle, "train")
-    if not files:
+    files = bundle_files(bundle, "train") if feed is None else []
+    if not files and feed is None:
         raise SystemExit(f"[abtrain] no training shards in {bundle / 'shards' / 'train'}")
     guard = BadStepGuard(int(tc.get("maxBadSteps", 10)))
     steps = samples = arrived = 0
@@ -472,6 +496,20 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
             ensure_aux(nb, recs)
         if bf_prob > 0:
             bfswap.apply(nb, bf_rng.random(len(recs)) < bf_prob)
+        if tee is not None:   # the feeder: the batch goes to every arm of the shared run; nothing is trained here
+            for c in tee:
+                c.send(("batch", nb, arrived))
+            samples += bs
+            steps += 1
+            if steps % log_every == 0:
+                print(f"[abtrain] {name}: batch {steps} sent, positions {arrived} window {len(window)} "
+                      f"{steps / max(1e-6, time.time() - t0):.2f} batches/s", flush=True)
+            return True
+        return learn(nb)
+
+    def learn(nb: dict) -> bool:
+        """One training step on a finished batch (True always: the batch counts whether or not the step was taken)."""
+        nonlocal steps, samples
         b = batch_to_torch(nb, dev)
         if lo.aux_on or lo.hid_on or lo.value_selfplay_only:
             batch_extras_to_torch(nb, b, dev)
@@ -520,6 +558,10 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
 
     def snapshot(n_files: int) -> None:
         """The published weights as they are now (a reading: nothing of the training state is touched)."""
+        if tee is not None:
+            for c in tee:
+                c.send(("snap", n_files))
+            return
         pub_now = ema.model if ema is not None else model
         (out / "ckpt").mkdir(parents=True, exist_ok=True)
         tag = f"{name}@f{n_files:05d}"
@@ -532,7 +574,20 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
         snaps.append({"files": n_files, "steps": steps, "positions": arrived, "sec": time.time() - t0})
         print(f"[abtrain] {name}: snapshot {tag}.pt at step {steps} ({arrived} positions, {(time.time() - t0) / 60:.1f} min)", flush=True)
 
-    if sampling == "uniform":
+    if feed is not None:
+        while True:   # the feeder decides the pacing, the snapshots and the end
+            msg = feed.recv()
+            if msg[0] == "batch":
+                arrived = int(msg[2])
+                learn(msg[1])
+            elif msg[0] == "snap":
+                snapshot(int(msg[1]))
+            elif msg[0] == "end":
+                arrived = int(msg[1])
+                break
+            else:
+                raise SystemExit(f"[abtrain] {name}: unknown message {msg[0]!r} from the feeder")
+    elif sampling == "uniform":
         for f in files:
             recs = load(f)
             window._push(recs)
@@ -559,17 +614,23 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
     pub = ema.model if ema is not None else model
     out.mkdir(parents=True, exist_ok=True)
     (out / "ckpt").mkdir(exist_ok=True)
+    if tee is not None:
+        for c in tee:
+            c.send(("end", arrived))
+        print(f"[abtrain] {name}: {steps} batches on {arrived} positions ({samples / max(1, arrived):.2f} samples per position) "
+              f"sent in {train_sec / 60:.1f} min", flush=True)
     ck_out = {"model": pub.state_dict(), "model_cfg": pub.cfg, "schema_hash": schema.schema_hash,
               "step": int(ck.get("step", 0) or 0) + steps, "time": time.time(),
               "ab": {"arm": name, "spec": spec, "steps": steps, "samples": samples, "positions": arrived,
                      "init_step": ck.get("step"), "start": start, "sampling": sampling}}
     if "card_table_sha256" in ck and sdim == schema.static_dim:
         ck_out["card_table_sha256"] = ck["card_table_sha256"]
-    tmp = out / "ckpt" / f".{name}.pt.tmp"
-    torch.save(ck_out, tmp)
-    tmp.replace(out / "ckpt" / f"{name}.pt")
-    print(f"[abtrain] {name}: {steps} steps on {arrived} positions ({samples / max(1, arrived):.2f} samples per position) "
-          f"in {train_sec / 60:.1f} min", flush=True)
+    if tee is None:
+        tmp = out / "ckpt" / f".{name}.pt.tmp"
+        torch.save(ck_out, tmp)
+        tmp.replace(out / "ckpt" / f"{name}.pt")
+        print(f"[abtrain] {name}: {steps} steps on {arrived} positions ({samples / max(1, arrived):.2f} samples per position) "
+              f"in {train_sec / 60:.1f} min", flush=True)
     if dose is not None:
         (out / "dose").mkdir(parents=True, exist_ok=True)
         tmp_d = out / "dose" / f".{name}.tmp.npz"
@@ -591,7 +652,8 @@ def train_arm(bundle: Path, name: str, spec: dict, out: Path, dev, max_steps: in
             "thinned": dict(thinned, keepPositions=keep_pos, keepGames=keep_games, valueOnlyRows=vo_rows) if kept_share < 1.0 else None}
 
 
-def main(argv=None) -> None:
+def main(argv=None, feed=None) -> None:
+    """`feed`: this process is one arm of a shared run (riftzero.abshare); see train_arm."""
     ap = argparse.ArgumentParser(prog="riftzero.abtrain")
     ap.add_argument("--bundle", required=True)
     ap.add_argument("--arms", default="config/ab-arms.yaml")
@@ -619,7 +681,7 @@ def main(argv=None) -> None:
         dev = torch.device("cpu")
     else:
         raise SystemExit("[abtrain] CUDA is not available to torch (pass --cpu for a CPU dry run)")
-    r = train_arm(bundle, a.arm, spec, out, dev, a.max_steps, a.log_every, a.snap_files, a.dose_log)
+    r = train_arm(bundle, a.arm, spec, out, dev, a.max_steps, a.log_every, a.snap_files, a.dose_log, feed=feed)
     info = {"arm": a.arm, "rule": spec.get("rule"), "reference_arm": spec.get("reference_arm"), "spec": spec,
             "steps": r["steps"], "samples": r["samples"], "positions": r["positions"], "train_sec": r["train_sec"],
             **({"snapshots": r["snapshots"]} if r.get("snapshots") else {}),

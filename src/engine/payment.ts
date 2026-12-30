@@ -10,7 +10,7 @@ import { makeCtx } from './context.ts';
 import { objectIds } from './state.ts';
 import { emit } from './events.ts';
 import { log, cardName, clone } from './util.ts';
-import { ask, beginRun, keepRun, withPayableCheck, Suspend, Rollback } from './ask.ts';
+import { ask, beginRun, keepRun, withPayableCheck, chooseOne, validateAnswer, Suspend, Rollback } from './ask.ts';
 
 export type PowerReq = Domain[] | 'any';
 export interface ResolvedCost { energy: number; power: PowerReq[]; exhaustSelf?: boolean; extra?: CostSpec['extra'] }
@@ -528,6 +528,7 @@ function spendFromPool(g: GameState, p: PlayerId, cost: ResolvedCost, purpose: P
 // impossible unless that cannot be avoided (357.3). So:
 //   - a set of two or more is payable only if it can be paid one after another in SOME order (canPayNonResource);
 //   - it is paid in the listed order when that can be completed, otherwise in the first order that can (payExtras);
+//     when another order leads to an outcome that one cannot, the payer chooses which cost is paid first (further down);
 //   - while another cost is still owed, a choice asked carries the 'payableCost' check (game.ts): an answer from which the
 //     costs can no longer be paid is not offered.
 // "Can be completed" is found by doing it: the costs are paid on a throwaway copy of the state, every choice they ask
@@ -624,14 +625,220 @@ function payableOrder(g: GameState, mk: (s: GameState) => Ctx, extras: ExtraCost
   return null;
 }
 
+// ---------------- the order of several non-resource costs is the player's (rules-decisions #83)
+//
+// Jonathon, 2026-12-28: when a play has several non-resource costs that can be paid in more than one order, and the
+// orders lead to different outcomes, the player chooses the order. Sacrifice's kill with the Songstress's "exhaust me and
+// three friendly units" and four ready units: kill first exhausts the three that are left; exhaust first can exhaust the
+// unit that is then killed, and leaves another one ready.
+//   - "different outcomes" is found by doing it: each order is paid on throwaway copies of the state, every listed answer
+//     of every choice the costs ask, and what is left (outcomeKey) compared;
+//   - the question is asked only when a cost other than the one paid first today (payableOrder: the listed order, or the
+//     first one that can be completed) leads, paid first, to an outcome that today's order cannot reach. Otherwise there
+//     is no question and the costs are paid exactly as before;
+//   - it is a 'chooseOrder' decision of the payer: "Choose which cost to pay first", one option per such cost, today's
+//     first cost as the first option. With three or more costs it is asked again for those that are left;
+//   - an order is offered only when a payment in it was completed on a copy. Past the budget the comparison is cut short:
+//     an outcome of another order not seen among those walked for today's order then counts as different (the player is
+//     asked; the worst case is a question between orders that lead to the same places).
+// Nothing here knows any card. The comparison is made once per state and payment (ORDER_SEEN): a play is replayed from
+// its start for every answer given during it, and it would otherwise be made again each time.
+
+const ORDER_BUDGET = 300;     // payments tried on copies, per question
+const ORDER_BASE_SHARE = 0.6; // of them, at most this share on today's order
+const ORDER_ANSWERS = 64;     // answers tried per choice (legal.ts lists at most as many)
+const ORDER_SEEN_MAX = 32;
+
+/** For tools (tools/cost-order-census.ts): called at every payment of two or more non-resource costs with what was
+ *  found. `options`: indices into `costs` of the costs offered as "pay first" ([] = no question); `fresh`: the comparison
+ *  was made now (not remembered from a replay of the same play). Never set in play. */
+export const costOrderProbe: { fn: ((info: { g: GameState; source: ObjId; player: PlayerId; costs: string[]; options: number[]; fresh: boolean; trials: number; whole: boolean }) => void) | null } = { fn: null };
+
+// What a payment left behind, as a string two orders can be compared by: the whole state and the paying context's data (a
+// cost writes what it paid there), keys sorted. Left out, because they record WHEN something happened and not what: the
+// log and the events of the step, the timestamps (objects, modifiers, queued triggers) and the number of an event batch
+// made during the payment (a batch is "the events of one moment"; which batches a queued trigger shares, and the order of
+// the queue, stay in: triggers of separate events go on the chain in the order they were met, so that order is an
+// outcome). Written as the difference from the state before the payment (`Before`): a payment touches a few objects, and
+// a part that reads the same as before is not written out again.
+const KEY_DROP = new Set(['timestamp', 'ts', 'qts', '__batch', '__batchType']);
+interface Before { batch: number; fast: Map<string, string>; canon: Map<string, string>; parts: Map<string, unknown> }
+
+function writeKey(x: unknown, out: string[], oldBatch: number, ranks: Map<number, number>): void {
+  if (x === null || x === undefined || typeof x === 'function') { out.push('null'); return; }
+  if (typeof x !== 'object') { out.push(JSON.stringify(x)); return; }
+  if (Array.isArray(x)) { out.push('['); for (const v of x) { writeKey(v, out, oldBatch, ranks); out.push(','); } out.push(']'); return; }
+  out.push('{');
+  const rec = x as Record<string, unknown>;
+  for (const k of Object.keys(rec).sort()) {
+    const v = rec[k];
+    if (v === undefined || typeof v === 'function' || KEY_DROP.has(k)) continue;
+    out.push(JSON.stringify(k), ':');
+    if (k === 'batch' && typeof v === 'number' && v > oldBatch) { let r = ranks.get(v); if (r === undefined) ranks.set(v, r = ranks.size); out.push('+' + r); }
+    else writeKey(v, out, oldBatch, ranks);
+    out.push(',');
+  }
+  out.push('}');
+}
+const canonOf = (x: unknown, oldBatch: number, ranks: Map<number, number>): string => { const out: string[] = []; writeKey(x, out, oldBatch, ranks); return out.join(''); };
+
+/** The parts a state is compared by: every object, every other field of the state and of `ex`, and the paying data. */
+function stateParts(s: GameState, data: unknown, each: (name: string, v: unknown) => void): void {
+  for (const id in s.objects) each('o:' + id, s.objects[id]);
+  for (const k in s) if (k !== 'objects' && k !== 'cards' && k !== 'log' && k !== 'ex' && k !== 'timestamp') each('g:' + k, s[k]);
+  const ex = s.ex as unknown as Record<string, unknown>;
+  for (const k in ex) if (k !== 'unit' && k !== 'hid' && k !== 'known' && k !== 'lastEvents') each('x:' + k, ex[k]);
+  each('data', data);
+}
+function beforeOf(g: GameState, data: unknown): Before {
+  const b: Before = { batch: (g.ex.memo?.__batch as number | undefined) ?? 0, fast: new Map(), canon: new Map(), parts: new Map() };
+  stateParts(g, data, (name, v) => { b.fast.set(name, JSON.stringify(v) ?? 'null'); b.parts.set(name, v); });
+  return b;
+}
+function outcomeKey(s: GameState, data: unknown, b: Before): string {
+  const changed: [string, unknown][] = [];
+  let seen = 0;
+  stateParts(s, data, (name, v) => { const was = b.fast.get(name); if (was !== undefined) seen++; if (was !== (JSON.stringify(v) ?? 'null')) changed.push([name, v]); });
+  changed.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
+  const out: string[] = [];
+  const ranks = new Map<number, number>();
+  for (const [name, v] of changed) {
+    const c = canonOf(v, b.batch, ranks);
+    if (b.parts.has(name)) {
+      let was = b.canon.get(name);
+      if (was === undefined) b.canon.set(name, was = canonOf(b.parts.get(name), b.batch, ranks));
+      if (was === c) continue;          // only the "when" changed
+    }
+    out.push(name, '=', c, ';');
+  }
+  if (seen < b.fast.size) for (const name of [...b.fast.keys()].sort()) if (!hasPart(s, name)) out.push(name, ' gone;');
+  return out.join('');
+}
+function hasPart(s: GameState, name: string): boolean {
+  const k = name.slice(2);
+  return name === 'data' || (name.startsWith('o:') ? k in s.objects : name.startsWith('g:') ? k in s : k in s.ex);
+}
+
+/** The answers to walk for a choice a cost asks on the copy `s`: the sets of its options within min..max that the
+ *  decision's own validator accepts. `cut`: not all of them (too many, or a kind that is not enumerated here). */
+function orderAnswers(s: GameState, d: Decision): { list: Action[]; cut: boolean } {
+  if (d.kind === 'assignDamage' || d.kind === 'payment') return { list: [], cut: true };
+  const ids = (d.options ?? []).map(o => o.id);
+  const max = Math.min(d.max ?? 1, ids.length), min = Math.min(d.min ?? 1, max);
+  const list: Action[] = [];
+  let cut = false;
+  const rec = (from: number, pick: string[]): void => {
+    if (pick.length >= min) {
+      if (list.length >= ORDER_ANSWERS) { cut = true; return; }
+      const a: Action = { type: 'choose', player: d.player, optionIds: pick };
+      let ok = false;
+      try { ok = validateAnswer(s, d, a) === null; } catch { cut = true; }
+      if (ok) list.push(a);
+    }
+    if (pick.length >= max) return;
+    for (let i = from; i < ids.length && !cut; i++) rec(i + 1, [...pick, ids[i]]);
+  };
+  rec(0, []);
+  return { list, cut };
+}
+
+/** Pay `order` from `g` on copies in every way (each listed answer of each choice asked), calling `end` with the
+ *  outcome of each completed payment; `end` returns true to stop. Returns false when not every way was walked (budget,
+ *  a choice cut short, a cost that throws on the copy), true otherwise (also when `end` stopped it). */
+function walkOrder(g: GameState, ctx: Ctx, order: ExtraCost[], before: Before, budget: { n: number }, end: (key: string) => boolean): boolean {
+  let whole = true, stop = false;
+  const rec = (answers: Action[]): void => {
+    if (--budget.n < 0) { whole = false; stop = true; return; }
+    let out: string | false | { d: Decision; s: GameState };
+    try {
+      out = keepRun(() => {
+        const s = trialCopy(g);
+        beginRun(answers, 0);
+        try {
+          const t = ctxOn(s, ctx);
+          for (const x of order) if (!x.canPay(t) || x.pay(t) === false) return false;
+          return outcomeKey(s, t.data, before);
+        } catch (e) {
+          if (e instanceof Suspend) return { d: e.decision, s };
+          if (e instanceof Rollback) return false;
+          throw e;
+        }
+      });
+    } catch { whole = false; return; }
+    if (out === false) return;
+    if (typeof out === 'string') { if (end(out)) stop = true; return; }
+    const as = orderAnswers(out.s, out.d);
+    if (as.cut) whole = false;
+    for (const a of as.list) { rec([...answers, a]); if (stop) return; }
+  };
+  rec([]);
+  return whole;
+}
+
+const without = <T>(xs: T[], i: number): T[] => [...xs.slice(0, i), ...xs.slice(i + 1)];
+
+/** The costs of `left` (two or more, in today's order: left[0] is paid first when nobody is asked) to offer as "pay
+ *  first", as indices into `left`: 0, then every other cost that, paid first, leads to an outcome paying left[0] first
+ *  cannot reach. [] when there is no such cost: no question. Today's order gets at most ORDER_BASE_SHARE of the budget,
+ *  so that the others are always tried. */
+function firstCostOptions(g: GameState, ctx: Ctx, left: ExtraCost[], before: Before): { options: number[]; trials: number; whole: boolean } {
+  const first = { n: Math.floor(ORDER_BUDGET * ORDER_BASE_SHARE) };
+  const base = new Set<string>();
+  let whole = true;
+  for (const rest of orders(without(left, 0))) whole = walkOrder(g, ctx, [left[0], ...rest], before, first, k => { base.add(k); return false; }) && whole;
+  const budget = { n: ORDER_BUDGET - (Math.floor(ORDER_BUDGET * ORDER_BASE_SHARE) - Math.max(first.n, 0)) };
+  const options = [0];
+  if (base.size) for (let i = 1; i < left.length && budget.n > 0; i++) {
+    let novel = false;
+    for (const rest of orders(without(left, i))) {
+      whole = walkOrder(g, ctx, [left[i], ...rest], before, budget, k => (novel = !base.has(k))) && whole;
+      if (novel) break;
+    }
+    if (novel) options.push(i);
+  }
+  return { options: options.length > 1 ? options : [], trials: ORDER_BUDGET - Math.max(budget.n, 0), whole };
+}
+
+/** firstCostOptions, remembered by the exact state and payment it was asked for (a pure function of them). */
+const ORDER_SEEN = new Map<string, number[]>();
+function firstCostChoice(g: GameState, ctx: Ctx, left: ExtraCost[]): number[] {
+  const before = beforeOf(g, ctx.data);
+  const key = [...before.fast.values()].join('\n') + '\n' + JSON.stringify([g.timestamp, ctx.self, ctx.controller, ctx.item?.id, ctx.targets, ctx.mode, ctx.x, ctx.abilitySource, ctx.iteration, ctx.shownOff, ctx.event, left.map(x => x.label)]);
+  let options = ORDER_SEEN.get(key);
+  const fresh = options === undefined;
+  let trials = 0, whole = true;
+  if (options === undefined) {
+    ({ options, trials, whole } = firstCostOptions(g, ctx, left, before));
+    if (ORDER_SEEN.size >= ORDER_SEEN_MAX) ORDER_SEEN.delete(ORDER_SEEN.keys().next().value!);
+    ORDER_SEEN.set(key, options);
+  }
+  costOrderProbe.fn?.({ g, source: ctx.self, player: ctx.controller, costs: left.map(x => x.label), options, fresh, trials, whole });
+  return options;
+}
+
 /** Pay the non-resource costs `extras` with the paying context `ctx` (see above). Returns the cost that could not be
- *  paid, or null when all were. */
+ *  paid, or null when all were. Two or more costs whose order changes the outcome: the payer chooses which is paid
+ *  first (rules-decisions #83). */
 export function payExtras(g: GameState, ctx: Ctx, extras: ExtraCost[]): ExtraCost | null {
-  const order = payableOrder(g, s => ctxOn(s, ctx), extras) ?? extras;
+  const found = payableOrder(g, s => ctxOn(s, ctx), extras);
+  let order = found ?? extras;
   for (let i = 0; i < order.length; i++) {
+    let chosen = false;
+    if (found && order.length - i >= 2) {
+      const left = order.slice(i);
+      const options = firstCostChoice(g, ctx, left);
+      if (options.length > 1) {
+        const id = chooseOne(g, ctx.controller, 'chooseOrder', 'Choose which cost to pay first',
+          options.map(k => ({ id: String(k), label: left[k].label })), ctx.self && g.objects[ctx.self] ? { source: ctx.self } : {});
+        const k = options.includes(Number(id)) ? Number(id) : 0;
+        if (k > 0) { order = [...order.slice(0, i), left[k], ...without(left, k)]; chosen = true; }
+      }
+    }
     const x = order[i];
     const paid = i < order.length - 1 ? withPayableCheck(() => x.pay(ctx)) : x.pay(ctx);
     if (paid === false) return x;
+    // the costs left after a chosen one: in their own order when that can be completed from here, as at the start
+    if (chosen && order.length - i - 1 >= 2) { const rest = order.slice(i + 1); order = [...order.slice(0, i + 1), ...(payableOrder(g, s => ctxOn(s, ctx), rest) ?? rest)]; }
   }
   return null;
 }

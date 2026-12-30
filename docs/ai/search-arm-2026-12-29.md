@@ -391,8 +391,8 @@ the right side.
   range. Part A's own-mix figure for the eval move (+0.0004 ± 0.0003 of value a decision) over the 70 searches a seat
   makes in a game adds up to about +1.4 points of score, +10 Elo, with a range that reaches +3.5 points; the match
   says +3.6 ± 1.35. The two agree within their noise, and the match is the higher of the two. Taken together the arm
-  is worth something like +10 to +25 Elo in eval-mode play. That is the size of the first quarter of a doubling of
-  simulations by the old measurements, for 2% more evaluations.
+  is worth something like +10 to +25 Elo in eval-mode play: between a sixth and a half of what a doubling of
+  simulations was worth by the old measurements (55 to 70 Elo, epyc-2), for 2% more evaluations.
 - **What the match cannot say.** The interval's low end is +6 Elo: stronger, by an amount known only to within a
   factor of several. One net, one mode (no noise, every move at 96): it does not measure self-play with noise and the
   24-simulation fast moves, and it says nothing about what training on the arm's targets does. No null match was
@@ -402,3 +402,139 @@ the right side.
   against 94.2.
 - A going first scored 67.9%, going second 39.4%: the first player's edge in this pool, the same for both seats by
   design.
+
+## 9. After the match: the pair without `qShrink` (exploratory), and time per search
+
+Both ran on 8 threads, 30 December 11:02 to 12:58 UTC (`analysis/swsb.txt`, `vs-swsb.txt`, `timing.txt`).
+
+### 9.1 `sameWorlds` + `spendBudget` (declared in section 6b after Part A was read: exploratory, no rule applied)
+
+The same 1,200 positions, seeds and reference; 8 repeats with noise and 8 without.
+
+| | Eval move, 9+ | Eval move, 2-8 | Eval move, own mix | Target, 9+ | Target, own mix | Target's KL from the prior, own mix | Top option agreement, own mix |
+|---|---|---|---|---|---|---|---|
+| `swsb` minus today's | +0.0001 ± 0.0005 | +0.0009 ± 0.0003 | +0.0004 ± 0.0003 | +0.0013 ± 0.0003 | +0.0003 ± 0.0002 | -0.017 ± 0.005 | +2.4 ± 0.6 points |
+| all three minus today's | +0.0006 ± 0.0005 | +0.0007 ± 0.0003 | +0.0004 ± 0.0003 | +0.0014 ± 0.0004 | +0.0001 ± 0.0002 | -0.040 ± 0.005 | +2.3 ± 0.6 points |
+| all three minus `swsb`, paired | +0.0004 ± 0.0003 | -0.0001 ± 0.0001 | -0.0001 ± 0.0001 | +0.0001 ± 0.0002 | -0.0002 ± 0.0001 | | |
+
+In the lab `qShrink` 2 adds nothing that can be measured to the other two (the paired differences are a few
+ten-thousandths, of both signs), and it is the switch that changes the training target most: with it the target sits
+16% closer to the prior, without it 7%. The pair has the same gain in agreement and the same cost. It has not played a
+game: the match was all three.
+
+### 9.2 Time per search
+
+One search at a time per worker, no request memory, CPU inference, every sixth position (200), 2 repeats, with noise
+(`plans/timing.json`); own mix. The live run's servers are on the GPU, so the wall times here are not the run's; the
+ratios are what carries over.
+
+| | Today's | The arm | Ratio |
+|---|---|---|---|
+| 96 simulations: network evaluations a search | 93.3 | 95.4 | 1.022 (1.080 at nine or more options, 1.012 at two to eight) |
+| 96 simulations: the worker's CPU time a search | 1,452 ms | 1,422 ms | 0.98 (per position: 1.028, x/ 1.009) |
+| 96 simulations: wall time a search | 3,168 ms | 3,234 ms | 1.021 |
+| 24 simulations: network evaluations | 23.8 | 24.7 | 1.035 (1.021 on all 1,200 positions, section 7.4) |
+| 24 simulations: the worker's CPU time | 264 ms | 278 ms | 1.054 |
+| 24 simulations: wall time | 710 ms | 745 ms | 1.049 |
+| CPU time a simulation (96 / 24) | 15.4 / 10.8 ms | 15.1 / 10.6 ms | no change |
+
+The arm's whole cost is the simulations `spendBudget` adds: about 2% more evaluations and 2% to 3% more time a
+decision over self-play's mix of full and fast moves (8% at decisions with nine or more options). A simulation costs
+the same with or without the arm.
+
+## 10. Verdicts, the recommendation, and what was not verified
+
+### 10.1 Against the rules written first
+
+| Rule | Result |
+|---|---|
+| Stop checks (section 3) | all three pass |
+| Part A, the full arm | **passes**, on the target at nine or more options (+0.0014 ± 0.0004, J11's sign); the move is not below today's anywhere |
+| "Replicated" (the primary figure beyond 2 SE with J11's sign) | **no**: +0.0006 ± 0.0005 |
+| Suite gate | holds (+0.58 ± 0.34 dominated; forced-win and avoid-loss identical) |
+| Single switches | `spendBudget` passes on the target (+0.0007 ± 0.0002, J11's sign); `sameWorlds` and `swks`: no difference seen at nine or more options; `qShrink` 2 fails on one cell (target at two to eight: -0.0002 ± 0.0001) |
+| `swks` instead of the full arm (section 5) | no: `all3-e` minus `swks-e` is +0.0002 ± 0.0002, above zero |
+| Match (420 deals of 840 planned; ended early for the live run's rate, section 6c) | **stronger**: 53.6% ± 1.35, +25 Elo (+6 to +44), no error |
+| Recommendation rule (section 5) | **the full arm goes forward** |
+
+### 10.2 Recommendation
+
+**Take `search: {sameWorlds: true, spendBudget: true, qShrink: 2}` to a later restart of the live run, as one change
+with nothing else in it, and read it as a before-and-after (or as an in-run arm if one exists by then).** It is a
+general change to how the net searches; it tells the net nothing about what to play.
+
+What it is, in the code's terms (`src/ai/selfplay/mcts.ts`, Gumbel root only): within a halving phase every candidate
+move is simulated in the same dealt worlds; the last phase runs the simulations the rounding of the earlier phases
+left unused (with 16 options, 88 of 96 run today); and a candidate's value counts as its visits plus two visits at
+the root's mixed value. Absent, the search is main's, row for row (the golden test).
+
+What to expect, and what to set next to it:
+
+- **Throughput:** about 2% more network evaluations per decision, so about 2% fewer games an hour while the GPU is
+  the limit.
+- **The policy loss shifts by construction.** The target is 0.02 nats higher in entropy (0.03 at wide decisions), so
+  `fresh_pi_ce` and `held_pi_ce` rise by about that much with no change in the policy. A gate on those lines has to
+  allow for it. The policy's own entropy should rise slightly; the value target's Q moves by under 0.001 in the mean.
+- **`evalSearch` inherits `search`.** With the arm on, every net in an eval searches with it too (the run's net, the
+  panel net and the anchor alike), so the panel and anchor lines stay comparisons of nets under one search; the line
+  against `searchai:strong` should step up by roughly what the match shows. To keep the eval series on today's
+  search instead, name the three keys off in `evalSearch`.
+- **Rollback:** remove the three keys and restart.
+- **The gate I would write for it** (before the restart, with predictions): the panel line over the next 6 evals
+  (720 games) not below its last 6 by more than 2 standard errors; `fresh_v_mse` no worse beyond batch noise; games
+  an hour within 3% of before. Strength gained through training cannot be seen in less than several days of evals at
+  this size, so the gate can only say "not worse"; the case for the arm is this document.
+
+**If the smallest change to the training target is wanted instead:** `sameWorlds` + `spendBudget` has the same
+lab figures and moves the target less than half as far (section 9.1). It is not what the match played. It would need
+its own match (about 10 hours on 12 threads for 420 deals) before I would put it ahead of the arm that was tested.
+
+**For play, apart from training:** the match is the mode the website's bot and the coach's search play in (no
+noise, 96 simulations). The same three keys there are worth what the match shows and cost 2% of search time. Not
+done here; a site change is its own branch.
+
+### 10.3 F-056 (deal one world for several simulations): declined for now
+
+Not built and not tested. It saves engine time only (the path replay, 5.1 engine steps a simulation), and the live
+run's limit is the GPU (CHANGELOG 2026-12-23 and 2026-12-24). It is a different search that can only be equal or
+weaker per simulation, so its test is a match that shows "not weaker", and this job's match needed 840 games to put
+an effect of 25 Elo two standard errors from zero. Reopen it when the engine is the limit again (a second GPU in the
+box would do that). One thing this job adds: with `sameWorlds` on, simulation k of every candidate in a phase already
+starts from the same deal, so that deal could be made once and shared without changing any result. That would be a
+speed change checked by identity, not a new search. Not built, not measured.
+
+### 10.4 What was not verified
+
+- **Training.** Nothing here trains. The softer, steadier target and the slightly higher search value are measured
+  one step deep; what they do to the next search and to the policy over days is the restart's question.
+- **One net** (epyc-4 step 19,250), **one day's games**, CPU inference in fp32 where the run serves bf16.
+- **The match is half the planned size** and was read once, at an end fixed for an operational reason before any
+  result was seen (section 6c, commit 8cbf660). Its interval reaches down to +6 Elo. No null match.
+- **Self-play mode in games.** The match is eval mode. The arm with root noise and 24-simulation fast moves was
+  measured in the lab only (no difference seen at 24 simulations: target +0.0002 ± 0.0004, move +0.0005 ± 0.0006).
+- **The primary figure did not replicate**, and the pass rests on the target, a figure I had predicted would not be
+  beyond 2 standard errors. Seven arms and two measures were read; `spendBudget`'s part of the target gain is no
+  more than its extra simulations buy.
+- **Standard errors are over positions**; the 1,200 come from 300 games, 4 a game on average and up to 12.
+- **The 768-simulation reference** fails its own null check at nine or more options; the verdicts are on the flat
+  reference.
+- **The suite scores fewer positions than on 24 December** (79 / 108 / 68 against 84 / 131 / 73). Not looked into.
+- **`qShrink` 2's part** is not shown by anything here; it is in the arm because the arm that was tested has it.
+- **The live run's rate.** With 12 of my threads at nice 19 its hourly rate read 173,900 to 181,600 (mean 177,600)
+  overnight and 172,000 to 173,800 in the two hours before the cut to 8, against 181,100 before the job. Whether
+  the last drop was mine is not established (nothing else was running; the run's own rate moves by 2% hour to hour).
+- **Not run for this branch:** the full test suite, the fuzzer, `scripts/premerge.sh`. No engine, encoder, env or
+  training file differs from main d5add4f; `src/ai/selfplay/mcts.ts` and `config.ts` carry the three switches (off),
+  `python/riftzero/config.py` their type check. `npx tsc -p .`: the three known `sharp` errors only.
+  `tests/ai/selfplay/root-switches.test.ts` 6 of 6, `python/tests/test_root_switches.py` 2 of 2.
+
+### 10.5 What exists
+
+- Branch `j11/search-arm` (worktree `~/riftforge-j11`): main d5add4f + `feat/j11-search` 5ede579 + this job. Nothing
+  pushed, nothing merged.
+- Tools changed here: `tools/search-lab.ts` (`--cache`, `capture --per-deck-wide`, CPU time in a row),
+  `tools/search-match.ts` and `tools/position-suite/gen.ts` (`--cache`), `tools/search-lab/analyse.py` (`--targets`,
+  the 768-reference tables), `batch.sh` and `suite-gate.sh` (schema, run directory and loader from the environment),
+  `tests/ai/selfplay/fixtures/root-golden.json` (re-recorded from main d5add4f's search).
+- Evidence: `~/riftforge-evidence/2026-12-29/j11-search-arm/` (`pipeline-A.sh`, `-A2`, `-B`, `-B2`, `-C`, `plans/`,
+  `games/`, `cnt/`, `suite/`, `match/`, `analysis/`, `logs/rate.log`).

@@ -152,7 +152,10 @@ async function run(flat: boolean) {
       const s = fstateWith(g, p.path, LIVE_FACTOR);
       const ch = env.choices(s, p.actor) as FChoices;
       if (ch.n !== p.n) throw new Error(`${p.id}: ${ch.n} options here, ${p.n} when captured`);
-      const t1 = performance.now();
+      const t1 = performance.now(), c1 = process.cpuUsage();
+      // this process's CPU time over the search (ms): the worker's own cost (engine, encoding, tree), without the wait
+      // for the network. Only meaningful with --lanes 1, where no other search runs in between
+      const cpu = () => { const c = process.cpuUsage(c1); return Math.round((c.user + c.system) / 1000); };
       if (flat) {
         const m = new Mcts(env, ev, cfg.evalSearch, caps);
         const r = await m.flat(s, p.actor, ch, { per, rng: makeRng(seedOf(p.id, 0, per, 7777 + salt)), slot });
@@ -163,7 +166,7 @@ async function run(flat: boolean) {
         const m = new Mcts(env, ev, search, caps);
         const r = await m.search(s, p.actor, ch, { sims: a.sims, noise: a.noise, rng: makeRng(seedOf(p.id, rep, a.sims, (a.noise ? 1 : 0) + salt)), slot, moveNumber: 30 });
         appendFileSync(out, JSON.stringify({ p: p.id, arm: a.name, rep, sims: a.sims, noise: a.noise, c: r.choice, v: r4(r.value), v0: r4(r.rootValue), lg: Array.from(r.logits, r4),
-          n: Array.from(r.visits), q: Array.from(r.q, r4), pol: Array.from(r.policy, x => Math.round(x * 1e5) / 1e5), done: r.sims, ev: r.evals, ms: Math.round(performance.now() - t1) }) + '\n');
+          n: Array.from(r.visits), q: Array.from(r.q, r4), pol: Array.from(r.policy, x => Math.round(x * 1e5) / 1e5), done: r.sims, ev: r.evals, ms: Math.round(performance.now() - t1), cpu: cpu() }) + '\n');
       }
       if (++fin % 200 === 0) console.log(`[lab] ${fin}/${jobs.length} (${((performance.now() - t0) / 1000).toFixed(0)}s)`);
     }

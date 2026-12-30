@@ -219,3 +219,136 @@ for speed; their values were not analysed).
   same 1,200 positions, seeds and reference). Part A's read (section 7) is that `spendBudget` carries the target's
   gain, `sameWorlds` the move's, and `qShrink` 2 alone is at or just below zero; the pair without `qShrink` was not
   in the plan. It is chosen after seeing counted results, so no rule is applied to it and it cannot pass anything.
+
+## 7. Part A, results (read 2026-12-30 00:30 UTC)
+
+epyc-4 step 19,250, CPU fp32. 300 games played here on 29 December 15:51 to 16:54 UTC (deals 46000 to 46299, no
+error); 1,200 positions from all 300 games (800 wide, 400 other; 552 with nine or more options, 648 with two to
+eight). Searches 29 December 16:57 to 23:47 UTC. Values are reference values under the flat reference, ± one standard
+error over positions; "own mix" is the re-weighting to the games' own mix of decisions. Files:
+`~/riftforge-evidence/2026-12-29/j11-search-arm/` (`cnt/`, `analysis/checks.txt`, `arms.txt`, `vs-swks.txt`,
+`vs-b24.txt`, `extra.txt`, `suite/tally.txt`).
+
+### 7.1 Stop checks (read first, before any arm file)
+
+| Check | Result | |
+|---|---|---|
+| `null-e` minus `base-e`, move | -0.0005 ± 0.0007 at nine or more; 0.0000 ± 0.0004 over all 1,200 | passes |
+| `neg-e` minus `base-e`, move (200 positions) | -0.255 ± 0.024 | passes |
+| reference's best minus the raw policy's top option | +0.0161 ± 0.0014 (own mix +0.0091 ± 0.0014) | passes |
+
+The reference: 0.017 standard error per option; its two halves agree on the best option in 70% of positions (59% at
+nine or more). Against 3 x 768 on the 400: correlation of option values 0.91 within a position; each reference's top
+option is 0.007 to 0.009 below the other's top in the other's values.
+
+### 7.2 Today's search on this net (S13's figures, for the record)
+
+KL_inf 0.137 ± 0.018 nats in the games' own mix (0.228 ± 0.016 at nine or more options, 0.080 ± 0.018 at two): just
+under the review's 0.15 line, where step 280,500 was just above it (0.151 ± 0.010). One target is 0.246 from the
+policy and 0.109 of that (44%) changes from search to search. Two searches agree on the target's top option 85%
+of the time (74% at nine or more). The target is worth +0.0110 ± 0.0013 more than the policy's own mix (the policy's
+top option +0.0071, the eval move +0.0119, the reference's best +0.0163). A 24-simulation target is 0.0052 ± 0.0008
+below a 96-simulation one.
+
+### 7.3 The arms (arm minus today's search; * = beyond 2 standard errors)
+
+| Arm | Eval move, 9+ (primary) | Eval move, 2-8 | Eval move, own mix | Target, 9+ | Target, 2-8 | Target, own mix | Evaluations, 9+ / own mix |
+|---|---|---|---|---|---|---|---|
+| **all three** (`qShrink` 2) | **+0.0006 ± 0.0005** | +0.0007 ± 0.0003* | +0.0004 ± 0.0003 | +0.0014 ± 0.0004* | 0.0000 ± 0.0002 | +0.0001 ± 0.0002 | +8.3% / +1.8% |
+| `sameWorlds` | +0.0010 ± 0.0007 | +0.0011 ± 0.0005* | +0.0009 ± 0.0004* | +0.0003 ± 0.0005 | +0.0001 ± 0.0003 | +0.0003 ± 0.0003 | 0 |
+| `spendBudget` | 0.0000 ± 0.0003 | +0.0001 ± 0.0002 | +0.0001 ± 0.0001 | +0.0007 ± 0.0002* | +0.0001 ± 0.0001 | +0.0001 ± 0.0001 | +8.3% / +1.8% |
+| `qShrink` 2 | -0.0003 ± 0.0005 | +0.0001 ± 0.0002 | +0.0002 ± 0.0002 | -0.0002 ± 0.0005 | -0.0002 ± 0.0001* | -0.0002 ± 0.0001 | 0 |
+| `sameWorlds` + `qShrink` 2 | +0.0004 ± 0.0005 | +0.0007 ± 0.0003* | +0.0003 ± 0.0003 | +0.0003 ± 0.0005 | -0.0001 ± 0.0003 | +0.0002 ± 0.0003 | 0 |
+
+- **The primary figure did not replicate.** +0.0006 ± 0.0005 where step 280,500 gave +0.0031 ± 0.0013 and I predicted
+  +0.0025. It is inside the range I wrote (+0.0005 to +0.0050), at its bottom; the standard error is half of what I
+  expected because this net's positions spread less. The two nets differ by 0.0025 ± 0.0014; pooled by their standard
+  errors: +0.0009 ± 0.0005.
+- **By the rule the full arm passes Part A, through the target.** `all3` minus `base` at nine or more options is
+  +0.0014 ± 0.0004 (3.6 standard errors; step 280,500: +0.0011 ± 0.0007, same sign). The move is not below today's in
+  either group, the target is level at two to eight, and the suite holds (7.5).
+- **Where the target's gain comes from.** `spendBudget` alone has half of it (+0.0007 ± 0.0002, the only single
+  switch beyond 2 standard errors at nine or more, with J11's sign), and the full arm is above the pair without it by
+  +0.0007 ± 0.0002 (`vs-swks.txt`). It is paid for: 8.3% more evaluations at these decisions. This net's own
+  24-against-96 gap puts a doubling at about +0.005 of target value at nine or more options, so 8.3% more simulations
+  would buy about +0.0006 by themselves. `spendBudget` is the budget doing what it says, no more.
+- **Where the move's gain comes from.** `sameWorlds` alone: +0.0010 ± 0.0004 over all positions and +0.0009 ± 0.0004
+  in the games' own mix, for nothing (step 280,500: +0.0007 ± 0.0006 over all). Not beyond 2 standard errors at nine or
+  more options, where the rule looks, so by the rule: no difference seen.
+- **`qShrink` 2 alone is at or just below zero** and fails the rule on one cell: its target at two to eight options
+  is -0.0002 ± 0.0001; with noise its move is -0.0007 ± 0.0003 over all positions. Added to `sameWorlds` it takes away
+  about half of that switch's gain on the eval move (+0.0010 to +0.0005 over all).
+- **In the games' own mix the full arm is not told from zero**: move +0.0004 ± 0.0003, target +0.0001 ± 0.0002. For
+  scale, J11 measured a doubling of simulations at about +0.003 there.
+- **The full arm against the pair that costs nothing** (`all3-e` minus `swks-e`, paired, nine or more): +0.0002 ±
+  0.0002. Above zero, so the rule of section 5 keeps the full arm.
+- **At 24 simulations** (three self-play moves in four): `all3-24` minus `b24`, target +0.0002 ± 0.0004 and move
+  +0.0005 ± 0.0006 in the own mix; +2.1% evaluations.
+- **Under the 768-simulation reference** (the 400): `all3-e` move +0.0020 ± 0.0013 at nine or more and +0.0013 ±
+  0.0006 over all; target +0.0012 ± 0.0011 at nine or more. The same signs. That reference fails its own null check
+  at nine or more options (`null-e` minus `base-e`: -0.0035 ± 0.0014), so it is given as support, not as a second
+  verdict.
+
+### 7.4 What the arm changes in what training sees (`all3` minus `base`, with noise, 96 simulations)
+
+| | Today's | Change at 9+ | Change at 2-8 | Change, own mix |
+|---|---|---|---|---|
+| Target's KL from the prior (nats) | 0.448 / 0.256 / 0.246 | -0.082 ± 0.009 | -0.037 ± 0.005 | -0.040 ± 0.005 |
+| Target's entropy (nats) | 0.684 / 0.330 / 0.333 | +0.033 ± 0.006 | +0.024 ± 0.003 | +0.023 ± 0.003 |
+| Target's largest probability | 0.744 / 0.863 / 0.862 | -0.011 ± 0.003 | -0.012 ± 0.002 | -0.011 ± 0.002 |
+| Two targets share their top option | 73.8% / 84.4% / 85.2% | +3.9 ± 0.8 points | +2.4 ± 0.6 | +2.3 ± 0.6 |
+| Target's reference value | | +0.0014 ± 0.0004 | 0.0000 ± 0.0002 | +0.0001 ± 0.0002 |
+| Search value `v` (the Q in the value target) | reads 0.029 / 0.018 / 0.015 under the reference | +0.0038 ± 0.0007 | +0.0008 ± 0.0005 | +0.0006 ± 0.0006 |
+| Spread of `v` between two searches | 0.020 / 0.021 / 0.021 | +0.0007 ± 0.0006 | +0.0016 ± 0.0005 | +0.0016 ± 0.0006 |
+| Squared error of `v` against the reference | 0.0048 / 0.0032 / 0.0029 | -0.0003 ± 0.0002 | -0.0001 ± 0.0001 | +0.0001 ± 0.0001 |
+
+("Today's" is nine or more / two to eight / own mix.)
+
+- **The policy target gets softer and steadier.** It sits 16% closer to the prior (18% at nine or more options) and
+  two searches agree on its top option 2 to 4 points more often. By switch: `qShrink` 2 does most of the softening
+  (-0.067 at nine or more; no change in agreement), `sameWorlds` the rest and all of the agreement (-0.034; +3.6
+  points), `spendBudget` sharpens slightly (+0.024). A softer target moves the policy less per step. Whether that is
+  less noise or less signal is what the reference value says: level or slightly up. J11's `cScale` 0.25, which
+  softened far more, lost 0.005.
+- **The value head's Q barely moves.** `v` rises by 0.004 at wide decisions, toward the reference (today it reads
+  0.029 low there), and by 0.0006 ± 0.0006 in the own mix; its spread between searches rises by 8% at two to eight
+  options; its squared error is unchanged. `train.valueTargetQ` is 0.25, so a quarter of these shifts reaches the
+  value target.
+- **Cost.** Network evaluations per search: +8.3% at nine or more options (87.8 to 95.0), +1.2% at two to eight,
+  +1.8% in the own mix at 96 simulations and +2.1% at 24: +1.95% over self-play's mix of full and fast moves, all of
+  it `spendBudget`. The live run's limit is the GPU, so that is about 2% fewer games an hour. Time per search is in
+  section 9 (the lab's own `ms` is no measure: its request memory makes whichever arm runs later faster).
+
+### 7.5 The suite gate (this net; `suite/tally.txt`)
+
+| Setting | Dominated, mean of 12 seeds (of 79) | Minus today's | Right priors broken per seed | Forced-win (of 108), 2 seeds | Avoid-loss (of 68) |
+|---|---|---|---|---|---|
+| today's search | 76.92 (74 to 79) | | 0.75 | 107, 107 | 65, 65 |
+| all three | 77.50 (76 to 78) | +0.58 ± 0.34 | 0.17 | 107, 107 | 65, 65 |
+| `sameWorlds` + `qShrink` 2 | 77.50 (76 to 78) | +0.58 ± 0.34 | 0.17 | 107, 107 | 65, 65 |
+
+Not lowered. The two arms pass the same positions with every seed. The suite scores 79, 108 and 68 positions here
+where J11's run of 24 December scored 84, 131 and 73: not looked into (the scorer and suite file are main's).
+
+### 7.6 Predictions of section 6 against what happened
+
+| Quantity | Predicted (range) | Result | |
+|---|---|---|---|
+| Positions with nine or more options | 500 (430 to 580) | 552 | held |
+| Stop checks | all pass | all pass | held |
+| KL_inf, own mix | 0.13 (0.09 to 0.18) | 0.137 ± 0.018 | held |
+| **Primary: `all3-e` move, 9+** | **+0.0025 (+0.0005 to +0.0050); 55% beyond 2 SE** | **+0.0006 ± 0.0005** | in range at the bottom; not beyond 2 SE |
+| `all3` target, 9+ | +0.0010; not beyond 2 SE | +0.0014 ± 0.0004 | the size held; it is beyond 2 SE |
+| `all3-e` move, own mix | +0.0008 (0 to +0.0020) | +0.0004 ± 0.0003 | in range |
+| Part A verdict | passes: 60% | passes (on the target, not on the primary figure) | |
+| `sameWorlds` alone | move +0.0007, target -0.001 at 9+; no difference seen | +0.0010 ± 0.0007 and +0.0003 ± 0.0005; no difference seen by the rule | held; the target is not negative |
+| `spendBudget` alone | +0.0005 on both at 9+; 30% beyond 2 SE | move 0.0000 ± 0.0003, target +0.0007 ± 0.0002 | the target is beyond 2 SE |
+| `qShrink` 2 alone | move +0.001; no difference seen | -0.0003 ± 0.0005; fails on the target at 2-8 | wrong sign |
+| `swks-e` move, 9+ | +0.0020 (0 to +0.0040) | +0.0004 ± 0.0005 | in range at the bottom |
+| `all3-e` minus `swks-e`, 9+ | +0.0005, inside its noise | +0.0002 ± 0.0002 | held |
+| Evaluations, `all3` / `base` | 1.04 at 96; 1.03 at 24 | 1.05 over the sample, 1.018 own mix; 1.021 at 24 | held |
+| Target entropy at 9+ | +0.02 (0 to +0.06) | +0.033 ± 0.006 | held |
+| Top option agreement | +1 point (-1 to +4) | +2.3 own mix, +3.9 at 9+ | in range, above the point |
+| `v`: mean within ± 0.003, spread within ± 10% | | +0.0006 own mix (+0.0038 at 9+); spread +8% | held in the own mix; the mean at 9+ is outside |
+| 768 reference: same sign, twice the standard error | | same sign; 2.5 times | held |
+| Suite, dominated | +0.5 (-1 to +2); not lowered | +0.58 ± 0.34 | held |

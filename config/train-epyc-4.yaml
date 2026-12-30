@@ -148,7 +148,12 @@ train:
   perPositionCap: 3     # a record sampled 3 times is skipped while the window fills (WP4/WP5)
   replayPositions: 2000000   # ~102 GB RSS with v3 frames (~51 KB per position; v2: ~82 GB); fills in ~12 h at 164,500 positions/h
   maxSampleReuse: 1.5
-  valueTargetQ: 0.25
+  valueTargetQ: 0.5     # ON from restart 4a (was 0.25; S9, docs/ai/value-s9-read.md: unseen-game value error -0.0063
+                        # pooled vs A1, policy +0.0001; replicates J3's -0.0073). Gate (fixed before the run): mean
+                        # fresh_v_mse over the 24 h starting 24 h after the restart not above the 24 h before it by more
+                        # than 0.004, and fresh_pi_ce not above by more than 0.003; else back to 0.25 and restart.
+                        # Confirmation: the 72 h from 24 h after, lower than the 72 h before by >= 0.0026. loss_value
+                        # roughly halves by construction (a less noisy target), not a gain.
   initFrom: runs/epyc-4/init/epyc3-final-v3.pt   # the surgered epyc-3 final checkpoint (python -m riftzero.surgery
                                                  # --require-exact); the trainer checks its *_x2 layers are zero and
                                                  # its fixture sums match

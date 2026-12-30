@@ -7,6 +7,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import shutil
+import tempfile
 import sys
 from pathlib import Path
 
@@ -23,9 +24,29 @@ spec.loader.exec_module(RC)
 
 E3, E4 = ROOT / "config" / "train-epyc-3.yaml", ROOT / "config" / "train-epyc-4.yaml"
 
+# Keys epyc-4 changed at a restart after its launch (each its own restart, gate in the config comment): their
+# launch-day values. These tests check the launch config, so they put these back first.
+AFTER_LAUNCH = {"train.valueTargetQ": 0.25}  # restart 4a (S9, docs/ai/value-s9-read.md): 0.25 -> 0.5
+
+
+def launch_text() -> str:
+    text = E4.read_text()
+    for key, value in AFTER_LAUNCH.items():
+        name = key.split(".")[-1]
+        lines = [l for l in text.split("\n") if l.strip().startswith(name + ":")]
+        assert len(lines) == 1, key
+        indent = lines[0][: len(lines[0]) - len(lines[0].lstrip())]
+        text = text.replace(lines[0], f"{indent}{name}: {value}")
+    return text
+
 
 def test_epyc4_config_is_epyc3s_with_only_the_carried_on_keys_changed():
-    c3, c4 = load_config(E3), load_config(E4)
+    c3 = load_config(E3)
+    launch = Path(tempfile.mkdtemp()) / "train-epyc-4.yaml"
+    launch.write_text(launch_text())
+    c4 = load_config(launch)
+    for key, value in AFTER_LAUNCH.items():
+        assert RC.flat(load_config(E4))[key] != value, f"{key} is back at its launch value: drop it from AFTER_LAUNCH"
     r = resolve(c4)
     assert r["runName"] == "epyc-4" and r["encoder"] == {"schema": 3}
     f3, f4 = RC.flat(c3), RC.flat(c4)
@@ -105,7 +126,7 @@ def fake_run(tmp_path: Path, step: int, lr: float, **train) -> Path:
 
 def test_run_carry_checks_and_writes(tmp_path, capsys):
     cfg = tmp_path / "train-epyc-4.yaml"
-    shutil.copy(E4, cfg)
+    cfg.write_text(launch_text())
     # epyc-3 past the end of its schedule, config as on main: nothing to do
     rd = fake_run(tmp_path, 401250, 3.0e-5)
     assert RC.main(["--from-run", str(rd), "--config", str(cfg)]) == 0

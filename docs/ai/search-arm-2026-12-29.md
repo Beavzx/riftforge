@@ -202,3 +202,20 @@ for speed; their values were not analysed).
 | Match: A's score | 51.0% | 48.5% to 53.5% |
 | Match verdict | no difference seen: 70%; stronger: 25%; weaker: 5% | |
 | Errors in match games | 0 to 2 in 1,680 games, in both seats alike | |
+
+## 6b. As run, and one addition (written 2026-12-30 00:50 UTC, after Part A was read and before any match game was read)
+
+- The times in sections 2 and 6 were written from memory and run about ten minutes late: the protocol commit e41b3ca
+  (15:47 UTC) carries the real one.
+- **Threads.** The games were generated on 8 + 8 threads (15:51 to 16:54 UTC). The live run's 60-minute window to
+  16:52 was 170,460 positions an hour, under the 172,000 of section 2, so everything after ran on 6 servers + 6
+  workers (12 threads): Part A's searches 16:57 to 23:47 UTC, the suite gate to 00:26, the match from 00:36. Hourly
+  windows of the live run at 12 threads: 173,900 to 181,600, mean 177,600 (1.9% under the 12 hours before).
+- **Seen on the development positions after the protocol commit:** the `--targets` table was tried on the 24
+  timing positions (`all3` minus `base`: target entropy +0.07, KL from the prior -0.12, evaluations +5). Not counted.
+- **The match is played with the queued arm, four rounds, as written.** Part A did not show it below today's search
+  anywhere the rule looks. On 12 threads a round takes longer than section 4 says (measured when the first is done).
+- **One exploratory lab arm after the match:** `swsb` / `swsb-e` (`sameWorlds` + `spendBudget`, 8 repeats each, the
+  same 1,200 positions, seeds and reference). Part A's read (section 7) is that `spendBudget` carries the target's
+  gain, `sameWorlds` the move's, and `qShrink` 2 alone is at or just below zero; the pair without `qShrink` was not
+  in the plan. It is chosen after seeing counted results, so no rule is applied to it and it cannot pass anything.

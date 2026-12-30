@@ -352,3 +352,19 @@ where J11's run of 24 December scored 84, 131 and 73: not looked into (the score
 | `v`: mean within ± 0.003, spread within ± 10% | | +0.0006 own mix (+0.0038 at 9+); spread +8% | held in the own mix; the mean at 9+ is outside |
 | 768 reference: same sign, twice the standard error | | same sign; 2.5 times | held |
 | Suite, dominated | +0.5 (-1 to +2); not lowered | +0.58 ± 0.34 | held |
+
+## 6c. The match ends after two rounds (written 2026-12-30 09:50 UTC; no game result has been read)
+
+Operational, by the clause of section 4. What I know of the match at this point: games finished (788) and errors (0).
+
+- **A round takes 5 hours on 12 threads, not the 2.1 hours on 16 that section 4 assumed.** Round 0 ran 00:52 to
+  05:51 UTC. My estimate of the cost of a game was wrong by a factor of about 1.8; the thread cut is the rest.
+- **The rate rule tripped again.** At 09:42 UTC the live run's 60-minute window was 171,958 positions an hour (under
+  172,000) with nothing else of note on the box. By section 2 the job went to 8 threads at 09:43: two of round 1's
+  six worker and server pairs were stopped by hand; their 16 unfinished games are played after the other four
+  finish (a game depends on its deal and seat, not on the shard that plays it).
+- On 8 threads rounds 2 and 3 would take about 15 more hours. They are not played. **The match is read at 420 deals
+  (840 games), the minimum section 4 allows.** At the predicted per-deal spread of 0.29 that is a standard error of
+  1.4 points of score: the 2-standard-error interval is ± 2.8 points, ± 20 Elo (840 deals would have given ± 14).
+  The reading rule is unchanged.
+- The exploratory arm of section 6b and a timing pass follow on 8 threads.

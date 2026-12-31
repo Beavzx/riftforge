@@ -65,8 +65,12 @@ are in `docs/agents/*.md`; read the relevant one before changing an area.
      bit-exact from epyc-3 step 408,639 (CPU and GPU bf16); lr constant 3e-5; valueSampleFrac 0.25 (restart 2c's gate
      passed: fresh_v_mse 0.5385 vs ≤ 0.5548). Evals: panel 120, `anchor` 40 (frozen epyc-3 final), searchai:strong 40.
      epyc-3's last readings (steps 358k–404k): panel 66.3% (2,400 games), searchai:strong 94.2% (800).
-     Next staged change: `train.valueTargetQ` 0.5 (S9, `docs/ai/value-s9-read.md` on `s9/value-next`), once epyc-4's
-     fresh_v_mse has settled; `e2/cost-order` (Songstress only, identity unchanged) goes in at that restart.
+     **Restart 4a 2026-12-30 23:54 at step 52,521:** `train.valueTargetQ` 0.5 (S9, `docs/ai/value-s9-read.md`), with
+     `e2/cost-order` (Songstress only, no pool game changes). Gate (config comment): fresh_v_mse over t+24–48 h
+     ≤ 0.5373 and fresh_pi_ce ≤ 0.5469 (24 h before: 0.5333 / 0.5439); else back to 0.25. Last eval before it
+     (step 49,500): panel 74.2%, anchor 45%, searchai:strong 39/40. Next after the gate: the J11 search arm
+     (`j11/search-arm`: sameWorlds, spendBudget, qShrink 2; +25 Elo paired, needs its premerge). Evals here run back
+     to back, so a restart always cuts one short: stop just after one starts.
    - Website (the Riftforge artifact): **live since 2026-12-17** (net updated 2026-12-22 to epyc-3 step 258,000) (schema v2) and all 20 pool
      decks, from branch `site-next-1217` (site-port + main 085ba7a; CHANGELOG there). To refresh the net:
      `RIFTFORGE_SCHEMA=2 scripts/export-web.sh --run ~/riftforge/runs/epyc-3 --which step_N`, `npm run bundle`, then

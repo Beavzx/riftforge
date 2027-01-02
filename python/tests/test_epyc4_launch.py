@@ -26,7 +26,13 @@ E3, E4 = ROOT / "config" / "train-epyc-3.yaml", ROOT / "config" / "train-epyc-4.
 
 # Keys epyc-4 changed at a restart after its launch (each its own restart, gate in the config comment): their
 # launch-day values. These tests check the launch config, so they put these back first.
-AFTER_LAUNCH = {"train.valueTargetQ": 0.25}  # restart 4a (S9, docs/ai/value-s9-read.md): 0.25 -> 0.5
+# None: the key was absent at launch.
+AFTER_LAUNCH = {
+    "train.valueTargetQ": 0.25,  # restart 4a (S9, docs/ai/value-s9-read.md): 0.25 -> 0.5
+    "search.sameWorlds": None,  # restart 4b (J11, docs/ai/search-arm-2026-12-29.md): the search arm
+    "search.spendBudget": None,
+    "search.qShrink": None,
+}
 
 
 def launch_text() -> str:
@@ -36,7 +42,10 @@ def launch_text() -> str:
         lines = [l for l in text.split("\n") if l.strip().startswith(name + ":")]
         assert len(lines) == 1, key
         indent = lines[0][: len(lines[0]) - len(lines[0].lstrip())]
-        text = text.replace(lines[0], f"{indent}{name}: {value}")
+        if value is None:
+            text = text.replace(lines[0] + "\n", "")
+        else:
+            text = text.replace(lines[0], f"{indent}{name}: {value}")
     return text
 
 

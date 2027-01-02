@@ -96,6 +96,17 @@ search:
                         # (seen-card memory). The memory itself is recorded from the start (schema v2 games) and fills the
                         # kn:* input columns; this key only changes the search. evalSearch inherits it (the net and the
                         # epyc2 anchor), never SearchAI
+  # Restart 4b (J11, docs/ai/search-arm-2026-12-29.md; one change): the search arm. Gumbel root only: each candidate
+  # simulated in the same dealt worlds within a halving phase; the last phase spends the simulations earlier phases'
+  # rounding left unused; a candidate's value counts two extra visits at the root's mixed value. Match at step
+  # 19,250, eval mode, 420 deals both seats: 53.6% +- 1.35 (+25 Elo, 95% +6..+44), +1.9% network evaluations.
+  # evalSearch inherits it (run net, panel net and anchor alike): new eval series. Rollback: delete the three lines.
+  # Gate (fixed before the restart): panel over the 6 evals after it (720 games) >= 64.1% (last 6 before it, steps
+  # 76,250-93,500: 497/720 = 69.0%, less 2 SE of the difference); fresh_v_mse over t+24-48 h <= the 24 h before
+  # + 0.004; fresh_pi_ce <= before + 0.023 (+0.02 nats higher-entropy target by construction); games/h within 3%.
+  sameWorlds: true
+  spendBudget: true
+  qShrink: 2
   # hidDeal: 0.5        # staged switch (spec §5.5, §7.4), off: determinisations deal the opponent's hidden hand /
                         # facedown cards weighted by the hidden-card head (needs train.hidWeight on and a paired match
                         # first: scripts/sims-match.sh "96 96h50"). evalSearch inherits it
